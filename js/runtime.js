@@ -683,7 +683,8 @@ export async function hydrateJsIslands(root, state = null, manifest = null, opti
 
   let mountedCount = 0;
   for (const el of elements) {
-    if (el.getAttribute("data-frosh-js-hydrated") === "1") continue;
+    const hydrateState = el.getAttribute("data-frosh-js-hydrated");
+    if (hydrateState === "1" || hydrateState === "pending") continue;
     const id = Number(el.getAttribute("data-frosh-js-id"));
     const instance = byId.get(id);
     if (!instance) continue;
@@ -691,7 +692,7 @@ export async function hydrateJsIslands(root, state = null, manifest = null, opti
     const url = resolveJsIslandUrl(instance.module, manifest, env);
     if (!url) continue;
 
-    el.setAttribute("data-frosh-js-hydrated", "1");
+    el.setAttribute("data-frosh-js-hydrated", "pending");
     let modPromise = useCache ? jsModuleCache.get(url) : null;
     if (!modPromise) {
       modPromise = Promise.resolve().then(() => importer(url));
@@ -707,7 +708,10 @@ export async function hydrateJsIslands(root, state = null, manifest = null, opti
           : typeof mod.default === "function"
             ? mod.default
             : null;
-    if (!entryFn) continue;
+    if (!entryFn) {
+      el.removeAttribute("data-frosh-js-hydrated");
+      continue;
+    }
 
     const ctx = {
       id: instance.id,
@@ -722,6 +726,7 @@ export async function hydrateJsIslands(root, state = null, manifest = null, opti
     if (typeof cleanup === "function") {
       el.__froshCleanup = cleanup;
     }
+    el.setAttribute("data-frosh-js-hydrated", "1");
     mountedCount += 1;
   }
   return mountedCount;

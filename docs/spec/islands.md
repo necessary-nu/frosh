@@ -76,3 +76,13 @@
 > [spec:frosh:def:islands.control-flow-helpers]
 > `<If>` and `<Each>` are built-in reactive helper islands that subscribe
 > to `IslandSignal` state to conditionally render or iterate client UI.
+
+## Client Bootstrap & Partial Hydration Bridge
+
+> [spec:frosh:req:islands.client-boot]
+> `frosh-build` MUST generate a `wasm32` island registry bootstrap and
+> `wasm-bindgen` entrypoints that hydrate the initial document and expose
+> `window.__froshHydrateRoot` to `js/runtime.js` for partial swaps; SSR
+> MUST automatically inject the `<script type="module">` client boot
+> loader (carrying the CSP nonce when present) on pages with islands or
+> `f-client-nav`, while omitting scripts on purely static pages.

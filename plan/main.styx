@@ -153,6 +153,15 @@ children (
                     }
                 )
             }
+
+            {
+                id routing.auto-codegen
+                title "Auto-generated FsRouter wiring from routes convention modules"
+                implements {
+                    main ([spec:frosh:req:routing.auto-router-codegen])
+                }
+                deps (routing.dispatch)
+            }
         )
     }
 
@@ -233,6 +242,15 @@ children (
                         text "Todo → Doing (nplan start)"
                     }
                 )
+            }
+
+            {
+                id islands.client-boot
+                title "Auto-generated WASM registry, partial hydration bridge, and SSR boot script"
+                implements {
+                    main ([spec:frosh:req:islands.client-boot])
+                }
+                deps (islands.slots islands.signals partials.client)
             }
         )
     }
@@ -487,6 +505,20 @@ children (
                         kind @status
                         text "Todo → Doing (nplan start)"
                     }
+                )
+            }
+
+            {
+                id kitchen-sink.browser-e2e
+                title "Live frosh build and headless browser E2E hydration verification"
+                implements {
+                    main ([spec:frosh:req:kitchen-sink.browser-e2e])
+                }
+                deps (
+                    islands.client-boot
+                    routing.auto-codegen
+                    cli.build
+                    kitchen-sink.suite
                 )
             }
         )

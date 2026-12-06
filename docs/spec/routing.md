@@ -39,3 +39,12 @@
 > dispatch registered methods and return `405 Method Not Allowed` with an
 > `Allow` header routed through the nearest `_error.rs` for unregistered
 > methods.
+
+## Auto-Generated Router Wiring
+
+> [spec:frosh:req:routing.auto-router-codegen]
+> `frosh-build` MUST inspect discovered `routes/` convention modules
+> (`_app`, `_layout`, `_middleware`, `_error`, and page/method handlers)
+> and generate a ready-to-mount `build_fs_router()` function that binds
+> every discovered route, middleware stack, layout, and error boundary
+> onto `FsRouter` without manual per-route registration.

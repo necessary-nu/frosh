@@ -4,8 +4,9 @@ pub use frosh_macros::island;
 
 #[cfg(target_arch = "wasm32")]
 pub use frosh_client::{
-    HeadMutation, IslandRegistry, apply_head_mutations_html, init_client_head_hook,
-    parse_frosh_state, plan_head_mutations, sync_document_head,
+    HeadMutation, IslandRegistry, apply_head_mutations_html, extract_slot_templates,
+    init_client_head_hook, parse_frosh_state, plan_head_mutations, revive_slots_in_element,
+    sync_document_head,
 };
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -24,7 +25,7 @@ pub use frosh_server::{
 pub mod prelude {
     pub use dioxus::prelude::*;
     pub use frosh_core::{
-        CsrfInput, Each, Head, IS_BROWSER, If, IslandSignal, Partial, PartialMode,
+        CsrfInput, Each, Head, IS_BROWSER, If, IslandSignal, Partial, PartialMode, Slot, SlotView,
     };
     pub use frosh_macros::island;
 

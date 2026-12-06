@@ -1,6 +1,6 @@
 schema_version 7
 
-last_sync_at 2026-12-06T17:52:42.957349Z
+last_sync_at 2026-12-06T17:57:37.940347Z
 
 rule_versions (
     {id app.base-path, version 0}
@@ -182,6 +182,16 @@ impl_evidence (
         {id islands.control-flow-helpers, version 0}
         {id islands.shared-signal, version 0}
         {id islands.signal-sync, version 0}
+    )}
+    {id islands.slots, covered_rules (
+        islands.slot-reviver
+        islands.slot-type
+    ), covered_claims (
+        {impl_name main, rule islands.slot-reviver}
+        {impl_name main, rule islands.slot-type}
+    ), rule_versions_seen (
+        {id islands.slot-reviver, version 0}
+        {id islands.slot-type, version 0}
     )}
     {id partials.client, covered_rules (
         partials.client-nav

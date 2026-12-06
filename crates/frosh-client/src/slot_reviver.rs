@@ -1,0 +1,97 @@
+use std::collections::HashMap;
+
+// [spec:frosh:req:islands.slot-reviver]
+pub fn extract_slot_templates(html: &str) -> HashMap<usize, String> {
+    let mut map = HashMap::new();
+    let prefix = "<template data-frosh-slot=\"";
+    let close = "</template>";
+    let mut pos = 0;
+
+    while let Some(rel) = html[pos..].find(prefix) {
+        let start = pos + rel + prefix.len();
+        let Some(quote_rel) = html[start..].find("\">") else {
+            break;
+        };
+        let id_str = &html[start..start + quote_rel];
+        let inner_start = start + quote_rel + 2;
+        let Some(end_rel) = html[inner_start..].find(close) else {
+            break;
+        };
+        if let Ok(id) = id_str.parse::<usize>() {
+            map.insert(id, html[inner_start..inner_start + end_rel].to_owned());
+        }
+        pos = inner_start + end_rel + close.len();
+    }
+    map
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn revive_slots_in_element(
+    root: &web_sys::Element,
+    registry: &crate::registry::IslandRegistry,
+    state: &frosh_core::island::FroshPageState,
+) -> Result<usize, String> {
+    use wasm_bindgen::JsCast;
+
+    let Some(window) = web_sys::window() else {
+        return Ok(0);
+    };
+    let Some(document) = window.document() else {
+        return Ok(0);
+    };
+    let Ok(targets) = root.query_selector_all("[data-frosh-slot-target]") else {
+        return Ok(0);
+    };
+
+    let mut hydrated_nested = 0usize;
+    for idx in 0..targets.length() {
+        let Some(node) = targets.item(idx) else {
+            continue;
+        };
+        let Ok(target) = node.dyn_into::<web_sys::Element>() else {
+            continue;
+        };
+        if target.get_attribute("data-frosh-slot-revived").as_deref() == Some("1") {
+            continue;
+        }
+        let Some(slot_id) = target.get_attribute("data-frosh-slot-target") else {
+            continue;
+        };
+        let selector = format!("template[data-frosh-slot=\"{slot_id}\"]");
+        if target.child_element_count() == 0
+            && let Ok(Some(tpl_el)) = document.query_selector(&selector)
+            && let Ok(tpl) = tpl_el.dyn_into::<web_sys::HtmlTemplateElement>()
+        {
+            if let Ok(cloned) = tpl.content().clone_node_with_deep(true) {
+                let _ = target.append_child(&cloned);
+            }
+        }
+        let _ = target.set_attribute("data-frosh-slot-revived", "1");
+        let target_node: web_sys::Node = target.into();
+        hydrated_nested += registry.hydrate_in_root(&target_node, state)?;
+    }
+
+    Ok(hydrated_nested)
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::extract_slot_templates;
+
+    // [spec:frosh:req:islands.slot-reviver/test]
+    #[test]
+    fn slot_reviver_extracts_templates_with_nested_islands() {
+        let html = concat!(
+            "<frosh-island data-frosh-island=\"Shell\" data-frosh-id=\"1\">",
+            "<div data-frosh-slot-target=\"0\">",
+            "<frosh-island data-frosh-island=\"Inner\" data-frosh-id=\"0\"></frosh-island>",
+            "</div></frosh-island>",
+            "<template data-frosh-slot=\"0\">",
+            "<frosh-island data-frosh-island=\"Inner\" data-frosh-id=\"0\"></frosh-island>",
+            "</template>"
+        );
+        let templates = extract_slot_templates(html);
+        assert_eq!(templates.len(), 1);
+        assert!(templates[&0].contains("data-frosh-island=\"Inner\""));
+    }
+}

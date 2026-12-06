@@ -208,6 +208,14 @@ children (
                     main ([spec:frosh:def:islands.slot-type] [spec:frosh:req:islands.slot-reviver])
                 }
                 deps (islands.hydrate)
+                log (
+                    {
+                        at 2026-12-06T17:53:23.887258Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
 
             {

@@ -42,6 +42,16 @@ pub fn SignalWriter(shared: IslandSignal<i32>) -> Element {
     rsx! { button { "Write: {val}" } }
 }
 
+#[island]
+pub fn AccordionShell(title: String, body: Slot) -> Element {
+    rsx! {
+        details {
+            summary { "{title}" }
+            SlotView { slot: body }
+        }
+    }
+}
+
 // [spec:frosh:req:islands.ssr-boundary/test]
 #[tokio::test]
 async fn island_renders_boundary_wrapper_and_state_payload() {
@@ -148,4 +158,48 @@ async fn shared_signal_serializes_once_across_two_islands() {
     for isl in islands {
         assert_eq!(isl["props"]["shared"]["$frosh_signal"], "shared_count");
     }
+}
+
+// [spec:frosh:req:islands.slot-reviver/test]
+#[tokio::test]
+async fn island_slot_preserves_server_children_and_nested_island() {
+    let client = App::<()>::new()
+        .app_wrapper(|inner| format!("<html><body>{inner}</body></html>"))
+        .get("/slot", |ctx| async move {
+            ctx.render(rsx! {
+                AccordionShell {
+                    title: "Details".to_owned(),
+                    body: Slot::from_element(rsx! {
+                        p { "Server prose" }
+                        Counter { initial: 9 }
+                    }),
+                }
+            })
+        })
+        .test_client();
+
+    let res = client.get("/slot").send().await;
+    res.assert_status_is_ok();
+    let html = res.0.into_body().into_string().await.unwrap();
+
+    assert!(html.contains("<p>Server prose</p>"));
+    assert!(html.contains("data-frosh-slot-target=\"0\""));
+    assert!(html.contains("<template data-frosh-slot=\"0\">"));
+    assert!(html.contains("data-frosh-island=\"AccordionShell\""));
+    assert!(html.contains("data-frosh-island=\"Counter\""));
+
+    let marker = "<script id=\"__FROSH_STATE__\" type=\"application/json\">";
+    let start = html.find(marker).unwrap() + marker.len();
+    let end = html[start..].find("</script>").unwrap() + start;
+    let payload: Value = frosh::serde_json::from_str(&html[start..end]).unwrap();
+    let islands = payload["islands"].as_array().unwrap();
+    assert_eq!(islands.len(), 2);
+
+    let shell = islands
+        .iter()
+        .find(|i| i["name"] == "AccordionShell")
+        .unwrap();
+    assert_eq!(shell["props"]["body"]["$frosh_slot"], 0);
+    let inner = islands.iter().find(|i| i["name"] == "Counter").unwrap();
+    assert_eq!(inner["props"]["initial"], 9);
 }

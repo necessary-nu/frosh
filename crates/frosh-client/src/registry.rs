@@ -143,8 +143,10 @@ impl IslandRegistry {
                 return Err(format!("unregistered island `{name}`"));
             };
             let _ = el.set_attribute("data-frosh-hydrated", "1");
+            let slot_root = el.clone();
             mounter(instance.props.clone(), el)?;
             count += 1;
+            count += crate::slot_reviver::revive_slots_in_element(&slot_root, self, state)?;
         }
         Ok(count)
     }

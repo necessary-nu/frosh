@@ -51,8 +51,10 @@ mod ssr_support {
     struct IslandCollector {
         depth: usize,
         next_signal: usize,
+        next_slot: usize,
         state: FroshPageState,
         rendered: Vec<RenderedIsland>,
+        slot_templates: Vec<(usize, String)>,
     }
 
     thread_local! {
@@ -94,6 +96,57 @@ mod ssr_support {
                 collector.state.signals.entry(id).or_insert(value);
             }
         });
+    }
+
+    // [spec:frosh:req:islands.slot-reviver]
+    pub fn has_active_collector() -> bool {
+        COLLECTOR.with(|cell| cell.borrow().is_some())
+    }
+
+    // [spec:frosh:req:islands.slot-reviver]
+    pub fn register_slot(raw_html: &str, nested_state: &FroshPageState) -> Option<(usize, String)> {
+        COLLECTOR.with(|cell| {
+            let mut borrow = cell.borrow_mut();
+            let collector = borrow.as_mut()?;
+
+            let offset = collector.state.islands.len();
+            let mut html = raw_html.to_owned();
+            if offset > 0 && !nested_state.islands.is_empty() {
+                html = rebase_slot_islands(&html, &nested_state.islands, offset);
+            }
+            for island in &nested_state.islands {
+                let mut rebased = island.clone();
+                rebased.id += offset;
+                collector.state.islands.push(rebased);
+            }
+            for (k, v) in &nested_state.signals {
+                collector
+                    .state
+                    .signals
+                    .entry(k.clone())
+                    .or_insert_with(|| v.clone());
+            }
+
+            let id = collector.next_slot;
+            collector.next_slot += 1;
+            collector.slot_templates.push((id, html.clone()));
+            Some((id, html))
+        })
+    }
+
+    fn rebase_slot_islands(html: &str, islands: &[IslandInstance], offset: usize) -> String {
+        let mut out = html.to_owned();
+        for island in islands {
+            let from = format!("data-frosh-id=\"{}\"", island.id);
+            let tmp = format!("data-frosh-id=\"__rebased_{}__\"", island.id + offset);
+            out = out.replace(&from, &tmp);
+        }
+        for island in islands {
+            let tmp = format!("data-frosh-id=\"__rebased_{}__\"", island.id + offset);
+            let to = format!("data-frosh-id=\"{}\"", island.id + offset);
+            out = out.replace(&tmp, &to);
+        }
+        out
     }
 
     // [spec:frosh:req:islands.ssr-boundary]
@@ -204,6 +257,24 @@ mod ssr_support {
             html = html.replacen(&placeholder, &replacement, 1);
         }
 
+        if !collector.slot_templates.is_empty() {
+            let mut templates = String::new();
+            for (id, slot_html) in &collector.slot_templates {
+                templates.push_str(&format!(
+                    "<template data-frosh-slot=\"{id}\">{slot_html}</template>"
+                ));
+            }
+            if let Some(pos) = html.rfind("</body>") {
+                let mut out = String::with_capacity(html.len() + templates.len());
+                out.push_str(&html[..pos]);
+                out.push_str(&templates);
+                out.push_str(&html[pos..]);
+                html = out;
+            } else {
+                html.push_str(&templates);
+            }
+        }
+
         CollectedRender {
             html,
             state: collector.state,
@@ -232,8 +303,8 @@ mod ssr_support {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use ssr_support::{
-    CollectedRender, collect_islands, inject_state_script, is_inside_island, next_signal_id,
-    register_signal_value, render_island_boundary,
+    CollectedRender, collect_islands, has_active_collector, inject_state_script, is_inside_island,
+    next_signal_id, register_signal_value, register_slot, render_island_boundary,
 };
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

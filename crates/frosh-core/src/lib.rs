@@ -2,6 +2,7 @@ pub mod head;
 pub mod island;
 pub mod partial;
 pub mod signal;
+pub mod slot;
 
 use dioxus::prelude::*;
 pub use head::{
@@ -17,6 +18,7 @@ pub use signal::{
     Each, If, IslandSignal, clear_signal_hub, read_hub_signal, seed_signals_from_state,
     subscribe_hub_signal, write_hub_signal,
 };
+pub use slot::{Slot, SlotView};
 
 // [spec:frosh:def:islands.is-browser]
 pub const IS_BROWSER: bool = cfg!(target_arch = "wasm32");

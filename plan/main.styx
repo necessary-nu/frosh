@@ -385,6 +385,14 @@ children (
                     main ([spec:frosh:req:runtime-net.opentelemetry])
                 }
                 deps (app.composition)
+                log (
+                    {
+                        at 2026-12-06T18:02:57.882568Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
         )
     }

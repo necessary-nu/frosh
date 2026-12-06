@@ -15,11 +15,13 @@ pub use frosh_server::{
     CsrfToken, EmbeddedAsset, EmbeddedAssets, ErrorHandler, FallibleResponse, FromParams, FsRoute,
     FsRouter, Handler, HttpError, IntoMiddlewareStack, IntoRouteResult, IpFilterConfig, IpNet,
     LayoutChain, LayoutFn, MethodNotAllowedError, Middleware, MiddlewareGroup, Next, NotFoundError,
-    PlainResponse, RenderOptions, RouteConfig, RouteResult, SharedMiddleware,
-    StaticFilesMiddleware, SuspenseCollector, TrailingSlash, WebSocket, WebSocketStream, WsMessage,
-    asset, asset_srcset, content_hash, cors, csp, csrf, ip_filter, middleware_fn, mime_from_path,
-    poem, render_async_page, render_element, render_page_response, render_streaming_response,
-    rewrite_img_locks, static_files, static_files_embedded, trailing_slashes, with_asset_manifest,
+    OtelConfig, OtelMiddleware, PlainResponse, RenderOptions, RouteConfig, RouteResult,
+    SharedMiddleware, SpanRecord, StaticFilesMiddleware, SuspenseCollector, TraceContext,
+    TraceSampler, TrailingSlash, WebSocket, WebSocketStream, WsMessage, asset, asset_srcset,
+    content_hash, cors, csp, csrf, ip_filter, middleware_fn, mime_from_path, opentelemetry,
+    opentelemetry_with, poem, render_async_page, render_element, render_page_response,
+    render_streaming_response, rewrite_img_locks, static_files, static_files_embedded,
+    trailing_slashes, with_asset_manifest,
 };
 
 pub mod prelude {
@@ -35,12 +37,14 @@ pub mod prelude {
         CsrfToken, EmbeddedAsset, EmbeddedAssets, ErrorHandler, FallibleResponse, FromParams,
         FsRoute, FsRouter, Handler, HttpError, IntoMiddlewareStack, IntoRouteResult,
         IpFilterConfig, IpNet, LayoutChain, LayoutFn, MethodNotAllowedError, Middleware,
-        MiddlewareGroup, Next, NotFoundError, PlainResponse, RenderOptions, RouteConfig,
-        RouteResult, SharedMiddleware, StaticFilesMiddleware, SuspenseCollector, TrailingSlash,
+        MiddlewareGroup, Next, NotFoundError, OtelConfig, OtelMiddleware, PlainResponse,
+        RenderOptions, RouteConfig, RouteResult, SharedMiddleware, SpanRecord,
+        StaticFilesMiddleware, SuspenseCollector, TraceContext, TraceSampler, TrailingSlash,
         WebSocket, WebSocketStream, WsMessage, asset, asset_srcset, content_hash, cors, csp, csrf,
-        ip_filter, middleware_fn, mime_from_path, render_async_page, render_element,
-        render_page_response, render_streaming_response, rewrite_img_locks, static_files,
-        static_files_embedded, trailing_slashes, with_asset_manifest,
+        ip_filter, middleware_fn, mime_from_path, opentelemetry, opentelemetry_with,
+        render_async_page, render_element, render_page_response, render_streaming_response,
+        rewrite_img_locks, static_files, static_files_embedded, trailing_slashes,
+        with_asset_manifest,
     };
 }
 

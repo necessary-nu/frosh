@@ -293,6 +293,10 @@ impl<S: Clone + Send + Sync + 'static> Context<S> {
             .map(|n| n.0.as_str())
     }
 
+    pub fn trace_context(&self) -> Option<&crate::otel::TraceContext> {
+        self.req.extensions().get::<crate::otel::TraceContext>()
+    }
+
     pub fn asset(&self, path: &str) -> String {
         self.req
             .extensions()

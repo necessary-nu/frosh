@@ -692,6 +692,7 @@ dependencies = [
  "poem",
  "tokio",
  "tokio-stream",
+ "tracing",
 ]
 
 [[package]]

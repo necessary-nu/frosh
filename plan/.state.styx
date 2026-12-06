@@ -1,6 +1,6 @@
 schema_version 7
 
-last_sync_at 2026-12-06T18:02:30.395235Z
+last_sync_at 2026-12-06T18:04:34.334814Z
 
 rule_versions (
     {id app.base-path, version 0}
@@ -258,6 +258,13 @@ impl_evidence (
         {id routing.codegen-determinism, version 0}
         {id routing.file-conventions, version 0}
         {id routing.middleware-forms, version 0}
+    )}
+    {id runtime-net.otel, covered_rules (
+        runtime-net.opentelemetry
+    ), covered_claims (
+        {impl_name main, rule runtime-net.opentelemetry}
+    ), rule_versions_seen (
+        {id runtime-net.opentelemetry, version 0}
     )}
     {id runtime-net.ws, covered_rules (
         runtime-net.websocket-upgrade

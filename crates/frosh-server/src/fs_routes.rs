@@ -144,8 +144,27 @@ impl<S: Clone + Send + Sync + 'static> FsRoute<S> {
             let page_fn = Arc::clone(&page_fn);
             async move {
                 let layouts = ctx.layouts().clone();
+                let is_partial = ctx.is_partial();
+                let manifest = ctx
+                    .req()
+                    .extensions()
+                    .get::<crate::AssetManifest>()
+                    .cloned()
+                    .unwrap_or_default();
+                let mut opts =
+                    crate::ssr::RenderOptions::default().current_path(ctx.url().path().to_owned());
+                opts.csp_nonce = ctx.csp_nonce().map(ToOwned::to_owned);
+                opts.client_boot = ctx
+                    .req()
+                    .extensions()
+                    .get::<crate::ClientBootConfig>()
+                    .cloned();
                 let el = page_fn(ctx).await;
-                crate::ssr::render_page_response(el, &layouts, crate::ssr::RenderOptions::default())
+                if is_partial {
+                    crate::ssr::render_partial_response(el, &layouts, &manifest, opts)
+                } else {
+                    crate::ssr::render_page_with_assets(el, &layouts, &manifest, opts)
+                }
             }
         })
     }

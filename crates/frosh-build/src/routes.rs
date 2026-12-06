@@ -1,3 +1,4 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -43,6 +44,7 @@ pub struct DiscoveredRoute {
 pub struct RouteTree {
     pub routes: Vec<DiscoveredRoute>,
     pub rerun_paths: Vec<PathBuf>,
+    pub convention_files: BTreeMap<String, PathBuf>,
 }
 
 // [spec:frosh:syn:routing.file-conventions]
@@ -218,15 +220,23 @@ fn walk_dir(
 
         match parsed {
             ParsedSegment::Convention(ConventionKind::App) => {
+                tree.convention_files
+                    .insert(module_path.clone(), path.clone());
                 scope.app_wrapper = Some(module_path);
             }
             ParsedSegment::Convention(ConventionKind::Layout) => {
+                tree.convention_files
+                    .insert(module_path.clone(), path.clone());
                 scope.layouts.push(module_path);
             }
             ParsedSegment::Convention(ConventionKind::Middleware) => {
+                tree.convention_files
+                    .insert(module_path.clone(), path.clone());
                 scope.middlewares.push(module_path);
             }
             ParsedSegment::Convention(ConventionKind::Error) => {
+                tree.convention_files
+                    .insert(module_path.clone(), path.clone());
                 scope.error_handler = Some(module_path);
             }
             ParsedSegment::Ignored | ParsedSegment::Group(_) => {}
@@ -355,10 +365,13 @@ pub fn generate_typed_params(tree: &RouteTree) -> String {
         ));
         for p in &r.param_names {
             out.push_str(&format!(
-                "            {p}: map.get({p:?}).cloned().ok_or_else(|| format!(\"missing param `{p}`\"))?,\n"
+                "            {p}: map.get({p:?}).cloned().ok_or_else(|| \"missing param `{p}`\".to_owned())?,\n"
             ));
         }
         out.push_str("        })\n    }\n}\n\n");
+        out.push_str(&format!(
+            "#[cfg(not(target_arch = \"wasm32\"))]\nimpl ::frosh::FromParams for {struct_name} {{\n    fn from_params(map: &::std::collections::HashMap<String, String>) -> Result<Self, ::frosh::HttpError> {{\n        Self::from_map(map).map_err(|msg| ::frosh::HttpError::new(::frosh::poem::http::StatusCode::BAD_REQUEST, msg))\n    }}\n}}\n\n"
+        ));
     }
     out
 }
@@ -388,14 +401,153 @@ pub fn generate_routes_manifest(tree: &RouteTree) -> String {
     out
 }
 
+fn scan_pub_fns(source: &str) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    for raw_line in source.lines() {
+        let line = raw_line.trim();
+        let rest = if let Some(s) = line.strip_prefix("pub async fn ") {
+            s
+        } else if let Some(s) = line.strip_prefix("pub fn ") {
+            s
+        } else {
+            continue;
+        };
+        let name: String = rest
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect();
+        if !name.is_empty() {
+            found.insert(name);
+        }
+    }
+    found
+}
+
+fn escape_path_lit(path: &Path) -> String {
+    let canonical = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    canonical
+        .to_string_lossy()
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+}
+
+// [spec:frosh:req:routing.auto-router-codegen]
+pub fn generate_fs_router(tree: &RouteTree, state_type: &str) -> io::Result<String> {
+    let mut conv_mod_names: BTreeMap<String, (String, BTreeSet<String>)> = BTreeMap::new();
+    let mut mod_decls = String::new();
+
+    for (idx, (mod_path, file_path)) in tree.convention_files.iter().enumerate() {
+        let src = fs::read_to_string(file_path)?;
+        let fns = scan_pub_fns(&src);
+        let ident = format!("_conv_{idx}");
+        let escaped = escape_path_lit(file_path);
+        mod_decls.push_str(&format!(
+            "    #[path = \"{escaped}\"]\n    pub mod {ident};\n"
+        ));
+        conv_mod_names.insert(mod_path.clone(), (ident, fns));
+    }
+
+    let mut route_bindings = String::new();
+    for (idx, route) in tree.routes.iter().enumerate() {
+        let src = fs::read_to_string(&route.source_file)?;
+        let fns = scan_pub_fns(&src);
+        let has_methods = ["get", "post", "put", "delete"]
+            .iter()
+            .any(|m| fns.contains(*m));
+        let has_page = fns.contains("page");
+        if !has_methods && !has_page {
+            continue;
+        }
+
+        let ident = format!("_route_{idx}");
+        let escaped = escape_path_lit(&route.source_file);
+        mod_decls.push_str(&format!(
+            "    #[path = \"{escaped}\"]\n    pub mod {ident};\n"
+        ));
+
+        let mut expr = if has_page && !fns.contains("get") {
+            format!(
+                "::frosh::FsRoute::page({:?}, __frosh_routes::{ident}::page)",
+                route.url_pattern
+            )
+        } else {
+            format!("::frosh::FsRoute::new({:?})", route.url_pattern)
+        };
+
+        for method in ["get", "post", "put", "delete"] {
+            if fns.contains(method) {
+                expr.push_str(&format!(
+                    "\n            .{method}(__frosh_routes::{ident}::{method})"
+                ));
+            }
+        }
+
+        if let Some(ref app_key) = route.app_wrapper
+            && let Some((cmod, cfns)) = conv_mod_names.get(app_key)
+            && cfns.contains("app_wrapper")
+        {
+            expr.push_str(&format!(
+                "\n            .with_app_wrapper(__frosh_routes::{cmod}::app_wrapper)"
+            ));
+        }
+
+        for layout_key in &route.layouts {
+            if let Some((cmod, cfns)) = conv_mod_names.get(layout_key)
+                && cfns.contains("layout")
+            {
+                expr.push_str(&format!(
+                    "\n            .with_layout(__frosh_routes::{cmod}::layout)"
+                ));
+            }
+        }
+
+        for mw_key in &route.middlewares {
+            if let Some((cmod, cfns)) = conv_mod_names.get(mw_key)
+                && cfns.contains("middleware")
+            {
+                expr.push_str(&format!(
+                    "\n            .with_middlewares(__frosh_routes::{cmod}::middleware())"
+                ));
+            }
+        }
+
+        if let Some(ref err_key) = route.error_handler
+            && let Some((cmod, cfns)) = conv_mod_names.get(err_key)
+            && cfns.contains("error")
+        {
+            expr.push_str(&format!(
+                "\n            .with_error_handler(__frosh_routes::{cmod}::error)"
+            ));
+        }
+
+        route_bindings.push_str(&format!(
+            "    router = router.route(\n        {expr}\n    );\n"
+        ));
+    }
+
+    Ok(format!(
+        "#[cfg(not(target_arch = \"wasm32\"))]\n\
+         #[allow(dead_code)]\n\
+         pub mod __frosh_routes {{\n\
+         {mod_decls}\
+         }}\n\n\
+         #[cfg(not(target_arch = \"wasm32\"))]\n\
+         pub fn build_fs_router() -> ::frosh::FsRouter<{state_type}> {{\n\
+             let mut router = ::frosh::FsRouter::default();\n\
+         {route_bindings}\
+             router\n\
+         }}\n"
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::{
-        ConventionKind, ParsedSegment, Segment, format_rerun_directives, generate_routes_manifest,
-        parse_route_segment, scan_routes,
+        ConventionKind, ParsedSegment, Segment, format_rerun_directives, generate_fs_router,
+        generate_routes_manifest, parse_route_segment, scan_routes,
     };
 
     // [spec:frosh:syn:routing.file-conventions/test]
@@ -532,6 +684,60 @@ mod tests {
         assert!(m1.contains("pub slug: String"));
         assert!(m1.contains("pub struct RoutesBlogRestParams"));
         assert!(m1.contains("pub rest: String"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    // [spec:frosh:req:routing.auto-router-codegen/test]
+    #[test]
+    fn generate_fs_router_wires_conventions_and_handlers() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("frosh-auto-router-{unique}"));
+        fs::create_dir_all(dir.join("routes/blog")).unwrap();
+        fs::create_dir_all(dir.join("routes/(marketing)")).unwrap();
+
+        fs::write(
+            dir.join("routes/_app.rs"),
+            "pub fn app_wrapper(inner: String) -> String { inner }\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("routes/_layout.rs"),
+            "pub fn layout(inner: String) -> String { inner }\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("routes/_middleware.rs"),
+            "pub fn middleware() {}\n",
+        )
+        .unwrap();
+        fs::write(dir.join("routes/_error.rs"), "pub async fn error() {}\n").unwrap();
+        fs::write(
+            dir.join("routes/blog/[slug].rs"),
+            "pub async fn get() {}\npub async fn post() {}\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("routes/(marketing)/about.rs"),
+            "pub async fn page() {}\n",
+        )
+        .unwrap();
+
+        let tree = scan_routes(&dir).unwrap();
+        let code = generate_fs_router(&tree, "crate::AppState").unwrap();
+
+        assert!(code.contains("pub fn build_fs_router() -> ::frosh::FsRouter<crate::AppState>"));
+        assert!(code.contains("::frosh::FsRoute::new(\"/blog/:slug\")"));
+        assert!(code.contains(".get(__frosh_routes::_route_"));
+        assert!(code.contains(".post(__frosh_routes::_route_"));
+        assert!(code.contains("::frosh::FsRoute::page(\"/about\", __frosh_routes::_route_"));
+        assert!(code.contains(".with_app_wrapper(__frosh_routes::"));
+        assert!(code.contains(".with_layout(__frosh_routes::"));
+        assert!(code.contains(".with_middlewares(__frosh_routes::"));
+        assert!(code.contains(".with_error_handler(__frosh_routes::"));
 
         let _ = fs::remove_dir_all(&dir);
     }

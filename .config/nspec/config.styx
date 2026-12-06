@@ -1,5 +1,8 @@
 specs ({
     name frosh,
     include (docs/spec/**/*.md),
-    impls ({name main, languages (@rust), include (src/**/*.rs crates/**/*.rs), exclude (target/**)})
+    impls (
+        {name main, languages (@rust), include (src/**/*.rs crates/**/*.rs examples/**/*.rs), exclude (target/**)}
+        {name runtime, languages (@javascript), include (js/**/*.js), exclude (node_modules/**)}
+    )
 })

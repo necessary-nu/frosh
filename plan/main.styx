@@ -1,7 +1,227 @@
 name frosh
+
 source {
     url "git@github.com:necessary-nu/frosh.git"
     ref main
 }
 
-children ()
+children (
+    {
+        id app
+        title "Programmatic App builder on Poem"
+        kind @feat
+        children (
+            {
+                id app.builder
+                title "App builder, method routing, middleware, and redirect safety"
+                implements {
+                    main (
+                        [spec:frosh:def:app.builder]
+                        [spec:frosh:req:app.method-routing]
+                        [spec:frosh:req:app.middleware-chain]
+                        [spec:frosh:req:app.redirect-safety]
+                    )
+                }
+            }
+
+            {
+                id app.composition
+                title "Base path, proxy trust, sub-app mounting, layouts, and error hooks"
+                deps (app.builder)
+            }
+        )
+    }
+
+    {
+        id ssr
+        title "Dioxus SSR, streaming, and Head"
+        kind @feat
+        children (
+            {
+                id ssr.render
+                title "Dioxus SSR page rendering, layouts, and HttpError responses"
+                deps (app.builder)
+            }
+
+            {
+                id ssr.head
+                title "Head SSR collection, deduplication, and injection"
+                deps (ssr.render)
+            }
+
+            {
+                id ssr.streaming
+                title "Async page components, streaming SSR, and Suspense"
+                deps (ssr.render)
+            }
+        )
+    }
+
+    {
+        id routing
+        title "File-based routing codegen"
+        kind @feat
+        children (
+            {
+                id routing.scanner
+                title "Build-time route scanner for routes tree and conventions"
+                deps (app.composition ssr.render)
+            }
+
+            {
+                id routing.dispatch
+                title "Typed route params, state propagation, and method dispatch"
+                deps (routing.scanner)
+            }
+        )
+    }
+
+    {
+        id islands
+        title "Opt-in Dioxus islands and hydration"
+        kind @feat
+        children (
+            {
+                id islands.macro-ssr
+                title "Island macro, discovery, per-island SSR, and prop manifest"
+                deps (ssr.render)
+            }
+
+            {
+                id islands.hydrate
+                title "WASM island registry, dioxus-web hydration, and client Head"
+                deps (islands.macro-ssr)
+            }
+
+            {
+                id islands.slots
+                title "Slot template reviver for RSX children and nested islands"
+                deps (islands.hydrate)
+            }
+
+            {
+                id islands.signals
+                title "Shared cross-island IslandSignal state and If/Each helpers"
+                deps (islands.hydrate)
+            }
+        )
+    }
+
+    {
+        id partials
+        title "Client-side navigation and Partials"
+        kind @feat
+        children (
+            {
+                id partials.server
+                title "Server Partial region rendering, headers, and Head delta"
+                deps (ssr.head)
+            }
+
+            {
+                id partials.client
+                title "Client f-client-nav runtime, island reconciliation, and transitions"
+                deps (partials.server islands.hydrate)
+            }
+        )
+    }
+
+    {
+        id assets
+        title "Static files and asset fingerprinting"
+        kind @feat
+        children (
+            {
+                id assets.static-files
+                title "Static directory serving with ETag and optional binary embedding"
+                deps (app.builder)
+            }
+
+            {
+                id assets.fingerprint
+                title "Asset helpers, immutable caching, and img lock rewriting"
+                deps (assets.static-files ssr.render)
+            }
+        )
+    }
+
+    {
+        id security
+        title "Security and normalization middleware"
+        kind @feat
+        children (
+            {
+                id security.middleware
+                title "CORS, CSRF, CSP nonces, IP filter, and trailing slashes"
+                deps (app.composition)
+            }
+        )
+    }
+
+    {
+        id runtime-net
+        title "WebSockets and OpenTelemetry runtime"
+        kind @feat
+        children (
+            {
+                id runtime-net.ws
+                title "WebSocket upgrade helper via Poem"
+                deps (app.builder)
+            }
+
+            {
+                id runtime-net.otel
+                title "OpenTelemetry tracing instrumentation via Poem"
+                deps (app.composition)
+            }
+        )
+    }
+
+    {
+        id cli
+        title "Dev server and dual-target build CLI"
+        kind @feat
+        children (
+            {
+                id cli.build
+                title "Dual-target release build with wasm-bindgen and wasm-opt"
+                deps (
+                    routing.dispatch
+                    islands.hydrate
+                    partials.client
+                    assets.fingerprint
+                )
+            }
+
+            {
+                id cli.dev
+                title "Smart dual-target dev watcher and browser live reload"
+                deps (cli.build)
+            }
+        )
+    }
+
+    {
+        id kitchen-sink
+        title "Fresh 2 parity kitchen-sink test suite"
+        kind @test
+        children (
+            {
+                id kitchen-sink.suite
+                title "End-to-end Fresh 2 parity showcase and test suite"
+                deps (
+                    routing.dispatch
+                    ssr.streaming
+                    islands.slots
+                    islands.signals
+                    partials.client
+                    assets.fingerprint
+                    security.middleware
+                    runtime-net.ws
+                    runtime-net.otel
+                    cli.dev
+                )
+            }
+        )
+    }
+)

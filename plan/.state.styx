@@ -1,3 +1,34 @@
 schema_version 7
 
-onboarding {kind @init, phase 0}
+rule_versions (
+    {id app.builder, version 0}
+    {id app.method-routing, version 0}
+    {id app.middleware-chain, version 0}
+    {id app.redirect-safety, version 0}
+)
+
+derived_priorities (
+    {id app.builder, priority 0, derived_at 2026-12-06T16:43:30.950911Z}
+    {id app.composition, priority 1, derived_at 2026-12-06T16:43:30.950911Z}
+    {id assets.fingerprint, priority 2, derived_at 2026-12-06T16:43:30.950911Z}
+    {id assets.static-files, priority 1, derived_at 2026-12-06T16:43:30.950911Z}
+    {id cli.build, priority 5, derived_at 2026-12-06T16:43:30.950911Z}
+    {id cli.dev, priority 6, derived_at 2026-12-06T16:43:30.950911Z}
+    {id islands.hydrate, priority 3, derived_at 2026-12-06T16:43:30.950911Z}
+    {id islands.macro-ssr, priority 2, derived_at 2026-12-06T16:43:30.950911Z}
+    {id islands.signals, priority 4, derived_at 2026-12-06T16:43:30.950911Z}
+    {id islands.slots, priority 4, derived_at 2026-12-06T16:43:30.950911Z}
+    {id kitchen-sink.suite, priority 7, derived_at 2026-12-06T16:43:30.950911Z}
+    {id partials.client, priority 4, derived_at 2026-12-06T16:43:30.950911Z}
+    {id partials.server, priority 3, derived_at 2026-12-06T16:43:30.950911Z}
+    {id routing.dispatch, priority 3, derived_at 2026-12-06T16:43:30.950911Z}
+    {id routing.scanner, priority 2, derived_at 2026-12-06T16:43:30.950911Z}
+    {id runtime-net.otel, priority 2, derived_at 2026-12-06T16:43:30.950911Z}
+    {id runtime-net.ws, priority 1, derived_at 2026-12-06T16:43:30.950911Z}
+    {id security.middleware, priority 2, derived_at 2026-12-06T16:43:30.950911Z}
+    {id ssr.head, priority 2, derived_at 2026-12-06T16:43:30.950911Z}
+    {id ssr.render, priority 1, derived_at 2026-12-06T16:43:30.950911Z}
+    {id ssr.streaming, priority 2, derived_at 2026-12-06T16:43:30.950911Z}
+)
+
+onboarding {kind @init, phase 2}

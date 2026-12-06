@@ -97,17 +97,49 @@ impl PartialOrd for MatchScore {
     }
 }
 
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn percent_decode_segment(raw: &str) -> String {
+    if !raw.contains('%') {
+        return raw.to_owned();
+    }
+    let bytes = raw.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2]))
+        {
+            decoded.push((hi << 4) | lo);
+            i += 3;
+            continue;
+        }
+        decoded.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8(decoded).unwrap_or_else(|_| raw.to_owned())
+}
+
 // [spec:frosh:req:routing.optional-segments]
 fn match_pattern(
     pattern: &[PatternSegment],
     path: &str,
 ) -> Option<(HashMap<String, String>, MatchScore)> {
     let trimmed = path.trim_matches('/');
-    let req_parts: Vec<&str> = if trimmed.is_empty() {
+    let decoded_parts: Vec<String> = if trimmed.is_empty() {
         Vec::new()
     } else {
-        trimmed.split('/').collect()
+        trimmed.split('/').map(percent_decode_segment).collect()
     };
+    let req_parts: Vec<&str> = decoded_parts.iter().map(String::as_str).collect();
 
     fn recurse(
         pattern: &[PatternSegment],
@@ -843,6 +875,18 @@ mod tests {
             .send()
             .await
             .assert_text("opt-dyn:none")
+            .await;
+        client
+            .get("/en/doc/datamaskiner-snakker-s%C3%B8rsamisk")
+            .send()
+            .await
+            .assert_text("doc:en:datamaskiner-snakker-sørsamisk")
+            .await;
+        client
+            .get("/nb/resource/s%C3%A1mi-kbd")
+            .send()
+            .await
+            .assert_text("resource:nb:sámi-kbd")
             .await;
     }
 }

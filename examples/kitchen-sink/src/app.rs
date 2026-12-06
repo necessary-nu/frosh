@@ -87,7 +87,7 @@ pub fn build_kitchen_sink_app(
                 .body(format!("kitchen-sink-err:{}", err.status().as_u16()))
         })
         .mount_app("/admin", build_admin_subapp())
-        .fs_routes(crate::generated::build_fs_router())
+        .fs_routes(crate::routes::build_fs_router())
         .get("/", |ctx| async move {
             let shared = IslandSignal::named("ks_shared", 10i32);
             let tags = IslandSignal::named(

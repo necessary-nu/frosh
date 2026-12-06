@@ -2,7 +2,7 @@ use frosh::poem::Response;
 use frosh::prelude::*;
 
 use crate::app::AppState;
-use crate::generated::RoutesBlogSlugParams;
+use crate::routes::RoutesBlogSlugParams;
 
 pub async fn get(ctx: Context<AppState>) -> frosh::poem::Result<Response> {
     let params: RoutesBlogSlugParams = ctx.typed_params()?;
@@ -23,7 +23,7 @@ pub async fn get(ctx: Context<AppState>) -> frosh::poem::Result<Response> {
 mod tests {
     use std::collections::HashMap;
 
-    use crate::generated::RoutesBlogSlugParams;
+    use crate::routes::RoutesBlogSlugParams;
     use frosh::prelude::FromParams;
 
     #[test]

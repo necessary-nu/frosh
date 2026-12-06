@@ -16,7 +16,7 @@ pub async fn page(ctx: Context<AppState>) -> Element {
 mod tests {
     use std::collections::HashMap;
 
-    use crate::generated::RoutesDocsPathParams;
+    use crate::routes::RoutesDocsPathParams;
     use frosh::prelude::FromParams;
 
     #[test]

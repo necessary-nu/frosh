@@ -1,5 +1,8 @@
 pub mod islands;
 
+#[path = "../routes/mod.rs"]
+pub mod routes;
+
 #[cfg(not(target_arch = "wasm32"))]
 pub mod app;
 
@@ -13,7 +16,8 @@ pub use generated::{build_island_registry, frosh_hydrate_document, frosh_hydrate
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
-    use crate::generated::{DISCOVERED_ISLANDS, ROUTE_MANIFEST};
+    use crate::generated::DISCOVERED_ISLANDS;
+    use crate::routes::ROUTE_MANIFEST;
 
     #[test]
     fn build_script_discovers_routes_and_islands() {

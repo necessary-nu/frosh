@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[package.metadata.frosh]
+state = "crate::app::AppState"
+
 [lib]
 crate-type = ["cdylib", "rlib"]
 

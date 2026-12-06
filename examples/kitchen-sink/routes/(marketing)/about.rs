@@ -13,7 +13,7 @@ pub async fn page(_ctx: Context<AppState>) -> Element {
 
 #[cfg(test)]
 mod tests {
-    use crate::generated::ROUTE_MANIFEST;
+    use crate::routes::ROUTE_MANIFEST;
 
     #[test]
     fn marketing_group_omits_group_prefix() {

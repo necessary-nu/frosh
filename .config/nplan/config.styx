@@ -20,3 +20,10 @@ platforms (
 commit {
     type-prefix "required"
 }
+
+quality {
+    exempt-paths ("**/routes/mod.rs")
+    banned-construct {
+        exempt-paths ("**/routes/mod.rs")
+    }
+}

@@ -1,0 +1,201 @@
+use proc_macro::TokenStream;
+use proc_macro2::TokenStream as TokenStream2;
+use quote::{format_ident, quote};
+use syn::parse::{Parse, ParseStream};
+use syn::{FnArg, Ident, ItemFn, LitStr, Pat, Token, Type};
+
+struct IslandArgs {
+    wrapper: Option<String>,
+}
+
+impl Parse for IslandArgs {
+    fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
+        let mut wrapper = None;
+        while !input.is_empty() {
+            let ident: Ident = input.parse()?;
+            if ident == "wrapper" {
+                let _eq: Token![=] = input.parse()?;
+                let lit: LitStr = input.parse()?;
+                wrapper = Some(lit.value());
+            } else {
+                return Err(syn::Error::new(
+                    ident.span(),
+                    format!("unsupported #[island] argument `{ident}`; expected `wrapper`"),
+                ));
+            }
+            if input.peek(Token![,]) {
+                let _comma: Token![,] = input.parse()?;
+            }
+        }
+        Ok(Self { wrapper })
+    }
+}
+
+fn expand_island(attr: TokenStream2, item: TokenStream2) -> syn::Result<TokenStream2> {
+    let args: IslandArgs = syn::parse2(attr)?;
+    let func: ItemFn = syn::parse2(item)?;
+
+    let vis = &func.vis;
+    let fn_name = &func.sig.ident;
+    let fn_name_str = fn_name.to_string();
+    let inner_name = format_ident!("__frosh_inner_{fn_name}");
+    let inner_props_name = format_ident!("__frosh_inner_{fn_name}Props");
+    let wire_name = format_ident!("__frosh_wire_{fn_name}");
+    let hydrate_name = format_ident!("__frosh_hydrate_{fn_name}");
+    let body = &func.block;
+    let ret = &func.sig.output;
+
+    let mut param_idents: Vec<Ident> = Vec::new();
+    let mut param_types: Vec<Type> = Vec::new();
+    let mut inner_params: Vec<TokenStream2> = Vec::new();
+
+    for input in &func.sig.inputs {
+        match input {
+            FnArg::Typed(pat_type) => {
+                let Pat::Ident(pat_ident) = pat_type.pat.as_ref() else {
+                    return Err(syn::Error::new_spanned(
+                        &pat_type.pat,
+                        "#[island] parameters must be simple identifiers",
+                    ));
+                };
+                param_idents.push(pat_ident.ident.clone());
+                param_types.push((*pat_type.ty).clone());
+                inner_params.push(quote! { #pat_type });
+            }
+            FnArg::Receiver(recv) => {
+                return Err(syn::Error::new_spanned(
+                    recv,
+                    "#[island] functions cannot take `self`",
+                ));
+            }
+        }
+    }
+
+    let wrapper_expr = match &args.wrapper {
+        Some(tag) => quote! { ::core::option::Option::Some(#tag) },
+        None => quote! { ::core::option::Option::None },
+    };
+
+    let outer_params: Vec<TokenStream2> = inner_params
+        .iter()
+        .cloned()
+        .chain(std::iter::once(
+            quote! { #[props(optional)] frosh_key: ::core::option::Option<::std::string::String> },
+        ))
+        .collect();
+
+    Ok(quote! {
+        #[allow(non_camel_case_types)]
+        #[derive(::frosh::serde::Serialize, ::frosh::serde::Deserialize)]
+        #[serde(crate = "::frosh::serde")]
+        #vis struct #wire_name {
+            #(pub #param_idents: #param_types,)*
+        }
+
+        #[allow(non_snake_case)]
+        #[::frosh::dioxus::prelude::component]
+        #vis fn #inner_name(#(#inner_params),*) #ret #body
+
+        #[allow(non_snake_case)]
+        #vis fn #hydrate_name(
+            props_json: ::frosh::serde_json::Value,
+        ) -> ::core::result::Result<#inner_props_name, ::frosh::serde_json::Error> {
+            let wire: #wire_name = ::frosh::serde_json::from_value(props_json)?;
+            ::core::result::Result::Ok(#inner_props_name {
+                #(#param_idents: wire.#param_idents,)*
+            })
+        }
+
+        #[allow(non_snake_case)]
+        #[::frosh::dioxus::prelude::component]
+        #vis fn #fn_name(#(#outer_params),*) #ret {
+            #[cfg(target_arch = "wasm32")]
+            {
+                let _ = frosh_key;
+                #inner_name(#inner_props_name {
+                    #(#param_idents,)*
+                })
+            }
+
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                if ::frosh::island::is_inside_island() {
+                    let _ = frosh_key;
+                    return #inner_name(#inner_props_name {
+                        #(#param_idents,)*
+                    });
+                }
+
+                let wire = #wire_name {
+                    #(#param_idents: ::core::clone::Clone::clone(&#param_idents),)*
+                };
+                let props_json = ::frosh::serde_json::to_value(&wire)
+                    .expect("island props must serialize to JSON");
+                let props = #inner_props_name {
+                    #(#param_idents,)*
+                };
+                ::frosh::island::render_island_boundary(
+                    #fn_name_str,
+                    #wrapper_expr,
+                    frosh_key,
+                    props_json,
+                    props,
+                    #inner_name,
+                )
+            }
+        }
+    })
+}
+
+// [spec:frosh:def:islands.attribute]
+#[proc_macro_attribute]
+pub fn island(attr: TokenStream, item: TokenStream) -> TokenStream {
+    match expand_island(attr.into(), item.into()) {
+        Ok(tokens) => tokens.into(),
+        Err(err) => err.to_compile_error().into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use quote::quote;
+
+    use super::expand_island;
+
+    // [spec:frosh:def:islands.attribute/test]
+    #[test]
+    fn island_macro_expands_default_and_custom_wrapper() {
+        let out = expand_island(
+            quote! {},
+            quote! {
+                pub fn Counter(initial: i32) -> Element {
+                    rsx! { button { "{initial}" } }
+                }
+            },
+        )
+        .unwrap()
+        .to_string();
+        assert!(out.contains("__frosh_inner_Counter"));
+        assert!(out.contains("__frosh_wire_Counter"));
+        assert!(out.contains("render_island_boundary"));
+        assert!(out.contains("is_inside_island"));
+
+        let wrapped = expand_island(
+            quote! { wrapper = "tbody" },
+            quote! {
+                pub fn TableRows(rows: Vec<String>) -> Element {
+                    rsx! { tr {} }
+                }
+            },
+        )
+        .unwrap()
+        .to_string();
+        assert!(wrapped.contains("Some (\"tbody\")"));
+
+        let bad = expand_island(
+            quote! { unknown = "x" },
+            quote! { pub fn Bad() -> Element { rsx! {} } },
+        );
+        assert!(bad.is_err());
+    }
+}

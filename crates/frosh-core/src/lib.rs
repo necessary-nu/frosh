@@ -1,5 +1,10 @@
-use dioxus::prelude::*;
+pub mod island;
 
+use dioxus::prelude::*;
+pub use serde;
+pub use serde_json;
+
+// [spec:frosh:def:islands.is-browser]
 pub const IS_BROWSER: bool = cfg!(target_arch = "wasm32");
 
 // [spec:frosh:req:security.csrf]
@@ -19,8 +24,10 @@ pub fn CsrfInput(
 
 #[cfg(test)]
 mod tests {
+    use super::island::{FroshPageState, escape_json_for_script};
     use super::{CsrfInputProps, IS_BROWSER};
 
+    // [spec:frosh:def:islands.is-browser/test]
     #[test]
     fn is_browser_false_on_native_target() {
         const { assert!(!IS_BROWSER) };
@@ -32,5 +39,12 @@ mod tests {
         let props = CsrfInputProps::builder().token("abc123".to_owned()).build();
         assert_eq!(props.token, "abc123");
         assert_eq!(props.name, "_frosh_csrf");
+    }
+
+    #[test]
+    fn state_script_escapes_closing_script_tag() {
+        let escaped = escape_json_for_script("{\"x\":\"</script>\"}");
+        assert!(!escaped.contains("</script>"));
+        assert!(FroshPageState::default().is_empty());
     }
 }

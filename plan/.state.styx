@@ -1,6 +1,6 @@
 schema_version 7
 
-last_sync_at 2026-12-06T17:25:53.992406Z
+last_sync_at 2026-12-06T17:29:27.229339Z
 
 rule_versions (
     {id app.base-path, version 0}
@@ -120,6 +120,25 @@ impl_evidence (
         {id app.layout-hooks, version 0}
         {id app.mount-app, version 0}
         {id app.trust-proxy, version 0}
+    )}
+    {id islands.macro-ssr, covered_rules (
+        islands.attribute
+        islands.discovery
+        islands.is-browser
+        islands.outermost-nesting
+        islands.ssr-boundary
+    ), covered_claims (
+        {impl_name main, rule islands.attribute}
+        {impl_name main, rule islands.discovery}
+        {impl_name main, rule islands.is-browser}
+        {impl_name main, rule islands.outermost-nesting}
+        {impl_name main, rule islands.ssr-boundary}
+    ), rule_versions_seen (
+        {id islands.attribute, version 0}
+        {id islands.discovery, version 0}
+        {id islands.is-browser, version 0}
+        {id islands.outermost-nesting, version 0}
+        {id islands.ssr-boundary, version 0}
     )}
     {id security.middleware, covered_rules (
         security.cors

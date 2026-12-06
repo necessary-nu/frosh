@@ -431,15 +431,32 @@ version = "0.1.0"
 dependencies = [
  "dioxus",
  "frosh-core",
+ "frosh-macros",
  "frosh-server",
  "tokio",
 ]
+
+[[package]]
+name = "frosh-build"
+version = "0.1.0"
 
 [[package]]
 name = "frosh-core"
 version = "0.1.0"
 dependencies = [
  "dioxus",
+ "dioxus-ssr",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "frosh-macros"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]

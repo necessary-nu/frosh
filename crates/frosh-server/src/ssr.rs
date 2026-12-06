@@ -1,4 +1,5 @@
 use dioxus::prelude::Element;
+use frosh_core::island::{collect_islands, inject_state_script};
 use poem::Response;
 use poem::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 
@@ -51,8 +52,9 @@ pub fn render_page_response(
     layouts: &LayoutChain,
     options: RenderOptions,
 ) -> Response {
-    let body_html = render_element(element);
-    let full_html = layouts.apply(body_html, &options.route_config);
+    let collected = collect_islands(|| render_element(element));
+    let wrapped = layouts.apply(collected.html, &options.route_config);
+    let full_html = inject_state_script(wrapped, &collected.state);
     let mut builder = Response::builder()
         .status(options.status)
         .content_type("text/html; charset=utf-8");

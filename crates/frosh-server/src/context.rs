@@ -6,6 +6,9 @@ use poem::endpoint::BoxEndpoint;
 use poem::http::{StatusCode, Uri, header};
 use poem::{Endpoint, IntoResponse, Request, Response};
 
+use crate::info::ConnectionInfo;
+use crate::layout::{LayoutChain, RouteConfig};
+
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 pub type RouteResult = poem::Result<Response>;
 
@@ -60,6 +63,38 @@ where
     }
 }
 
+pub trait ErrorHandler<S>: Send + Sync + 'static {
+    fn call(&self, ctx: Context<S>, err: poem::Error) -> BoxFuture<'static, RouteResult>;
+}
+
+pub(crate) struct FnErrorHandler<F, M> {
+    f: F,
+    _marker: std::marker::PhantomData<fn() -> M>,
+}
+
+impl<F, M> FnErrorHandler<F, M> {
+    pub(crate) fn new(f: F) -> Self {
+        Self {
+            f,
+            _marker: std::marker::PhantomData,
+        }
+    }
+}
+
+impl<S, F, Fut, R, M> ErrorHandler<S> for FnErrorHandler<F, M>
+where
+    S: Send + Sync + 'static,
+    M: 'static,
+    F: Fn(Context<S>, poem::Error) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = R> + Send + 'static,
+    R: IntoRouteResult<M>,
+{
+    fn call(&self, ctx: Context<S>, err: poem::Error) -> BoxFuture<'static, RouteResult> {
+        let fut = (self.f)(ctx, err);
+        Box::pin(async move { fut.await.into_route_result() })
+    }
+}
+
 pub trait Middleware<S>: Send + Sync + 'static {
     fn call(&self, ctx: Context<S>) -> BoxFuture<'static, RouteResult>;
 }
@@ -92,6 +127,13 @@ where
     }
 }
 
+#[derive(Clone)]
+pub(crate) struct RequestEnvelope<S> {
+    pub(crate) state: S,
+    pub(crate) info: ConnectionInfo,
+    pub(crate) layouts: LayoutChain,
+}
+
 pub struct Next<S> {
     middlewares: Arc<[Arc<dyn Middleware<S>>]>,
     index: usize,
@@ -111,17 +153,27 @@ impl<S: Clone + Send + Sync + 'static> Next<S> {
     }
 
     // [spec:frosh:req:app.middleware-chain]
-    pub(crate) async fn run(self, mut req: Request, state: S) -> RouteResult {
+    pub(crate) async fn run(
+        self,
+        mut req: Request,
+        state: S,
+        info: ConnectionInfo,
+        layouts: LayoutChain,
+    ) -> RouteResult {
         if let Some(mw) = self.middlewares.get(self.index).cloned() {
             let next = Next {
                 middlewares: Arc::clone(&self.middlewares),
                 index: self.index + 1,
                 terminal: Arc::clone(&self.terminal),
             };
-            let ctx = Context::with_next(req, state, next);
+            let ctx = Context::with_next(req, state, info, layouts, next);
             mw.call(ctx).await
         } else {
-            req.extensions_mut().insert(state);
+            req.extensions_mut().insert(RequestEnvelope {
+                state,
+                info,
+                layouts,
+            });
             self.terminal.call(req).await
         }
     }
@@ -130,22 +182,34 @@ impl<S: Clone + Send + Sync + 'static> Next<S> {
 pub struct Context<S = ()> {
     req: Request,
     state: S,
+    info: ConnectionInfo,
+    layouts: LayoutChain,
     next: Option<Next<S>>,
 }
 
 impl<S: Clone + Send + Sync + 'static> Context<S> {
-    pub(crate) fn new(req: Request, state: S) -> Self {
+    pub(crate) fn new(req: Request, state: S, info: ConnectionInfo, layouts: LayoutChain) -> Self {
         Self {
             req,
             state,
+            info,
+            layouts,
             next: None,
         }
     }
 
-    pub(crate) fn with_next(req: Request, state: S, next: Next<S>) -> Self {
+    pub(crate) fn with_next(
+        req: Request,
+        state: S,
+        info: ConnectionInfo,
+        layouts: LayoutChain,
+        next: Next<S>,
+    ) -> Self {
         Self {
             req,
             state,
+            info,
+            layouts,
             next: Some(next),
         }
     }
@@ -174,10 +238,34 @@ impl<S: Clone + Send + Sync + 'static> Context<S> {
         &mut self.state
     }
 
+    pub fn info(&self) -> &ConnectionInfo {
+        &self.info
+    }
+
+    pub fn layouts(&self) -> &LayoutChain {
+        &self.layouts
+    }
+
+    // [spec:frosh:sem:app.layout-hooks]
+    pub fn render_html(&self, body: impl Into<String>) -> Response {
+        self.render_html_with(body, &RouteConfig::default())
+    }
+
+    pub fn render_html_with(&self, body: impl Into<String>, config: &RouteConfig) -> Response {
+        let html = self.layouts.apply(body.into(), config);
+        Response::builder()
+            .status(StatusCode::OK)
+            .content_type("text/html; charset=utf-8")
+            .body(html)
+    }
+
     // [spec:frosh:req:app.middleware-chain]
     pub async fn next(self) -> RouteResult {
         match self.next {
-            Some(next) => next.run(self.req, self.state).await,
+            Some(next) => {
+                next.run(self.req, self.state, self.info, self.layouts)
+                    .await
+            }
             None => Err(poem::Error::from_status(StatusCode::NOT_FOUND)),
         }
     }

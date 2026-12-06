@@ -9,8 +9,11 @@ use poem::test::TestClient;
 use poem::{Body, Endpoint, EndpointExt, Request, Response, Route, Server};
 
 use crate::context::{
-    Context, FnHandler, FnMiddleware, Handler, IntoRouteResult, Middleware, Next,
+    Context, ErrorHandler, FnErrorHandler, FnHandler, FnMiddleware, Handler, IntoRouteResult,
+    Middleware, Next, RequestEnvelope,
 };
+use crate::info::ConnectionInfo;
+use crate::layout::LayoutChain;
 
 struct MethodMap<S> {
     methods: HashMap<Method, Arc<dyn Handler<S>>>,
@@ -57,6 +60,8 @@ impl<S> MethodMap<S> {
 struct PathEndpoint<S> {
     map: Arc<MethodMap<S>>,
     initial_state: S,
+    trust_proxy: bool,
+    layouts: LayoutChain,
 }
 
 impl<S: Clone + Send + Sync + 'static> Endpoint for PathEndpoint<S> {
@@ -64,28 +69,31 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for PathEndpoint<S> {
 
     // [spec:frosh:req:app.method-routing]
     async fn call(&self, mut req: Request) -> poem::Result<Self::Output> {
-        let state = req
-            .extensions_mut()
-            .remove::<S>()
-            .unwrap_or_else(|| self.initial_state.clone());
+        let (state, info, layouts) =
+            if let Some(env) = req.extensions_mut().remove::<RequestEnvelope<S>>() {
+                (env.state, env.info, env.layouts)
+            } else {
+                let info = ConnectionInfo::from_request(&req, self.trust_proxy);
+                (self.initial_state.clone(), info, self.layouts.clone())
+            };
 
         let method = req.method().clone();
         if let Some(handler) = self.map.methods.get(&method) {
-            let ctx = Context::new(req, state);
+            let ctx = Context::new(req, state, info, layouts);
             return handler.call(ctx).await;
         }
 
         if method == Method::HEAD
             && let Some(get_handler) = self.map.methods.get(&Method::GET)
         {
-            let ctx = Context::new(req, state);
+            let ctx = Context::new(req, state, info, layouts);
             let mut resp = get_handler.call(ctx).await?;
             resp.set_body(Body::empty());
             return Ok(resp);
         }
 
         if let Some(all_handler) = &self.map.all {
-            let ctx = Context::new(req, state);
+            let ctx = Context::new(req, state, info, layouts);
             return all_handler.call(ctx).await;
         }
 
@@ -100,23 +108,117 @@ struct AppEndpoint<S> {
     middlewares: Arc<[Arc<dyn Middleware<S>>]>,
     terminal: Arc<BoxEndpoint<'static>>,
     initial_state: S,
+    trust_proxy: bool,
+    layouts: LayoutChain,
+    on_error: Option<Arc<dyn ErrorHandler<S>>>,
+    not_found: Option<Arc<dyn Handler<S>>>,
+}
+
+fn clone_request_head(req: &Request) -> Request {
+    let mut builder = Request::builder()
+        .method(req.method().clone())
+        .uri(req.uri().clone())
+        .version(req.version());
+    for (name, value) in req.headers() {
+        builder = builder.header(name, value);
+    }
+    builder.finish()
 }
 
 impl<S: Clone + Send + Sync + 'static> Endpoint for AppEndpoint<S> {
     type Output = Response;
 
+    // [spec:frosh:req:app.error-and-not-found]
     async fn call(&self, req: Request) -> poem::Result<Self::Output> {
+        let info = ConnectionInfo::from_request(&req, self.trust_proxy);
+        let fallback_req = if self.on_error.is_some() || self.not_found.is_some() {
+            Some(clone_request_head(&req))
+        } else {
+            None
+        };
+
         let next = Next::new(Arc::clone(&self.middlewares), Arc::clone(&self.terminal));
-        next.run(req, self.initial_state.clone()).await
+        match next
+            .run(
+                req,
+                self.initial_state.clone(),
+                info.clone(),
+                self.layouts.clone(),
+            )
+            .await
+        {
+            Ok(resp) => Ok(resp),
+            Err(err) => {
+                if err.is::<poem::error::NotFoundError>()
+                    && let Some(nf) = &self.not_found
+                {
+                    let nf_req = fallback_req.expect("captured when not_found is set");
+                    let ctx = Context::new(
+                        nf_req,
+                        self.initial_state.clone(),
+                        info.clone(),
+                        self.layouts.clone(),
+                    );
+                    match nf.call(ctx).await {
+                        Ok(resp) => return Ok(resp),
+                        Err(nf_err) => {
+                            if let Some(eh) = &self.on_error {
+                                let err_req = Request::builder().finish();
+                                let ctx = Context::new(
+                                    err_req,
+                                    self.initial_state.clone(),
+                                    info,
+                                    self.layouts.clone(),
+                                );
+                                return eh.call(ctx, nf_err).await;
+                            }
+                            return Err(nf_err);
+                        }
+                    }
+                }
+
+                if let Some(eh) = &self.on_error {
+                    let err_req = fallback_req.expect("captured when on_error is set");
+                    let ctx = Context::new(
+                        err_req,
+                        self.initial_state.clone(),
+                        info,
+                        self.layouts.clone(),
+                    );
+                    eh.call(ctx, err).await
+                } else {
+                    Err(err)
+                }
+            }
+        }
+    }
+}
+
+pub(crate) fn normalize_prefix(prefix: &str) -> String {
+    let trimmed = prefix.trim();
+    if trimmed.is_empty() || trimmed == "/" {
+        return String::new();
+    }
+    let stripped = trimmed.trim_end_matches('/');
+    if stripped.starts_with('/') {
+        stripped.to_owned()
+    } else {
+        format!("/{stripped}")
     }
 }
 
 // [spec:frosh:def:app.builder]
 pub struct App<S = ()> {
     state: S,
+    base_path: String,
+    trust_proxy: bool,
     routes: Vec<(String, MethodMap<S>)>,
     route_index: HashMap<String, usize>,
+    mounts: Vec<(String, BoxEndpoint<'static>)>,
     middlewares: Vec<Arc<dyn Middleware<S>>>,
+    layouts: LayoutChain,
+    on_error: Option<Arc<dyn ErrorHandler<S>>>,
+    not_found: Option<Arc<dyn Handler<S>>>,
 }
 
 impl<S: Default + Clone + Send + Sync + 'static> Default for App<S> {
@@ -135,10 +237,80 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
     pub fn with_state(state: S) -> Self {
         Self {
             state,
+            base_path: String::new(),
+            trust_proxy: false,
             routes: Vec::new(),
             route_index: HashMap::new(),
+            mounts: Vec::new(),
             middlewares: Vec::new(),
+            layouts: LayoutChain::default(),
+            on_error: None,
+            not_found: None,
         }
+    }
+
+    // [spec:frosh:req:app.base-path]
+    pub fn base_path(mut self, prefix: &str) -> Self {
+        self.base_path = normalize_prefix(prefix);
+        self
+    }
+
+    // [spec:frosh:req:app.trust-proxy]
+    pub fn trust_proxy(mut self, trust: bool) -> Self {
+        self.trust_proxy = trust;
+        self
+    }
+
+    // [spec:frosh:sem:app.layout-hooks]
+    pub fn app_wrapper(
+        mut self,
+        wrapper: impl Fn(String) -> String + Send + Sync + 'static,
+    ) -> Self {
+        self.layouts.set_app_wrapper(wrapper);
+        self
+    }
+
+    pub fn layout(mut self, layout: impl Fn(String) -> String + Send + Sync + 'static) -> Self {
+        self.layouts.push_layout(layout);
+        self
+    }
+
+    // [spec:frosh:req:app.error-and-not-found]
+    pub fn on_error<F, Fut, R, M>(mut self, handler: F) -> Self
+    where
+        F: Fn(Context<S>, poem::Error) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = R> + Send + 'static,
+        R: IntoRouteResult<M>,
+        M: 'static,
+    {
+        self.on_error = Some(Arc::new(FnErrorHandler::new(handler)));
+        self
+    }
+
+    pub fn not_found<F, Fut, R, M>(mut self, handler: F) -> Self
+    where
+        F: Fn(Context<S>) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = R> + Send + 'static,
+        R: IntoRouteResult<M>,
+        M: 'static,
+    {
+        self.not_found = Some(Arc::new(FnHandler::new(handler)));
+        self
+    }
+
+    // [spec:frosh:req:app.mount-app]
+    pub fn mount_app<SubS>(mut self, prefix: &str, sub_app: App<SubS>) -> Self
+    where
+        SubS: Clone + Send + Sync + 'static,
+    {
+        let norm = normalize_prefix(prefix);
+        let mount_path = if norm.is_empty() {
+            "/".to_owned()
+        } else {
+            norm
+        };
+        self.mounts.push((mount_path, sub_app.into_endpoint()));
+        self
     }
 
     fn method_map_mut(&mut self, path: &str) -> &mut MethodMap<S> {
@@ -241,19 +413,34 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
     }
 
     pub fn into_endpoint(self) -> BoxEndpoint<'static> {
-        let mut router = Route::new();
+        let mut inner = Route::new();
         for (path, map) in self.routes {
             let ep = PathEndpoint {
                 map: Arc::new(map),
                 initial_state: self.state.clone(),
+                trust_proxy: self.trust_proxy,
+                layouts: self.layouts.clone(),
             };
-            router = router.at(path, ep);
+            inner = inner.at(path, ep);
         }
+        for (prefix, sub_ep) in self.mounts {
+            inner = inner.nest(prefix, sub_ep);
+        }
+
+        let terminal = if self.base_path.is_empty() {
+            inner.boxed()
+        } else {
+            Route::new().nest(self.base_path, inner).boxed()
+        };
 
         AppEndpoint {
             middlewares: Arc::from(self.middlewares),
-            terminal: Arc::new(router.boxed()),
+            terminal: Arc::new(terminal),
             initial_state: self.state,
+            trust_proxy: self.trust_proxy,
+            layouts: self.layouts,
+            on_error: self.on_error,
+            not_found: self.not_found,
         }
         .boxed()
     }

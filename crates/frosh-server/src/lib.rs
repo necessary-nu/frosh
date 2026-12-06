@@ -1,11 +1,15 @@
 mod app;
 mod context;
+mod info;
+mod layout;
 
 pub use app::App;
 pub use context::{
-    Context, FallibleResponse, Handler, IntoRouteResult, Middleware, Next, PlainResponse,
-    RouteResult,
+    Context, ErrorHandler, FallibleResponse, Handler, IntoRouteResult, Middleware, Next,
+    PlainResponse, RouteResult,
 };
+pub use info::ConnectionInfo;
+pub use layout::{LayoutChain, LayoutFn, RouteConfig};
 pub use poem;
 
 #[cfg(test)]
@@ -13,7 +17,7 @@ mod tests {
     use poem::Response;
     use poem::http::{HeaderValue, StatusCode, header};
 
-    use crate::App;
+    use crate::{App, RouteConfig};
 
     // [spec:frosh:def:app.builder/test]
     // [spec:frosh:req:app.method-routing/test]
@@ -142,5 +146,190 @@ mod tests {
         let res = client.get("/triple").send().await;
         res.assert_status(StatusCode::TEMPORARY_REDIRECT);
         res.assert_header(header::LOCATION, "/");
+    }
+
+    // [spec:frosh:req:app.base-path/test]
+    #[tokio::test]
+    async fn base_path_prefixes_routes_and_rejects_outside() {
+        let sub = App::<()>::new().get("/stats", |_ctx| async { "stats" });
+        let client = App::<()>::new()
+            .base_path("/portal/")
+            .get("/home", |_ctx| async { "home" })
+            .mount_app("/admin", sub)
+            .test_client();
+
+        let res = client.get("/portal/home").send().await;
+        res.assert_status_is_ok();
+        res.assert_text("home").await;
+
+        let res = client.get("/portal/admin/stats").send().await;
+        res.assert_status_is_ok();
+        res.assert_text("stats").await;
+
+        let res = client.get("/home").send().await;
+        res.assert_status(StatusCode::NOT_FOUND);
+    }
+
+    // [spec:frosh:req:app.trust-proxy/test]
+    #[tokio::test]
+    async fn trust_proxy_controls_forwarded_header_resolution() {
+        let untrusted = App::<()>::new()
+            .get("/info", |ctx| async move {
+                format!("{:?}|{}", ctx.info().remote_addr, ctx.info().scheme)
+            })
+            .test_client();
+
+        let res = untrusted
+            .get("/info")
+            .header("x-forwarded-for", "203.0.113.10, 10.0.0.1")
+            .header("x-forwarded-proto", "https")
+            .send()
+            .await;
+        res.assert_status_is_ok();
+        res.assert_text("None|http").await;
+
+        let trusted = App::<()>::new()
+            .trust_proxy(true)
+            .get("/info", |ctx| async move {
+                format!("{:?}|{}", ctx.info().remote_addr, ctx.info().scheme)
+            })
+            .test_client();
+
+        let res = trusted
+            .get("/info")
+            .header("x-forwarded-for", "203.0.113.10, 10.0.0.1")
+            .header("x-forwarded-proto", "https")
+            .send()
+            .await;
+        res.assert_status_is_ok();
+        res.assert_text("Some(\"203.0.113.10\")|https").await;
+
+        let res = trusted
+            .get("/info")
+            .header("forwarded", "for=\"[2001:db8::1]:443\";proto=https")
+            .send()
+            .await;
+        res.assert_status_is_ok();
+        res.assert_text("Some(\"2001:db8::1\")|https").await;
+    }
+
+    // [spec:frosh:req:app.mount-app/test]
+    #[tokio::test]
+    async fn mount_app_runs_parent_middleware_and_isolates_subapp() {
+        let sub = App::<()>::new()
+            .app_wrapper(|inner| format!("<sub-app>{inner}</sub-app>"))
+            .use_middleware(|ctx| async move {
+                let mut res = ctx.next().await?;
+                res.headers_mut()
+                    .insert("x-sub", HeaderValue::from_static("yes"));
+                Ok(res)
+            })
+            .on_error(|_ctx, err| async move {
+                Response::builder().status(err.status()).body("sub-error")
+            })
+            .get("/page", |ctx| async move { ctx.render_html("sub-body") })
+            .get("/boom", |_ctx| async {
+                Err::<String, poem::Error>(poem::Error::from_status(StatusCode::BAD_GATEWAY))
+            });
+
+        let client = App::<()>::new()
+            .app_wrapper(|inner| format!("<root-app>{inner}</root-app>"))
+            .use_middleware(|ctx| async move {
+                let mut res = ctx.next().await?;
+                res.headers_mut()
+                    .insert("x-parent", HeaderValue::from_static("yes"));
+                Ok(res)
+            })
+            .mount_app("/sub", sub)
+            .get("/root", |ctx| async move { ctx.render_html("root-body") })
+            .test_client();
+
+        let res = client.get("/sub/page").send().await;
+        res.assert_status_is_ok();
+        res.assert_header("x-parent", "yes");
+        res.assert_header("x-sub", "yes");
+        res.assert_text("<sub-app>sub-body</sub-app>").await;
+
+        let res = client.get("/sub/boom").send().await;
+        res.assert_status(StatusCode::BAD_GATEWAY);
+        res.assert_header("x-parent", "yes");
+        res.assert_text("sub-error").await;
+
+        let res = client.get("/root").send().await;
+        res.assert_status_is_ok();
+        res.assert_header_is_not_exist("x-sub");
+        res.assert_text("<root-app>root-body</root-app>").await;
+    }
+
+    // [spec:frosh:req:app.error-and-not-found/test]
+    #[tokio::test]
+    async fn error_and_not_found_hooks_intercept_failures() {
+        let client = App::<()>::new()
+            .not_found(|ctx| async move {
+                Response::builder()
+                    .status(StatusCode::NOT_FOUND)
+                    .body(format!("missing:{}", ctx.url().path()))
+            })
+            .on_error(|_ctx, err| async move {
+                Response::builder()
+                    .status(err.status())
+                    .body(format!("err:{}", err.status().as_u16()))
+            })
+            .get("/fail", |_ctx| async {
+                Err::<String, poem::Error>(poem::Error::from_status(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                ))
+            })
+            .test_client();
+
+        let res = client.get("/nope").send().await;
+        res.assert_status(StatusCode::NOT_FOUND);
+        res.assert_text("missing:/nope").await;
+
+        let res = client.get("/fail").send().await;
+        res.assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        res.assert_text("err:500").await;
+    }
+
+    // [spec:frosh:sem:app.layout-hooks/test]
+    #[tokio::test]
+    async fn layout_hooks_wrap_order_and_opt_outs() {
+        let client = App::<()>::new()
+            .app_wrapper(|inner| format!("<html>{inner}</html>"))
+            .layout(|inner| format!("<outer>{inner}</outer>"))
+            .layout(|inner| format!("<inner>{inner}</inner>"))
+            .get("/full", |ctx| async move { ctx.render_html("page") })
+            .get("/no-layouts", |ctx| async move {
+                ctx.render_html_with(
+                    "page",
+                    &RouteConfig {
+                        skip_inherited_layouts: true,
+                        skip_app_wrapper: false,
+                    },
+                )
+            })
+            .get("/bare", |ctx| async move {
+                ctx.render_html_with(
+                    "page",
+                    &RouteConfig {
+                        skip_inherited_layouts: true,
+                        skip_app_wrapper: true,
+                    },
+                )
+            })
+            .test_client();
+
+        let res = client.get("/full").send().await;
+        res.assert_status_is_ok();
+        res.assert_text("<html><outer><inner>page</inner></outer></html>")
+            .await;
+
+        let res = client.get("/no-layouts").send().await;
+        res.assert_status_is_ok();
+        res.assert_text("<html>page</html>").await;
+
+        let res = client.get("/bare").send().await;
+        res.assert_status_is_ok();
+        res.assert_text("page").await;
     }
 }

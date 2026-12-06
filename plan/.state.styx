@@ -1,6 +1,6 @@
 schema_version 7
 
-last_sync_at 2026-12-06T17:06:08.346818Z
+last_sync_at 2026-12-06T17:16:15.708377Z
 
 rule_versions (
     {id app.base-path, version 0}
@@ -101,6 +101,25 @@ impl_evidence (
         {id app.method-routing, version 0}
         {id app.middleware-chain, version 0}
         {id app.redirect-safety, version 0}
+    )}
+    {id app.composition, covered_rules (
+        app.base-path
+        app.error-and-not-found
+        app.layout-hooks
+        app.mount-app
+        app.trust-proxy
+    ), covered_claims (
+        {impl_name main, rule app.base-path}
+        {impl_name main, rule app.error-and-not-found}
+        {impl_name main, rule app.layout-hooks}
+        {impl_name main, rule app.mount-app}
+        {impl_name main, rule app.trust-proxy}
+    ), rule_versions_seen (
+        {id app.base-path, version 0}
+        {id app.error-and-not-found, version 0}
+        {id app.layout-hooks, version 0}
+        {id app.mount-app, version 0}
+        {id app.trust-proxy, version 0}
     )}
 )
 

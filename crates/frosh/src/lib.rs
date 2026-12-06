@@ -2,8 +2,8 @@ pub use frosh_core::*;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use frosh_server::{
-    App, Context, FallibleResponse, Handler, IntoRouteResult, Middleware, Next, PlainResponse,
-    RouteResult,
+    App, ConnectionInfo, Context, ErrorHandler, FallibleResponse, Handler, IntoRouteResult,
+    LayoutChain, LayoutFn, Middleware, Next, PlainResponse, RouteConfig, RouteResult,
 };
 
 pub mod prelude {
@@ -11,8 +11,8 @@ pub mod prelude {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub use frosh_server::{
-        App, Context, FallibleResponse, Handler, IntoRouteResult, Middleware, Next, PlainResponse,
-        RouteResult,
+        App, ConnectionInfo, Context, ErrorHandler, FallibleResponse, Handler, IntoRouteResult,
+        LayoutChain, LayoutFn, Middleware, Next, PlainResponse, RouteConfig, RouteResult,
     };
 }
 

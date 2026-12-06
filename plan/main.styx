@@ -45,6 +45,14 @@ children (
                     )
                 }
                 deps (app.builder)
+                log (
+                    {
+                        at 2026-12-06T17:14:05.784374Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
         )
     }

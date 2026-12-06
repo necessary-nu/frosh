@@ -50,7 +50,8 @@ impl CommandRunner for PackagingStubRunner {
 #[tokio::test]
 async fn kitchen_sink_verifies_ssr_islands_partials_and_routing() {
     let spans: Arc<Mutex<Vec<SpanRecord>>> = Arc::new(Mutex::new(Vec::new()));
-    let client = build_kitchen_sink_app(&static_dir(), Some(Arc::clone(&spans))).test_client();
+    let client =
+        build_kitchen_sink_app(&static_dir(), None, Some(Arc::clone(&spans))).test_client();
 
     let incoming_tp = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
     let res = client
@@ -170,7 +171,7 @@ async fn kitchen_sink_verifies_ssr_islands_partials_and_routing() {
 
 #[tokio::test]
 async fn kitchen_sink_verifies_assets_security_ws_and_packaging() {
-    let client = build_kitchen_sink_app(&static_dir(), None).test_client();
+    let client = build_kitchen_sink_app(&static_dir(), None, None).test_client();
 
     let asset_res = client.get("/logo.svg").send().await;
     asset_res.assert_status_is_ok();
@@ -232,7 +233,7 @@ async fn kitchen_sink_verifies_assets_security_ws_and_packaging() {
         .as_socket_addr()
         .unwrap()
         .to_owned();
-    let server_ep = build_kitchen_sink_app(&static_dir(), None).into_endpoint();
+    let server_ep = build_kitchen_sink_app(&static_dir(), None, None).into_endpoint();
     let task = tokio::spawn(async move {
         let _ = frosh::poem::Server::new_with_acceptor(acceptor)
             .run(server_ep)

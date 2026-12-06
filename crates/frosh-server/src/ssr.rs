@@ -34,10 +34,14 @@ impl ClientBootConfig {
         for key in keys {
             if key == "/_frosh/runtime.js" {
                 runtime_js = Some(assets.asset(key));
-            } else if key.starts_with("/_frosh/") && key.ends_with("_bg.wasm") {
-                wasm_bg = Some(assets.asset(key));
-            } else if key.starts_with("/_frosh/") && key.ends_with(".js") {
-                wasm_js = Some(assets.asset(key));
+            } else if let Some(rest) = key.strip_prefix("/_frosh/")
+                && !rest.contains('/')
+            {
+                if rest.ends_with("_bg.wasm") {
+                    wasm_bg = Some(assets.asset(key));
+                } else if rest.ends_with(".js") {
+                    wasm_js = Some(assets.asset(key));
+                }
             }
         }
         if runtime_js.is_none() && wasm_js.is_none() {
@@ -68,10 +72,14 @@ impl ClientBootConfig {
             };
             if url_path == "/_frosh/runtime.js" {
                 runtime_js = hashed.to_owned();
-            } else if url_path.starts_with("/_frosh/") && url_path.ends_with("_bg.wasm") {
-                wasm_bg = Some(hashed.to_owned());
-            } else if url_path.starts_with("/_frosh/") && url_path.ends_with(".js") {
-                wasm_js = Some(hashed.to_owned());
+            } else if let Some(rest) = url_path.strip_prefix("/_frosh/")
+                && !rest.contains('/')
+            {
+                if rest.ends_with("_bg.wasm") {
+                    wasm_bg = Some(hashed.to_owned());
+                } else if rest.ends_with(".js") {
+                    wasm_js = Some(hashed.to_owned());
+                }
             }
         }
         Ok(Self {

@@ -54,6 +54,10 @@ pub fn read_hub_signal<T: DeserializeOwned>(id: &str) -> Option<T> {
     })
 }
 
+fn read_hub_raw(id: &str) -> Option<Value> {
+    SIGNAL_HUB.with(|cell| cell.borrow().entries.get(id).map(|e| e.value.clone()))
+}
+
 // [spec:frosh:req:islands.signal-sync]
 pub fn write_hub_signal<T: Serialize>(id: &str, value: &T) {
     let Ok(json_val) = serde_json::to_value(value) else {
@@ -151,21 +155,35 @@ impl<T: Clone + Serialize + DeserializeOwned + 'static> IslandSignal<T> {
         let initial = self.get();
         let sig = use_signal(move || initial);
         let id = self.id.clone();
+        let effect_id = self.id.clone();
         let init_json = serde_json::to_value(&self.initial).unwrap_or(Value::Null);
         use_hook(move || {
             let runtime = dioxus::dioxus_core::Runtime::try_current();
             subscribe_hub_signal(&id, init_json, move |val| {
                 if let Ok(parsed) = serde_json::from_value::<T>(val.clone()) {
+                    let apply = || {
+                        let current_json = serde_json::to_value(&*sig.peek()).ok();
+                        if current_json.as_ref() != Some(val) {
+                            let mut handle = sig;
+                            handle.set(parsed);
+                        }
+                    };
                     if let Some(rt) = &runtime {
                         let _guard = dioxus::dioxus_core::RuntimeGuard::new(rt.clone());
-                        let mut handle = sig;
-                        handle.set(parsed);
+                        apply();
                     } else {
-                        let mut handle = sig;
-                        handle.set(parsed);
+                        apply();
                     }
                 }
             });
+        });
+        use_effect(move || {
+            let current = sig.read().clone();
+            if let Ok(json_val) = serde_json::to_value(&current)
+                && read_hub_raw(&effect_id).as_ref() != Some(&json_val)
+            {
+                write_hub_signal(&effect_id, &current);
+            }
         });
         sig
     }

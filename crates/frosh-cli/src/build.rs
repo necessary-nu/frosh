@@ -248,15 +248,20 @@ fn collect_dir_files(current: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
     Ok(())
 }
 
-fn write_hashed_asset(
+fn write_asset(
     assets_dir: &Path,
     url_path: &str,
     bytes: &[u8],
+    preserve_name: bool,
     manifest: &mut BuildManifest,
 ) -> io::Result<PathBuf> {
     let hash = content_hash(bytes);
-    let rel_hashed = hashed_rel_path(url_path, &hash);
-    let dest = assets_dir.join(&rel_hashed);
+    let rel_dest = if preserve_name {
+        url_path.trim_start_matches('/').to_owned()
+    } else {
+        hashed_rel_path(url_path, &hash)
+    };
+    let dest = assets_dir.join(&rel_dest);
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -264,7 +269,7 @@ fn write_hashed_asset(
     manifest.entries.insert(
         url_path.to_owned(),
         ManifestEntry {
-            hashed_path: format!("/{rel_hashed}"),
+            hashed_path: format!("/{rel_dest}"),
             hash,
             size: bytes.len(),
         },
@@ -328,10 +333,11 @@ pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result
         Some(path) => fs::read(path)?,
         None => BUNDLED_RUNTIME_JS.as_bytes().to_vec(),
     };
-    write_hashed_asset(
+    write_asset(
         &assets_dir,
         "/_frosh/runtime.js",
         &runtime_bytes,
+        false,
         &mut manifest,
     )?;
 
@@ -344,10 +350,12 @@ pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result
             .to_string_lossy()
             .replace('\\', "/");
         let bytes = fs::read(&file)?;
-        write_hashed_asset(
+        let preserve = rel.starts_with("snippets/");
+        write_asset(
             &assets_dir,
             &format!("/_frosh/{rel}"),
             &bytes,
+            preserve,
             &mut manifest,
         )?;
     }
@@ -361,7 +369,13 @@ pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result
             .to_string_lossy()
             .replace('\\', "/");
         let bytes = fs::read(&file)?;
-        write_hashed_asset(&assets_dir, &format!("/{rel}"), &bytes, &mut manifest)?;
+        write_asset(
+            &assets_dir,
+            &format!("/{rel}"),
+            &bytes,
+            false,
+            &mut manifest,
+        )?;
     }
 
     let manifest_path = config.out_dir.join("frosh-assets.json");

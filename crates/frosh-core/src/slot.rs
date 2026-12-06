@@ -165,6 +165,7 @@ pub fn SlotView(slot: Slot) -> Element {
             div {
                 "data-frosh-slot-target": "{slot_id}",
                 style: "display:contents",
+                dangerous_inner_html: "",
             }
         }
     }

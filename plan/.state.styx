@@ -1,6 +1,6 @@
 schema_version 7
 
-last_sync_at 2026-12-06T18:46:22.090389Z
+last_sync_at 2026-12-06T18:56:05.352452Z
 
 rule_versions (
     {id app.base-path, version 0}
@@ -89,10 +89,6 @@ derived_priorities (
     {id ssr.head, priority 2, derived_at 2026-12-06T16:43:30.950911Z}
     {id ssr.render, priority 1, derived_at 2026-12-06T16:43:30.950911Z}
     {id ssr.streaming, priority 2, derived_at 2026-12-06T16:43:30.950911Z}
-)
-
-assertions (
-    {id kitchen-sink.browser-e2e, kind @doing, author "brendan@necessary.nu", at 2026-12-06T18:46:45.125431Z}
 )
 
 impl_evidence (
@@ -226,6 +222,13 @@ impl_evidence (
     ), rule_versions_seen (
         {id islands.slot-reviver, version 0}
         {id islands.slot-type, version 0}
+    )}
+    {id kitchen-sink.browser-e2e, covered_rules (
+        kitchen-sink.browser-e2e
+    ), covered_claims (
+        {impl_name main, rule kitchen-sink.browser-e2e}
+    ), rule_versions_seen (
+        {id kitchen-sink.browser-e2e, version 0}
     )}
     {id kitchen-sink.suite, covered_rules (
         kitchen-sink.fresh2-parity

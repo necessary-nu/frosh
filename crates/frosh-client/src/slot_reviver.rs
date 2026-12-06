@@ -26,6 +26,41 @@ pub fn extract_slot_templates(html: &str) -> HashMap<usize, String> {
 }
 
 #[cfg(target_arch = "wasm32")]
+pub fn detach_slot_targets(root: &web_sys::Element) -> bool {
+    use wasm_bindgen::JsCast;
+
+    let Ok(targets) = root.query_selector_all("[data-frosh-slot-target]") else {
+        return false;
+    };
+    let mut found = false;
+    for idx in 0..targets.length() {
+        if let Some(node) = targets.item(idx)
+            && let Ok(target) = node.dyn_into::<web_sys::Element>()
+            && target.get_attribute("data-frosh-slot-revived").as_deref() != Some("1")
+        {
+            target.set_inner_html("");
+            found = true;
+        }
+    }
+    found
+}
+
+#[cfg(target_arch = "wasm32")]
+fn isolate_slot_events(target: &web_sys::Element) {
+    use wasm_bindgen::JsCast;
+    use wasm_bindgen::closure::Closure;
+
+    for event_name in ["click", "input", "change", "submit"] {
+        let handler = Closure::<dyn Fn(web_sys::Event)>::new(|ev: web_sys::Event| {
+            ev.stop_propagation();
+        });
+        let _ =
+            target.add_event_listener_with_callback(event_name, handler.as_ref().unchecked_ref());
+        handler.forget();
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
 pub fn revive_slots_in_element(
     root: &web_sys::Element,
     registry: &crate::registry::IslandRegistry,
@@ -67,6 +102,7 @@ pub fn revive_slots_in_element(
             }
         }
         let _ = target.set_attribute("data-frosh-slot-revived", "1");
+        isolate_slot_events(&target);
         let target_node: web_sys::Node = target.into();
         hydrated_nested += registry.hydrate_in_root(&target_node, state)?;
     }
@@ -93,5 +129,19 @@ mod tests {
         let templates = extract_slot_templates(html);
         assert_eq!(templates.len(), 1);
         assert!(templates[&0].contains("data-frosh-island=\"Inner\""));
+    }
+
+    #[test]
+    fn slot_reviver_handles_multiple_and_malformed_templates() {
+        let html = concat!(
+            "<template data-frosh-slot=\"0\"><p>a</p></template>",
+            "<template data-frosh-slot=\"bad\">skip</template>",
+            "<template data-frosh-slot=\"2\"><span>b</span></template>"
+        );
+        let templates = extract_slot_templates(html);
+        assert_eq!(templates.len(), 2);
+        assert_eq!(templates[&0], "<p>a</p>");
+        assert_eq!(templates[&2], "<span>b</span>");
+        assert!(extract_slot_templates("<template data-frosh-slot=\"1\">unclosed").is_empty());
     }
 }

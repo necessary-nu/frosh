@@ -1,0 +1,244 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+const BASE_URL = process.argv[2];
+assert.ok(BASE_URL, "usage: node browser.test.mjs <base_url>");
+
+const CHROME_BIN =
+  process.env.CHROME_BIN ||
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+
+function launchChrome(userDataDir) {
+  return new Promise((resolve, reject) => {
+    const proc = spawn(
+      CHROME_BIN,
+      [
+        "--headless=new",
+        "--disable-gpu",
+        "--no-sandbox",
+        "--disable-dev-shm-usage",
+        "--remote-debugging-port=0",
+        `--user-data-dir=${userDataDir}`,
+        "about:blank",
+      ],
+      { stdio: ["ignore", "pipe", "pipe"] },
+    );
+
+    let stderr = "";
+    const timer = setTimeout(() => {
+      proc.kill("SIGKILL");
+      reject(new Error(`Timed out starting Chrome. stderr:\n${stderr}`));
+    }, 15000);
+
+    proc.stderr.on("data", (chunk) => {
+      stderr += chunk.toString();
+      const match = stderr.match(/DevTools listening on (ws:\/\/127\.0\.0\.1:(\d+)\/[^\s]+)/);
+      if (match) {
+        clearTimeout(timer);
+        resolve({ proc, port: Number(match[2]) });
+      }
+    });
+
+    proc.on("exit", (code) => {
+      clearTimeout(timer);
+      reject(new Error(`Chrome exited early (${code}). stderr:\n${stderr}`));
+    });
+  });
+}
+
+class CdpClient {
+  constructor(ws) {
+    this.ws = ws;
+    this.seq = 0;
+    this.pending = new Map();
+    this.listeners = new Map();
+    this.errors = [];
+    ws.addEventListener("message", (ev) => {
+      const msg = JSON.parse(String(ev.data));
+      if (msg.id && this.pending.has(msg.id)) {
+        const { resolve, reject } = this.pending.get(msg.id);
+        this.pending.delete(msg.id);
+        if (msg.error) reject(new Error(msg.error.message || JSON.stringify(msg.error)));
+        else resolve(msg.result);
+      } else if (msg.method && this.listeners.has(msg.method)) {
+        for (const fn of this.listeners.get(msg.method)) fn(msg.params);
+      }
+    });
+  }
+
+  on(method, fn) {
+    if (!this.listeners.has(method)) this.listeners.set(method, []);
+    this.listeners.get(method).push(fn);
+  }
+
+  send(method, params = {}) {
+    const id = ++this.seq;
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      this.ws.send(JSON.stringify({ id, method, params }));
+    });
+  }
+
+  async eval(expression) {
+    const res = await this.send("Runtime.evaluate", {
+      expression,
+      awaitPromise: true,
+      returnByValue: true,
+    });
+    if (res.exceptionDetails) {
+      throw new Error(
+        `Browser eval exception: ${res.exceptionDetails.exception?.description || res.exceptionDetails.text}`,
+      );
+    }
+    return res.result?.value;
+  }
+
+  async waitFor(expression, label, timeoutMs = 4000) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const value = await this.eval(expression);
+      if (value) return value;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    const diag = await this.eval(
+      `({ title: document.title, hydrated: document.querySelectorAll('[data-frosh-hydrated="1"]').length, heroHtml: document.querySelector('[data-frosh-key="hero-counter"]')?.outerHTML })`,
+    );
+    throw new Error(
+      `Timed out waiting for ${label}. Diagnostics: ${JSON.stringify(diag)}\nBrowser errors:\n${this.errors.join("\n")}`,
+    );
+  }
+}
+
+async function connectPage(port) {
+  const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+  const page = targets.find((t) => t.type === "page");
+  assert.ok(page && page.webSocketDebuggerUrl, "missing Chrome page target");
+  const ws = new WebSocket(page.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    ws.addEventListener("open", resolve, { once: true });
+    ws.addEventListener("error", reject, { once: true });
+  });
+  return new CdpClient(ws);
+}
+
+const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "frosh-chrome-"));
+const { proc, port } = await launchChrome(userDataDir);
+
+try {
+  const cdp = await connectPage(port);
+  const errors = cdp.errors;
+
+  await cdp.send("Page.enable");
+  await cdp.send("Runtime.enable");
+  await cdp.send("Log.enable");
+
+  cdp.on("Runtime.exceptionThrown", (ev) => {
+    errors.push(
+      `RuntimeException: ${ev.exceptionDetails?.exception?.description || ev.exceptionDetails?.text}`,
+    );
+  });
+  cdp.on("Runtime.consoleAPICalled", (ev) => {
+    if (ev.type === "error" || ev.type === "warning") {
+      errors.push(`Console(${ev.type}): ${(ev.args || []).map((a) => a.value ?? a.description).join(" ")}`);
+    }
+  });
+  cdp.on("Log.entryAdded", (ev) => {
+    if (ev.entry?.level === "error") {
+      errors.push(`LogError: ${ev.entry.text}`);
+    }
+  });
+
+  await cdp.send("Page.navigate", { url: `${BASE_URL}/` });
+
+  // Wait for WASM boot + all initial islands (including slot-nested Counter) to hydrate
+  await cdp.waitFor(
+    `document.querySelectorAll('[data-frosh-hydrated="1"]').length >= 6 && typeof window.__froshHydrateRoot === 'function'`,
+    "initial WASM island hydration",
+  );
+
+  // 1. Hero Counter live click hydration
+  assert.equal(
+    await cdp.eval(`document.querySelector('[data-frosh-key="hero-counter"] button').textContent.trim()`),
+    "Count: 3",
+  );
+  await cdp.eval(`document.querySelector('[data-frosh-key="hero-counter"] button').click()`);
+  await cdp.waitFor(
+    `document.querySelector('[data-frosh-key="hero-counter"] button').textContent.trim() === "Count: 4"`,
+    "hero counter increment 3 -> 4",
+  );
+  await cdp.eval(`document.querySelector('[data-frosh-key="hero-counter"] button').click()`);
+  await cdp.waitFor(
+    `document.querySelector('[data-frosh-key="hero-counter"] button').textContent.trim() === "Count: 5"`,
+    "hero counter increment 4 -> 5",
+  );
+
+  // 2. Cross-island IslandSignal reactive sync
+  assert.equal(
+    await cdp.eval(`document.querySelector('.signal-display span').textContent.trim()`),
+    "Shared: 10",
+  );
+  await cdp.eval(`document.querySelector('[data-frosh-island="SignalTrigger"] button').click()`);
+  await cdp.waitFor(
+    `document.querySelector('.signal-display span').textContent.trim() === "Shared: 11"`,
+    "cross-island IslandSignal update 10 -> 11",
+  );
+  assert.equal(
+    await cdp.eval(`document.querySelector('[data-frosh-island="SignalTrigger"] button').textContent.trim()`),
+    "Bump (11)",
+  );
+
+  // 3. Slot revival preserves server children AND hydrates nested island
+  const slotOk = await cdp.eval(`(() => {
+    const shell = document.querySelector('[data-frosh-island="SlotShell"]');
+    const btn = shell?.querySelector('[data-frosh-island="Counter"] button');
+    return Boolean(shell && shell.textContent.includes('Server slot body') && btn && btn.textContent.trim() === 'Count: 11');
+  })()`);
+  assert.equal(slotOk, true, "SlotShell should preserve server prose and nested Counter");
+  await cdp.eval(`document.querySelector('[data-frosh-island="SlotShell"] [data-frosh-island="Counter"] button').click()`);
+  await cdp.waitFor(
+    `document.querySelector('[data-frosh-island="SlotShell"] [data-frosh-island="Counter"] button').textContent.trim() === "Count: 12"`,
+    "nested slot Counter increment 11 -> 12",
+  );
+
+  // 4. Custom wrapper="tbody" stays inside <table> without foster-parenting
+  assert.equal(
+    await cdp.eval(`document.querySelector('table > tbody[data-frosh-island="TableRows"] td').textContent.trim()`),
+    "row-alpha",
+  );
+
+  // 5. f-client-nav + f-partial live swap without full page reload + partial island hydration
+  await cdp.eval(`window.__froshNoReload = true`);
+  await cdp.eval(`document.querySelector('#load-partial').click()`);
+  await cdp.waitFor(
+    `document.querySelector('[data-frosh-key="inside-partial"][data-frosh-hydrated="1"] button') !== null`,
+    "partial swap and hydration of inside-partial Counter",
+  );
+  assert.equal(await cdp.eval(`window.__froshNoReload`), true, "partial nav must not reload page");
+  assert.equal(await cdp.eval(`document.title`), "Partials View");
+  assert.equal(
+    await cdp.eval(`document.querySelector('#feed-box').textContent.includes('Initial feed item')`),
+    true,
+    "append mode must keep initial feed item",
+  );
+  assert.equal(
+    await cdp.eval(`document.querySelector('[data-frosh-key="hero-counter"] button').textContent.trim()`),
+    "Count: 5",
+    "outside island state must survive partial swap",
+  );
+  await cdp.eval(`document.querySelector('[data-frosh-key="inside-partial"] button').click()`);
+  await cdp.waitFor(
+    `document.querySelector('[data-frosh-key="inside-partial"] button').textContent.trim() === "Count: 3"`,
+    "swapped partial Counter increment 2 -> 3",
+  );
+
+  assert.deepEqual(errors, [], `Browser reported errors:\n${errors.join("\n")}`);
+  console.log("ALL HEADLESS CHROME E2E CHECKS PASSED!");
+  cdp.ws.close();
+} finally {
+  proc.kill("SIGKILL");
+  fs.rmSync(userDataDir, { recursive: true, force: true });
+}
+process.exit(0);

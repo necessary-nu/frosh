@@ -14,82 +14,8 @@ pub struct AppState {
     pub middleware_trace: Vec<&'static str>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct BlogSlugParams {
-    pub slug: String,
-}
-
-impl FromParams for BlogSlugParams {
-    fn from_params(map: &std::collections::HashMap<String, String>) -> Result<Self, HttpError> {
-        let slug = map
-            .get("slug")
-            .cloned()
-            .ok_or_else(|| HttpError::new(StatusCode::BAD_REQUEST, "missing slug"))?;
-        Ok(Self { slug })
-    }
-}
-
 pub fn kitchen_sink_embedded_assets() -> EmbeddedAssets {
     EmbeddedAssets::default().insert("/embedded.txt", b"embedded-payload")
-}
-
-fn build_fs_router() -> FsRouter<AppState> {
-    let mut router = FsRouter::default();
-    let mw_pair = [
-        middleware_fn(|mut ctx: Context<AppState>| async move {
-            ctx.state_mut().middleware_trace.push("fs-mw-1");
-            ctx.next().await
-        }),
-        middleware_fn(|mut ctx: Context<AppState>| async move {
-            ctx.state_mut().middleware_trace.push("fs-mw-2");
-            ctx.next().await
-        }),
-    ];
-
-    router = router.route(
-        FsRoute::new("/blog/:slug")
-            .with_middlewares(mw_pair)
-            .with_error_handler(|_ctx, err| async move {
-                Response::builder()
-                    .status(err.status())
-                    .body(format!("blog-error:{}", err.status().as_u16()))
-            })
-            .get(|ctx| async move {
-                let params: BlogSlugParams = ctx.typed_params()?;
-                let trace = ctx.state().middleware_trace.join(",");
-                Ok::<Response, frosh::poem::Error>(ctx.render(rsx! {
-                    Head {
-                        title { "Blog: {params.slug}" }
-                        meta { name: "description", content: "Blog post {params.slug}" }
-                    }
-                    article {
-                        h1 { "Post: {params.slug}" }
-                        p { "Trace: {trace}" }
-                    }
-                }))
-            }),
-    );
-
-    router = router.route(FsRoute::page("/docs/*path", |ctx| async move {
-        let path = ctx.param("path").unwrap_or_default().to_owned();
-        rsx! {
-            section {
-                h1 { "Docs" }
-                code { "{path}" }
-            }
-        }
-    }));
-
-    router = router.route(FsRoute::page("/about", |_ctx| async move {
-        rsx! {
-            section {
-                h1 { "About Frosh" }
-                a { href: "/about", "About" }
-            }
-        }
-    }));
-
-    router
 }
 
 fn build_admin_subapp() -> App<AppState> {
@@ -99,8 +25,10 @@ fn build_admin_subapp() -> App<AppState> {
 }
 
 // [spec:frosh:req:kitchen-sink.fresh2-parity]
+// [spec:frosh:req:kitchen-sink.browser-e2e]
 pub fn build_kitchen_sink_app(
     static_dir: &Path,
+    dist_dir: Option<&Path>,
     span_sink: Option<Arc<Mutex<Vec<SpanRecord>>>>,
 ) -> App<AppState> {
     let mut otel = opentelemetry_with(OtelConfig {
@@ -118,19 +46,33 @@ pub fn build_kitchen_sink_app(
         manifest.insert(format!("/{k}"), entry.hash.clone());
     }
 
-    App::<AppState>::new()
+    let mut app = App::<AppState>::new()
         .trust_proxy(true)
         .asset_manifest(manifest)
         .with(otel)
         .with(cors(CorsConfig::default()))
-        .with(csp(CspConfig::new("default-src 'self'")))
+        .with(csp(CspConfig::new(
+            "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'nonce-{nonce}'; style-src 'self' 'unsafe-inline'",
+        )))
         .with(csrf(CsrfConfig::default()))
-        .with(trailing_slashes(TrailingSlash::Never))
-        .with(static_files(static_dir))
+        .with(trailing_slashes(TrailingSlash::Never));
+
+    if let Some(dist) = dist_dir {
+        let assets_dir = dist.join("assets");
+        if assets_dir.is_dir() {
+            app = app.with(static_files(&assets_dir));
+        }
+        let manifest_json = dist.join("frosh-assets.json");
+        if let Ok(boot) = ClientBootConfig::from_build_manifest(&manifest_json) {
+            app = app.client_boot(boot);
+        }
+    }
+
+    app.with(static_files(static_dir))
         .with(static_files_embedded(kitchen_sink_embedded_assets()))
         .app_wrapper(|inner| {
             format!(
-                "<!DOCTYPE html><html><head><title>Frosh Default</title><meta name=\"description\" content=\"Default\"></head><body>{inner}</body></html>"
+                "<!DOCTYPE html><html><head><link rel=\"icon\" href=\"/logo.svg\"><title>Frosh Default</title><meta name=\"description\" content=\"Default\"></head><body>{inner}</body></html>"
             )
         })
         .layout(|inner| format!("<div class=\"site-layout\">{inner}</div>"))
@@ -145,7 +87,7 @@ pub fn build_kitchen_sink_app(
                 .body(format!("kitchen-sink-err:{}", err.status().as_u16()))
         })
         .mount_app("/admin", build_admin_subapp())
-        .fs_routes(build_fs_router())
+        .fs_routes(crate::generated::build_fs_router())
         .get("/", |ctx| async move {
             let shared = IslandSignal::named("ks_shared", 10i32);
             let tags = IslandSignal::named(
@@ -165,7 +107,7 @@ pub fn build_kitchen_sink_app(
                 nav { "f-client-nav": "true",
                     a { href: "/", "Home" }
                     a { href: "/blog/hello", "Blog" }
-                    a { href: "/partials", "f-partial": "/partials", "Partials" }
+                    a { id: "load-partial", href: "/partials", "f-partial": "/partials", "Partials" }
                 }
                 main {
                     h1 { "Frosh Kitchen Sink" }
@@ -190,6 +132,11 @@ pub fn build_kitchen_sink_app(
                     }
                     SignalDisplay { shared: shared.clone(), tags }
                     SignalTrigger { shared }
+                    section { id: "feed-box",
+                        Partial { name: "feed", mode: PartialMode::Append,
+                            p { "Initial feed item" }
+                        }
+                    }
                 }
             })
         })
@@ -203,13 +150,10 @@ pub fn build_kitchen_sink_app(
         })
         .get("/stream", |ctx| async move {
             ctx.render_stream(|suspense| {
-                let slow = suspense.boundary(
-                    rsx! { span { "Loading..." } },
-                    async {
-                        tokio::time::sleep(Duration::from_millis(5)).await;
-                        rsx! { strong { "Streamed!" } }
-                    },
-                );
+                let slow = suspense.boundary(rsx! { span { "Loading..." } }, async {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                    rsx! { strong { "Streamed!" } }
+                });
                 rsx! {
                     div {
                         h2 { "Streaming Page" }

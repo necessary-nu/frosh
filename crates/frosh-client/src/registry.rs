@@ -13,6 +13,23 @@ type IslandMounter = Box<dyn Fn(Value, web_sys::Element) -> Result<(), String>>;
 #[cfg(not(target_arch = "wasm32"))]
 type IslandMounter = Box<dyn Fn(Value) -> Result<String, String>>;
 
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
+export function ensure_dioxus_hydration_seed() {
+    if (typeof window !== "undefined") {
+        if (!window.initial_dioxus_hydration_data) {
+            window.initial_dioxus_hydration_data = "gA==";
+        }
+        if (!window.hydrate_queue) {
+            window.hydrate_queue = [];
+        }
+    }
+}
+"#)]
+extern "C" {
+    fn ensure_dioxus_hydration_seed();
+}
+
 #[derive(Default)]
 pub struct IslandRegistry {
     mounters: HashMap<String, IslandMounter>,
@@ -35,6 +52,7 @@ impl IslandRegistry {
         self.mounters.insert(
             name.into(),
             Box::new(move |props_json, root_el| {
+                ensure_dioxus_hydration_seed();
                 let props = decode(props_json).map_err(|e| e.to_string())?;
                 let vdom = VirtualDom::new_with_props(component, props);
                 let cfg = dioxus_web::Config::new().rootelement(root_el).hydrate(true);
@@ -137,6 +155,9 @@ impl IslandRegistry {
             if el.get_attribute("data-frosh-hydrated").as_deref() == Some("1") {
                 continue;
             }
+            if is_inside_unrevived_slot(&el) {
+                continue;
+            }
             let Some(name) = el.get_attribute("data-frosh-island") else {
                 continue;
             };
@@ -152,14 +173,42 @@ impl IslandRegistry {
             let Some(mounter) = self.mounters.get(&name) else {
                 return Err(format!("unregistered island `{name}`"));
             };
+            let has_slots = crate::slot_reviver::detach_slot_targets(&el);
             let _ = el.set_attribute("data-frosh-hydrated", "1");
             let slot_root = el.clone();
             mounter(instance.props.clone(), el)?;
             count += 1;
-            count += crate::slot_reviver::revive_slots_in_element(&slot_root, self, state)?;
+            if has_slots {
+                let state_clone = state.clone();
+                wasm_bindgen_futures::spawn_local(async move {
+                    GLOBAL_REGISTRY.with(|cell| {
+                        if let Some(reg) = cell.borrow().as_ref() {
+                            let _ = crate::slot_reviver::revive_slots_in_element(
+                                &slot_root,
+                                reg,
+                                &state_clone,
+                            );
+                        }
+                    });
+                });
+            }
         }
         Ok(count)
     }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn is_inside_unrevived_slot(el: &web_sys::Element) -> bool {
+    let mut cur = el.parent_element();
+    while let Some(parent) = cur {
+        if parent.has_attribute("data-frosh-slot-target")
+            && parent.get_attribute("data-frosh-slot-revived").as_deref() != Some("1")
+        {
+            return true;
+        }
+        cur = parent.parent_element();
+    }
+    false
 }
 
 #[cfg(target_arch = "wasm32")]

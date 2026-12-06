@@ -658,6 +658,7 @@ dependencies = [
  "frosh-core",
  "serde_json",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
  "web-sys",
 ]
 

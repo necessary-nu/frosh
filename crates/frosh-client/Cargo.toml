@@ -13,4 +13,5 @@ serde_json.workspace = true
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 dioxus-web.workspace = true
 wasm-bindgen.workspace = true
+wasm-bindgen-futures = "0.4"
 web-sys.workspace = true

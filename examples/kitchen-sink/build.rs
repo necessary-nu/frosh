@@ -11,15 +11,18 @@ fn main() {
         println!("{line}");
     }
     let manifest_src = frosh_build::generate_routes_manifest(&routes);
+    let router_src = frosh_build::generate_fs_router(&routes, "crate::app::AppState")
+        .expect("generate kitchen-sink fs router");
     let islands =
         frosh_build::discover_islands(&manifest_dir).expect("discover kitchen-sink islands");
+    let island_registry_src = frosh_build::generate_island_registry(&islands);
     let island_names: Vec<String> = islands
         .iter()
         .map(|i| format!("{:?}", i.component))
         .collect();
 
     let generated = format!(
-        "{manifest_src}\npub const DISCOVERED_ISLANDS: &[&str] = &[{}];\n",
+        "{manifest_src}\n{router_src}\n{island_registry_src}\npub const DISCOVERED_ISLANDS: &[&str] = &[{}];\n",
         island_names.join(", ")
     );
     fs::write(out_dir.join("frosh_generated.rs"), generated).expect("write frosh_generated.rs");

@@ -106,6 +106,14 @@ impl IslandRegistry {
         let by_id: HashMap<usize, &IslandInstance> =
             state.islands.iter().map(|i| (i.id, i)).collect();
 
+        let mut candidates: Vec<web_sys::Element> = Vec::new();
+        if let Some(el) = root.dyn_ref::<web_sys::Element>()
+            && el.has_attribute("data-frosh-island")
+            && el.has_attribute("data-frosh-id")
+        {
+            candidates.push(el.clone());
+        }
+
         let nodes = if let Some(doc) = root.dyn_ref::<web_sys::Document>() {
             doc.query_selector_all("[data-frosh-island][data-frosh-id]")
                 .map_err(|_| "query_selector_all failed".to_owned())?
@@ -116,14 +124,16 @@ impl IslandRegistry {
             return Ok(0);
         };
 
-        let mut count = 0usize;
         for idx in 0..nodes.length() {
-            let Some(node) = nodes.item(idx) else {
-                continue;
-            };
-            let Ok(el) = node.dyn_into::<web_sys::Element>() else {
-                continue;
-            };
+            if let Some(node) = nodes.item(idx)
+                && let Ok(el) = node.dyn_into::<web_sys::Element>()
+            {
+                candidates.push(el);
+            }
+        }
+
+        let mut count = 0usize;
+        for el in candidates {
             if el.get_attribute("data-frosh-hydrated").as_deref() == Some("1") {
                 continue;
             }
@@ -150,6 +160,46 @@ impl IslandRegistry {
         }
         Ok(count)
     }
+}
+
+#[cfg(target_arch = "wasm32")]
+thread_local! {
+    static GLOBAL_REGISTRY: std::cell::RefCell<Option<IslandRegistry>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+// [spec:frosh:req:islands.client-boot]
+#[cfg(target_arch = "wasm32")]
+pub fn install_global_registry(registry: IslandRegistry) {
+    crate::init_client_head_hook();
+    GLOBAL_REGISTRY.with(|cell| {
+        *cell.borrow_mut() = Some(registry);
+    });
+}
+
+// [spec:frosh:req:islands.client-boot]
+#[cfg(target_arch = "wasm32")]
+pub fn hydrate_document_global() -> Result<usize, String> {
+    GLOBAL_REGISTRY.with(|cell| {
+        let borrow = cell.borrow();
+        let reg = borrow
+            .as_ref()
+            .ok_or_else(|| "global IslandRegistry not installed".to_owned())?;
+        reg.hydrate_document()
+    })
+}
+
+// [spec:frosh:req:islands.client-boot]
+#[cfg(target_arch = "wasm32")]
+pub fn hydrate_root_with_json(root: &web_sys::Node, state_json: &str) -> Result<usize, String> {
+    let state = parse_frosh_state(state_json).map_err(|e| format!("invalid state JSON: {e}"))?;
+    GLOBAL_REGISTRY.with(|cell| {
+        let borrow = cell.borrow();
+        let reg = borrow
+            .as_ref()
+            .ok_or_else(|| "global IslandRegistry not installed".to_owned())?;
+        reg.hydrate_in_root(root, &state)
+    })
 }
 
 pub fn parse_frosh_state(json: &str) -> Result<FroshPageState, serde_json::Error> {
@@ -211,5 +261,20 @@ mod tests {
         let hydrated = registry.hydrate_from_state(&state).unwrap();
         assert_eq!(hydrated, vec![(0, "Counter".to_owned())]);
         assert!(registry.contains("Counter"));
+    }
+
+    #[test]
+    fn parse_state_handles_empty_and_missing_islands() {
+        let empty = parse_frosh_state("   ").unwrap();
+        assert!(empty.is_empty());
+        assert!(parse_frosh_state("{invalid").is_err());
+
+        let reg = IslandRegistry::default();
+        let state = parse_frosh_state(
+            &json!({ "islands": [{ "id": 0, "name": "Missing", "props": {} }] }).to_string(),
+        )
+        .unwrap();
+        let err = reg.hydrate_from_state(&state).unwrap_err();
+        assert!(err.contains("Missing"));
     }
 }

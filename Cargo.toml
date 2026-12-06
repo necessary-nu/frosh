@@ -32,7 +32,7 @@ syn = { version = "2", features = ["full"] }
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 tokio-stream = "0.1"
 tracing = "0.1"
-wasm-bindgen = "0.2"
+wasm-bindgen = "=0.2.118"
 web-sys = { version = "0.3", features = ["Document", "DocumentFragment", "Element", "HtmlCollection", "HtmlElement", "HtmlHeadElement", "HtmlTemplateElement", "Node", "NodeList", "Window"] }
 frosh-core = { path = "crates/frosh-core" }
 frosh-macros = { path = "crates/frosh-macros" }

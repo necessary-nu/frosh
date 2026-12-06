@@ -53,7 +53,15 @@ export function isViewTransitionEnabled(el) {
 }
 
 export function normalizePathname(raw) {
-  const withoutFrag = String(raw || "").split("#")[0];
+  let input = String(raw || "");
+  if (input.startsWith("http://") || input.startsWith("https://")) {
+    try {
+      input = new URL(input).pathname;
+    } catch {
+      // fall through to manual parsing
+    }
+  }
+  const withoutFrag = input.split("#")[0];
   const withoutQuery = withoutFrag.split("?")[0];
   if (!withoutQuery || withoutQuery === "/") return "/";
   const trimmed = withoutQuery.replace(/\/+$/, "");
@@ -340,8 +348,30 @@ export function applyPartialResponse(doc, html, options = {}) {
     }
   }
 
-  if (typeof options.bootIslands === "function" && parsed.state) {
-    options.bootIslands(bootedContainers, parsed.state);
+  const slotMatches = html.match(/<template data-frosh-slot="\d+">[\s\S]*?<\/template>/g);
+  if (slotMatches && doc.body) {
+    for (const tplHtml of slotMatches) {
+      const nodes = parseFragment(doc, tplHtml);
+      for (const n of nodes) doc.body.appendChild(n);
+    }
+  }
+
+  const bootIslands =
+    typeof options.bootIslands === "function"
+      ? options.bootIslands
+      : typeof globalThis.__froshHydrateRoot === "function"
+        ? (nodes, state) => {
+            const json = JSON.stringify(state);
+            for (const node of nodes) {
+              if (node && node.nodeType === 1) {
+                globalThis.__froshHydrateRoot(node, json);
+              }
+            }
+          }
+        : null;
+
+  if (bootIslands && parsed.state) {
+    bootIslands(bootedContainers, parsed.state);
   }
   return parsed;
 }
@@ -365,7 +395,7 @@ export async function performPartialNavigation(env, requestSpec) {
     if (requestSpec.body !== undefined && method !== "GET" && method !== "HEAD") {
       fetchInit.body = requestSpec.body;
     }
-    const resp = await fetchFn(fetchUrl, fetchInit);
+    const resp = await fetchFn.call(env, fetchUrl, fetchInit);
     const html = await resp.text();
 
     const commitSwap = () => {

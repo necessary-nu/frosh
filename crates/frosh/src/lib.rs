@@ -5,23 +5,24 @@ pub use frosh_macros::island;
 #[cfg(target_arch = "wasm32")]
 pub use frosh_client::{
     HeadMutation, IslandRegistry, apply_head_mutations_html, extract_slot_templates,
-    init_client_head_hook, parse_frosh_state, plan_head_mutations, revive_slots_in_element,
-    sync_document_head,
+    hydrate_document_global, hydrate_root_with_json, init_client_head_hook,
+    install_global_registry, parse_frosh_state, plan_head_mutations, revive_slots_in_element,
+    sync_document_head, wasm_bindgen, web_sys,
 };
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use frosh_server::{
-    App, AssetManifest, ConnectionInfo, Context, CorsConfig, CspConfig, CspNonce, CsrfConfig,
-    CsrfToken, EmbeddedAsset, EmbeddedAssets, ErrorHandler, FallibleResponse, FromParams, FsRoute,
-    FsRouter, Handler, HttpError, IntoMiddlewareStack, IntoRouteResult, IpFilterConfig, IpNet,
-    LayoutChain, LayoutFn, MethodNotAllowedError, Middleware, MiddlewareGroup, Next, NotFoundError,
-    OtelConfig, OtelMiddleware, PlainResponse, RenderOptions, RouteConfig, RouteResult,
-    SharedMiddleware, SpanRecord, StaticFilesMiddleware, SuspenseCollector, TraceContext,
-    TraceSampler, TrailingSlash, WebSocket, WebSocketStream, WsMessage, asset, asset_srcset,
-    content_hash, cors, csp, csrf, ip_filter, middleware_fn, mime_from_path, opentelemetry,
-    opentelemetry_with, poem, render_async_page, render_element, render_page_response,
-    render_streaming_response, rewrite_img_locks, static_files, static_files_embedded,
-    trailing_slashes, with_asset_manifest,
+    App, AssetManifest, ClientBootConfig, ConnectionInfo, Context, CorsConfig, CspConfig, CspNonce,
+    CsrfConfig, CsrfToken, EmbeddedAsset, EmbeddedAssets, ErrorHandler, FallibleResponse,
+    FromParams, FsRoute, FsRouter, Handler, HttpError, IntoMiddlewareStack, IntoRouteResult,
+    IpFilterConfig, IpNet, LayoutChain, LayoutFn, MethodNotAllowedError, Middleware,
+    MiddlewareGroup, Next, NotFoundError, OtelConfig, OtelMiddleware, PlainResponse, RenderOptions,
+    RouteConfig, RouteResult, SharedMiddleware, SpanRecord, StaticFilesMiddleware,
+    SuspenseCollector, TraceContext, TraceSampler, TrailingSlash, WebSocket, WebSocketStream,
+    WsMessage, asset, asset_srcset, content_hash, cors, csp, csrf, ip_filter, middleware_fn,
+    mime_from_path, opentelemetry, opentelemetry_with, poem, render_async_page, render_element,
+    render_page_response, render_streaming_response, rewrite_img_locks, static_files,
+    static_files_embedded, trailing_slashes, with_asset_manifest,
 };
 
 pub mod prelude {
@@ -33,12 +34,12 @@ pub mod prelude {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub use frosh_server::{
-        App, AssetManifest, ConnectionInfo, Context, CorsConfig, CspConfig, CspNonce, CsrfConfig,
-        CsrfToken, EmbeddedAsset, EmbeddedAssets, ErrorHandler, FallibleResponse, FromParams,
-        FsRoute, FsRouter, Handler, HttpError, IntoMiddlewareStack, IntoRouteResult,
-        IpFilterConfig, IpNet, LayoutChain, LayoutFn, MethodNotAllowedError, Middleware,
-        MiddlewareGroup, Next, NotFoundError, OtelConfig, OtelMiddleware, PlainResponse,
-        RenderOptions, RouteConfig, RouteResult, SharedMiddleware, SpanRecord,
+        App, AssetManifest, ClientBootConfig, ConnectionInfo, Context, CorsConfig, CspConfig,
+        CspNonce, CsrfConfig, CsrfToken, EmbeddedAsset, EmbeddedAssets, ErrorHandler,
+        FallibleResponse, FromParams, FsRoute, FsRouter, Handler, HttpError, IntoMiddlewareStack,
+        IntoRouteResult, IpFilterConfig, IpNet, LayoutChain, LayoutFn, MethodNotAllowedError,
+        Middleware, MiddlewareGroup, Next, NotFoundError, OtelConfig, OtelMiddleware,
+        PlainResponse, RenderOptions, RouteConfig, RouteResult, SharedMiddleware, SpanRecord,
         StaticFilesMiddleware, SuspenseCollector, TraceContext, TraceSampler, TrailingSlash,
         WebSocket, WebSocketStream, WsMessage, asset, asset_srcset, content_hash, cors, csp, csrf,
         ip_filter, middleware_fn, mime_from_path, opentelemetry, opentelemetry_with,

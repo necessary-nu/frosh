@@ -151,12 +151,57 @@ pub fn generate_islands_manifest(islands: &[DiscoveredIsland]) -> String {
     out
 }
 
+// [spec:frosh:req:islands.client-boot]
+pub fn generate_island_registry(islands: &[DiscoveredIsland]) -> String {
+    let mut out = String::from(
+        "#[cfg(target_arch = \"wasm32\")]\n\
+         pub fn build_island_registry() -> ::frosh::IslandRegistry {\n\
+             let mut registry = ::frosh::IslandRegistry::default();\n",
+    );
+    for island in islands {
+        let prefix = if island.module_path.is_empty() {
+            "crate".to_owned()
+        } else {
+            format!("crate::{}", island.module_path)
+        };
+        let name = &island.component;
+        out.push_str(&format!(
+            "    registry.register(\n\
+                 \"{}\",\n\
+                 {prefix}::__frosh_hydrate_{name},\n\
+                 {prefix}::__frosh_inner_{name},\n\
+             );\n",
+            name
+        ));
+    }
+    out.push_str(
+        "    registry\n\
+         }\n\n\
+         #[cfg(target_arch = \"wasm32\")]\n\
+         #[::frosh::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = ::frosh::wasm_bindgen)]\n\
+         pub fn frosh_hydrate_document() -> ::core::result::Result<usize, ::frosh::wasm_bindgen::JsValue> {\n\
+             ::frosh::install_global_registry(build_island_registry());\n\
+             ::frosh::hydrate_document_global().map_err(|e| ::frosh::wasm_bindgen::JsValue::from_str(&e))\n\
+         }\n\n\
+         #[cfg(target_arch = \"wasm32\")]\n\
+         #[::frosh::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = ::frosh::wasm_bindgen)]\n\
+         pub fn frosh_hydrate_root(\n\
+             root: ::frosh::web_sys::Node,\n\
+             state_json: &str,\n\
+         ) -> ::core::result::Result<usize, ::frosh::wasm_bindgen::JsValue> {\n\
+             ::frosh::hydrate_root_with_json(&root, state_json)\n\
+                 .map_err(|e| ::frosh::wasm_bindgen::JsValue::from_str(&e))\n\
+         }\n",
+    );
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    use super::{discover_islands, generate_islands_manifest};
+    use super::{discover_islands, generate_island_registry, generate_islands_manifest};
 
     // [spec:frosh:req:islands.discovery/test]
     #[test]
@@ -194,6 +239,11 @@ mod tests {
         assert!(manifest.contains("module_path: \"routes::blog::_islands::CommentForm\""));
         assert!(manifest.contains("name: \"ThemeToggle\""));
         assert!(manifest.contains("name: \"counter_box\""));
+
+        let registry_src = generate_island_registry(&found);
+        assert!(registry_src.contains("crate::islands::counter_box::__frosh_hydrate_counter_box"));
+        assert!(registry_src.contains("pub fn frosh_hydrate_document()"));
+        assert!(registry_src.contains("pub fn frosh_hydrate_root("));
 
         let _ = fs::remove_dir_all(&dir);
     }

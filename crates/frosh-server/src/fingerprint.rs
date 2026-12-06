@@ -45,6 +45,10 @@ impl AssetManifest {
         self.hashes.is_empty()
     }
 
+    pub fn iter(&self) -> impl Iterator<Item = (&String, &String)> {
+        self.hashes.iter()
+    }
+
     // [spec:frosh:req:assets.url-helpers]
     pub fn asset(&self, path: &str) -> String {
         if path.starts_with("http://")

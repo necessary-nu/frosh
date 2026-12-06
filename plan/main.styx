@@ -251,6 +251,14 @@ children (
                     main ([spec:frosh:req:islands.client-boot])
                 }
                 deps (islands.slots islands.signals partials.client)
+                log (
+                    {
+                        at 2026-12-06T18:40:32.357795Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
         )
     }

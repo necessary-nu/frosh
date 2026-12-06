@@ -113,6 +113,7 @@ struct AppEndpoint<S> {
     trust_proxy: bool,
     layouts: LayoutChain,
     assets: AssetManifest,
+    client_boot: Option<crate::ssr::ClientBootConfig>,
     on_error: Option<Arc<dyn ErrorHandler<S>>>,
     not_found: Option<Arc<dyn Handler<S>>>,
 }
@@ -168,6 +169,9 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for AppEndpoint<S> {
     async fn call(&self, mut req: Request) -> poem::Result<Self::Output> {
         if !self.assets.is_empty() {
             req.extensions_mut().insert(self.assets.clone());
+        }
+        if let Some(ref boot) = self.client_boot {
+            req.extensions_mut().insert(boot.clone());
         }
         let info = ConnectionInfo::from_request(&req, self.trust_proxy);
         let fallback_req = if self.on_error.is_some() || self.not_found.is_some() {
@@ -258,6 +262,7 @@ pub struct App<S = ()> {
     middlewares: Vec<Arc<dyn Middleware<S>>>,
     layouts: LayoutChain,
     assets: AssetManifest,
+    client_boot: Option<crate::ssr::ClientBootConfig>,
     on_error: Option<Arc<dyn ErrorHandler<S>>>,
     not_found: Option<Arc<dyn Handler<S>>>,
 }
@@ -287,6 +292,7 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
             middlewares: Vec::new(),
             layouts: LayoutChain::default(),
             assets: AssetManifest::default(),
+            client_boot: None,
             on_error: None,
             not_found: None,
         }
@@ -295,6 +301,12 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
     // [spec:frosh:req:app.base-path]
     pub fn asset_manifest(mut self, manifest: AssetManifest) -> Self {
         self.assets = manifest;
+        self
+    }
+
+    // [spec:frosh:req:islands.client-boot]
+    pub fn client_boot(mut self, config: crate::ssr::ClientBootConfig) -> Self {
+        self.client_boot = Some(config);
         self
     }
 
@@ -537,6 +549,7 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
             trust_proxy: self.trust_proxy,
             layouts: self.layouts,
             assets: self.assets,
+            client_boot: self.client_boot,
             on_error: self.on_error,
             not_found: self.not_found,
         }

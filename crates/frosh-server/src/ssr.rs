@@ -1,4 +1,7 @@
 use std::collections::HashSet;
+use std::fs;
+use std::io;
+use std::path::Path;
 
 use dioxus::prelude::Element;
 use frosh_core::head::{
@@ -13,12 +16,122 @@ use crate::active_links::mark_active_links;
 use crate::fingerprint::{AssetManifest, rewrite_img_locks, with_asset_manifest};
 use crate::layout::{LayoutChain, RouteConfig};
 
+// [spec:frosh:req:islands.client-boot]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClientBootConfig {
+    pub runtime_js: String,
+    pub wasm_js: Option<String>,
+    pub wasm_bg: Option<String>,
+}
+
+impl ClientBootConfig {
+    pub fn from_manifest(assets: &AssetManifest) -> Option<Self> {
+        let mut runtime_js = None;
+        let mut wasm_js = None;
+        let mut wasm_bg = None;
+        let mut keys: Vec<&String> = assets.iter().map(|(k, _)| k).collect();
+        keys.sort();
+        for key in keys {
+            if key == "/_frosh/runtime.js" {
+                runtime_js = Some(assets.asset(key));
+            } else if key.starts_with("/_frosh/") && key.ends_with("_bg.wasm") {
+                wasm_bg = Some(assets.asset(key));
+            } else if key.starts_with("/_frosh/") && key.ends_with(".js") {
+                wasm_js = Some(assets.asset(key));
+            }
+        }
+        if runtime_js.is_none() && wasm_js.is_none() {
+            return None;
+        }
+        Some(Self {
+            runtime_js: runtime_js.unwrap_or_else(|| "/_frosh/runtime.js".to_owned()),
+            wasm_js,
+            wasm_bg,
+        })
+    }
+
+    pub fn from_build_manifest(path: &Path) -> io::Result<Self> {
+        let raw = fs::read_to_string(path)?;
+        let json: frosh_core::serde_json::Value =
+            frosh_core::serde_json::from_str(&raw).map_err(io::Error::other)?;
+        let entries = json
+            .get("entries")
+            .and_then(|v| v.as_object())
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing entries object"))?;
+
+        let mut runtime_js = "/_frosh/runtime.js".to_owned();
+        let mut wasm_js = None;
+        let mut wasm_bg = None;
+        for (url_path, entry) in entries {
+            let Some(hashed) = entry.get("hashed_path").and_then(|v| v.as_str()) else {
+                continue;
+            };
+            if url_path == "/_frosh/runtime.js" {
+                runtime_js = hashed.to_owned();
+            } else if url_path.starts_with("/_frosh/") && url_path.ends_with("_bg.wasm") {
+                wasm_bg = Some(hashed.to_owned());
+            } else if url_path.starts_with("/_frosh/") && url_path.ends_with(".js") {
+                wasm_js = Some(hashed.to_owned());
+            }
+        }
+        Ok(Self {
+            runtime_js,
+            wasm_js,
+            wasm_bg,
+        })
+    }
+
+    pub fn render_boot_script(
+        &self,
+        has_islands: bool,
+        has_client_nav: bool,
+        csp_nonce: Option<&str>,
+    ) -> Option<String> {
+        if !has_islands && !has_client_nav {
+            return None;
+        }
+        let mut body = String::new();
+        if has_client_nav {
+            body.push_str(&format!(
+                "import{{installClientNav}}from\"{}\";installClientNav(window);",
+                self.runtime_js
+            ));
+        }
+        if let Some(ref wasm_js) = self.wasm_js {
+            body.push_str(&format!(
+                "import init,{{frosh_hydrate_document,frosh_hydrate_root}}from\"{wasm_js}\";"
+            ));
+            if let Some(ref wasm_bg) = self.wasm_bg {
+                body.push_str(&format!("await init({{module_or_path:\"{wasm_bg}\"}});"));
+            } else {
+                body.push_str("await init();");
+            }
+            body.push_str("window.__froshHydrateRoot=(r,s)=>frosh_hydrate_root(r,s);");
+            if has_islands {
+                body.push_str("frosh_hydrate_document();");
+            }
+        }
+        if body.is_empty() {
+            return None;
+        }
+        let nonce_attr = match csp_nonce {
+            Some(n) if !n.is_empty() => format!(" nonce=\"{n}\""),
+            _ => String::new(),
+        };
+        Some(format!(
+            "<script type=\"module\"{nonce_attr}>{body}</script>"
+        ))
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct RenderOptions {
     pub status: StatusCode,
     pub headers: HeaderMap,
     pub route_config: RouteConfig,
     pub current_path: Option<String>,
+    pub csp_nonce: Option<String>,
+    pub client_boot: Option<ClientBootConfig>,
 }
 
 impl Default for RenderOptions {
@@ -28,6 +141,8 @@ impl Default for RenderOptions {
             headers: HeaderMap::new(),
             route_config: RouteConfig::default(),
             current_path: None,
+            csp_nonce: None,
+            client_boot: None,
         }
     }
 }
@@ -152,7 +267,20 @@ pub fn render_page_with_assets(
         None => wrapped,
     };
     let with_head = inject_head_into_document(with_active);
-    let full_html = inject_state_script(with_head, &collected.state);
+    let with_state = inject_state_script(with_head, &collected.state);
+    let has_islands = !collected.state.islands.is_empty();
+    let has_client_nav = with_state.contains("f-client-nav");
+    let effective_boot = options
+        .client_boot
+        .as_ref()
+        .cloned()
+        .or_else(|| ClientBootConfig::from_manifest(assets));
+    let full_html = match effective_boot.and_then(|cfg| {
+        cfg.render_boot_script(has_islands, has_client_nav, options.csp_nonce.as_deref())
+    }) {
+        Some(script) => inject_before_body_end(with_state, &script),
+        None => with_state,
+    };
     append_vary_partial(&mut options.headers);
     let mut builder = Response::builder()
         .status(options.status)
@@ -205,6 +333,18 @@ pub fn render_partial_response(
         builder = builder.header(name, value);
     }
     builder.body(final_html)
+}
+
+fn inject_before_body_end(html: String, snippet: &str) -> String {
+    if let Some(pos) = html.rfind("</body>") {
+        let mut out = String::with_capacity(html.len() + snippet.len());
+        out.push_str(&html[..pos]);
+        out.push_str(snippet);
+        out.push_str(&html[pos..]);
+        out
+    } else {
+        format!("{html}{snippet}")
+    }
 }
 
 #[cfg(test)]
@@ -356,5 +496,45 @@ mod tests {
         assert!(!html.contains("content=\"base\""));
         assert!(html.contains("rel=\"canonical\""));
         assert!(html.contains("<body><article>Post Body</article></body>"));
+    }
+
+    // [spec:frosh:req:islands.client-boot/test]
+    #[tokio::test]
+    async fn client_boot_injects_module_script_when_needed() {
+        let mut manifest = crate::AssetManifest::default();
+        manifest.insert("/_frosh/runtime.js", "rt123");
+        manifest.insert("/_frosh/app.js", "js456");
+        manifest.insert("/_frosh/app_bg.wasm", "ws789");
+
+        let client = App::<()>::new()
+            .asset_manifest(manifest)
+            .with(crate::csp(crate::CspConfig::new("default-src 'self'")))
+            .app_wrapper(|inner| format!("<html><body>{inner}</body></html>"))
+            .get("/static", |ctx| async move {
+                ctx.render(rsx! { p { "No scripts" } })
+            })
+            .get("/nav", |ctx| async move {
+                ctx.render(rsx! {
+                    nav { "f-client-nav": "true",
+                        a { href: "/static", "Go" }
+                    }
+                })
+            })
+            .test_client();
+
+        let plain = client.get("/static").send().await;
+        plain.assert_status_is_ok();
+        let plain_html = plain.0.into_body().into_string().await.unwrap();
+        assert!(!plain_html.contains("<script"));
+
+        let nav = client.get("/nav").send().await;
+        nav.assert_status_is_ok();
+        let nav_html = nav.0.into_body().into_string().await.unwrap();
+        assert!(nav_html.contains("<script type=\"module\" nonce=\""));
+        assert!(nav_html.contains("/_frosh/runtime.js?__frosh=rt123"));
+        assert!(nav_html.contains("/_frosh/app.js?__frosh=js456"));
+        assert!(nav_html.contains("/_frosh/app_bg.wasm?__frosh=ws789"));
+        assert!(nav_html.contains("window.__froshHydrateRoot="));
+        assert!(nav_html.contains("installClientNav(window)"));
     }
 }

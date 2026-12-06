@@ -326,6 +326,16 @@ impl<S: Clone + Send + Sync + 'static> Context<S> {
         if options.current_path.is_none() {
             options.current_path = Some(self.url().path().to_owned());
         }
+        if options.csp_nonce.is_none() {
+            options.csp_nonce = self.csp_nonce().map(ToOwned::to_owned);
+        }
+        if options.client_boot.is_none() {
+            options.client_boot = self
+                .req
+                .extensions()
+                .get::<crate::ssr::ClientBootConfig>()
+                .cloned();
+        }
         let empty = AssetManifest::default();
         let manifest = self
             .req

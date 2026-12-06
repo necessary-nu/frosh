@@ -41,7 +41,7 @@ pub use security::{
     CorsConfig, CspConfig, CspNonce, CsrfConfig, CsrfToken, IpFilterConfig, IpNet, TrailingSlash,
     cors, csp, csrf, ip_filter, trailing_slashes,
 };
-pub use ssr::{RenderOptions, render_element, render_page_response};
+pub use ssr::{ClientBootConfig, RenderOptions, render_element, render_page_response};
 pub use streaming::{SuspenseCollector, render_async_page, render_streaming_response};
 pub use ws::{SinkExt, StreamExt, WebSocket, WebSocketStream, WsMessage};
 

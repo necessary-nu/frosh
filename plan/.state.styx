@@ -1,6 +1,6 @@
 schema_version 7
 
-last_sync_at 2026-12-06T22:41:12.354367Z
+last_sync_at 2026-12-06T22:45:07.820392Z
 
 rule_versions (
     {id app.base-path, version 0}
@@ -213,7 +213,13 @@ impl_evidence (
         {id islands.client-head, version 0}
         {id islands.real-hydration, version 0}
     )}
-    {id islands.js-bundle}
+    {id islands.js-bundle, covered_rules (
+        islands.js-bundle
+    ), covered_claims (
+        {impl_name main, rule islands.js-bundle}
+    ), rule_versions_seen (
+        {id islands.js-bundle, version 0}
+    )}
     {id islands.js-island, covered_rules (
         islands.js-island
     ), covered_claims (

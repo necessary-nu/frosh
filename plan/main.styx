@@ -401,6 +401,14 @@ children (
                     main ([spec:frosh:req:islands.js-bundle])
                 }
                 deps (islands.js-island cli.build)
+                log (
+                    {
+                        at 2026-12-06T22:41:27.021292Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
 
             {

@@ -4,8 +4,11 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use frosh_build::JsFrameworkAdapter;
 use frosh_server::content_hash;
 use serde::{Deserialize, Serialize};
+
+use crate::js_bundle::{JsBundler, bundle_js_islands};
 
 pub const BUNDLED_RUNTIME_JS: &str = include_str!("../../../js/runtime.js");
 
@@ -50,6 +53,8 @@ pub struct BuildConfig {
     pub assets_dir: PathBuf,
     pub scss_entrypoints: Vec<PathBuf>,
     pub runtime_js: Option<PathBuf>,
+    pub js_bundler: JsBundler,
+    pub js_adapter: JsFrameworkAdapter,
 }
 
 impl BuildConfig {
@@ -65,6 +70,8 @@ impl BuildConfig {
             release: false,
             embed: false,
             runtime_js: None,
+            js_bundler: JsBundler::Auto,
+            js_adapter: JsFrameworkAdapter::Auto,
         }
     }
 }
@@ -419,6 +426,20 @@ pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result
         )?;
     }
 
+    // [spec:frosh:req:islands.js-bundle]
+    let bundled_js = bundle_js_islands(
+        &config.project_dir,
+        &config.out_dir,
+        config.js_bundler,
+        config.js_adapter,
+        config.release,
+        runner,
+    )?;
+    for (url_path, bundled_file) in &bundled_js {
+        let bytes = fs::read(bundled_file)?;
+        write_asset(&assets_dir, url_path, &bytes, false, &mut manifest)?;
+    }
+
     let manifest_path = config.out_dir.join("frosh-assets.json");
     let manifest_json = serde_json::to_string_pretty(&manifest).map_err(io::Error::other)?;
     fs::write(&manifest_path, manifest_json)?;
@@ -616,6 +637,40 @@ mod tests {
         )
         .unwrap();
         assert!(written.contains("a{color:#0969da}"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    // [spec:frosh:req:islands.js-bundle/test]
+    #[test]
+    fn build_bundles_js_islands_into_client_boot_manifest() {
+        let root = temp_project("js-island-app");
+        fs::create_dir_all(root.join("js_islands")).unwrap();
+        fs::write(
+            root.join("js_islands/Chart.js"),
+            "export function mount(el) { el.dataset.ok = '1'; }\n",
+        )
+        .unwrap();
+
+        let mut cfg = BuildConfig::for_project(&root);
+        cfg.js_bundler = crate::js_bundle::JsBundler::CopyEsm;
+        let runner = StubRunner::new();
+        let output = run_build(&cfg, &runner).unwrap();
+
+        let js_entry = output
+            .manifest
+            .entries
+            .get("/_frosh/js/Chart.js")
+            .expect("bundled /_frosh/js/Chart.js in manifest");
+        assert!(js_entry.hashed_path.starts_with("/_frosh/js/Chart."));
+        assert!(js_entry.hashed_path.ends_with(".js"));
+
+        let boot = frosh_server::ClientBootConfig::from_build_manifest(&output.manifest_path)
+            .expect("load ClientBootConfig");
+        assert_eq!(
+            boot.js_islands.get("Chart").map(String::as_str),
+            Some(js_entry.hashed_path.as_str())
+        );
 
         let _ = fs::remove_dir_all(&root);
     }

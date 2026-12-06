@@ -19,6 +19,7 @@ pub const LIVE_RELOAD_CLIENT_JS: &str = r#"(() => {
 pub enum ChangeKind {
     Ignored,
     Static,
+    JsIslandOnly,
     IslandOnly,
     Server,
 }
@@ -26,6 +27,7 @@ pub enum ChangeKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReloadEvent {
     StaticAsset,
+    JsIslandBundle,
     IslandBundle,
     FullReload,
 }
@@ -34,6 +36,7 @@ impl ReloadEvent {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::StaticAsset => "static",
+            Self::JsIslandBundle => "js-island",
             Self::IslandBundle => "island",
             Self::FullReload => "full",
         }
@@ -44,6 +47,7 @@ impl ReloadEvent {
 pub enum DevReaction {
     Noop,
     ReloadedStatic,
+    RebuiltJsIslands,
     RebuiltIslands,
     RestartedServer,
 }
@@ -162,6 +166,17 @@ pub fn classify_path(project_dir: &Path, path: &Path) -> ChangeKind {
     }
     if parts[0] == "static" || parts[0] == "public" {
         return ChangeKind::Static;
+    }
+    let is_js_ext = matches!(
+        path.extension().and_then(|e| e.to_str()),
+        Some("js" | "mjs" | "ts" | "tsx" | "jsx")
+    );
+    if parts[0] == "js_islands"
+        || (is_js_ext
+            && (parts[0] == "islands"
+                || (parts.len() >= 2 && parts[0] == "src" && parts[1] == "islands")))
+    {
+        return ChangeKind::JsIslandOnly;
     }
     if parts[0] == "islands"
         || (parts.len() >= 2 && parts[0] == "src" && parts[1] == "islands")
@@ -364,6 +379,18 @@ impl<'a, P: ServerProcess, B: ReloadBroadcaster> DevSession<'a, P, B> {
             ChangeKind::Static => {
                 self.broadcaster.notify(ReloadEvent::StaticAsset);
                 Ok(DevReaction::ReloadedStatic)
+            }
+            ChangeKind::JsIslandOnly => {
+                let _ = crate::js_bundle::bundle_js_islands(
+                    &self.config.project_dir,
+                    &self.config.out_dir,
+                    crate::js_bundle::JsBundler::Auto,
+                    frosh_build::JsFrameworkAdapter::Auto,
+                    false,
+                    self.runner,
+                )?;
+                self.broadcaster.notify(ReloadEvent::JsIslandBundle);
+                Ok(DevReaction::RebuiltJsIslands)
             }
             ChangeKind::IslandOnly => {
                 for spec in self.wasm_rebuild_commands() {

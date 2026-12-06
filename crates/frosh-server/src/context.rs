@@ -8,6 +8,7 @@ use poem::{Endpoint, IntoResponse, Request, Response};
 
 use crate::info::ConnectionInfo;
 use crate::layout::{LayoutChain, RouteConfig};
+use crate::security::{CspNonce, CsrfToken};
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 pub type RouteResult = poem::Result<Response>;
@@ -244,6 +245,24 @@ impl<S: Clone + Send + Sync + 'static> Context<S> {
 
     pub fn layouts(&self) -> &LayoutChain {
         &self.layouts
+    }
+
+    pub fn csrf_token(&self) -> Option<&str> {
+        self.req
+            .extensions()
+            .get::<CsrfToken>()
+            .map(|t| t.0.as_str())
+    }
+
+    pub fn csp_nonce(&self) -> Option<&str> {
+        self.req
+            .extensions()
+            .get::<CspNonce>()
+            .map(|n| n.0.as_str())
+    }
+
+    pub(crate) fn into_parts(self) -> (Request, S, ConnectionInfo, LayoutChain, Option<Next<S>>) {
+        (self.req, self.state, self.info, self.layouts, self.next)
     }
 
     // [spec:frosh:sem:app.layout-hooks]

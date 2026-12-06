@@ -1,6 +1,6 @@
 schema_version 7
 
-last_sync_at 2026-12-06T17:16:15.708377Z
+last_sync_at 2026-12-06T17:21:04.409684Z
 
 rule_versions (
     {id app.base-path, version 0}
@@ -120,6 +120,25 @@ impl_evidence (
         {id app.layout-hooks, version 0}
         {id app.mount-app, version 0}
         {id app.trust-proxy, version 0}
+    )}
+    {id security.middleware, covered_rules (
+        security.cors
+        security.csp
+        security.csrf
+        security.ip-filter
+        security.trailing-slashes
+    ), covered_claims (
+        {impl_name main, rule security.cors}
+        {impl_name main, rule security.csp}
+        {impl_name main, rule security.csrf}
+        {impl_name main, rule security.ip-filter}
+        {impl_name main, rule security.trailing-slashes}
+    ), rule_versions_seen (
+        {id security.cors, version 0}
+        {id security.csp, version 0}
+        {id security.csrf, version 0}
+        {id security.ip-filter, version 0}
+        {id security.trailing-slashes, version 0}
     )}
 )
 

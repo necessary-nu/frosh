@@ -6,6 +6,8 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+frosh-core.workspace = true
+getrandom.workspace = true
 poem.workspace = true
 
 [dev-dependencies]

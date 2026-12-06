@@ -240,6 +240,14 @@ children (
                     )
                 }
                 deps (app.composition)
+                log (
+                    {
+                        at 2026-12-06T17:17:12.693503Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
         )
     }

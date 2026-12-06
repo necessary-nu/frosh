@@ -412,6 +412,11 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
         self
     }
 
+    pub fn with(mut self, middleware: impl Middleware<S>) -> Self {
+        self.middlewares.push(Arc::new(middleware));
+        self
+    }
+
     pub fn into_endpoint(self) -> BoxEndpoint<'static> {
         let mut inner = Route::new();
         for (path, map) in self.routes {

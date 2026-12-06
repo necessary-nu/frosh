@@ -1,0 +1,228 @@
+mod cors;
+mod csp;
+mod csrf;
+mod ip_filter;
+mod trailing_slashes;
+
+pub use cors::{CorsConfig, CorsMiddleware, cors};
+pub use csp::{CspConfig, CspMiddleware, CspNonce, csp};
+pub use csrf::{CsrfConfig, CsrfMiddleware, CsrfToken, csrf};
+pub use ip_filter::{IpFilterConfig, IpFilterMiddleware, IpNet, ip_filter};
+pub use trailing_slashes::{TrailingSlash, TrailingSlashesMiddleware, trailing_slashes};
+
+pub(crate) fn random_hex(bytes: usize) -> String {
+    let mut buf = vec![0u8; bytes];
+    getrandom::fill(&mut buf).expect("OS CSPRNG unavailable");
+    let mut out = String::with_capacity(bytes * 2);
+    for b in buf {
+        use std::fmt::Write;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
+
+pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+#[cfg(test)]
+mod tests {
+    use poem::http::{Method, StatusCode, header};
+
+    use crate::App;
+    use crate::security::{
+        CorsConfig, CspConfig, CsrfConfig, IpFilterConfig, TrailingSlash, cors, csp, csrf,
+        ip_filter, trailing_slashes,
+    };
+
+    // [spec:frosh:req:security.cors/test]
+    #[tokio::test]
+    async fn cors_handles_preflight_and_actual_requests() {
+        let cfg = CorsConfig::default()
+            .allow_origin("https://app.example")
+            .allow_methods([Method::GET, Method::POST])
+            .allow_headers(["x-custom", "content-type"])
+            .expose_headers(["x-total"])
+            .max_age(600)
+            .allow_credentials(true);
+
+        let client = App::<()>::new()
+            .with(cors(cfg))
+            .get("/data", |_ctx| async { "ok" })
+            .test_client();
+
+        let pre = client
+            .options("/data")
+            .header(header::ORIGIN, "https://app.example")
+            .header(header::ACCESS_CONTROL_REQUEST_METHOD, "POST")
+            .header(header::ACCESS_CONTROL_REQUEST_HEADERS, "x-custom")
+            .send()
+            .await;
+        pre.assert_status_is_ok();
+        pre.assert_header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "https://app.example");
+        pre.assert_header(header::ACCESS_CONTROL_ALLOW_CREDENTIALS, "true");
+        pre.assert_header(header::ACCESS_CONTROL_MAX_AGE, "600");
+
+        let get = client
+            .get("/data")
+            .header(header::ORIGIN, "https://app.example")
+            .send()
+            .await;
+        get.assert_status_is_ok();
+        get.assert_header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "https://app.example");
+        get.assert_header(header::ACCESS_CONTROL_EXPOSE_HEADERS, "x-total");
+    }
+
+    // [spec:frosh:req:security.csrf/test]
+    #[tokio::test]
+    async fn csrf_rejects_cross_origin_and_validates_token() {
+        let client = App::<()>::new()
+            .with(csrf(CsrfConfig::default().require_token(true)))
+            .get("/form", |ctx| async move {
+                ctx.csrf_token().unwrap_or_default().to_owned()
+            })
+            .post("/submit", |_ctx| async { "saved" })
+            .test_client();
+
+        let get = client.get("/form").send().await;
+        get.assert_status_is_ok();
+        let token = get.0.into_body().into_string().await.unwrap();
+        assert_eq!(token.len(), 32);
+
+        let cross = client
+            .post("/submit")
+            .header("sec-fetch-site", "cross-site")
+            .header(header::ORIGIN, "https://evil.example")
+            .header(header::HOST, "good.example")
+            .send()
+            .await;
+        cross.assert_status(StatusCode::FORBIDDEN);
+
+        let missing_tok = client
+            .post("/submit")
+            .header("sec-fetch-site", "same-origin")
+            .header(header::COOKIE, format!("_frosh_csrf={token}"))
+            .send()
+            .await;
+        missing_tok.assert_status(StatusCode::FORBIDDEN);
+
+        let ok = client
+            .post("/submit")
+            .header("sec-fetch-site", "same-origin")
+            .header(header::ORIGIN, "https://good.example")
+            .header(header::HOST, "good.example")
+            .header(header::COOKIE, format!("_frosh_csrf={token}"))
+            .header("x-csrf-token", &token)
+            .send()
+            .await;
+        ok.assert_status_is_ok();
+        ok.assert_text("saved").await;
+    }
+
+    // [spec:frosh:req:security.csp/test]
+    #[tokio::test]
+    async fn csp_emits_header_and_per_request_nonce() {
+        let client = App::<()>::new()
+            .with(csp(CspConfig::new(
+                "default-src 'self'; script-src 'nonce-{nonce}'",
+            )))
+            .get("/page", |ctx| async move {
+                ctx.csp_nonce().unwrap_or_default().to_owned()
+            })
+            .test_client();
+
+        let r1 = client.get("/page").send().await;
+        r1.assert_status_is_ok();
+        let h1 =
+            r1.0.headers()
+                .get(header::CONTENT_SECURITY_POLICY)
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .to_owned();
+        let n1 = r1.0.into_body().into_string().await.unwrap();
+        assert!(h1.contains(&format!("'nonce-{n1}'")));
+
+        let r2 = client.get("/page").send().await;
+        let n2 = r2.0.into_body().into_string().await.unwrap();
+        assert_ne!(n1, n2);
+
+        let ro_client = App::<()>::new()
+            .with(csp(CspConfig::new("default-src 'none'").report_only(true)))
+            .get("/ro", |_ctx| async { "ok" })
+            .test_client();
+        let ro = ro_client.get("/ro").send().await;
+        ro.assert_header(
+            header::CONTENT_SECURITY_POLICY_REPORT_ONLY,
+            "default-src 'none'",
+        );
+    }
+
+    // [spec:frosh:req:security.ip-filter/test]
+    #[tokio::test]
+    async fn ip_filter_enforces_cidr_allow_and_deny() {
+        let cfg = IpFilterConfig::default()
+            .allow("10.0.0.0/8".parse().unwrap())
+            .deny("10.0.0.99/32".parse().unwrap());
+
+        let client = App::<()>::new()
+            .trust_proxy(true)
+            .with(ip_filter(cfg))
+            .get("/secret", |_ctx| async { "ok" })
+            .test_client();
+
+        let allowed = client
+            .get("/secret")
+            .header("x-forwarded-for", "10.1.2.3")
+            .send()
+            .await;
+        allowed.assert_status_is_ok();
+
+        let denied = client
+            .get("/secret")
+            .header("x-forwarded-for", "10.0.0.99")
+            .send()
+            .await;
+        denied.assert_status(StatusCode::FORBIDDEN);
+
+        let outside = client
+            .get("/secret")
+            .header("x-forwarded-for", "198.51.100.5")
+            .send()
+            .await;
+        outside.assert_status(StatusCode::FORBIDDEN);
+    }
+
+    // [spec:frosh:req:security.trailing-slashes/test]
+    #[tokio::test]
+    async fn trailing_slashes_redirects_and_preserves_query() {
+        let never = App::<()>::new()
+            .with(trailing_slashes(TrailingSlash::Never))
+            .get("/", |_ctx| async { "root" })
+            .get("/about", |_ctx| async { "about" })
+            .test_client();
+
+        never.get("/").send().await.assert_status_is_ok();
+        let r = never.get("/about/?tab=1").send().await;
+        r.assert_status(StatusCode::PERMANENT_REDIRECT);
+        r.assert_header(header::LOCATION, "/about?tab=1");
+
+        let always = App::<()>::new()
+            .with(trailing_slashes(TrailingSlash::Always))
+            .get("/", |_ctx| async { "root" })
+            .get("/about/", |_ctx| async { "about" })
+            .test_client();
+
+        always.get("/").send().await.assert_status_is_ok();
+        let r = always.get("/about?tab=2").send().await;
+        r.assert_status(StatusCode::PERMANENT_REDIRECT);
+        r.assert_header(header::LOCATION, "/about/?tab=2");
+    }
+}

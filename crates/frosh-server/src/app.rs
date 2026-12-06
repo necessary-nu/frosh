@@ -12,6 +12,7 @@ use crate::context::{
     Context, ErrorHandler, FnErrorHandler, FnHandler, FnMiddleware, Handler, IntoRouteResult,
     Middleware, Next, RequestEnvelope,
 };
+use crate::fs_routes::FsRouter;
 use crate::info::ConnectionInfo;
 use crate::layout::LayoutChain;
 
@@ -114,7 +115,37 @@ struct AppEndpoint<S> {
     not_found: Option<Arc<dyn Handler<S>>>,
 }
 
-fn clone_request_head(req: &Request) -> Request {
+struct FallbackEndpoint {
+    primary: BoxEndpoint<'static>,
+    fallback: BoxEndpoint<'static>,
+}
+
+impl Endpoint for FallbackEndpoint {
+    type Output = Response;
+
+    async fn call(&self, mut req: Request) -> poem::Result<Self::Output> {
+        let head = clone_request_head(&req);
+        let body_bytes = req.take_body().into_bytes().await?;
+        let extensions = req.extensions().clone();
+
+        let mut primary_req = clone_request_head(&head);
+        primary_req.set_body(body_bytes.clone());
+        *primary_req.extensions_mut() = extensions.clone();
+
+        match self.primary.call(primary_req).await {
+            Ok(resp) => Ok(resp),
+            Err(err) if err.is::<poem::error::NotFoundError>() => {
+                let mut fb_req = head;
+                fb_req.set_body(body_bytes);
+                *fb_req.extensions_mut() = extensions;
+                self.fallback.call(fb_req).await
+            }
+            Err(err) => Err(err),
+        }
+    }
+}
+
+pub(crate) fn clone_request_head(req: &Request) -> Request {
     let mut builder = Request::builder()
         .method(req.method().clone())
         .uri(req.uri().clone())
@@ -215,6 +246,7 @@ pub struct App<S = ()> {
     routes: Vec<(String, MethodMap<S>)>,
     route_index: HashMap<String, usize>,
     mounts: Vec<(String, BoxEndpoint<'static>)>,
+    fs_routers: Vec<FsRouter<S>>,
     middlewares: Vec<Arc<dyn Middleware<S>>>,
     layouts: LayoutChain,
     on_error: Option<Arc<dyn ErrorHandler<S>>>,
@@ -242,6 +274,7 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
             routes: Vec::new(),
             route_index: HashMap::new(),
             mounts: Vec::new(),
+            fs_routers: Vec::new(),
             middlewares: Vec::new(),
             layouts: LayoutChain::default(),
             on_error: None,
@@ -417,6 +450,11 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
         self
     }
 
+    pub fn fs_routes(mut self, router: FsRouter<S>) -> Self {
+        self.fs_routers.push(router);
+        self
+    }
+
     pub fn into_endpoint(self) -> BoxEndpoint<'static> {
         let mut inner = Route::new();
         for (path, map) in self.routes {
@@ -432,10 +470,21 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
             inner = inner.nest(prefix, sub_ep);
         }
 
+        let mut terminal = inner.boxed();
+        for fs_router in self.fs_routers {
+            let fs_ep =
+                fs_router.into_endpoint(self.state.clone(), self.trust_proxy, self.layouts.clone());
+            terminal = FallbackEndpoint {
+                primary: terminal,
+                fallback: fs_ep,
+            }
+            .boxed();
+        }
+
         let terminal = if self.base_path.is_empty() {
-            inner.boxed()
+            terminal
         } else {
-            Route::new().nest(self.base_path, inner).boxed()
+            Route::new().nest(self.base_path, terminal).boxed()
         };
 
         AppEndpoint {

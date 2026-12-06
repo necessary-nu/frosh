@@ -7,6 +7,8 @@ use poem::endpoint::BoxEndpoint;
 use poem::http::{StatusCode, Uri, header};
 use poem::{Endpoint, IntoResponse, Request, Response};
 
+use crate::error::HttpError;
+use crate::fs_routes::{FromParams, MatchedParams};
 use crate::info::ConnectionInfo;
 use crate::layout::{LayoutChain, RouteConfig};
 use crate::security::{CspNonce, CsrfToken};
@@ -230,7 +232,24 @@ impl<S: Clone + Send + Sync + 'static> Context<S> {
     }
 
     pub fn param(&self, name: &str) -> Option<&str> {
+        if let Some(matched) = self.req.extensions().get::<MatchedParams>()
+            && let Some(val) = matched.0.get(name)
+        {
+            return Some(val.as_str());
+        }
         self.req.raw_path_param(name)
+    }
+
+    // [spec:frosh:req:routing.typed-params]
+    pub fn typed_params<T: FromParams>(&self) -> Result<T, HttpError> {
+        let empty = std::collections::HashMap::new();
+        let map = self
+            .req
+            .extensions()
+            .get::<MatchedParams>()
+            .map(|m| &m.0)
+            .unwrap_or(&empty);
+        T::from_params(map)
     }
 
     pub fn state(&self) -> &S {

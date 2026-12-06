@@ -128,6 +128,14 @@ children (
                     main ([spec:frosh:req:routing.typed-params] [spec:frosh:sem:routing.specificity] [spec:frosh:req:routing.auto-get-and-methods])
                 }
                 deps (routing.scanner)
+                log (
+                    {
+                        at 2026-12-06T17:32:28.235468Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
         )
     }

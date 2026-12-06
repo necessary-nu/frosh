@@ -316,9 +316,57 @@ pub fn format_rerun_directives(tree: &RouteTree) -> Vec<String> {
         .collect()
 }
 
+fn route_struct_name(module_path: &str) -> String {
+    let mut name = String::new();
+    for segment in module_path.split("::") {
+        let cleaned = segment.trim_matches(|c: char| matches!(c, '(' | ')' | '[' | ']' | '.'));
+        for part in cleaned.split(|c: char| !c.is_ascii_alphanumeric()) {
+            let mut chars = part.chars();
+            if let Some(first) = chars.next() {
+                name.push(first.to_ascii_uppercase());
+                name.extend(chars);
+            }
+        }
+    }
+    if name.is_empty() {
+        name.push_str("Root");
+    }
+    name.push_str("Params");
+    name
+}
+
+// [spec:frosh:req:routing.typed-params]
+pub fn generate_typed_params(tree: &RouteTree) -> String {
+    let mut out = String::new();
+    for r in &tree.routes {
+        if r.param_names.is_empty() {
+            continue;
+        }
+        let struct_name = route_struct_name(&r.module_path);
+        out.push_str(&format!(
+            "#[derive(Clone, Debug, PartialEq, Eq)]\npub struct {struct_name} {{\n"
+        ));
+        for p in &r.param_names {
+            out.push_str(&format!("    pub {p}: String,\n"));
+        }
+        out.push_str("}\n\n");
+        out.push_str(&format!(
+            "impl {struct_name} {{\n    pub fn from_map(map: &::std::collections::HashMap<String, String>) -> Result<Self, String> {{\n        Ok(Self {{\n"
+        ));
+        for p in &r.param_names {
+            out.push_str(&format!(
+                "            {p}: map.get({p:?}).cloned().ok_or_else(|| format!(\"missing param `{p}`\"))?,\n"
+            ));
+        }
+        out.push_str("        })\n    }\n}\n\n");
+    }
+    out
+}
+
 // [spec:frosh:req:routing.codegen-determinism]
 pub fn generate_routes_manifest(tree: &RouteTree) -> String {
-    let mut out = String::from(
+    let mut out = generate_typed_params(tree);
+    out.push_str(
         "#[derive(Clone, Copy, Debug, PartialEq, Eq)]\npub struct RouteManifestEntry {\n    pub url_pattern: &'static str,\n    pub module_path: &'static str,\n    pub params: &'static [&'static str],\n    pub app_wrapper: Option<&'static str>,\n    pub layouts: &'static [&'static str],\n    pub middlewares: &'static [&'static str],\n    pub error_handler: Option<&'static str>,\n}\n\npub const ROUTE_MANIFEST: &[RouteManifestEntry] = &[\n",
     );
     for r in &tree.routes {
@@ -480,6 +528,10 @@ mod tests {
         let m2 = generate_routes_manifest(&second);
         assert_eq!(m1, m2);
         assert!(m1.contains("url_pattern: \"/blog/:slug\""));
+        assert!(m1.contains("pub struct RoutesBlogSlugParams"));
+        assert!(m1.contains("pub slug: String"));
+        assert!(m1.contains("pub struct RoutesBlogRestParams"));
+        assert!(m1.contains("pub rest: String"));
 
         let _ = fs::remove_dir_all(&dir);
     }

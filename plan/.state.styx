@@ -1,6 +1,6 @@
 schema_version 7
 
-last_sync_at 2026-12-06T17:31:56.079226Z
+last_sync_at 2026-12-06T17:35:00.417447Z
 
 rule_versions (
     {id app.base-path, version 0}
@@ -139,6 +139,19 @@ impl_evidence (
         {id islands.is-browser, version 0}
         {id islands.outermost-nesting, version 0}
         {id islands.ssr-boundary, version 0}
+    )}
+    {id routing.dispatch, covered_rules (
+        routing.auto-get-and-methods
+        routing.specificity
+        routing.typed-params
+    ), covered_claims (
+        {impl_name main, rule routing.auto-get-and-methods}
+        {impl_name main, rule routing.specificity}
+        {impl_name main, rule routing.typed-params}
+    ), rule_versions_seen (
+        {id routing.auto-get-and-methods, version 0}
+        {id routing.specificity, version 0}
+        {id routing.typed-params, version 0}
     )}
     {id routing.scanner, covered_rules (
         routing.codegen-determinism

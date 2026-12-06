@@ -23,6 +23,18 @@ impl LayoutChain {
         self.layouts.push(Arc::new(layout));
     }
 
+    pub fn extend(&self, child: &LayoutChain) -> LayoutChain {
+        let mut layouts = self.layouts.clone();
+        layouts.extend(child.layouts.iter().cloned());
+        LayoutChain {
+            app_wrapper: child
+                .app_wrapper
+                .clone()
+                .or_else(|| self.app_wrapper.clone()),
+            layouts,
+        }
+    }
+
     // [spec:frosh:sem:app.layout-hooks]
     pub fn apply(&self, mut html: String, config: &RouteConfig) -> String {
         if !config.skip_inherited_layouts {

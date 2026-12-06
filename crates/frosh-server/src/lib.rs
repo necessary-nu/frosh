@@ -1,6 +1,7 @@
 mod app;
 mod context;
 mod error;
+mod fs_routes;
 mod info;
 mod layout;
 mod middleware_list;
@@ -14,6 +15,7 @@ pub use context::{
 };
 pub use error::{HttpError, MethodNotAllowedError, NotFoundError};
 pub use frosh_core::CsrfInput;
+pub use fs_routes::{FromParams, FsRoute, FsRouter};
 pub use info::ConnectionInfo;
 pub use layout::{LayoutChain, LayoutFn, RouteConfig};
 pub use middleware_list::{IntoMiddlewareStack, MiddlewareGroup, SharedMiddleware, middleware_fn};

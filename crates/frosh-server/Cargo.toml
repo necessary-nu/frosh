@@ -11,6 +11,7 @@ dioxus-ssr.workspace = true
 frosh-core.workspace = true
 getrandom.workspace = true
 poem.workspace = true
+tokio.workspace = true
 
 [dev-dependencies]
 tokio.workspace = true

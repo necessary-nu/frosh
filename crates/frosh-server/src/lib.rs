@@ -1,4 +1,5 @@
 mod app;
+pub mod assets;
 mod context;
 mod error;
 mod fs_routes;
@@ -9,6 +10,10 @@ pub mod security;
 pub mod ssr;
 
 pub use app::App;
+pub use assets::{
+    EmbeddedAsset, EmbeddedAssets, StaticFilesMiddleware, content_hash, mime_from_path,
+    static_files, static_files_embedded,
+};
 pub use context::{
     Context, ErrorHandler, FallibleResponse, Handler, IntoRouteResult, Middleware, Next,
     PlainResponse, RouteResult,

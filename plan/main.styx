@@ -241,6 +241,14 @@ children (
                     main ([spec:frosh:req:assets.static-serving] [spec:frosh:req:assets.single-binary-embed])
                 }
                 deps (app.builder)
+                log (
+                    {
+                        at 2026-12-06T17:35:32.742971Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
 
             {

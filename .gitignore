@@ -1,0 +1,6 @@
+/target
+/pkg
+/dist
+/.nplan/
+.DS_Store
+*.swp

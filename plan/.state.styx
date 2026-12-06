@@ -1,5 +1,7 @@
 schema_version 7
 
+last_sync_at 2026-12-06T16:47:25.59736Z
+
 rule_versions (
     {id app.builder, version 0}
     {id app.method-routing, version 0}
@@ -31,4 +33,8 @@ derived_priorities (
     {id ssr.streaming, priority 2, derived_at 2026-12-06T16:43:30.950911Z}
 )
 
-onboarding {kind @init, phase 2}
+assertions (
+    {id app.builder, kind @doing, author "brendan@necessary.nu", at 2026-12-06T16:43:40.185196Z}
+)
+
+onboarding {kind @init, phase 4}

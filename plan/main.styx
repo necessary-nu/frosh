@@ -22,6 +22,14 @@ children (
                         [spec:frosh:req:app.redirect-safety]
                     )
                 }
+                log (
+                    {
+                        at 2026-12-06T16:43:40.185196Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
 
             {

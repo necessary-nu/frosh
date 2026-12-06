@@ -1,4 +1,21 @@
-platforms ()
+platforms (
+    {
+        platform rust
+        files ("Cargo.toml" "crates/**/*.rs" "crates/**/Cargo.toml")
+        checks {
+            format {
+                cmd "cargo fmt --all -- --check"
+                fix "cargo fmt --all"
+            }
+            lint {
+                cmd "cargo clippy --workspace --all-targets -- -D warnings"
+            }
+            test {
+                cmd "cargo test --workspace"
+            }
+        }
+    }
+)
 
 commit {
     type-prefix "required"

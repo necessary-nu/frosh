@@ -6,7 +6,7 @@ use poem::{Endpoint, Request, Response};
 
 use crate::context::{BoxFuture, Context, Middleware, Next, RouteResult};
 use crate::info::ConnectionInfo;
-use crate::layout::LayoutChain;
+use crate::layout::{LayoutChain, RsxLayoutChain};
 
 #[derive(Clone, Debug, Default)]
 pub struct CorsConfig {
@@ -93,7 +93,13 @@ impl CorsConfig {
     }
 }
 
-type NextSlot<S> = (S, ConnectionInfo, LayoutChain, Option<Next<S>>);
+type NextSlot<S> = (
+    S,
+    ConnectionInfo,
+    LayoutChain,
+    RsxLayoutChain<S>,
+    Option<Next<S>>,
+);
 
 struct OnceNext<S> {
     slot: Mutex<Option<NextSlot<S>>>,
@@ -103,7 +109,7 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for OnceNext<S> {
     type Output = Response;
 
     async fn call(&self, req: Request) -> poem::Result<Self::Output> {
-        let (state, info, layouts, next) = self
+        let (state, info, layouts, rsx_layouts, next) = self
             .slot
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -112,8 +118,8 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for OnceNext<S> {
                 poem::Error::from_status(poem::http::StatusCode::INTERNAL_SERVER_ERROR)
             })?;
         let ctx = match next {
-            Some(n) => Context::with_next(req, state, info, layouts, n),
-            None => Context::new(req, state, info, layouts),
+            Some(n) => Context::with_next_rsx(req, state, info, layouts, rsx_layouts, n),
+            None => Context::new_with_rsx(req, state, info, layouts, rsx_layouts),
         };
         ctx.next().await
     }
@@ -127,9 +133,9 @@ impl<S: Clone + Send + Sync + 'static> Middleware<S> for CorsMiddleware {
     fn call(&self, ctx: Context<S>) -> BoxFuture<'static, RouteResult> {
         let poem_cors = Arc::clone(&self.poem_cors);
         Box::pin(async move {
-            let (req, state, info, layouts, next) = ctx.into_parts();
+            let (req, state, info, layouts, rsx_layouts, next) = ctx.into_parts();
             let ep = OnceNext {
-                slot: Mutex::new(Some((state, info, layouts, next))),
+                slot: Mutex::new(Some((state, info, layouts, rsx_layouts, next))),
             };
             poem_cors.as_ref().transform(ep).call(req).await
         })

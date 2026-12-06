@@ -23,14 +23,14 @@ pub use assets::{
 };
 pub use context::{
     Context, ErrorHandler, FallibleResponse, Handler, IntoRouteResult, Middleware, Next,
-    PlainResponse, RouteResult,
+    PageRenderer, PlainResponse, RouteResult,
 };
 pub use error::{HttpError, MethodNotAllowedError, NotFoundError};
 pub use fingerprint::{AssetManifest, asset, asset_srcset, rewrite_img_locks, with_asset_manifest};
 pub use frosh_core::CsrfInput;
 pub use fs_routes::{FromParams, FsRoute, FsRouter};
 pub use info::ConnectionInfo;
-pub use layout::{LayoutChain, LayoutFn, RouteConfig};
+pub use layout::{LayoutChain, LayoutFn, RouteConfig, RsxLayoutChain, RsxLayoutFn};
 pub use middleware_list::{IntoMiddlewareStack, MiddlewareGroup, SharedMiddleware, middleware_fn};
 pub use otel::{
     OtelConfig, OtelMiddleware, SpanRecord, TraceContext, TraceSampler, opentelemetry,

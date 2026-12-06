@@ -140,6 +140,7 @@ pub struct RenderOptions {
     pub current_path: Option<String>,
     pub csp_nonce: Option<String>,
     pub client_boot: Option<ClientBootConfig>,
+    pub ensure_doctype: bool,
 }
 
 impl Default for RenderOptions {
@@ -151,6 +152,7 @@ impl Default for RenderOptions {
             current_path: None,
             csp_nonce: None,
             client_boot: None,
+            ensure_doctype: false,
         }
     }
 }
@@ -268,7 +270,8 @@ pub fn render_page_with_assets(
 ) -> Response {
     let collected = with_asset_manifest(assets, || collect_islands(|| render_element(element)));
     let locked = rewrite_img_locks(&collected.html, assets);
-    let with_partials = materialize_partial_markers(&locked);
+    let with_doc = frosh_core::unwrap_document_element(locked);
+    let with_partials = materialize_partial_markers(&with_doc);
     let wrapped = layouts.apply(with_partials, &options.route_config);
     let with_active = match &options.current_path {
         Some(path) => mark_active_links(&wrapped, path),
@@ -288,6 +291,11 @@ pub fn render_page_with_assets(
     }) {
         Some(script) => inject_before_body_end(with_state, &script),
         None => with_state,
+    };
+    let full_html = if options.ensure_doctype {
+        ensure_doctype(full_html)
+    } else {
+        full_html
     };
     append_vary_partial(&mut options.headers);
     let mut builder = Response::builder()
@@ -341,6 +349,18 @@ pub fn render_partial_response(
         builder = builder.header(name, value);
     }
     builder.body(final_html)
+}
+
+fn ensure_doctype(html: String) -> String {
+    let trimmed = html.trim_start();
+    if trimmed.len() >= 5
+        && trimmed[..5].eq_ignore_ascii_case("<html")
+        && !trimmed.starts_with("<!")
+    {
+        format!("<!DOCTYPE html>{html}")
+    } else {
+        html
+    }
 }
 
 fn inject_before_body_end(html: String, snippet: &str) -> String {
@@ -544,5 +564,110 @@ mod tests {
         assert!(nav_html.contains("/_frosh/app_bg.wasm?__frosh=ws789"));
         assert!(nav_html.contains("window.__froshHydrateRoot="));
         assert!(nav_html.contains("installClientNav(window)"));
+    }
+
+    // [spec:frosh:req:ssr.context-layouts/test]
+    #[tokio::test]
+    async fn rsx_layouts_pair_get_page_and_wrap_errors() {
+        #[derive(Clone, Default)]
+        struct SiteState {
+            lang: String,
+            resource_title: Option<String>,
+        }
+
+        let router = crate::FsRouter::<SiteState>::default().route(
+            crate::FsRoute::new("/:lang?/resource/:id")
+                .with_middlewares(crate::middleware_fn(
+                    |mut ctx: crate::Context<SiteState>| async move {
+                        let lang = ctx.param("lang").unwrap_or("en").to_owned();
+                        ctx.state_mut().lang = lang;
+                        ctx.next().await
+                    },
+                ))
+                .with_rsx_app_wrapper(|ctx, children| {
+                    let lang = ctx.state().lang.clone();
+                    let dir = if lang == "yi" { "rtl" } else { "ltr" };
+                    let path = ctx.url().path().to_owned();
+                    rsx! {
+                        frosh_core::Document { lang: "{lang}", dir: "{dir}",
+                            head {
+                                title { "Site Default" }
+                                link { rel: "canonical", href: "https://borealium.org{path}" }
+                            }
+                            body { {children} }
+                        }
+                    }
+                })
+                .with_rsx_layout(|ctx, children| {
+                    let lang = ctx.state().lang.clone();
+                    let q = ctx.query_param("q").unwrap_or_default();
+                    rsx! {
+                        div { class: "wrapper",
+                            header {
+                                span { class: "lang-badge", "{lang}" }
+                                input { value: "{q}" }
+                            }
+                            main { {children} }
+                        }
+                    }
+                })
+                .with_page(|ctx| async move {
+                    let title = ctx
+                        .state()
+                        .resource_title
+                        .clone()
+                        .unwrap_or_else(|| "Untitled".to_owned());
+                    rsx! {
+                        frosh_core::Head {
+                            title { "{title} | Borealium" }
+                        }
+                        h1 { "{title}" }
+                    }
+                })
+                .get(|mut ctx| async move {
+                    let id = ctx.param("id").unwrap_or("").to_owned();
+                    if id == "missing" {
+                        return Err(crate::HttpError::not_found("no such resource").into());
+                    }
+                    ctx.state_mut().resource_title = Some(format!("Tool:{id}"));
+                    ctx.page().await
+                })
+                .with_error_handler(|ctx, err| async move {
+                    let lang = ctx.state().lang.clone();
+                    let status = err.status().as_u16();
+                    ctx.render_error(
+                        &err,
+                        rsx! {
+                            frosh_core::Head {
+                                title { "Error {status}" }
+                            }
+                            p { class: "err", "{lang}:{status}:{err}" }
+                        },
+                    )
+                }),
+        );
+
+        let client = App::<SiteState>::new().fs_routes(router).test_client();
+
+        let ok = client.get("/yi/resource/kbd?q=sami+voice").send().await;
+        ok.assert_status_is_ok();
+        let html = ok.0.into_body().into_string().await.unwrap();
+        assert!(html.starts_with("<!DOCTYPE html>"));
+        assert!(html.contains("<html lang=\"yi\" dir=\"rtl\">"));
+        assert!(html.contains("<title>Tool:kbd | Borealium</title>"));
+        assert!(!html.contains("<title>Site Default</title>"));
+        assert!(html.contains("https://borealium.org/yi/resource/kbd"));
+        assert!(html.contains("<span class=\"lang-badge\">yi</span>"));
+        assert!(html.contains("value=\"sami voice\""));
+        assert!(html.contains("<h1>Tool:kbd</h1>"));
+
+        let nf = client.get("/se/resource/missing").send().await;
+        nf.assert_status(StatusCode::NOT_FOUND);
+        let err_html = nf.0.into_body().into_string().await.unwrap();
+        assert!(err_html.starts_with("<!DOCTYPE html>"));
+        assert!(err_html.contains("<html lang=\"se\" dir=\"ltr\">"));
+        assert!(err_html.contains("<title>Error 404</title>"));
+        assert!(err_html.contains("<span class=\"lang-badge\">se</span>"));
+        assert!(err_html.contains("se:404:no such resource"));
     }
 }

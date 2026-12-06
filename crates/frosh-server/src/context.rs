@@ -1,6 +1,6 @@
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use dioxus::prelude::Element;
 use poem::endpoint::BoxEndpoint;
@@ -11,13 +11,31 @@ use crate::error::HttpError;
 use crate::fingerprint::AssetManifest;
 use crate::fs_routes::{FromParams, MatchedParams};
 use crate::info::ConnectionInfo;
-use crate::layout::{LayoutChain, RouteConfig};
+use crate::layout::{LayoutChain, RouteConfig, RsxLayoutChain};
 use crate::security::{CspNonce, CsrfToken};
 use crate::ssr::{RenderOptions, render_page_with_assets};
 use crate::streaming::{SuspenseCollector, render_async_page, render_streaming_response};
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 pub type RouteResult = poem::Result<Response>;
+
+// [spec:frosh:req:ssr.context-layouts]
+pub type PageRenderer<S> = Arc<dyn Fn(Context<S>) -> BoxFuture<'static, Element> + Send + Sync>;
+
+#[derive(Clone)]
+pub(crate) struct ErrorStateSlot<S>(pub(crate) Arc<Mutex<Option<S>>>);
+
+impl<S: Clone> ErrorStateSlot<S> {
+    pub(crate) fn update(&self, state: S) {
+        if let Ok(mut guard) = self.0.lock() {
+            *guard = Some(state);
+        }
+    }
+
+    pub(crate) fn latest(&self) -> Option<S> {
+        self.0.lock().ok().and_then(|g| g.clone())
+    }
+}
 
 pub struct PlainResponse;
 pub struct FallibleResponse;
@@ -139,6 +157,7 @@ pub(crate) struct RequestEnvelope<S> {
     pub(crate) state: S,
     pub(crate) info: ConnectionInfo,
     pub(crate) layouts: LayoutChain,
+    pub(crate) rsx_layouts: RsxLayoutChain<S>,
 }
 
 pub struct Next<S> {
@@ -160,26 +179,32 @@ impl<S: Clone + Send + Sync + 'static> Next<S> {
     }
 
     // [spec:frosh:req:app.middleware-chain]
+    // [spec:frosh:req:ssr.context-layouts]
     pub(crate) async fn run(
         self,
         mut req: Request,
         state: S,
         info: ConnectionInfo,
         layouts: LayoutChain,
+        rsx_layouts: RsxLayoutChain<S>,
     ) -> RouteResult {
+        if let Some(slot) = req.extensions().get::<ErrorStateSlot<S>>() {
+            slot.update(state.clone());
+        }
         if let Some(mw) = self.middlewares.get(self.index).cloned() {
             let next = Next {
                 middlewares: Arc::clone(&self.middlewares),
                 index: self.index + 1,
                 terminal: Arc::clone(&self.terminal),
             };
-            let ctx = Context::with_next(req, state, info, layouts, next);
+            let ctx = Context::with_next_rsx(req, state, info, layouts, rsx_layouts, next);
             mw.call(ctx).await
         } else {
             req.extensions_mut().insert(RequestEnvelope {
                 state,
                 info,
                 layouts,
+                rsx_layouts,
             });
             self.terminal.call(req).await
         }
@@ -191,25 +216,36 @@ pub struct Context<S = ()> {
     state: S,
     info: ConnectionInfo,
     layouts: LayoutChain,
+    rsx_layouts: RsxLayoutChain<S>,
+    page_renderer: Option<PageRenderer<S>>,
     next: Option<Next<S>>,
 }
 
 impl<S: Clone + Send + Sync + 'static> Context<S> {
-    pub(crate) fn new(req: Request, state: S, info: ConnectionInfo, layouts: LayoutChain) -> Self {
+    pub(crate) fn new_with_rsx(
+        req: Request,
+        state: S,
+        info: ConnectionInfo,
+        layouts: LayoutChain,
+        rsx_layouts: RsxLayoutChain<S>,
+    ) -> Self {
         Self {
             req,
             state,
             info,
             layouts,
+            rsx_layouts,
+            page_renderer: None,
             next: None,
         }
     }
 
-    pub(crate) fn with_next(
+    pub(crate) fn with_next_rsx(
         req: Request,
         state: S,
         info: ConnectionInfo,
         layouts: LayoutChain,
+        rsx_layouts: RsxLayoutChain<S>,
         next: Next<S>,
     ) -> Self {
         Self {
@@ -217,7 +253,28 @@ impl<S: Clone + Send + Sync + 'static> Context<S> {
             state,
             info,
             layouts,
+            rsx_layouts,
+            page_renderer: None,
             next: Some(next),
+        }
+    }
+
+    pub(crate) fn with_page_renderer(mut self, renderer: Option<PageRenderer<S>>) -> Self {
+        self.page_renderer = renderer;
+        self
+    }
+
+    pub(crate) fn clone_for_render(&self) -> Self {
+        let mut req = crate::app::clone_request_head(&self.req);
+        copy_render_extensions::<S>(&self.req, &mut req);
+        Self {
+            req,
+            state: self.state.clone(),
+            info: self.info.clone(),
+            layouts: self.layouts.clone(),
+            rsx_layouts: self.rsx_layouts.clone(),
+            page_renderer: None,
+            next: None,
         }
     }
 
@@ -231,6 +288,23 @@ impl<S: Clone + Send + Sync + 'static> Context<S> {
 
     pub fn url(&self) -> &Uri {
         self.req.uri()
+    }
+
+    pub fn query_param(&self, name: &str) -> Option<String> {
+        let query = self.req.uri().query()?;
+        for pair in query.split('&') {
+            if pair.is_empty() {
+                continue;
+            }
+            let (k, v) = match pair.split_once('=') {
+                Some((k, v)) => (k, v),
+                None => (pair, ""),
+            };
+            if percent_decode(k) == name {
+                return Some(percent_decode(v));
+            }
+        }
+        None
     }
 
     pub fn param(&self, name: &str) -> Option<&str> {
@@ -268,6 +342,10 @@ impl<S: Clone + Send + Sync + 'static> Context<S> {
 
     pub fn layouts(&self) -> &LayoutChain {
         &self.layouts
+    }
+
+    pub fn rsx_layouts(&self) -> &RsxLayoutChain<S> {
+        &self.rsx_layouts
     }
 
     // [spec:frosh:req:partials.server-protocol]
@@ -313,8 +391,24 @@ impl<S: Clone + Send + Sync + 'static> Context<S> {
             .unwrap_or_else(|| srcset.to_owned())
     }
 
-    pub(crate) fn into_parts(self) -> (Request, S, ConnectionInfo, LayoutChain, Option<Next<S>>) {
-        (self.req, self.state, self.info, self.layouts, self.next)
+    pub(crate) fn into_parts(
+        self,
+    ) -> (
+        Request,
+        S,
+        ConnectionInfo,
+        LayoutChain,
+        RsxLayoutChain<S>,
+        Option<Next<S>>,
+    ) {
+        (
+            self.req,
+            self.state,
+            self.info,
+            self.layouts,
+            self.rsx_layouts,
+            self.next,
+        )
     }
 
     // [spec:frosh:req:ssr.render-html]
@@ -322,6 +416,7 @@ impl<S: Clone + Send + Sync + 'static> Context<S> {
         self.render_with(element, RenderOptions::default())
     }
 
+    // [spec:frosh:req:ssr.context-layouts]
     pub fn render_with(&self, element: Element, mut options: RenderOptions) -> Response {
         if options.current_path.is_none() {
             options.current_path = Some(self.url().path().to_owned());
@@ -345,8 +440,34 @@ impl<S: Clone + Send + Sync + 'static> Context<S> {
         if self.is_partial() {
             crate::ssr::render_partial_response(element, &self.layouts, manifest, options)
         } else {
-            render_page_with_assets(element, &self.layouts, manifest, options)
+            let composed = if self.rsx_layouts.is_empty() {
+                element
+            } else {
+                if self.rsx_layouts.has_app_wrapper() && !options.route_config.skip_app_wrapper {
+                    options.ensure_doctype = true;
+                }
+                self.rsx_layouts.apply(self, element, &options.route_config)
+            };
+            render_page_with_assets(composed, &self.layouts, manifest, options)
         }
+    }
+
+    // [spec:frosh:req:ssr.context-layouts]
+    pub async fn page(self) -> RouteResult {
+        self.page_with(RenderOptions::default()).await
+    }
+
+    pub async fn page_with(mut self, options: RenderOptions) -> RouteResult {
+        let Some(renderer) = self.page_renderer.take() else {
+            return Err(HttpError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "route has no attached page component",
+            )
+            .into());
+        };
+        let render_ctx = self.clone_for_render();
+        let element = renderer(self).await;
+        Ok(render_ctx.render_with(element, options))
     }
 
     // [spec:frosh:req:ssr.shell-and-layouts]
@@ -404,8 +525,14 @@ impl<S: Clone + Send + Sync + 'static> Context<S> {
     pub async fn next(self) -> RouteResult {
         match self.next {
             Some(next) => {
-                next.run(self.req, self.state, self.info, self.layouts)
-                    .await
+                next.run(
+                    self.req,
+                    self.state,
+                    self.info,
+                    self.layouts,
+                    self.rsx_layouts,
+                )
+                .await
             }
             None => Err(poem::Error::from_status(StatusCode::NOT_FOUND)),
         }
@@ -418,6 +545,70 @@ impl<S: Clone + Send + Sync + 'static> Context<S> {
             .status(status)
             .header(header::LOCATION, location)
             .finish()
+    }
+}
+
+pub(crate) fn copy_render_extensions<S: Clone + Send + Sync + 'static>(
+    src: &Request,
+    dst: &mut Request,
+) {
+    if let Some(m) = src.extensions().get::<AssetManifest>() {
+        dst.extensions_mut().insert(m.clone());
+    }
+    if let Some(b) = src.extensions().get::<crate::ssr::ClientBootConfig>() {
+        dst.extensions_mut().insert(b.clone());
+    }
+    if let Some(n) = src.extensions().get::<CspNonce>() {
+        dst.extensions_mut().insert(n.clone());
+    }
+    if let Some(t) = src.extensions().get::<CsrfToken>() {
+        dst.extensions_mut().insert(t.clone());
+    }
+    if let Some(p) = src.extensions().get::<MatchedParams>() {
+        dst.extensions_mut().insert(p.clone());
+    }
+    if let Some(tr) = src.extensions().get::<crate::otel::TraceContext>() {
+        dst.extensions_mut().insert(tr.clone());
+    }
+    if let Some(slot) = src.extensions().get::<ErrorStateSlot<S>>() {
+        dst.extensions_mut().insert(slot.clone());
+    }
+}
+
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b'%' if i + 2 < bytes.len() => {
+                if let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2])) {
+                    out.push((hi << 4) | lo);
+                    i += 3;
+                } else {
+                    out.push(bytes[i]);
+                    i += 1;
+                }
+            }
+            b => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
     }
 }
 

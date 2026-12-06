@@ -9,13 +9,13 @@ use poem::test::TestClient;
 use poem::{Body, Endpoint, EndpointExt, Request, Response, Route, Server};
 
 use crate::context::{
-    Context, ErrorHandler, FnErrorHandler, FnHandler, FnMiddleware, Handler, IntoRouteResult,
-    Middleware, Next, RequestEnvelope,
+    Context, ErrorHandler, ErrorStateSlot, FnErrorHandler, FnHandler, FnMiddleware, Handler,
+    IntoRouteResult, Middleware, Next, RequestEnvelope, copy_render_extensions,
 };
 use crate::fingerprint::AssetManifest;
 use crate::fs_routes::FsRouter;
 use crate::info::ConnectionInfo;
-use crate::layout::LayoutChain;
+use crate::layout::{LayoutChain, RsxLayoutChain};
 
 struct MethodMap<S> {
     methods: HashMap<Method, Arc<dyn Handler<S>>>,
@@ -64,6 +64,7 @@ struct PathEndpoint<S> {
     initial_state: S,
     trust_proxy: bool,
     layouts: LayoutChain,
+    rsx_layouts: RsxLayoutChain<S>,
 }
 
 impl<S: Clone + Send + Sync + 'static> Endpoint for PathEndpoint<S> {
@@ -71,31 +72,36 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for PathEndpoint<S> {
 
     // [spec:frosh:req:app.method-routing]
     async fn call(&self, mut req: Request) -> poem::Result<Self::Output> {
-        let (state, info, layouts) =
+        let (state, info, layouts, rsx_layouts) =
             if let Some(env) = req.extensions_mut().remove::<RequestEnvelope<S>>() {
-                (env.state, env.info, env.layouts)
+                (env.state, env.info, env.layouts, env.rsx_layouts)
             } else {
                 let info = ConnectionInfo::from_request(&req, self.trust_proxy);
-                (self.initial_state.clone(), info, self.layouts.clone())
+                (
+                    self.initial_state.clone(),
+                    info,
+                    self.layouts.clone(),
+                    self.rsx_layouts.clone(),
+                )
             };
 
         let method = req.method().clone();
         if let Some(handler) = self.map.methods.get(&method) {
-            let ctx = Context::new(req, state, info, layouts);
+            let ctx = Context::new_with_rsx(req, state, info, layouts, rsx_layouts);
             return handler.call(ctx).await;
         }
 
         if method == Method::HEAD
             && let Some(get_handler) = self.map.methods.get(&Method::GET)
         {
-            let ctx = Context::new(req, state, info, layouts);
+            let ctx = Context::new_with_rsx(req, state, info, layouts, rsx_layouts);
             let mut resp = get_handler.call(ctx).await?;
             resp.set_body(Body::empty());
             return Ok(resp);
         }
 
         if let Some(all_handler) = &self.map.all {
-            let ctx = Context::new(req, state, info, layouts);
+            let ctx = Context::new_with_rsx(req, state, info, layouts, rsx_layouts);
             return all_handler.call(ctx).await;
         }
 
@@ -112,6 +118,7 @@ struct AppEndpoint<S> {
     initial_state: S,
     trust_proxy: bool,
     layouts: LayoutChain,
+    rsx_layouts: RsxLayoutChain<S>,
     assets: AssetManifest,
     client_boot: Option<crate::ssr::ClientBootConfig>,
     on_error: Option<Arc<dyn ErrorHandler<S>>>,
@@ -174,8 +181,14 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for AppEndpoint<S> {
             req.extensions_mut().insert(boot.clone());
         }
         let info = ConnectionInfo::from_request(&req, self.trust_proxy);
+        let state_slot = ErrorStateSlot(Arc::new(std::sync::Mutex::new(Some(
+            self.initial_state.clone(),
+        ))));
+        req.extensions_mut().insert(state_slot.clone());
         let fallback_req = if self.on_error.is_some() || self.not_found.is_some() {
-            Some(clone_request_head(&req))
+            let mut fb = clone_request_head(&req);
+            copy_render_extensions::<S>(&req, &mut fb);
+            Some(fb)
         } else {
             None
         };
@@ -187,31 +200,37 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for AppEndpoint<S> {
                 self.initial_state.clone(),
                 info.clone(),
                 self.layouts.clone(),
+                self.rsx_layouts.clone(),
             )
             .await
         {
             Ok(resp) => Ok(resp),
             Err(err) => {
+                let latest_state = state_slot
+                    .latest()
+                    .unwrap_or_else(|| self.initial_state.clone());
                 if err.is::<poem::error::NotFoundError>()
                     && let Some(nf) = &self.not_found
                 {
                     let nf_req = fallback_req.expect("captured when not_found is set");
-                    let ctx = Context::new(
+                    let ctx = Context::new_with_rsx(
                         nf_req,
-                        self.initial_state.clone(),
+                        latest_state.clone(),
                         info.clone(),
                         self.layouts.clone(),
+                        self.rsx_layouts.clone(),
                     );
                     match nf.call(ctx).await {
                         Ok(resp) => return Ok(resp),
                         Err(nf_err) => {
                             if let Some(eh) = &self.on_error {
                                 let err_req = Request::builder().finish();
-                                let ctx = Context::new(
+                                let ctx = Context::new_with_rsx(
                                     err_req,
-                                    self.initial_state.clone(),
+                                    latest_state,
                                     info,
                                     self.layouts.clone(),
+                                    self.rsx_layouts.clone(),
                                 );
                                 return eh.call(ctx, nf_err).await;
                             }
@@ -222,11 +241,12 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for AppEndpoint<S> {
 
                 if let Some(eh) = &self.on_error {
                     let err_req = fallback_req.expect("captured when on_error is set");
-                    let ctx = Context::new(
+                    let ctx = Context::new_with_rsx(
                         err_req,
-                        self.initial_state.clone(),
+                        latest_state,
                         info,
                         self.layouts.clone(),
+                        self.rsx_layouts.clone(),
                     );
                     eh.call(ctx, err).await
                 } else {
@@ -261,6 +281,7 @@ pub struct App<S = ()> {
     fs_routers: Vec<FsRouter<S>>,
     middlewares: Vec<Arc<dyn Middleware<S>>>,
     layouts: LayoutChain,
+    rsx_layouts: RsxLayoutChain<S>,
     assets: AssetManifest,
     client_boot: Option<crate::ssr::ClientBootConfig>,
     on_error: Option<Arc<dyn ErrorHandler<S>>>,
@@ -291,6 +312,7 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
             fs_routers: Vec::new(),
             middlewares: Vec::new(),
             layouts: LayoutChain::default(),
+            rsx_layouts: RsxLayoutChain::default(),
             assets: AssetManifest::default(),
             client_boot: None,
             on_error: None,
@@ -332,6 +354,29 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
 
     pub fn layout(mut self, layout: impl Fn(String) -> String + Send + Sync + 'static) -> Self {
         self.layouts.push_layout(layout);
+        self
+    }
+
+    // [spec:frosh:req:ssr.context-layouts]
+    pub fn rsx_app_wrapper(
+        mut self,
+        wrapper: impl Fn(&Context<S>, dioxus::prelude::Element) -> dioxus::prelude::Element
+        + Send
+        + Sync
+        + 'static,
+    ) -> Self {
+        self.rsx_layouts.set_app_wrapper(wrapper);
+        self
+    }
+
+    pub fn rsx_layout(
+        mut self,
+        layout: impl Fn(&Context<S>, dioxus::prelude::Element) -> dioxus::prelude::Element
+        + Send
+        + Sync
+        + 'static,
+    ) -> Self {
+        self.rsx_layouts.push_layout(layout);
         self
     }
 
@@ -418,20 +463,9 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
         self.get(path, move |ctx: Context<S>| {
             let page_fn = Arc::clone(&page_fn);
             async move {
-                let layouts = ctx.layouts().clone();
-                let manifest = ctx
-                    .req()
-                    .extensions()
-                    .get::<AssetManifest>()
-                    .cloned()
-                    .unwrap_or_default();
-                crate::streaming::render_async_page(
-                    page_fn(ctx),
-                    &layouts,
-                    &manifest,
-                    crate::ssr::RenderOptions::default(),
-                )
-                .await
+                let render_ctx = ctx.clone_for_render();
+                let el = page_fn(ctx).await;
+                render_ctx.render(el)
             }
         })
     }
@@ -518,6 +552,7 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
                 initial_state: self.state.clone(),
                 trust_proxy: self.trust_proxy,
                 layouts: self.layouts.clone(),
+                rsx_layouts: self.rsx_layouts.clone(),
             };
             inner = inner.at(path, ep);
         }
@@ -527,8 +562,12 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
 
         let mut terminal = inner.boxed();
         for fs_router in self.fs_routers {
-            let fs_ep =
-                fs_router.into_endpoint(self.state.clone(), self.trust_proxy, self.layouts.clone());
+            let fs_ep = fs_router.into_endpoint(
+                self.state.clone(),
+                self.trust_proxy,
+                self.layouts.clone(),
+                self.rsx_layouts.clone(),
+            );
             terminal = FallbackEndpoint {
                 primary: terminal,
                 fallback: fs_ep,
@@ -548,6 +587,7 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
             initial_state: self.state,
             trust_proxy: self.trust_proxy,
             layouts: self.layouts,
+            rsx_layouts: self.rsx_layouts,
             assets: self.assets,
             client_boot: self.client_boot,
             on_error: self.on_error,

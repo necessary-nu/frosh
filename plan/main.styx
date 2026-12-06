@@ -129,6 +129,14 @@ children (
                     main ([spec:frosh:req:ssr.context-layouts])
                 }
                 deps (ssr.render routing.auto-codegen)
+                log (
+                    {
+                        at 2026-12-06T19:28:27.631461Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
 
             {

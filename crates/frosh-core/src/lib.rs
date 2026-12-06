@@ -1,3 +1,4 @@
+pub mod document;
 pub mod head;
 pub mod island;
 pub mod partial;
@@ -5,6 +6,7 @@ pub mod signal;
 pub mod slot;
 
 use dioxus::prelude::*;
+pub use document::{Document, unwrap_document_element};
 pub use head::{
     Head, HeadElement, compute_head_dedup_key, deduplicate_head_elements, extract_head_templates,
     inject_head_into_document, split_head_elements,

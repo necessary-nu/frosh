@@ -78,7 +78,7 @@ fn run_group<S: Clone + Send + Sync + 'static>(
             return ctx.next().await;
         }
         let current = Arc::clone(&layers[idx]);
-        let (req, state, info, layouts, outer_next) = ctx.into_parts();
+        let (req, state, info, layouts, rsx_layouts, outer_next) = ctx.into_parts();
         let tail = GroupTail {
             layers,
             next_idx: idx + 1,
@@ -86,7 +86,7 @@ fn run_group<S: Clone + Send + Sync + 'static>(
         };
         let next =
             crate::context::Next::new(Arc::from([]), Arc::new(poem::EndpointExt::boxed(tail)));
-        let child_ctx = Context::with_next(req, state, info, layouts, next);
+        let child_ctx = Context::with_next_rsx(req, state, info, layouts, rsx_layouts, next);
         current.call(child_ctx).await
     })
 }
@@ -113,8 +113,10 @@ impl<S: Clone + Send + Sync + 'static> poem::Endpoint for GroupTail<S> {
             .unwrap_or_else(|e| e.into_inner())
             .take();
         let ctx = match outer {
-            Some(n) => Context::with_next(req, env.state, env.info, env.layouts, n),
-            None => Context::new(req, env.state, env.info, env.layouts),
+            Some(n) => {
+                Context::with_next_rsx(req, env.state, env.info, env.layouts, env.rsx_layouts, n)
+            }
+            None => Context::new_with_rsx(req, env.state, env.info, env.layouts, env.rsx_layouts),
         };
         run_group(self.layers.clone(), self.next_idx, ctx).await
     }

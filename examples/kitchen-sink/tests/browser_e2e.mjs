@@ -239,6 +239,10 @@ try {
   cdp.ws.close();
 } finally {
   proc.kill("SIGKILL");
-  fs.rmSync(userDataDir, { recursive: true, force: true });
+  try {
+    fs.rmSync(userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  } catch {
+    // Ignore transient Chrome profile flush races on shutdown.
+  }
 }
 process.exit(0);

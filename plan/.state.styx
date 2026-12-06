@@ -1,6 +1,6 @@
 schema_version 7
 
-last_sync_at 2026-12-06T19:28:14.993637Z
+last_sync_at 2026-12-06T19:35:10.839285Z
 
 rule_versions (
     {id app.base-path, version 0}
@@ -352,7 +352,13 @@ impl_evidence (
         {id security.ip-filter, version 0}
         {id security.trailing-slashes, version 0}
     )}
-    {id ssr.context-layouts}
+    {id ssr.context-layouts, covered_rules (
+        ssr.context-layouts
+    ), covered_claims (
+        {impl_name main, rule ssr.context-layouts}
+    ), rule_versions_seen (
+        {id ssr.context-layouts, version 0}
+    )}
     {id ssr.head, covered_rules (
         ssr.head-component
         ssr.head-dedup

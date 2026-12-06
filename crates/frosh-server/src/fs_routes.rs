@@ -7,12 +7,12 @@ use poem::http::{Method, StatusCode};
 use poem::{Body, Endpoint, EndpointExt, Request, Response};
 
 use crate::context::{
-    Context, ErrorHandler, FnErrorHandler, FnHandler, Handler, IntoRouteResult, Next,
-    RequestEnvelope,
+    Context, ErrorHandler, ErrorStateSlot, FnErrorHandler, FnHandler, Handler, IntoRouteResult,
+    Next, PageRenderer, RequestEnvelope, copy_render_extensions,
 };
 use crate::error::{HttpError, MethodNotAllowedError};
 use crate::info::ConnectionInfo;
-use crate::layout::LayoutChain;
+use crate::layout::{LayoutChain, RsxLayoutChain};
 use crate::middleware_list::{IntoMiddlewareStack, SharedMiddleware};
 
 #[derive(Clone, Debug, Default)]
@@ -264,8 +264,10 @@ pub struct FsRoute<S = ()> {
     pattern: String,
     segments: Vec<PatternSegment>,
     methods: HashMap<Method, Arc<dyn Handler<S>>>,
+    page_renderer: Option<PageRenderer<S>>,
     middlewares: Vec<SharedMiddleware<S>>,
     layouts: LayoutChain,
+    rsx_layouts: RsxLayoutChain<S>,
     error_handler: Option<Arc<dyn ErrorHandler<S>>>,
 }
 
@@ -275,46 +277,36 @@ impl<S: Clone + Send + Sync + 'static> FsRoute<S> {
             pattern: pattern.to_owned(),
             segments: parse_pattern(pattern),
             methods: HashMap::new(),
+            page_renderer: None,
             middlewares: Vec::new(),
             layouts: LayoutChain::default(),
+            rsx_layouts: RsxLayoutChain::default(),
             error_handler: None,
         }
     }
 
     // [spec:frosh:req:routing.auto-get-and-methods]
+    // [spec:frosh:req:ssr.context-layouts]
     pub fn page<F, Fut>(pattern: &str, page_fn: F) -> Self
     where
         F: Fn(Context<S>) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Element> + Send + 'static,
     {
+        Self::new(pattern).with_page(page_fn)
+    }
+
+    // [spec:frosh:req:ssr.context-layouts]
+    pub fn with_page<F, Fut>(mut self, page_fn: F) -> Self
+    where
+        F: Fn(Context<S>) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Element> + Send + 'static,
+    {
         let page_fn = Arc::new(page_fn);
-        Self::new(pattern).get(move |ctx: Context<S>| {
+        self.page_renderer = Some(Arc::new(move |ctx: Context<S>| {
             let page_fn = Arc::clone(&page_fn);
-            async move {
-                let layouts = ctx.layouts().clone();
-                let is_partial = ctx.is_partial();
-                let manifest = ctx
-                    .req()
-                    .extensions()
-                    .get::<crate::AssetManifest>()
-                    .cloned()
-                    .unwrap_or_default();
-                let mut opts =
-                    crate::ssr::RenderOptions::default().current_path(ctx.url().path().to_owned());
-                opts.csp_nonce = ctx.csp_nonce().map(ToOwned::to_owned);
-                opts.client_boot = ctx
-                    .req()
-                    .extensions()
-                    .get::<crate::ClientBootConfig>()
-                    .cloned();
-                let el = page_fn(ctx).await;
-                if is_partial {
-                    crate::ssr::render_partial_response(el, &layouts, &manifest, opts)
-                } else {
-                    crate::ssr::render_page_with_assets(el, &layouts, &manifest, opts)
-                }
-            }
-        })
+            Box::pin(async move { page_fn(ctx).await })
+        }));
+        self
     }
 
     pub fn method<F, Fut, R, M>(mut self, method: Method, handler: F) -> Self
@@ -390,6 +382,24 @@ impl<S: Clone + Send + Sync + 'static> FsRoute<S> {
         self
     }
 
+    // [spec:frosh:req:ssr.context-layouts]
+    pub fn with_rsx_app_wrapper(
+        mut self,
+        wrapper: impl Fn(&Context<S>, Element) -> Element + Send + Sync + 'static,
+    ) -> Self {
+        self.rsx_layouts.set_app_wrapper(wrapper);
+        self
+    }
+
+    // [spec:frosh:req:ssr.context-layouts]
+    pub fn with_rsx_layout(
+        mut self,
+        layout: impl Fn(&Context<S>, Element) -> Element + Send + Sync + 'static,
+    ) -> Self {
+        self.rsx_layouts.push_layout(layout);
+        self
+    }
+
     pub fn with_error_handler<F, Fut, R, M>(mut self, handler: F) -> Self
     where
         F: Fn(Context<S>, poem::Error) -> Fut + Send + Sync + 'static,
@@ -411,9 +421,11 @@ impl<S: Clone + Send + Sync + 'static> FsRoute<S> {
             Method::DELETE,
         ];
         let mut allowed = Vec::new();
+        let has_get = self.methods.contains_key(&Method::GET) || self.page_renderer.is_some();
         for m in &ORDER {
             if self.methods.contains_key(m)
-                || (*m == Method::HEAD && self.methods.contains_key(&Method::GET))
+                || (*m == Method::GET && has_get)
+                || (*m == Method::HEAD && has_get)
             {
                 allowed.push(m.as_str().to_owned());
             }
@@ -447,6 +459,7 @@ impl<S: Clone + Send + Sync + 'static> FsRouter<S> {
         initial_state: S,
         trust_proxy: bool,
         app_layouts: LayoutChain,
+        app_rsx_layouts: RsxLayoutChain<S>,
     ) -> poem::endpoint::BoxEndpoint<'static> {
         self.routes
             .sort_by(|a, b| compare_patterns(&a.segments, &b.segments));
@@ -455,6 +468,7 @@ impl<S: Clone + Send + Sync + 'static> FsRouter<S> {
             initial_state,
             trust_proxy,
             app_layouts,
+            app_rsx_layouts,
         }
         .boxed()
     }
@@ -468,6 +482,7 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for FsRouteLeaf<S> {
     type Output = Response;
 
     // [spec:frosh:req:routing.auto-get-and-methods]
+    // [spec:frosh:req:ssr.context-layouts]
     async fn call(&self, mut req: Request) -> poem::Result<Self::Output> {
         let env = req
             .extensions_mut()
@@ -476,16 +491,32 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for FsRouteLeaf<S> {
 
         let method = req.method().clone();
         if let Some(handler) = self.route.methods.get(&method) {
-            let ctx = Context::new(req, env.state, env.info, env.layouts);
+            let ctx = Context::new_with_rsx(req, env.state, env.info, env.layouts, env.rsx_layouts)
+                .with_page_renderer(self.route.page_renderer.clone());
             return handler.call(ctx).await;
         }
-        if method == Method::HEAD
-            && let Some(get_handler) = self.route.methods.get(&Method::GET)
-        {
-            let ctx = Context::new(req, env.state, env.info, env.layouts);
-            let mut resp = get_handler.call(ctx).await?;
-            resp.set_body(Body::empty());
-            return Ok(resp);
+        if method == Method::GET && self.route.page_renderer.is_some() {
+            let ctx = Context::new_with_rsx(req, env.state, env.info, env.layouts, env.rsx_layouts)
+                .with_page_renderer(self.route.page_renderer.clone());
+            return ctx.page().await;
+        }
+        if method == Method::HEAD {
+            if let Some(get_handler) = self.route.methods.get(&Method::GET) {
+                let ctx =
+                    Context::new_with_rsx(req, env.state, env.info, env.layouts, env.rsx_layouts)
+                        .with_page_renderer(self.route.page_renderer.clone());
+                let mut resp = get_handler.call(ctx).await?;
+                resp.set_body(Body::empty());
+                return Ok(resp);
+            }
+            if self.route.page_renderer.is_some() {
+                let ctx =
+                    Context::new_with_rsx(req, env.state, env.info, env.layouts, env.rsx_layouts)
+                        .with_page_renderer(self.route.page_renderer.clone());
+                let mut resp = ctx.page().await?;
+                resp.set_body(Body::empty());
+                return Ok(resp);
+            }
         }
 
         Err(MethodNotAllowedError::new(self.route.allowed_methods()).into())
@@ -497,12 +528,14 @@ struct FsRouterEndpoint<S> {
     initial_state: S,
     trust_proxy: bool,
     app_layouts: LayoutChain,
+    app_rsx_layouts: RsxLayoutChain<S>,
 }
 
 impl<S: Clone + Send + Sync + 'static> Endpoint for FsRouterEndpoint<S> {
     type Output = Response;
 
     // [spec:frosh:sem:routing.specificity]
+    // [spec:frosh:req:ssr.context-layouts]
     async fn call(&self, mut req: Request) -> poem::Result<Self::Output> {
         let path = req.uri().path().to_owned();
         let matched = self
@@ -519,19 +552,38 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for FsRouterEndpoint<S> {
             return Err(poem::error::NotFoundError.into());
         };
 
-        let (state, info, inherited_layouts) =
+        let (state, info, inherited_layouts, inherited_rsx_layouts) =
             if let Some(env) = req.extensions_mut().remove::<RequestEnvelope<S>>() {
-                (env.state, env.info, env.layouts)
+                (env.state, env.info, env.layouts, env.rsx_layouts)
             } else {
                 let info = ConnectionInfo::from_request(&req, self.trust_proxy);
-                (self.initial_state.clone(), info, self.app_layouts.clone())
+                (
+                    self.initial_state.clone(),
+                    info,
+                    self.app_layouts.clone(),
+                    self.app_rsx_layouts.clone(),
+                )
             };
 
         let merged_layouts = inherited_layouts.extend(&route.layouts);
+        let merged_rsx_layouts = inherited_rsx_layouts.extend(&route.rsx_layouts);
         req.extensions_mut().insert(MatchedParams(params));
 
+        let state_slot = req
+            .extensions()
+            .get::<ErrorStateSlot<S>>()
+            .cloned()
+            .unwrap_or_else(|| {
+                let slot = ErrorStateSlot(Arc::new(std::sync::Mutex::new(Some(state.clone()))));
+                req.extensions_mut().insert(slot.clone());
+                slot
+            });
+        state_slot.update(state.clone());
+
         let fallback_req = if route.error_handler.is_some() {
-            Some(crate::app::clone_request_head(&req))
+            let mut fb = crate::app::clone_request_head(&req);
+            copy_render_extensions::<S>(&req, &mut fb);
+            Some(fb)
         } else {
             None
         };
@@ -541,14 +593,27 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for FsRouterEndpoint<S> {
         };
         let next = Next::new(Arc::from(route.middlewares.clone()), Arc::new(leaf.boxed()));
         match next
-            .run(req, state.clone(), info.clone(), merged_layouts.clone())
+            .run(
+                req,
+                state.clone(),
+                info.clone(),
+                merged_layouts.clone(),
+                merged_rsx_layouts.clone(),
+            )
             .await
         {
             Ok(resp) => Ok(resp),
             Err(err) => {
                 if let Some(eh) = &route.error_handler {
                     let err_req = fallback_req.expect("captured when error_handler is set");
-                    let ctx = Context::new(err_req, state, info, merged_layouts);
+                    let latest_state = state_slot.latest().unwrap_or(state);
+                    let ctx = Context::new_with_rsx(
+                        err_req,
+                        latest_state,
+                        info,
+                        merged_layouts,
+                        merged_rsx_layouts,
+                    );
                     eh.call(ctx, err).await
                 } else {
                     Err(err)

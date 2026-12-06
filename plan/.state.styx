@@ -1,6 +1,6 @@
 schema_version 7
 
-last_sync_at 2026-12-06T19:45:57.200977Z
+last_sync_at 2026-12-06T20:57:40.5414Z
 
 rule_versions (
     {id app.base-path, version 0}
@@ -50,6 +50,7 @@ rule_versions (
     {id routing.auto-router-codegen, version 0}
     {id routing.codegen-determinism, version 0}
     {id routing.file-conventions, version 0}
+    {id routing.generated-module, version 0}
     {id routing.middleware-forms, version 0}
     {id routing.optional-segments, version 0}
     {id routing.specificity, version 0}
@@ -95,6 +96,7 @@ derived_priorities (
     {id partials.server, priority 3, derived_at 2026-12-06T16:43:30.950911Z}
     {id routing.auto-codegen, priority 4, derived_at 2026-12-06T18:40:22.968512Z}
     {id routing.dispatch, priority 3, derived_at 2026-12-06T16:43:30.950911Z}
+    {id routing.generated-module, priority 6, derived_at 2026-12-06T20:57:40.5414Z}
     {id routing.optional-segments, priority 5, derived_at 2026-12-06T19:25:38.471705Z}
     {id routing.scanner, priority 2, derived_at 2026-12-06T16:43:30.950911Z}
     {id runtime-net.otel, priority 2, derived_at 2026-12-06T16:43:30.950911Z}
@@ -319,6 +321,13 @@ impl_evidence (
         {id routing.auto-get-and-methods, version 0}
         {id routing.specificity, version 0}
         {id routing.typed-params, version 0}
+    )}
+    {id routing.generated-module, covered_rules (
+        routing.generated-module
+    ), covered_claims (
+        {impl_name main, rule routing.generated-module}
+    ), rule_versions_seen (
+        {id routing.generated-module, version 0}
     )}
     {id routing.optional-segments, covered_rules (
         routing.optional-segments

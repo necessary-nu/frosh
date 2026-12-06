@@ -373,6 +373,7 @@ impl<'a, P: ServerProcess, B: ReloadBroadcaster> DevSession<'a, P, B> {
                 Ok(DevReaction::RebuiltIslands)
             }
             ChangeKind::Server => {
+                crate::build::sync_generated_routes_module(&self.config.project_dir)?;
                 self.runner.run(&self.native_build_command())?;
                 let bin = self.server_binary();
                 self.server.restart(&bin, &self.config.project_dir)?;
@@ -397,8 +398,10 @@ pub fn run_dev_loop(config: DevConfig, runner: &dyn CommandRunner) -> io::Result
         let changed = prev.diff(&next);
         if !changed.is_empty() {
             let _ = session.handle_changes(&changed);
+            prev = DirSnapshot::capture(&project_dir)?;
+        } else {
+            prev = next;
         }
-        prev = next;
     }
 }
 

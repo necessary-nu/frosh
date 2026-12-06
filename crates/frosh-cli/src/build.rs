@@ -305,9 +305,20 @@ pub fn generate_embedded_module(assets_dir: &Path, manifest: &BuildManifest) -> 
     Ok(code)
 }
 
+// [spec:frosh:req:routing.generated-module]
+pub(crate) fn sync_generated_routes_module(project_dir: &Path) -> io::Result<()> {
+    match frosh_build::write_routes_module(project_dir, None) {
+        Ok(_) => Ok(()),
+        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+        Err(err) => Err(err),
+    }
+}
+
 // [spec:frosh:req:cli.dual-target-build]
 // [spec:frosh:req:cli.single-binary-output]
 pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result<BuildOutput> {
+    sync_generated_routes_module(&config.project_dir)?;
+
     let package_name = match &config.package_name {
         Some(name) => name.clone(),
         None => detect_package_name(&config.project_dir)?,

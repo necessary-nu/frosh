@@ -238,6 +238,24 @@ children (
                     }
                 )
             }
+
+            {
+                id routing.generated-module
+                title "Generate portable routes/mod.rs with relative paths via frosh gen/dev/build"
+                kind @feat
+                implements {
+                    main ([spec:frosh:req:routing.generated-module])
+                }
+                deps (routing.auto-codegen routing.optional-segments)
+                log (
+                    {
+                        at 2026-12-06T20:52:55.992692Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
+            }
         )
     }
 
@@ -352,6 +370,21 @@ children (
                     main ([spec:frosh:req:islands.js-island])
                 }
                 deps (islands.client-boot)
+                log (
+                    {
+                        at 2026-12-06T20:41:59.82422Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-06T20:43:00.713296Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Todo (nplan unclaim)"
+                    }
+                )
             }
 
             {

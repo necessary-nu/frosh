@@ -58,3 +58,14 @@
 > present or omitted, binding `Option<String>` in generated `Params`
 > structs, and ranking specificity as static before required dynamic
 > before optional dynamic before catch-all.
+
+## Generated Routes Module
+
+> [spec:frosh:req:routing.generated-module]
+> `frosh-build` and the `frosh` CLI (`frosh gen`, `frosh dev`, `frosh build`)
+> MUST generate a portable `routes/mod.rs` (under `src/routes/` or `routes/`)
+> using strictly relative `#[path = "..."]` declarations, deterministic
+> readable Rust module identifiers, `ROUTE_MANIFEST`, and `build_fs_router()`
+> configured from `[package.metadata.frosh]` `state` (defaulting to `()`),
+> writing the file only when contents change so `rust-analyzer` resolves every
+> route file with zero absolute paths.

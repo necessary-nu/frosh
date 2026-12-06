@@ -1,6 +1,6 @@
 schema_version 7
 
-last_sync_at 2026-12-06T22:45:07.820392Z
+last_sync_at 2026-12-06T22:51:46.707451Z
 
 rule_versions (
     {id app.base-path, version 0}
@@ -227,7 +227,13 @@ impl_evidence (
     ), rule_versions_seen (
         {id islands.js-island, version 0}
     )}
-    {id islands.js-server-bridge}
+    {id islands.js-server-bridge, covered_rules (
+        islands.js-server-bridge
+    ), covered_claims (
+        {impl_name main, rule islands.js-server-bridge}
+    ), rule_versions_seen (
+        {id islands.js-server-bridge, version 0}
+    )}
     {id islands.macro-ssr, covered_rules (
         islands.attribute
         islands.discovery

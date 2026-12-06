@@ -418,6 +418,14 @@ children (
                     main ([spec:frosh:req:islands.js-server-bridge])
                 }
                 deps (islands.js-island)
+                log (
+                    {
+                        at 2026-12-06T22:45:45.317462Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
         )
     }

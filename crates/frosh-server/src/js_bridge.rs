@@ -1,0 +1,621 @@
+use std::collections::HashMap;
+use std::fmt;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::process::{Child, ChildStdin, Command};
+use tokio::sync::{Mutex as AsyncMutex, oneshot};
+
+pub const BRIDGE_WORKER_JS: &str = include_str!("../../../js/bridge_worker.mjs");
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum JsRuntime {
+    #[default]
+    Auto,
+    Deno,
+    Bun,
+    Node,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum JsRenderFramework {
+    #[default]
+    Preact,
+    React,
+    Vanilla,
+}
+
+impl JsRenderFramework {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Preact => "preact",
+            Self::React => "react",
+            Self::Vanilla => "vanilla",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct JsBridgeConfig {
+    pub runtime: JsRuntime,
+    pub cwd: PathBuf,
+    pub deno_config: Option<PathBuf>,
+    pub allow_net: Vec<String>,
+    pub allow_read: Vec<PathBuf>,
+    pub allow_env: Vec<String>,
+    pub call_timeout: Duration,
+    pub max_restarts: usize,
+}
+
+impl Default for JsBridgeConfig {
+    fn default() -> Self {
+        Self {
+            runtime: JsRuntime::Auto,
+            cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+            deno_config: None,
+            allow_net: Vec::new(),
+            allow_read: Vec::new(),
+            allow_env: vec!["NODE_ENV".to_owned()],
+            call_timeout: Duration::from_secs(15),
+            max_restarts: 3,
+        }
+    }
+}
+
+impl JsBridgeConfig {
+    pub fn for_project(cwd: impl Into<PathBuf>) -> Self {
+        Self {
+            cwd: cwd.into(),
+            ..Self::default()
+        }
+    }
+
+    pub fn runtime(mut self, runtime: JsRuntime) -> Self {
+        self.runtime = runtime;
+        self
+    }
+
+    pub fn deno_config(mut self, path: impl Into<PathBuf>) -> Self {
+        self.deno_config = Some(path.into());
+        self
+    }
+
+    pub fn allow_net(mut self, hosts: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.allow_net = hosts.into_iter().map(Into::into).collect();
+        self
+    }
+
+    pub fn allow_read(mut self, paths: impl IntoIterator<Item = impl Into<PathBuf>>) -> Self {
+        self.allow_read = paths.into_iter().map(Into::into).collect();
+        self
+    }
+
+    pub fn call_timeout(mut self, timeout: Duration) -> Self {
+        self.call_timeout = timeout;
+        self
+    }
+
+    pub fn max_restarts(mut self, max_restarts: usize) -> Self {
+        self.max_restarts = max_restarts;
+        self
+    }
+}
+
+#[derive(Debug)]
+pub enum JsBridgeError {
+    RuntimeUnavailable(String),
+    Spawn(io::Error),
+    Io(io::Error),
+    Timeout(Duration),
+    Remote(String),
+    Deserialize(serde_json::Error),
+    WorkerExited,
+}
+
+impl fmt::Display for JsBridgeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::RuntimeUnavailable(msg) => write!(f, "JS runtime unavailable: {msg}"),
+            Self::Spawn(err) => write!(f, "failed to spawn JS bridge worker: {err}"),
+            Self::Io(err) => write!(f, "JS bridge I/O error: {err}"),
+            Self::Timeout(dur) => write!(f, "JS bridge call timed out after {dur:?}"),
+            Self::Remote(msg) => write!(f, "JS bridge error: {msg}"),
+            Self::Deserialize(err) => write!(f, "JS bridge deserialization error: {err}"),
+            Self::WorkerExited => write!(f, "JS bridge worker exited unexpectedly"),
+        }
+    }
+}
+
+impl std::error::Error for JsBridgeError {}
+
+#[derive(Serialize)]
+struct BridgeRequest {
+    id: u64,
+    op: &'static str,
+    module: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    export: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    args: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    props: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    framework: Option<&'static str>,
+}
+
+#[derive(Deserialize)]
+struct BridgeResponse {
+    id: u64,
+    ok: bool,
+    #[serde(default)]
+    result: Value,
+    #[serde(default)]
+    error: Option<String>,
+}
+
+type PendingMap = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, JsBridgeError>>>>>;
+
+struct ActiveWorker {
+    stdin: Arc<AsyncMutex<ChildStdin>>,
+    pending: PendingMap,
+    alive: Arc<AtomicBool>,
+    _child: AsyncMutex<Child>,
+}
+
+struct JsBridgeInner {
+    config: JsBridgeConfig,
+    next_id: AtomicU64,
+    restarts: AtomicUsize,
+    worker: AsyncMutex<Option<Arc<ActiveWorker>>>,
+    worker_script: Mutex<Option<PathBuf>>,
+}
+
+// [spec:frosh:req:islands.js-server-bridge]
+#[derive(Clone)]
+pub struct JsBridge {
+    inner: Arc<JsBridgeInner>,
+}
+
+fn runtime_binary_exists(bin: &str) -> bool {
+    std::process::Command::new(bin)
+        .arg("--version")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+pub fn resolve_js_runtime(preferred: JsRuntime) -> Result<JsRuntime, JsBridgeError> {
+    match preferred {
+        JsRuntime::Auto => {
+            if runtime_binary_exists("deno") {
+                Ok(JsRuntime::Deno)
+            } else if runtime_binary_exists("bun") {
+                Ok(JsRuntime::Bun)
+            } else if runtime_binary_exists("node") {
+                Ok(JsRuntime::Node)
+            } else {
+                Err(JsBridgeError::RuntimeUnavailable(
+                    "none of `deno`, `bun`, or `node` found on PATH".to_owned(),
+                ))
+            }
+        }
+        other => Ok(other),
+    }
+}
+
+fn detect_deno_config(config: &JsBridgeConfig) -> Option<PathBuf> {
+    if let Some(ref explicit) = config.deno_config {
+        return Some(explicit.clone());
+    }
+    for candidate in ["deno.json", "deno.jsonc"] {
+        let p = config.cwd.join(candidate);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+fn build_worker_command(
+    config: &JsBridgeConfig,
+    runtime: JsRuntime,
+    worker_script: &Path,
+) -> Command {
+    match runtime {
+        JsRuntime::Deno | JsRuntime::Auto => {
+            let mut cmd = Command::new("deno");
+            cmd.arg("run");
+            let mut read_paths = vec![config.cwd.clone(), worker_script.to_path_buf()];
+            read_paths.extend(config.allow_read.iter().cloned());
+            let mut read_list: Vec<String> = Vec::with_capacity(read_paths.len() * 2);
+            for p in &read_paths {
+                let raw = p.to_string_lossy().into_owned();
+                if !read_list.contains(&raw) {
+                    read_list.push(raw);
+                }
+                if let Ok(canon) = fs::canonicalize(p) {
+                    let canon_str = canon.to_string_lossy().into_owned();
+                    if !read_list.contains(&canon_str) {
+                        read_list.push(canon_str);
+                    }
+                }
+            }
+            cmd.arg(format!("--allow-read={}", read_list.join(",")));
+            if !config.allow_net.is_empty() {
+                cmd.arg(format!("--allow-net={}", config.allow_net.join(",")));
+            }
+            if !config.allow_env.is_empty() {
+                cmd.arg(format!("--allow-env={}", config.allow_env.join(",")));
+            }
+            if let Some(cfg) = detect_deno_config(config) {
+                cmd.arg("-c").arg(cfg);
+            }
+            cmd.arg(worker_script);
+            cmd
+        }
+        JsRuntime::Bun => {
+            let mut cmd = Command::new("bun");
+            cmd.arg("run").arg(worker_script);
+            cmd
+        }
+        JsRuntime::Node => {
+            let mut cmd = Command::new("node");
+            cmd.arg(worker_script);
+            cmd
+        }
+    }
+}
+
+impl JsBridge {
+    pub fn new(config: JsBridgeConfig) -> Self {
+        Self {
+            inner: Arc::new(JsBridgeInner {
+                config,
+                next_id: AtomicU64::new(1),
+                restarts: AtomicUsize::new(0),
+                worker: AsyncMutex::new(None),
+                worker_script: Mutex::new(None),
+            }),
+        }
+    }
+
+    fn ensure_worker_script(&self) -> Result<PathBuf, JsBridgeError> {
+        let mut slot = self
+            .inner
+            .worker_script
+            .lock()
+            .expect("worker_script lock poisoned");
+        if let Some(ref existing) = *slot
+            && existing.is_file()
+        {
+            return Ok(existing.clone());
+        }
+        let path =
+            std::env::temp_dir().join(format!("frosh-js-bridge-worker-{}.mjs", std::process::id()));
+        fs::write(&path, BRIDGE_WORKER_JS).map_err(JsBridgeError::Io)?;
+        *slot = Some(path.clone());
+        Ok(path)
+    }
+
+    async fn ensure_worker(&self) -> Result<Arc<ActiveWorker>, JsBridgeError> {
+        let mut guard = self.inner.worker.lock().await;
+        if let Some(ref active) = *guard
+            && active.alive.load(Ordering::Acquire)
+        {
+            return Ok(Arc::clone(active));
+        }
+
+        if guard.is_some() {
+            let prev_restarts = self.inner.restarts.fetch_add(1, Ordering::AcqRel);
+            if prev_restarts >= self.inner.config.max_restarts {
+                return Err(JsBridgeError::WorkerExited);
+            }
+        }
+
+        let runtime = resolve_js_runtime(self.inner.config.runtime)?;
+        let script = self.ensure_worker_script()?;
+        let mut cmd = build_worker_command(&self.inner.config, runtime, &script);
+        cmd.current_dir(&self.inner.config.cwd)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+
+        let mut child = cmd.spawn().map_err(JsBridgeError::Spawn)?;
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| JsBridgeError::Io(io::Error::other("missing child stdin")))?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| JsBridgeError::Io(io::Error::other("missing child stdout")))?;
+        let stderr = child.stderr.take();
+
+        let pending: PendingMap = Arc::new(Mutex::new(HashMap::new()));
+        let alive = Arc::new(AtomicBool::new(true));
+
+        let reader_pending = Arc::clone(&pending);
+        let reader_alive = Arc::clone(&alive);
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(stdout).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                if line.trim().is_empty() {
+                    continue;
+                }
+                match serde_json::from_str::<BridgeResponse>(&line) {
+                    Ok(resp) => {
+                        let tx = reader_pending
+                            .lock()
+                            .expect("pending lock poisoned")
+                            .remove(&resp.id);
+                        if let Some(tx) = tx {
+                            let payload = if resp.ok {
+                                Ok(resp.result)
+                            } else {
+                                Err(JsBridgeError::Remote(
+                                    resp.error.unwrap_or_else(|| "unknown JS error".to_owned()),
+                                ))
+                            };
+                            let _ = tx.send(payload);
+                        }
+                    }
+                    Err(err) => {
+                        tracing::warn!(target: "frosh::js_bridge", "non-JSON worker stdout: {err}");
+                    }
+                }
+            }
+            reader_alive.store(false, Ordering::Release);
+            let mut map = reader_pending.lock().expect("pending lock poisoned");
+            for (_, tx) in map.drain() {
+                let _ = tx.send(Err(JsBridgeError::WorkerExited));
+            }
+        });
+
+        if let Some(stderr) = stderr {
+            tokio::spawn(async move {
+                let mut lines = BufReader::new(stderr).lines();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    tracing::debug!(target: "frosh::js_bridge", "{line}");
+                }
+            });
+        }
+
+        let active = Arc::new(ActiveWorker {
+            stdin: Arc::new(AsyncMutex::new(stdin)),
+            pending,
+            alive,
+            _child: AsyncMutex::new(child),
+        });
+        *guard = Some(Arc::clone(&active));
+        Ok(active)
+    }
+
+    async fn send_request(&self, mut req: BridgeRequest) -> Result<Value, JsBridgeError> {
+        let worker = self.ensure_worker().await?;
+        let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
+        req.id = id;
+
+        let mut frame = serde_json::to_string(&req).map_err(JsBridgeError::Deserialize)?;
+        frame.push('\n');
+
+        let (tx, rx) = oneshot::channel();
+        worker
+            .pending
+            .lock()
+            .expect("pending lock poisoned")
+            .insert(id, tx);
+
+        {
+            let mut stdin = worker.stdin.lock().await;
+            if let Err(err) = stdin.write_all(frame.as_bytes()).await {
+                worker
+                    .pending
+                    .lock()
+                    .expect("pending lock poisoned")
+                    .remove(&id);
+                worker.alive.store(false, Ordering::Release);
+                return Err(JsBridgeError::Io(err));
+            }
+            if let Err(err) = stdin.flush().await {
+                worker
+                    .pending
+                    .lock()
+                    .expect("pending lock poisoned")
+                    .remove(&id);
+                worker.alive.store(false, Ordering::Release);
+                return Err(JsBridgeError::Io(err));
+            }
+        }
+
+        let timeout = self.inner.config.call_timeout;
+        match tokio::time::timeout(timeout, rx).await {
+            Ok(Ok(result)) => result,
+            Ok(Err(_)) => Err(JsBridgeError::WorkerExited),
+            Err(_) => {
+                worker
+                    .pending
+                    .lock()
+                    .expect("pending lock poisoned")
+                    .remove(&id);
+                Err(JsBridgeError::Timeout(timeout))
+            }
+        }
+    }
+
+    // [spec:frosh:req:islands.js-server-bridge]
+    pub async fn call<T: DeserializeOwned>(
+        &self,
+        module: &str,
+        export: &str,
+        args: Value,
+    ) -> Result<T, JsBridgeError> {
+        let raw = self
+            .send_request(BridgeRequest {
+                id: 0,
+                op: "call",
+                module: module.to_owned(),
+                export: Some(export.to_owned()),
+                args: Some(args),
+                props: None,
+                framework: None,
+            })
+            .await?;
+        serde_json::from_value(raw).map_err(JsBridgeError::Deserialize)
+    }
+
+    // [spec:frosh:req:islands.js-server-bridge]
+    pub async fn get<T: DeserializeOwned>(
+        &self,
+        module: &str,
+        export: &str,
+    ) -> Result<T, JsBridgeError> {
+        let raw = self
+            .send_request(BridgeRequest {
+                id: 0,
+                op: "get",
+                module: module.to_owned(),
+                export: Some(export.to_owned()),
+                args: None,
+                props: None,
+                framework: None,
+            })
+            .await?;
+        serde_json::from_value(raw).map_err(JsBridgeError::Deserialize)
+    }
+
+    // [spec:frosh:req:islands.js-server-bridge]
+    pub async fn render_island(
+        &self,
+        module: &str,
+        export: Option<&str>,
+        props: &Value,
+        framework: JsRenderFramework,
+    ) -> Result<String, JsBridgeError> {
+        let raw = self
+            .send_request(BridgeRequest {
+                id: 0,
+                op: "render",
+                module: module.to_owned(),
+                export: export.map(ToOwned::to_owned),
+                args: None,
+                props: Some(props.clone()),
+                framework: Some(framework.as_str()),
+            })
+            .await?;
+        serde_json::from_value(raw).map_err(JsBridgeError::Deserialize)
+    }
+
+    pub async fn ping(&self) -> Result<bool, JsBridgeError> {
+        let _: Value = self
+            .send_request(BridgeRequest {
+                id: 0,
+                op: "call",
+                module: "data:text/javascript,export function ok(){return true;}".to_owned(),
+                export: Some("ok".to_owned()),
+                args: Some(json!([])),
+                props: None,
+                framework: None,
+            })
+            .await?;
+        Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    use serde_json::json;
+
+    use super::{JsBridge, JsBridgeConfig, JsBridgeError, JsRenderFramework};
+
+    // [spec:frosh:req:islands.js-server-bridge/test]
+    #[tokio::test]
+    async fn js_bridge_rpc_render_timeout_and_restart() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("frosh-js-bridge-test-{unique}"));
+        fs::create_dir_all(&dir).unwrap();
+        let mod_path = dir.join("fixture.mjs");
+        fs::write(
+            &mod_path,
+            r#"
+import * as process from "node:process";
+export const VERSION = "1.2.3";
+export async function add(a, b) {
+  console.log("noisy log should go to stderr");
+  await new Promise((r) => setTimeout(r, 15));
+  return a + b;
+}
+export function renderBox(props) {
+  return `<div class="box">${props.label}</div>`;
+}
+export async function slow() {
+  await new Promise((r) => setTimeout(r, 5000));
+  return "late";
+}
+export function crash() {
+  process.exit(1);
+}
+"#,
+        )
+        .unwrap();
+
+        let bridge = JsBridge::new(
+            JsBridgeConfig::for_project(&dir)
+                .call_timeout(Duration::from_millis(800))
+                .max_restarts(2),
+        );
+
+        let render_props = json!({ "label": "Hello" });
+        let (sum_a, sum_b, version, html) = tokio::join!(
+            bridge.call::<i32>("./fixture.mjs", "add", json!([20, 22])),
+            bridge.call::<i32>("./fixture.mjs", "add", json!([100, 5])),
+            bridge.get::<String>("./fixture.mjs", "VERSION"),
+            bridge.render_island(
+                "./fixture.mjs",
+                Some("renderBox"),
+                &render_props,
+                JsRenderFramework::Vanilla,
+            ),
+        );
+
+        assert_eq!(sum_a.unwrap(), 42);
+        assert_eq!(sum_b.unwrap(), 105);
+        assert_eq!(version.unwrap(), "1.2.3");
+        assert_eq!(html.unwrap(), "<div class=\"box\">Hello</div>");
+
+        let timed_out = bridge
+            .call::<String>("./fixture.mjs", "slow", json!([]))
+            .await;
+        assert!(matches!(timed_out, Err(JsBridgeError::Timeout(_))));
+
+        let crashed = bridge
+            .call::<String>("./fixture.mjs", "crash", json!([]))
+            .await;
+        assert!(matches!(crashed, Err(JsBridgeError::WorkerExited)));
+
+        // Worker restarts automatically on the next call.
+        let recovered: i32 = bridge
+            .call("./fixture.mjs", "add", json!([7, 8]))
+            .await
+            .unwrap();
+        assert_eq!(recovered, 15);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

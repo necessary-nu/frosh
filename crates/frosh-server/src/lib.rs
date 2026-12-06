@@ -6,6 +6,7 @@ mod error;
 pub mod fingerprint;
 mod fs_routes;
 mod info;
+pub mod js_bridge;
 mod layout;
 pub mod markdown;
 mod middleware_list;
@@ -31,6 +32,10 @@ pub use fingerprint::{AssetManifest, asset, asset_srcset, rewrite_img_locks, wit
 pub use frosh_core::CsrfInput;
 pub use fs_routes::{FromParams, FsRoute, FsRouter};
 pub use info::ConnectionInfo;
+pub use js_bridge::{
+    BRIDGE_WORKER_JS, JsBridge, JsBridgeConfig, JsBridgeError, JsRenderFramework, JsRuntime,
+    resolve_js_runtime,
+};
 pub use layout::{LayoutChain, LayoutFn, RouteConfig, RsxLayoutChain, RsxLayoutFn};
 pub use markdawn;
 pub use markdown::{

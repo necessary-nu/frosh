@@ -215,6 +215,14 @@ children (
                         kind @status
                         text "Todo → Doing (nplan start)"
                     }
+
+                    {
+                        at 2026-12-06T19:04:12.333685Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Nit: dioxus-web 0.7's `hydrate` feature pulls in `dioxus-fullstack-core` + `ciborium` and unconditionally decodes `window.initial_dioxus_hydration_data` as CBOR. Frosh itself uses JSON only (`__FROSH_STATE__`) and seeds `\"gA==\"` (empty CBOR array `[]`) as a 1-byte shim in `frosh-client/src/registry.rs` to keep true in-place SSR DOM hydration. Revisit if upstream Dioxus decouples DOM hydration from fullstack CBOR or to trim WASM bundle size."
+                        after_done true
+                    }
                 )
             }
 

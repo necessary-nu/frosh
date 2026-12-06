@@ -1,3 +1,4 @@
+pub mod active_links;
 mod app;
 pub mod assets;
 mod context;
@@ -11,7 +12,9 @@ pub mod security;
 pub mod ssr;
 pub mod streaming;
 
+pub use active_links::mark_active_links;
 pub use app::App;
+pub const FROSH_RUNTIME_JS: &str = include_str!("../../../js/runtime.js");
 pub use assets::{
     EmbeddedAsset, EmbeddedAssets, StaticFilesMiddleware, content_hash, mime_from_path,
     static_files, static_files_embedded,

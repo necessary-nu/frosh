@@ -318,7 +318,10 @@ impl<S: Clone + Send + Sync + 'static> Context<S> {
         self.render_with(element, RenderOptions::default())
     }
 
-    pub fn render_with(&self, element: Element, options: RenderOptions) -> Response {
+    pub fn render_with(&self, element: Element, mut options: RenderOptions) -> Response {
+        if options.current_path.is_none() {
+            options.current_path = Some(self.url().path().to_owned());
+        }
         let empty = AssetManifest::default();
         let manifest = self
             .req

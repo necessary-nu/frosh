@@ -9,6 +9,7 @@ use frosh_core::partial::{materialize_partial_markers, parse_partial_regions};
 use poem::Response;
 use poem::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 
+use crate::active_links::mark_active_links;
 use crate::fingerprint::{AssetManifest, rewrite_img_locks, with_asset_manifest};
 use crate::layout::{LayoutChain, RouteConfig};
 
@@ -17,6 +18,7 @@ pub struct RenderOptions {
     pub status: StatusCode,
     pub headers: HeaderMap,
     pub route_config: RouteConfig,
+    pub current_path: Option<String>,
 }
 
 impl Default for RenderOptions {
@@ -25,6 +27,7 @@ impl Default for RenderOptions {
             status: StatusCode::OK,
             headers: HeaderMap::new(),
             route_config: RouteConfig::default(),
+            current_path: None,
         }
     }
 }
@@ -42,6 +45,11 @@ impl RenderOptions {
 
     pub fn route_config(mut self, config: RouteConfig) -> Self {
         self.route_config = config;
+        self
+    }
+
+    pub fn current_path(mut self, path: impl Into<String>) -> Self {
+        self.current_path = Some(path.into());
         self
     }
 }
@@ -139,7 +147,11 @@ pub fn render_page_with_assets(
     let locked = rewrite_img_locks(&collected.html, assets);
     let with_partials = materialize_partial_markers(&locked);
     let wrapped = layouts.apply(with_partials, &options.route_config);
-    let with_head = inject_head_into_document(wrapped);
+    let with_active = match &options.current_path {
+        Some(path) => mark_active_links(&wrapped, path),
+        None => wrapped,
+    };
+    let with_head = inject_head_into_document(with_active);
     let full_html = inject_state_script(with_head, &collected.state);
     append_vary_partial(&mut options.headers);
     let mut builder = Response::builder()

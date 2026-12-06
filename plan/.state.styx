@@ -1,6 +1,6 @@
 schema_version 7
 
-last_sync_at 2026-12-06T17:50:31.171503Z
+last_sync_at 2026-12-06T17:52:42.957349Z
 
 rule_versions (
     {id app.base-path, version 0}
@@ -182,6 +182,26 @@ impl_evidence (
         {id islands.control-flow-helpers, version 0}
         {id islands.shared-signal, version 0}
         {id islands.signal-sync, version 0}
+    )}
+    {id partials.client, covered_rules (
+        partials.client-nav
+        partials.f-partial-and-transitions
+        partials.indicator-and-active-links
+        partials.island-reconciliation
+        partials.swap-modes-and-head
+    ), covered_claims (
+        {impl_name main, rule partials.indicator-and-active-links}
+        {impl_name runtime, rule partials.client-nav}
+        {impl_name runtime, rule partials.f-partial-and-transitions}
+        {impl_name runtime, rule partials.indicator-and-active-links}
+        {impl_name runtime, rule partials.island-reconciliation}
+        {impl_name runtime, rule partials.swap-modes-and-head}
+    ), rule_versions_seen (
+        {id partials.client-nav, version 0}
+        {id partials.f-partial-and-transitions, version 0}
+        {id partials.indicator-and-active-links, version 0}
+        {id partials.island-reconciliation, version 0}
+        {id partials.swap-modes-and-head, version 0}
     )}
     {id partials.server, covered_rules (
         partials.marker-format

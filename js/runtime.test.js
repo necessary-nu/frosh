@@ -1,0 +1,352 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  _froshIndicator,
+  applyPartialResponse,
+  installClientNav,
+  isClientNavEnabled,
+  performPartialNavigation,
+  updateActiveLinks,
+} from "./runtime.js";
+
+class MiniNode {
+  constructor(nodeType, opts = {}) {
+    this.nodeType = nodeType;
+    this.tagName = (opts.tagName || "").toUpperCase();
+    this.data = opts.data || "";
+    this.attrs = new Map(Object.entries(opts.attrs || {}));
+    this.childNodes = [];
+    this.parentNode = null;
+    this.textContent = opts.textContent || "";
+    this._listeners = new Map();
+  }
+
+  get parentElement() {
+    return this.parentNode && this.parentNode.nodeType === 1 ? this.parentNode : null;
+  }
+
+  get children() {
+    return this.childNodes.filter((n) => n.nodeType === 1);
+  }
+
+  get nextSibling() {
+    if (!this.parentNode) return null;
+    const idx = this.parentNode.childNodes.indexOf(this);
+    return idx >= 0 ? this.parentNode.childNodes[idx + 1] || null : null;
+  }
+
+  getAttribute(name) {
+    return this.attrs.has(name) ? this.attrs.get(name) : null;
+  }
+
+  setAttribute(name, val) {
+    this.attrs.set(name, String(val));
+  }
+
+  removeAttribute(name) {
+    this.attrs.delete(name);
+  }
+
+  appendChild(child) {
+    if (child.parentNode) child.parentNode.removeChild(child);
+    child.parentNode = this;
+    this.childNodes.push(child);
+    return child;
+  }
+
+  insertBefore(child, refNode) {
+    if (child.parentNode) child.parentNode.removeChild(child);
+    child.parentNode = this;
+    const idx = refNode ? this.childNodes.indexOf(refNode) : -1;
+    if (idx === -1) this.childNodes.push(child);
+    else this.childNodes.splice(idx, 0, child);
+    return child;
+  }
+
+  removeChild(child) {
+    const idx = this.childNodes.indexOf(child);
+    if (idx >= 0) {
+      this.childNodes.splice(idx, 1);
+      child.parentNode = null;
+    }
+    return child;
+  }
+
+  replaceChild(next, prev) {
+    const idx = this.childNodes.indexOf(prev);
+    if (idx === -1) return prev;
+    if (next.parentNode) next.parentNode.removeChild(next);
+    next.parentNode = this;
+    prev.parentNode = null;
+    this.childNodes[idx] = next;
+    return prev;
+  }
+
+  closest(selector) {
+    if (selector === "a[href]") {
+      let cur = this;
+      while (cur) {
+        if (cur.tagName === "A" && cur.getAttribute("href") !== null) return cur;
+        cur = cur.parentElement;
+      }
+    }
+    return null;
+  }
+
+  querySelectorAll(selector) {
+    const out = [];
+    const match = (n) => {
+      if (n.nodeType !== 1) return false;
+      if (selector === "a[href]") return n.tagName === "A" && n.getAttribute("href") !== null;
+      if (selector === "[data-frosh-island]") return n.getAttribute("data-frosh-island") !== null;
+      return false;
+    };
+    const walk = (n) => {
+      for (const c of n.childNodes) {
+        if (match(c)) out.push(c);
+        walk(c);
+      }
+    };
+    walk(this);
+    return out;
+  }
+
+  addEventListener(type, fn) {
+    if (!this._listeners.has(type)) this._listeners.set(type, new Set());
+    this._listeners.get(type).add(fn);
+  }
+
+  removeEventListener(type, fn) {
+    this._listeners.get(type)?.delete(fn);
+  }
+
+  dispatch(type, event) {
+    for (const fn of this._listeners.get(type) || []) fn(event);
+  }
+}
+
+function el(tag, attrs = {}, children = []) {
+  const node = new MiniNode(1, { tagName: tag, attrs });
+  for (const c of children) node.appendChild(c);
+  return node;
+}
+
+function comment(data) {
+  return new MiniNode(8, { data });
+}
+
+function text(s) {
+  return new MiniNode(3, { textContent: s });
+}
+
+function parseMiniFragment(_doc, html) {
+  const nodes = [];
+  const tokenRe = /<([a-z0-9-]+)([^>]*)>([^<]*)<\/\1>|<([a-z0-9-]+)([^>]*)\/?>/gi;
+  let m;
+  while ((m = tokenRe.exec(html)) !== null) {
+    const tag = m[1] || m[4];
+    const attrStr = m[2] || m[5] || "";
+    const inner = m[3] || "";
+    const attrs = {};
+    const attrRe = /([a-z0-9-]+)="([^"]*)"/gi;
+    let am;
+    while ((am = attrRe.exec(attrStr)) !== null) {
+      attrs[am[1]] = am[2];
+    }
+    const children = inner ? [text(inner)] : [];
+    nodes.push(el(tag, attrs, children));
+  }
+  return nodes;
+}
+
+function createMockDoc() {
+  const htmlEl = el("html");
+  const head = el("head", {}, [
+    el("title", {}, [text("Initial")]),
+    el("meta", { name: "description", content: "old" }),
+  ]);
+  const body = el("body", { "f-client-nav": "true" });
+  htmlEl.appendChild(head);
+  htmlEl.appendChild(body);
+  return {
+    documentElement: htmlEl,
+    head,
+    body,
+    querySelectorAll: (sel) => htmlEl.querySelectorAll(sel),
+    addEventListener: (t, fn) => body.addEventListener(t, fn),
+    removeEventListener: (t, fn) => body.removeEventListener(t, fn),
+    dispatch: (t, ev) => body.dispatch(t, ev),
+  };
+}
+
+// [spec:frosh:req:partials.swap-modes-and-head/test]
+// [spec:frosh:req:partials.island-reconciliation/test]
+test("partial swaps handle replace/append/prepend, head delta, and keyed islands", () => {
+  const doc = createMockDoc();
+  const keptIsland = el("frosh-island", {
+    "data-frosh-island": "Counter",
+    "data-frosh-key": "keep-me",
+  });
+  keptIsland._liveVdomToken = "LIVE_VDOM_1";
+  const droppedIsland = el("frosh-island", {
+    "data-frosh-island": "Banner",
+    "data-frosh-key": "drop-me",
+  });
+
+  const mainOpen = comment("frosh-partial:main:replace");
+  const mainClose = comment("/frosh-partial");
+  const feedOpen = comment("frosh-partial:feed:append");
+  const feedClose = comment("/frosh-partial");
+  const alertOpen = comment("frosh-partial:alerts:prepend");
+  const alertClose = comment("/frosh-partial");
+
+  doc.body.appendChild(mainOpen);
+  doc.body.appendChild(keptIsland);
+  doc.body.appendChild(droppedIsland);
+  doc.body.appendChild(mainClose);
+
+  doc.body.appendChild(feedOpen);
+  doc.body.appendChild(el("li", {}, [text("first")]));
+  doc.body.appendChild(feedClose);
+
+  doc.body.appendChild(alertOpen);
+  doc.body.appendChild(el("span", {}, [text("older")]));
+  doc.body.appendChild(alertClose);
+
+  const unmounted = [];
+  const booted = [];
+  const payload =
+    '<template data-frosh-head-delta="true"><title>Swapped</title><meta name="description" content="fresh"/></template>' +
+    '<!--frosh-partial:main:replace--><frosh-island data-frosh-island="Counter" data-frosh-key="keep-me"></frosh-island><p>new-body</p><!--/frosh-partial-->' +
+    "<!--frosh-partial:feed:append--><li>second</li><!--/frosh-partial-->" +
+    "<!--frosh-partial:alerts:prepend--><span>newest</span><!--/frosh-partial-->" +
+    '<script id="__FROSH_STATE__" type="application/json">{"islands":[{"id":0,"name":"Counter","props":{}}]}</script>';
+
+  applyPartialResponse(doc, payload, {
+    parseFragment: parseMiniFragment,
+    unmountIsland: (node) => unmounted.push(node.getAttribute("data-frosh-key")),
+    bootIslands: (nodes, state) => booted.push({ count: nodes.length, state }),
+  });
+
+  const titleNode = doc.head.children.find((n) => n.tagName === "TITLE");
+  assert.equal(titleNode.childNodes[0].textContent, "Swapped");
+  const metaNode = doc.head.children.find((n) => n.getAttribute("name") === "description");
+  assert.equal(metaNode.getAttribute("content"), "fresh");
+
+  assert.equal(doc.body.childNodes[1], keptIsland);
+  assert.equal(doc.body.childNodes[1]._liveVdomToken, "LIVE_VDOM_1");
+  assert.deepEqual(unmounted, ["drop-me"]);
+  assert.equal(booted.length, 1);
+  assert.equal(booted[0].state.islands[0].name, "Counter");
+
+  const feedItems = [];
+  for (let n = feedOpen.nextSibling; n && n !== feedClose; n = n.nextSibling) {
+    feedItems.push(n.childNodes[0].textContent);
+  }
+  assert.deepEqual(feedItems, ["first", "second"]);
+
+  const alertItems = [];
+  for (let n = alertOpen.nextSibling; n && n !== alertClose; n = n.nextSibling) {
+    alertItems.push(n.childNodes[0].textContent);
+  }
+  assert.deepEqual(alertItems, ["newest", "older"]);
+});
+
+// [spec:frosh:req:partials.client-nav/test]
+// [spec:frosh:req:partials.f-partial-and-transitions/test]
+// [spec:frosh:req:partials.indicator-and-active-links/test]
+test("client nav handles opt-out, f-partial, transitions, indicator, and active links", async () => {
+  const doc = createMockDoc();
+  const optedOut = el("div", { "f-client-nav": "false" });
+  const optOutLink = el("a", { href: "/full" });
+  optedOut.appendChild(optOutLink);
+  doc.body.appendChild(optedOut);
+  assert.equal(isClientNavEnabled(optOutLink), false);
+
+  const navLink = el("a", {
+    href: "/docs/intro",
+    "f-partial": "/partials/docs-intro",
+    "f-view-transition": "true",
+  });
+  const parentLink = el("a", { href: "/docs" });
+  doc.body.appendChild(parentLink);
+  doc.body.appendChild(navLink);
+  assert.equal(isClientNavEnabled(navLink), true);
+
+  const open = comment("frosh-partial:body:replace");
+  const close = comment("/frosh-partial");
+  doc.body.appendChild(open);
+  doc.body.appendChild(el("p", {}, [text("before")]));
+  doc.body.appendChild(close);
+
+  const indicatorStates = [];
+  const unsub = _froshIndicator.subscribe((v) => indicatorStates.push(v));
+
+  const fetches = [];
+  const pushed = [];
+  let transitions = 0;
+  doc.startViewTransition = (cb) => {
+    transitions += 1;
+    cb();
+  };
+
+  const env = {
+    document: doc,
+    location: { pathname: "/" },
+    history: { pushState: (_s, _t, url) => pushed.push(url) },
+    parseFragment: parseMiniFragment,
+    fetch: async (url, init) => {
+      assert.equal(doc.documentElement.getAttribute("data-frosh-loading"), "true");
+      fetches.push({ url, init });
+      return {
+        text: async () => "<!--frosh-partial:body:replace--><p>after</p><!--/frosh-partial-->",
+      };
+    },
+  };
+
+  await performPartialNavigation(env, {
+    targetUrl: "/docs/intro",
+    partialUrl: "/partials/docs-intro",
+    viewTransition: true,
+  });
+  unsub();
+
+  assert.equal(fetches.length, 1);
+  assert.equal(fetches[0].url, "/partials/docs-intro");
+  assert.equal(fetches[0].init.headers["Frosh-Partial"], "true");
+  assert.deepEqual(pushed, ["/docs/intro"]);
+  assert.equal(transitions, 1);
+  assert.deepEqual(indicatorStates, [true, false]);
+  assert.equal(doc.documentElement.getAttribute("data-frosh-loading"), null);
+  assert.equal(navLink.getAttribute("data-current"), "true");
+  assert.equal(navLink.getAttribute("aria-current"), "page");
+  assert.equal(parentLink.getAttribute("data-ancestor"), "true");
+
+  let intercepted = false;
+  const navApiListeners = new Map();
+  const navEnv = {
+    ...env,
+    navigation: {
+      addEventListener: (t, fn) => navApiListeners.set(t, fn),
+      removeEventListener: (t) => navApiListeners.delete(t),
+    },
+  };
+  const detach = installClientNav(navEnv);
+  await navApiListeners.get("navigate")({
+    canIntercept: true,
+    hashChange: false,
+    downloadRequest: null,
+    sourceElement: navLink,
+    destination: { url: "/docs/intro" },
+    intercept: ({ handler }) => {
+      intercepted = true;
+      return handler();
+    },
+  });
+  assert.equal(intercepted, true);
+  detach();
+
+  updateActiveLinks(doc, "/");
+  assert.equal(navLink.getAttribute("data-current"), null);
+});

@@ -265,6 +265,14 @@ children (
                     )
                 }
                 deps (partials.server islands.hydrate)
+                log (
+                    {
+                        at 2026-12-06T17:50:51.089101Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
         )
     }

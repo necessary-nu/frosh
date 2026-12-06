@@ -1,0 +1,165 @@
+fn normalize_pathname(path: &str) -> String {
+    let without_frag = path.split('#').next().unwrap_or("");
+    let without_query = without_frag.split('?').next().unwrap_or("");
+    if without_query.is_empty() || without_query == "/" {
+        return "/".to_owned();
+    }
+    let trimmed = without_query.trim_end_matches('/');
+    if trimmed.is_empty() {
+        "/".to_owned()
+    } else if trimmed.starts_with('/') {
+        trimmed.to_owned()
+    } else {
+        format!("/{trimmed}")
+    }
+}
+
+fn is_local_href(href: &str) -> bool {
+    !href.is_empty()
+        && !href.starts_with('#')
+        && !href.starts_with("http://")
+        && !href.starts_with("https://")
+        && !href.starts_with("//")
+        && !href.starts_with("mailto:")
+        && !href.starts_with("tel:")
+        && !href.starts_with("javascript:")
+}
+
+fn extract_href(tag: &str) -> Option<&str> {
+    let needle = "href=\"";
+    let bytes = tag.as_bytes();
+    let mut pos = 0;
+    while let Some(rel) = tag[pos..].find(needle) {
+        let abs = pos + rel;
+        let boundary_ok = abs == 0 || bytes[abs - 1].is_ascii_whitespace();
+        if !boundary_ok {
+            pos = abs + needle.len();
+            continue;
+        }
+        let val_start = abs + needle.len();
+        let rel_end = tag[val_start..].find('"')?;
+        return Some(&tag[val_start..val_start + rel_end]);
+    }
+    None
+}
+
+fn is_ancestor(link_path: &str, current_path: &str) -> bool {
+    if link_path == current_path {
+        return false;
+    }
+    if link_path == "/" {
+        return current_path != "/";
+    }
+    current_path
+        .strip_prefix(link_path)
+        .is_some_and(|rest| rest.starts_with('/'))
+}
+
+fn append_attrs_to_tag(tag: &str, extra: &str) -> String {
+    if let Some(prefix) = tag.strip_suffix("/>") {
+        format!("{prefix}{extra}/>")
+    } else if let Some(prefix) = tag.strip_suffix('>') {
+        format!("{prefix}{extra}>")
+    } else {
+        tag.to_owned()
+    }
+}
+
+// [spec:frosh:req:partials.indicator-and-active-links]
+pub fn mark_active_links(html: &str, current_path: &str) -> String {
+    if !html.contains("<a") {
+        return html.to_owned();
+    }
+    let current = normalize_pathname(current_path);
+    let mut out = String::with_capacity(html.len());
+    let mut pos = 0;
+
+    while let Some(rel_start) = html[pos..].find("<a") {
+        let start = pos + rel_start;
+        let after = start + 2;
+        let valid_tag = html
+            .as_bytes()
+            .get(after)
+            .is_some_and(|b| b.is_ascii_whitespace() || *b == b'>');
+        if !valid_tag {
+            out.push_str(&html[pos..after]);
+            pos = after;
+            continue;
+        }
+        let Some(rel_end) = html[start..].find('>') else {
+            break;
+        };
+        let end = start + rel_end + 1;
+        out.push_str(&html[pos..start]);
+        let tag = &html[start..end];
+
+        if let Some(href) = extract_href(tag)
+            && is_local_href(href)
+        {
+            let target = normalize_pathname(href);
+            if target == current {
+                let mut extra = String::new();
+                if !tag.contains("data-current=") {
+                    extra.push_str(" data-current=\"true\"");
+                }
+                if !tag.contains("aria-current=") {
+                    extra.push_str(" aria-current=\"page\"");
+                }
+                out.push_str(&append_attrs_to_tag(tag, &extra));
+            } else if is_ancestor(&target, &current) {
+                let extra = if tag.contains("data-ancestor=") {
+                    ""
+                } else {
+                    " data-ancestor=\"true\""
+                };
+                out.push_str(&append_attrs_to_tag(tag, extra));
+            } else {
+                out.push_str(tag);
+            }
+        } else {
+            out.push_str(tag);
+        }
+
+        pos = end;
+    }
+
+    out.push_str(&html[pos..]);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use dioxus::prelude::*;
+
+    use crate::App;
+
+    // [spec:frosh:req:partials.indicator-and-active-links/test]
+    #[tokio::test]
+    async fn ssr_marks_current_and_ancestor_active_links() {
+        let client = App::<()>::new()
+            .get("/blog/rust-ssr", |ctx| async move {
+                ctx.render(rsx! {
+                    nav {
+                        a { href: "/", "Home" }
+                        a { href: "/blog", "Blog" }
+                        a { href: "/blog/rust-ssr", "Current" }
+                        a { href: "/blog/other", "Other" }
+                        a { href: "https://external.example/blog/rust-ssr", "Ext" }
+                    }
+                })
+            })
+            .test_client();
+
+        let res = client.get("/blog/rust-ssr").send().await;
+        res.assert_status_is_ok();
+        let html = res.0.into_body().into_string().await.unwrap();
+
+        assert!(html.contains("<a href=\"/\" data-ancestor=\"true\">Home</a>"));
+        assert!(html.contains("<a href=\"/blog\" data-ancestor=\"true\">Blog</a>"));
+        assert!(html.contains(
+            "<a href=\"/blog/rust-ssr\" data-current=\"true\" aria-current=\"page\">Current</a>"
+        ));
+        assert!(html.contains("<a href=\"/blog/other\">Other</a>"));
+        assert!(html.contains("<a href=\"https://external.example/blog/rust-ssr\">Ext</a>"));
+    }
+}

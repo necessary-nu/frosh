@@ -16,7 +16,7 @@ pub use frosh_server::{
 
 pub mod prelude {
     pub use dioxus::prelude::*;
-    pub use frosh_core::{CsrfInput, IS_BROWSER};
+    pub use frosh_core::{CsrfInput, Head, IS_BROWSER};
     pub use frosh_macros::island;
 
     #[cfg(not(target_arch = "wasm32"))]

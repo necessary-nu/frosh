@@ -1,6 +1,6 @@
 schema_version 7
 
-last_sync_at 2026-12-06T17:39:01.368638Z
+last_sync_at 2026-12-06T17:40:59.740593Z
 
 rule_versions (
     {id app.base-path, version 0}
@@ -204,6 +204,16 @@ impl_evidence (
         {id security.csrf, version 0}
         {id security.ip-filter, version 0}
         {id security.trailing-slashes, version 0}
+    )}
+    {id ssr.head, covered_rules (
+        ssr.head-component
+        ssr.head-dedup
+    ), covered_claims (
+        {impl_name main, rule ssr.head-component}
+        {impl_name main, rule ssr.head-dedup}
+    ), rule_versions_seen (
+        {id ssr.head-component, version 0}
+        {id ssr.head-dedup, version 0}
     )}
     {id ssr.render, covered_rules (
         ssr.http-errors

@@ -86,6 +86,14 @@ children (
                     main ([spec:frosh:def:ssr.head-component] [spec:frosh:req:ssr.head-dedup])
                 }
                 deps (ssr.render)
+                log (
+                    {
+                        at 2026-12-06T17:39:57.12641Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
 
             {

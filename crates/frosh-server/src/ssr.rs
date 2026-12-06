@@ -1,4 +1,5 @@
 use dioxus::prelude::Element;
+use frosh_core::head::inject_head_into_document;
 use frosh_core::island::{collect_islands, inject_state_script};
 use poem::Response;
 use poem::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
@@ -65,7 +66,8 @@ pub fn render_page_with_assets(
     let collected = with_asset_manifest(assets, || collect_islands(|| render_element(element)));
     let locked = rewrite_img_locks(&collected.html, assets);
     let wrapped = layouts.apply(locked, &options.route_config);
-    let full_html = inject_state_script(wrapped, &collected.state);
+    let with_head = inject_head_into_document(wrapped);
+    let full_html = inject_state_script(with_head, &collected.state);
     let mut builder = Response::builder()
         .status(options.status)
         .content_type("text/html; charset=utf-8");
@@ -191,5 +193,38 @@ mod tests {
         let body = err.0.into_body().into_string().await.unwrap();
         assert!(body.contains("<p class=\"err\">short and stout</p>"));
         assert!(body.starts_with("<!doctype html>"));
+    }
+
+    // [spec:frosh:def:ssr.head-component/test]
+    // [spec:frosh:req:ssr.head-dedup/test]
+    #[tokio::test]
+    async fn head_component_injects_and_deduplicates_into_app_shell() {
+        let client = App::<()>::new()
+            .app_wrapper(|inner| {
+                format!(
+                    "<!doctype html><html><head><title>Default</title><meta name=\"description\" content=\"base\"></head><body>{inner}</body></html>"
+                )
+            })
+            .get("/post", |ctx| async move {
+                ctx.render(rsx! {
+                    frosh_core::Head {
+                        title { "Post Title" }
+                        meta { name: "description", content: "post summary" }
+                        link { rel: "canonical", href: "https://frosh.dev/post" }
+                    }
+                    article { "Post Body" }
+                })
+            })
+            .test_client();
+
+        let res = client.get("/post").send().await;
+        res.assert_status_is_ok();
+        let html = res.0.into_body().into_string().await.unwrap();
+        assert!(html.contains("<head><title>Post Title</title>"));
+        assert!(!html.contains("<title>Default</title>"));
+        assert!(html.contains("content=\"post summary\""));
+        assert!(!html.contains("content=\"base\""));
+        assert!(html.contains("rel=\"canonical\""));
+        assert!(html.contains("<body><article>Post Body</article></body>"));
     }
 }

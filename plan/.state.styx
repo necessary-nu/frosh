@@ -1,6 +1,6 @@
 schema_version 7
 
-last_sync_at 2026-12-06T18:18:17.917891Z
+last_sync_at 2026-12-06T18:19:29.006737Z
 
 rule_versions (
     {id app.base-path, version 0}
@@ -83,10 +83,6 @@ derived_priorities (
     {id ssr.head, priority 2, derived_at 2026-12-06T16:43:30.950911Z}
     {id ssr.render, priority 1, derived_at 2026-12-06T16:43:30.950911Z}
     {id ssr.streaming, priority 2, derived_at 2026-12-06T16:43:30.950911Z}
-)
-
-assertions (
-    {id kitchen-sink.suite, kind @doing, author "brendan@necessary.nu", at 2026-12-06T18:19:07.048263Z}
 )
 
 impl_evidence (
@@ -213,6 +209,13 @@ impl_evidence (
     ), rule_versions_seen (
         {id islands.slot-reviver, version 0}
         {id islands.slot-type, version 0}
+    )}
+    {id kitchen-sink.suite, covered_rules (
+        kitchen-sink.fresh2-parity
+    ), covered_claims (
+        {impl_name main, rule kitchen-sink.fresh2-parity}
+    ), rule_versions_seen (
+        {id kitchen-sink.fresh2-parity, version 0}
     )}
     {id partials.client, covered_rules (
         partials.client-nav

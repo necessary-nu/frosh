@@ -201,6 +201,26 @@ async fn kitchen_sink_verifies_assets_security_ws_and_packaging() {
         .await;
     csrf_block.assert_status(StatusCode::FORBIDDEN);
 
+    let filtered = App::<()>::new()
+        .trust_proxy(true)
+        .with(ip_filter(
+            IpFilterConfig::default().allow("10.0.0.0/8".parse().unwrap()),
+        ))
+        .get("/internal", |_ctx| async { "ok" })
+        .test_client();
+    filtered
+        .get("/internal")
+        .header("x-forwarded-for", "10.1.2.3")
+        .send()
+        .await
+        .assert_status_is_ok();
+    filtered
+        .get("/internal")
+        .header("x-forwarded-for", "198.51.100.7")
+        .send()
+        .await
+        .assert_status(StatusCode::FORBIDDEN);
+
     let ws_bad = client.get("/ws").send().await;
     assert!(ws_bad.0.status().is_client_error());
 

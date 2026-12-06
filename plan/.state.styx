@@ -1,6 +1,6 @@
 schema_version 7
 
-last_sync_at 2026-12-06T18:15:57.5061Z
+last_sync_at 2026-12-06T18:18:17.917891Z
 
 rule_versions (
     {id app.base-path, version 0}
@@ -86,7 +86,7 @@ derived_priorities (
 )
 
 assertions (
-    {id kitchen-sink.suite, kind @doing, author "brendan@necessary.nu", at 2026-12-06T18:06:30.610307Z}
+    {id kitchen-sink.suite, kind @doing, author "brendan@necessary.nu", at 2026-12-06T18:19:07.048263Z}
 )
 
 impl_evidence (

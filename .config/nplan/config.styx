@@ -1,7 +1,7 @@
 platforms (
     {
         platform rust
-        files ("Cargo.toml" "crates/**/*.rs" "crates/**/Cargo.toml")
+        files ("Cargo.toml" "crates/**/*.rs" "crates/**/Cargo.toml" "examples/**/*.rs" "examples/**/Cargo.toml")
         checks {
             format {
                 cmd "cargo fmt --all -- --check"

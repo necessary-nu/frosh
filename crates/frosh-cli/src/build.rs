@@ -47,6 +47,8 @@ pub struct BuildConfig {
     pub release: bool,
     pub embed: bool,
     pub static_dir: PathBuf,
+    pub assets_dir: PathBuf,
+    pub scss_entrypoints: Vec<PathBuf>,
     pub runtime_js: Option<PathBuf>,
 }
 
@@ -56,6 +58,8 @@ impl BuildConfig {
         Self {
             out_dir: root.join("dist"),
             static_dir: root.join("static"),
+            assets_dir: root.join("assets"),
+            scss_entrypoints: Vec::new(),
             project_dir: root,
             package_name: None,
             release: false,
@@ -378,6 +382,32 @@ pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result
         )?;
     }
 
+    // [spec:frosh:req:assets.scss-compile]
+    let scss_entries = if config.scss_entrypoints.is_empty() {
+        frosh_build::discover_default_scss_entrypoints(&config.assets_dir)
+    } else {
+        config.scss_entrypoints.clone()
+    };
+    let load_paths = if config.assets_dir.is_dir() {
+        vec![config.assets_dir.clone()]
+    } else {
+        Vec::new()
+    };
+    for entry in &scss_entries {
+        let compiled = frosh_build::compile_scss_file(entry, &load_paths, config.release)?;
+        let stem = entry
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("styles");
+        write_asset(
+            &assets_dir,
+            &format!("/{stem}.css"),
+            compiled.css.as_bytes(),
+            false,
+            &mut manifest,
+        )?;
+    }
+
     let manifest_path = config.out_dir.join("frosh-assets.json");
     let manifest_json = serde_json::to_string_pretty(&manifest).map_err(io::Error::other)?;
     fs::write(&manifest_path, manifest_json)?;
@@ -540,6 +570,41 @@ mod tests {
 
         let dev_plan = plan_build_commands(&BuildConfig::for_project(&root), "demo-app", None);
         assert!(!dev_plan.iter().any(|c| c.program == "wasm-opt"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    // [spec:frosh:req:assets.scss-compile/test]
+    #[test]
+    fn build_compiles_scss_into_fingerprinted_manifest() {
+        let root = temp_project("scss-app");
+        fs::create_dir_all(root.join("assets/parts")).unwrap();
+        fs::write(root.join("assets/parts/theme.scss"), "$accent: #0969da;\n").unwrap();
+        fs::write(
+            root.join("assets/styles.scss"),
+            "@import \"parts/theme.scss\";\na { color: $accent; }\n",
+        )
+        .unwrap();
+
+        let mut cfg = BuildConfig::for_project(&root);
+        cfg.release = true;
+        let runner = StubRunner::new();
+        let output = run_build(&cfg, &runner).unwrap();
+
+        let css_entry = output
+            .manifest
+            .entries
+            .get("/styles.css")
+            .expect("compiled /styles.css in manifest");
+        assert!(css_entry.hashed_path.starts_with("/styles."));
+        assert!(css_entry.hashed_path.ends_with(".css"));
+        let written = fs::read_to_string(
+            output
+                .assets_dir
+                .join(css_entry.hashed_path.trim_start_matches('/')),
+        )
+        .unwrap();
+        assert!(written.contains("a{color:#0969da}"));
 
         let _ = fs::remove_dir_all(&root);
     }

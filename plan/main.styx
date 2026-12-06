@@ -433,6 +433,14 @@ children (
                     main ([spec:frosh:req:assets.scss-compile])
                 }
                 deps (assets.fingerprint cli.build)
+                log (
+                    {
+                        at 2026-12-06T19:37:32.079394Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
         )
     }

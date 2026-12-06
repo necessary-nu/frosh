@@ -10,6 +10,7 @@ name = "frosh"
 path = "src/main.rs"
 
 [dependencies]
+frosh-build = { workspace = true }
 frosh-server = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

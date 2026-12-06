@@ -103,6 +103,14 @@ children (
                     main ([spec:frosh:req:ssr.async-pages] [spec:frosh:req:ssr.streaming-suspense])
                 }
                 deps (ssr.render)
+                log (
+                    {
+                        at 2026-12-06T17:41:19.587051Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
         )
     }

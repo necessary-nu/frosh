@@ -9,6 +9,7 @@ mod layout;
 mod middleware_list;
 pub mod security;
 pub mod ssr;
+pub mod streaming;
 
 pub use app::App;
 pub use assets::{
@@ -32,6 +33,7 @@ pub use security::{
     cors, csp, csrf, ip_filter, trailing_slashes,
 };
 pub use ssr::{RenderOptions, render_element, render_page_response};
+pub use streaming::{SuspenseCollector, render_async_page, render_streaming_response};
 
 #[cfg(test)]
 mod tests {

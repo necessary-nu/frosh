@@ -469,6 +469,7 @@ dependencies = [
  "getrandom",
  "poem",
  "tokio",
+ "tokio-stream",
 ]
 
 [[package]]

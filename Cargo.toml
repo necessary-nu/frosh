@@ -24,7 +24,8 @@ quote = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 syn = { version = "2", features = ["full"] }
-tokio = { version = "1", features = ["fs", "io-util", "macros", "rt-multi-thread"] }
+tokio = { version = "1", features = ["fs", "io-util", "macros", "rt-multi-thread", "sync", "time"] }
+tokio-stream = "0.1"
 frosh-core = { path = "crates/frosh-core" }
 frosh-macros = { path = "crates/frosh-macros" }
 frosh-server = { path = "crates/frosh-server" }

@@ -12,6 +12,7 @@ frosh-core.workspace = true
 getrandom.workspace = true
 poem.workspace = true
 tokio.workspace = true
+tokio-stream.workspace = true
 
 [dev-dependencies]
 tokio.workspace = true

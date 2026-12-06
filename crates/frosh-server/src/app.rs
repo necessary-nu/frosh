@@ -393,6 +393,34 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
         self.register_method(Method::GET, path, handler)
     }
 
+    // [spec:frosh:req:ssr.async-pages]
+    pub fn page<F, Fut>(self, path: &str, page_fn: F) -> Self
+    where
+        F: Fn(Context<S>) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = dioxus::prelude::Element> + Send + 'static,
+    {
+        let page_fn = Arc::new(page_fn);
+        self.get(path, move |ctx: Context<S>| {
+            let page_fn = Arc::clone(&page_fn);
+            async move {
+                let layouts = ctx.layouts().clone();
+                let manifest = ctx
+                    .req()
+                    .extensions()
+                    .get::<AssetManifest>()
+                    .cloned()
+                    .unwrap_or_default();
+                crate::streaming::render_async_page(
+                    page_fn(ctx),
+                    &layouts,
+                    &manifest,
+                    crate::ssr::RenderOptions::default(),
+                )
+                .await
+            }
+        })
+    }
+
     pub fn post<F, Fut, R, M>(self, path: &str, handler: F) -> Self
     where
         F: Fn(Context<S>) -> Fut + Send + Sync + 'static,

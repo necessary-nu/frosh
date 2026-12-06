@@ -1,6 +1,6 @@
 schema_version 7
 
-last_sync_at 2026-12-06T17:40:59.740593Z
+last_sync_at 2026-12-06T17:42:27.792221Z
 
 rule_versions (
     {id app.base-path, version 0}
@@ -227,6 +227,16 @@ impl_evidence (
         {id ssr.http-errors, version 0}
         {id ssr.render-html, version 0}
         {id ssr.shell-and-layouts, version 0}
+    )}
+    {id ssr.streaming, covered_rules (
+        ssr.async-pages
+        ssr.streaming-suspense
+    ), covered_claims (
+        {impl_name main, rule ssr.async-pages}
+        {impl_name main, rule ssr.streaming-suspense}
+    ), rule_versions_seen (
+        {id ssr.async-pages, version 0}
+        {id ssr.streaming-suspense, version 0}
     )}
 )
 

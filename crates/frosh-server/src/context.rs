@@ -14,6 +14,7 @@ use crate::info::ConnectionInfo;
 use crate::layout::{LayoutChain, RouteConfig};
 use crate::security::{CspNonce, CsrfToken};
 use crate::ssr::{RenderOptions, render_page_with_assets};
+use crate::streaming::{SuspenseCollector, render_async_page, render_streaming_response};
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 pub type RouteResult = poem::Result<Response>;
@@ -321,6 +322,39 @@ impl<S: Clone + Send + Sync + 'static> Context<S> {
     // [spec:frosh:req:ssr.shell-and-layouts]
     pub fn render_error(&self, err: &poem::Error, element: Element) -> Response {
         self.render_with(element, RenderOptions::default().status(err.status()))
+    }
+
+    // [spec:frosh:req:ssr.async-pages]
+    pub async fn render_async<Fut>(&self, page: Fut) -> Response
+    where
+        Fut: Future<Output = Element>,
+    {
+        let empty = AssetManifest::default();
+        let manifest = self
+            .req
+            .extensions()
+            .get::<AssetManifest>()
+            .unwrap_or(&empty);
+        render_async_page(page, &self.layouts, manifest, RenderOptions::default()).await
+    }
+
+    // [spec:frosh:req:ssr.streaming-suspense]
+    pub fn render_stream<F>(&self, build_shell: F) -> Response
+    where
+        F: FnOnce(&SuspenseCollector) -> Element,
+    {
+        let empty = AssetManifest::default();
+        let manifest = self
+            .req
+            .extensions()
+            .get::<AssetManifest>()
+            .unwrap_or(&empty);
+        render_streaming_response(
+            build_shell,
+            &self.layouts,
+            manifest,
+            RenderOptions::default(),
+        )
     }
 
     // [spec:frosh:sem:app.layout-hooks]

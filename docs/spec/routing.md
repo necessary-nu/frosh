@@ -1,0 +1,41 @@
+# File-Based Routing
+
+## Route Tree Scanner
+
+> [spec:frosh:syn:routing.file-conventions]
+> Under `routes/**`, `index.rs` maps to the folder root, `[name].rs` maps
+> to a dynamic segment, `[...name].rs` maps to a named catch-all segment,
+> `(group)/` groups files without adding a URL segment, and `_app.rs`,
+> `_layout.rs`, `_middleware.rs`, and `_error.rs` denote framework
+> convention modules.
+
+> [spec:frosh:req:routing.codegen-determinism]
+> `frosh-build` MUST scan `routes/**` at build time, emit
+> `cargo:rerun-if-changed` directives covering the route directory tree,
+> and generate a deterministic compiled route manifest with no runtime
+> filesystem discovery.
+
+> [spec:frosh:req:routing.middleware-forms]
+> `_middleware.rs` MUST accept either a single middleware function or a
+> sequence (slice or `Vec`) of middleware functions, executing them
+> left-to-right from outermost ancestor directory to innermost directory.
+
+## Typed Dispatch & Precedence
+
+> [spec:frosh:req:routing.typed-params]
+> Each discovered route with dynamic or catch-all segments MUST generate
+> a strongly typed `Params` struct populated from matched URL segments
+> (`[slug]` to `params.slug`, `[...path]` to `params.path`).
+
+> [spec:frosh:sem:routing.specificity]
+> Route resolution matches static segments before dynamic `[name]`
+> segments and dynamic segments before catch-all `[...name]` segments.
+> Route groups `(group)` inherit ancestor `_layout`, `_middleware`, and
+> `_error` scopes without altering the matched URL path.
+
+> [spec:frosh:req:routing.auto-get-and-methods]
+> A route module defining only a page component MUST register `GET` (with
+> automatic `HEAD` fallback). A route defining method handlers MUST
+> dispatch registered methods and return `405 Method Not Allowed` with an
+> `Allow` header routed through the nearest `_error.rs` for unregistered
+> methods.

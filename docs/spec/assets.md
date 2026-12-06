@@ -1,0 +1,28 @@
+# Static Files & Asset Fingerprinting
+
+## Static Directory Serving
+
+> [spec:frosh:req:assets.static-serving]
+> `static_files()` middleware MUST serve files under `static/` from the
+> application root with inferred MIME types, streaming disk reads, strong
+> or weak `ETag` headers, `If-None-Match` (`304 Not Modified`) responses,
+> and strict path-traversal rejection.
+
+> [spec:frosh:req:assets.single-binary-embed]
+> When built with embedded assets enabled, `static_files()` MUST serve
+> `static/` files and compiled client island and runtime assets directly
+> from the executable with identical `ETag` and caching headers.
+
+## Asset Fingerprinting & Auto-Lock
+
+> [spec:frosh:req:assets.url-helpers]
+> `asset(path)` and `asset_srcset(srcset)` MUST append a content-hash
+> query parameter (`?__frosh=<hash>`) for files present in `static/`.
+> When a request to `static_files()` carries the matching `?__frosh` hash,
+> the response MUST include
+> `Cache-Control: public, max-age=31536000, immutable`.
+
+> [spec:frosh:req:assets.auto-img-lock]
+> During SSR, Frosh MUST rewrite `<img src>` and `srcset` attributes
+> targeting `static/` files to their fingerprinted asset URLs unless the
+> element carries the `data-frosh-disable-lock` attribute.

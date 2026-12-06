@@ -26,3 +26,35 @@
 > `Context::redirect` MUST return the requested 3xx status code with a
 > `Location` header. Protocol-relative targets beginning with `//` MUST be
 > collapsed to `/` so untrusted redirect paths cannot redirect off-origin.
+
+## App Composition & Scoped Hooks
+
+> [spec:frosh:req:app.base-path]
+> `App::base_path` MUST prefix every registered route and mounted sub-app
+> with the normalized base path (stripping trailing slashes except `/`)
+> and MUST respond with `404 Not Found` for requests outside that prefix.
+
+> [spec:frosh:req:app.trust-proxy]
+> When `App::trust_proxy(true)` is enabled, `Context::info` MUST resolve
+> client IP address and request scheme from `Forwarded`,
+> `X-Forwarded-For`, and `X-Forwarded-Proto` headers. When `false` (the
+> default), `Context::info` MUST use the direct socket peer address and
+> ignore forwarded proxy headers.
+
+> [spec:frosh:req:app.mount-app]
+> `App::mount_app(prefix, sub_app)` MUST mount a nested `App` at
+> `prefix`, executing parent middleware before sub-app middleware while
+> isolating the sub-app's layouts, routes, and error handlers under that
+> prefix.
+
+> [spec:frosh:req:app.error-and-not-found]
+> `App::on_error` MUST intercept errors raised by handlers and middleware
+> and `App::not_found` MUST intercept unmatched paths, invoking the
+> configured handlers before falling back to a default HTTP status
+> response.
+
+> [spec:frosh:sem:app.layout-hooks]
+> Programmatic `App::app_wrapper` and `App::layout` hooks wrap rendered
+> page output from outermost (`app_wrapper`) through registered `layout`
+> functions in registration order, unless a route opts out via
+> `RouteConfig`.

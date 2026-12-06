@@ -1,0 +1,52 @@
+# Partials & Client-Side Navigation
+
+## Server Partial Protocol
+
+> [spec:frosh:syn:partials.marker-format]
+> `<Partial name="<name>" mode="replace|append|prepend">` emits balanced
+> HTML comment markers (`<!--frosh-partial:<name>:<mode>-->` and
+> `<!--/frosh-partial-->`) around its rendered subtree, with `mode`
+> defaulting to `replace`.
+
+> [spec:frosh:req:partials.server-protocol]
+> Requests carrying the `Frosh-Partial: true` header MUST set
+> `ctx.is_partial = true`, include `Vary: Frosh-Partial` on responses,
+> support returning multiple `<Partial>` regions in one response, and
+> emit `<Head>` delta metadata and `__FROSH_STATE__` island state scoped
+> strictly to the returned partial regions.
+
+## Client Navigation Runtime
+
+> [spec:frosh:req:partials.client-nav]
+> Within any subtree opting into `f-client-nav` (unless a nearer ancestor
+> sets `f-client-nav="false"`), `js/runtime.js` MUST intercept link
+> clicks, GET and POST form submissions, and back/forward history
+> traversals (via the Navigation API with click, submit, and `popstate`
+> fallback) and request partial HTML with `Frosh-Partial: true`.
+
+> [spec:frosh:req:partials.swap-modes-and-head]
+> Upon receiving a partial response, `js/runtime.js` MUST update every
+> matching `<Partial>` region according to its `replace`, `append`, or
+> `prepend` mode, apply `<Head>` delta updates to `document.head`, and
+> boot newly inserted `<frosh-island>` elements.
+
+> [spec:frosh:req:partials.island-reconciliation]
+> When a partial swap replaces a region containing a live `<frosh-island>`
+> whose `data-frosh-key` matches an island in the incoming region, the
+> client runtime MUST preserve the existing DOM node and hydrated Dioxus
+> `VirtualDom` instance across the swap and MUST cleanly unmount islands
+> removed by the swap.
+
+> [spec:frosh:req:partials.f-partial-and-transitions]
+> Links and forms declaring `f-partial="<url>"` MUST fetch partial
+> content from `<url>` while updating browser history to the element's
+> target URL. Swaps under `f-view-transition` MUST wrap DOM mutation in
+> `document.startViewTransition()` when available and fall back to a
+> direct swap otherwise.
+
+> [spec:frosh:req:partials.indicator-and-active-links]
+> During in-flight partial fetches, the client runtime MUST expose loading
+> state through `_froshIndicator` and `data-frosh-loading` on `<html>`.
+> Both SSR and post-navigation client updates MUST mark links matching
+> the active URL with `data-current`, `data-ancestor`, and
+> `aria-current="page"`.

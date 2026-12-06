@@ -35,6 +35,15 @@ children (
             {
                 id app.composition
                 title "Base path, proxy trust, sub-app mounting, layouts, and error hooks"
+                implements {
+                    main (
+                        [spec:frosh:req:app.base-path]
+                        [spec:frosh:req:app.trust-proxy]
+                        [spec:frosh:req:app.mount-app]
+                        [spec:frosh:req:app.error-and-not-found]
+                        [spec:frosh:sem:app.layout-hooks]
+                    )
+                }
                 deps (app.builder)
             }
         )
@@ -48,18 +57,27 @@ children (
             {
                 id ssr.render
                 title "Dioxus SSR page rendering, layouts, and HttpError responses"
+                implements {
+                    main ([spec:frosh:def:ssr.http-errors] [spec:frosh:req:ssr.render-html] [spec:frosh:req:ssr.shell-and-layouts])
+                }
                 deps (app.builder)
             }
 
             {
                 id ssr.head
                 title "Head SSR collection, deduplication, and injection"
+                implements {
+                    main ([spec:frosh:def:ssr.head-component] [spec:frosh:req:ssr.head-dedup])
+                }
                 deps (ssr.render)
             }
 
             {
                 id ssr.streaming
                 title "Async page components, streaming SSR, and Suspense"
+                implements {
+                    main ([spec:frosh:req:ssr.async-pages] [spec:frosh:req:ssr.streaming-suspense])
+                }
                 deps (ssr.render)
             }
         )
@@ -73,12 +91,18 @@ children (
             {
                 id routing.scanner
                 title "Build-time route scanner for routes tree and conventions"
+                implements {
+                    main ([spec:frosh:syn:routing.file-conventions] [spec:frosh:req:routing.codegen-determinism] [spec:frosh:req:routing.middleware-forms])
+                }
                 deps (app.composition ssr.render)
             }
 
             {
                 id routing.dispatch
                 title "Typed route params, state propagation, and method dispatch"
+                implements {
+                    main ([spec:frosh:req:routing.typed-params] [spec:frosh:sem:routing.specificity] [spec:frosh:req:routing.auto-get-and-methods])
+                }
                 deps (routing.scanner)
             }
         )
@@ -92,24 +116,42 @@ children (
             {
                 id islands.macro-ssr
                 title "Island macro, discovery, per-island SSR, and prop manifest"
+                implements {
+                    main (
+                        [spec:frosh:def:islands.attribute]
+                        [spec:frosh:req:islands.discovery]
+                        [spec:frosh:req:islands.ssr-boundary]
+                        [spec:frosh:req:islands.outermost-nesting]
+                        [spec:frosh:def:islands.is-browser]
+                    )
+                }
                 deps (ssr.render)
             }
 
             {
                 id islands.hydrate
                 title "WASM island registry, dioxus-web hydration, and client Head"
+                implements {
+                    main ([spec:frosh:req:islands.real-hydration] [spec:frosh:req:islands.client-head])
+                }
                 deps (islands.macro-ssr)
             }
 
             {
                 id islands.slots
                 title "Slot template reviver for RSX children and nested islands"
+                implements {
+                    main ([spec:frosh:def:islands.slot-type] [spec:frosh:req:islands.slot-reviver])
+                }
                 deps (islands.hydrate)
             }
 
             {
                 id islands.signals
                 title "Shared cross-island IslandSignal state and If/Each helpers"
+                implements {
+                    main ([spec:frosh:def:islands.shared-signal] [spec:frosh:req:islands.signal-sync] [spec:frosh:def:islands.control-flow-helpers])
+                }
                 deps (islands.hydrate)
             }
         )
@@ -123,12 +165,25 @@ children (
             {
                 id partials.server
                 title "Server Partial region rendering, headers, and Head delta"
+                implements {
+                    main ([spec:frosh:syn:partials.marker-format] [spec:frosh:req:partials.server-protocol])
+                }
                 deps (ssr.head)
             }
 
             {
                 id partials.client
                 title "Client f-client-nav runtime, island reconciliation, and transitions"
+                implements {
+                    main ([spec:frosh:req:partials.indicator-and-active-links])
+                    runtime (
+                        [spec:frosh:req:partials.client-nav]
+                        [spec:frosh:req:partials.swap-modes-and-head]
+                        [spec:frosh:req:partials.island-reconciliation]
+                        [spec:frosh:req:partials.f-partial-and-transitions]
+                        [spec:frosh:req:partials.indicator-and-active-links]
+                    )
+                }
                 deps (partials.server islands.hydrate)
             }
         )
@@ -142,12 +197,18 @@ children (
             {
                 id assets.static-files
                 title "Static directory serving with ETag and optional binary embedding"
+                implements {
+                    main ([spec:frosh:req:assets.static-serving] [spec:frosh:req:assets.single-binary-embed])
+                }
                 deps (app.builder)
             }
 
             {
                 id assets.fingerprint
                 title "Asset helpers, immutable caching, and img lock rewriting"
+                implements {
+                    main ([spec:frosh:req:assets.url-helpers] [spec:frosh:req:assets.auto-img-lock])
+                }
                 deps (assets.static-files ssr.render)
             }
         )
@@ -161,6 +222,15 @@ children (
             {
                 id security.middleware
                 title "CORS, CSRF, CSP nonces, IP filter, and trailing slashes"
+                implements {
+                    main (
+                        [spec:frosh:req:security.cors]
+                        [spec:frosh:req:security.csrf]
+                        [spec:frosh:req:security.csp]
+                        [spec:frosh:req:security.ip-filter]
+                        [spec:frosh:req:security.trailing-slashes]
+                    )
+                }
                 deps (app.composition)
             }
         )
@@ -174,12 +244,18 @@ children (
             {
                 id runtime-net.ws
                 title "WebSocket upgrade helper via Poem"
+                implements {
+                    main ([spec:frosh:req:runtime-net.websocket-upgrade])
+                }
                 deps (app.builder)
             }
 
             {
                 id runtime-net.otel
                 title "OpenTelemetry tracing instrumentation via Poem"
+                implements {
+                    main ([spec:frosh:req:runtime-net.opentelemetry])
+                }
                 deps (app.composition)
             }
         )
@@ -193,6 +269,9 @@ children (
             {
                 id cli.build
                 title "Dual-target release build with wasm-bindgen and wasm-opt"
+                implements {
+                    main ([spec:frosh:req:cli.dual-target-build] [spec:frosh:req:cli.single-binary-output])
+                }
                 deps (
                     routing.dispatch
                     islands.hydrate
@@ -204,6 +283,9 @@ children (
             {
                 id cli.dev
                 title "Smart dual-target dev watcher and browser live reload"
+                implements {
+                    main ([spec:frosh:req:cli.smart-dev-watcher])
+                }
                 deps (cli.build)
             }
         )
@@ -217,6 +299,9 @@ children (
             {
                 id kitchen-sink.suite
                 title "End-to-end Fresh 2 parity showcase and test suite"
+                implements {
+                    main ([spec:frosh:req:kitchen-sink.fresh2-parity])
+                }
                 deps (
                     routing.dispatch
                     ssr.streaming

@@ -69,6 +69,14 @@ children (
                     main ([spec:frosh:def:ssr.http-errors] [spec:frosh:req:ssr.render-html] [spec:frosh:req:ssr.shell-and-layouts])
                 }
                 deps (app.builder)
+                log (
+                    {
+                        at 2026-12-06T17:24:44.262117Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
 
             {

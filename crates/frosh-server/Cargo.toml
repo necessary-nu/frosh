@@ -6,6 +6,8 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+dioxus.workspace = true
+dioxus-ssr.workspace = true
 frosh-core.workspace = true
 getrandom.workspace = true
 poem.workspace = true

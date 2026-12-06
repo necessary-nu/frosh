@@ -1,14 +1,17 @@
 mod app;
 mod context;
+mod error;
 mod info;
 mod layout;
 pub mod security;
+pub mod ssr;
 
 pub use app::App;
 pub use context::{
     Context, ErrorHandler, FallibleResponse, Handler, IntoRouteResult, Middleware, Next,
     PlainResponse, RouteResult,
 };
+pub use error::{HttpError, MethodNotAllowedError, NotFoundError};
 pub use frosh_core::CsrfInput;
 pub use info::ConnectionInfo;
 pub use layout::{LayoutChain, LayoutFn, RouteConfig};
@@ -17,6 +20,7 @@ pub use security::{
     CorsConfig, CspConfig, CspNonce, CsrfConfig, CsrfToken, IpFilterConfig, IpNet, TrailingSlash,
     cors, csp, csrf, ip_filter, trailing_slashes,
 };
+pub use ssr::{RenderOptions, render_element, render_page_response};
 
 #[cfg(test)]
 mod tests {

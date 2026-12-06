@@ -2,6 +2,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
+use dioxus::prelude::Element;
 use poem::endpoint::BoxEndpoint;
 use poem::http::{StatusCode, Uri, header};
 use poem::{Endpoint, IntoResponse, Request, Response};
@@ -9,6 +10,7 @@ use poem::{Endpoint, IntoResponse, Request, Response};
 use crate::info::ConnectionInfo;
 use crate::layout::{LayoutChain, RouteConfig};
 use crate::security::{CspNonce, CsrfToken};
+use crate::ssr::{RenderOptions, render_page_response};
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 pub type RouteResult = poem::Result<Response>;
@@ -263,6 +265,24 @@ impl<S: Clone + Send + Sync + 'static> Context<S> {
 
     pub(crate) fn into_parts(self) -> (Request, S, ConnectionInfo, LayoutChain, Option<Next<S>>) {
         (self.req, self.state, self.info, self.layouts, self.next)
+    }
+
+    // [spec:frosh:req:ssr.render-html]
+    pub fn render(&self, element: Element) -> Response {
+        render_page_response(element, &self.layouts, RenderOptions::default())
+    }
+
+    pub fn render_with(&self, element: Element, options: RenderOptions) -> Response {
+        render_page_response(element, &self.layouts, options)
+    }
+
+    // [spec:frosh:req:ssr.shell-and-layouts]
+    pub fn render_error(&self, err: &poem::Error, element: Element) -> Response {
+        render_page_response(
+            element,
+            &self.layouts,
+            RenderOptions::default().status(err.status()),
+        )
     }
 
     // [spec:frosh:sem:app.layout-hooks]

@@ -1,22 +1,26 @@
+pub use dioxus;
 pub use frosh_core::*;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use frosh_server::{
     App, ConnectionInfo, Context, CorsConfig, CspConfig, CspNonce, CsrfConfig, CsrfToken,
-    ErrorHandler, FallibleResponse, Handler, IntoRouteResult, IpFilterConfig, IpNet, LayoutChain,
-    LayoutFn, Middleware, Next, PlainResponse, RouteConfig, RouteResult, TrailingSlash, cors, csp,
-    csrf, ip_filter, trailing_slashes,
+    ErrorHandler, FallibleResponse, Handler, HttpError, IntoRouteResult, IpFilterConfig, IpNet,
+    LayoutChain, LayoutFn, MethodNotAllowedError, Middleware, Next, NotFoundError, PlainResponse,
+    RenderOptions, RouteConfig, RouteResult, TrailingSlash, cors, csp, csrf, ip_filter,
+    render_element, render_page_response, trailing_slashes,
 };
 
 pub mod prelude {
+    pub use dioxus::prelude::*;
     pub use frosh_core::{CsrfInput, IS_BROWSER};
 
     #[cfg(not(target_arch = "wasm32"))]
     pub use frosh_server::{
         App, ConnectionInfo, Context, CorsConfig, CspConfig, CspNonce, CsrfConfig, CsrfToken,
-        ErrorHandler, FallibleResponse, Handler, IntoRouteResult, IpFilterConfig, IpNet,
-        LayoutChain, LayoutFn, Middleware, Next, PlainResponse, RouteConfig, RouteResult,
-        TrailingSlash, cors, csp, csrf, ip_filter, trailing_slashes,
+        ErrorHandler, FallibleResponse, Handler, HttpError, IntoRouteResult, IpFilterConfig, IpNet,
+        LayoutChain, LayoutFn, MethodNotAllowedError, Middleware, Next, NotFoundError,
+        PlainResponse, RenderOptions, RouteConfig, RouteResult, TrailingSlash, cors, csp, csrf,
+        ip_filter, render_element, render_page_response, trailing_slashes,
     };
 }
 

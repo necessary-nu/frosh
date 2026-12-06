@@ -35,6 +35,22 @@ export function ensure_dioxus_hydration_seed() {
     }
 }
 
+export function sync_ssr_form_values(root) {
+    if (!root || typeof root.querySelectorAll !== "function") return;
+    for (const ta of root.querySelectorAll("textarea[value]")) {
+        const attr = ta.getAttribute("value");
+        if (attr !== null && ta.value === "") {
+            ta.value = attr;
+        }
+    }
+    for (const sel of root.querySelectorAll("select[value]")) {
+        const attr = sel.getAttribute("value");
+        if (attr !== null && sel.value !== attr) {
+            sel.value = attr;
+        }
+    }
+}
+
 export function notify_js_signal_hub(id, value_json) {
     if (typeof window !== "undefined" && window.__froshSignals && typeof window.__froshSignals.notifyFromWasm === "function") {
         try {
@@ -51,6 +67,7 @@ export function install_wasm_signal_writer(fn_val) {
 "#)]
 extern "C" {
     fn ensure_dioxus_hydration_seed();
+    fn sync_ssr_form_values(root: &web_sys::Element);
     fn notify_js_signal_hub(id: &str, value_json: &str);
     fn install_wasm_signal_writer(fn_val: &wasm_bindgen::JsValue);
 }
@@ -78,6 +95,7 @@ impl IslandRegistry {
             name.into(),
             Box::new(move |props_json, root_el| {
                 ensure_dioxus_hydration_seed();
+                sync_ssr_form_values(&root_el);
                 let props = decode(props_json).map_err(|e| e.to_string())?;
                 let vdom = VirtualDom::new_with_props(component, props);
                 let cfg = dioxus_web::Config::new().rootelement(root_el).hydrate(true);

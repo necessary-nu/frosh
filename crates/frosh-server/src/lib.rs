@@ -11,6 +11,7 @@ mod middleware_list;
 pub mod security;
 pub mod ssr;
 pub mod streaming;
+pub mod ws;
 
 pub use active_links::mark_active_links;
 pub use app::App;
@@ -37,6 +38,7 @@ pub use security::{
 };
 pub use ssr::{RenderOptions, render_element, render_page_response};
 pub use streaming::{SuspenseCollector, render_async_page, render_streaming_response};
+pub use ws::{SinkExt, StreamExt, WebSocket, WebSocketStream, WsMessage};
 
 #[cfg(test)]
 mod tests {

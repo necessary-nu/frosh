@@ -368,6 +368,14 @@ children (
                     main ([spec:frosh:req:runtime-net.websocket-upgrade])
                 }
                 deps (app.builder)
+                log (
+                    {
+                        at 2026-12-06T18:00:33.331784Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
 
             {

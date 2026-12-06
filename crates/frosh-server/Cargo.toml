@@ -9,6 +9,7 @@ repository.workspace = true
 dioxus.workspace = true
 dioxus-ssr.workspace = true
 frosh-core.workspace = true
+futures-util.workspace = true
 getrandom.workspace = true
 poem.workspace = true
 tokio.workspace = true

@@ -1,6 +1,6 @@
 schema_version 7
 
-last_sync_at 2026-12-06T17:59:43.162553Z
+last_sync_at 2026-12-06T18:02:30.395235Z
 
 rule_versions (
     {id app.base-path, version 0}
@@ -258,6 +258,13 @@ impl_evidence (
         {id routing.codegen-determinism, version 0}
         {id routing.file-conventions, version 0}
         {id routing.middleware-forms, version 0}
+    )}
+    {id runtime-net.ws, covered_rules (
+        runtime-net.websocket-upgrade
+    ), covered_claims (
+        {impl_name main, rule runtime-net.websocket-upgrade}
+    ), rule_versions_seen (
+        {id runtime-net.websocket-upgrade, version 0}
     )}
     {id security.middleware, covered_rules (
         security.cors

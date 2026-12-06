@@ -126,6 +126,9 @@ impl Endpoint for FallbackEndpoint {
     type Output = Response;
 
     async fn call(&self, mut req: Request) -> poem::Result<Self::Output> {
+        if req.headers().contains_key(header::UPGRADE) {
+            return self.primary.call(req).await;
+        }
         let head = clone_request_head(&req);
         let body_bytes = req.take_body().into_bytes().await?;
         let extensions = req.extensions().clone();

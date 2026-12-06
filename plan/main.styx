@@ -466,6 +466,14 @@ children (
                     runtime-net.otel
                     cli.dev
                 )
+                log (
+                    {
+                        at 2026-12-06T18:06:30.610307Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
         )
     }

@@ -992,6 +992,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "kitchen-sink"
+version = "0.1.0"
+dependencies = [
+ "frosh",
+ "frosh-build",
+ "frosh-cli",
+ "futures-util",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "konst"
 version = "0.2.20"
 source = "registry+https://github.com/rust-lang/crates.io-index"

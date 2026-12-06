@@ -1,0 +1,25 @@
+[package]
+name = "kitchen-sink"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+frosh.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+futures-util.workspace = true
+tokio.workspace = true
+
+[build-dependencies]
+frosh-build.workspace = true
+
+[dev-dependencies]
+frosh-cli.workspace = true
+tokio.workspace = true

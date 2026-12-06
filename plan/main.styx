@@ -258,6 +258,14 @@ children (
                     main ([spec:frosh:req:assets.url-helpers] [spec:frosh:req:assets.auto-img-lock])
                 }
                 deps (assets.static-files ssr.render)
+                log (
+                    {
+                        at 2026-12-06T17:37:27.727369Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
         )
     }

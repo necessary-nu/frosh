@@ -12,6 +12,7 @@ use crate::context::{
     Context, ErrorHandler, FnErrorHandler, FnHandler, FnMiddleware, Handler, IntoRouteResult,
     Middleware, Next, RequestEnvelope,
 };
+use crate::fingerprint::AssetManifest;
 use crate::fs_routes::FsRouter;
 use crate::info::ConnectionInfo;
 use crate::layout::LayoutChain;
@@ -111,6 +112,7 @@ struct AppEndpoint<S> {
     initial_state: S,
     trust_proxy: bool,
     layouts: LayoutChain,
+    assets: AssetManifest,
     on_error: Option<Arc<dyn ErrorHandler<S>>>,
     not_found: Option<Arc<dyn Handler<S>>>,
 }
@@ -160,7 +162,10 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for AppEndpoint<S> {
     type Output = Response;
 
     // [spec:frosh:req:app.error-and-not-found]
-    async fn call(&self, req: Request) -> poem::Result<Self::Output> {
+    async fn call(&self, mut req: Request) -> poem::Result<Self::Output> {
+        if !self.assets.is_empty() {
+            req.extensions_mut().insert(self.assets.clone());
+        }
         let info = ConnectionInfo::from_request(&req, self.trust_proxy);
         let fallback_req = if self.on_error.is_some() || self.not_found.is_some() {
             Some(clone_request_head(&req))
@@ -249,6 +254,7 @@ pub struct App<S = ()> {
     fs_routers: Vec<FsRouter<S>>,
     middlewares: Vec<Arc<dyn Middleware<S>>>,
     layouts: LayoutChain,
+    assets: AssetManifest,
     on_error: Option<Arc<dyn ErrorHandler<S>>>,
     not_found: Option<Arc<dyn Handler<S>>>,
 }
@@ -277,12 +283,18 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
             fs_routers: Vec::new(),
             middlewares: Vec::new(),
             layouts: LayoutChain::default(),
+            assets: AssetManifest::default(),
             on_error: None,
             not_found: None,
         }
     }
 
     // [spec:frosh:req:app.base-path]
+    pub fn asset_manifest(mut self, manifest: AssetManifest) -> Self {
+        self.assets = manifest;
+        self
+    }
+
     pub fn base_path(mut self, prefix: &str) -> Self {
         self.base_path = normalize_prefix(prefix);
         self
@@ -493,6 +505,7 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
             initial_state: self.state,
             trust_proxy: self.trust_proxy,
             layouts: self.layouts,
+            assets: self.assets,
             on_error: self.on_error,
             not_found: self.not_found,
         }

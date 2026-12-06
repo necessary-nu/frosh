@@ -4,14 +4,14 @@ pub use frosh_macros::island;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use frosh_server::{
-    App, ConnectionInfo, Context, CorsConfig, CspConfig, CspNonce, CsrfConfig, CsrfToken,
-    EmbeddedAsset, EmbeddedAssets, ErrorHandler, FallibleResponse, FromParams, FsRoute, FsRouter,
-    Handler, HttpError, IntoMiddlewareStack, IntoRouteResult, IpFilterConfig, IpNet, LayoutChain,
-    LayoutFn, MethodNotAllowedError, Middleware, MiddlewareGroup, Next, NotFoundError,
+    App, AssetManifest, ConnectionInfo, Context, CorsConfig, CspConfig, CspNonce, CsrfConfig,
+    CsrfToken, EmbeddedAsset, EmbeddedAssets, ErrorHandler, FallibleResponse, FromParams, FsRoute,
+    FsRouter, Handler, HttpError, IntoMiddlewareStack, IntoRouteResult, IpFilterConfig, IpNet,
+    LayoutChain, LayoutFn, MethodNotAllowedError, Middleware, MiddlewareGroup, Next, NotFoundError,
     PlainResponse, RenderOptions, RouteConfig, RouteResult, SharedMiddleware,
-    StaticFilesMiddleware, TrailingSlash, content_hash, cors, csp, csrf, ip_filter, middleware_fn,
-    mime_from_path, render_element, render_page_response, static_files, static_files_embedded,
-    trailing_slashes,
+    StaticFilesMiddleware, TrailingSlash, asset, asset_srcset, content_hash, cors, csp, csrf,
+    ip_filter, middleware_fn, mime_from_path, render_element, render_page_response,
+    rewrite_img_locks, static_files, static_files_embedded, trailing_slashes, with_asset_manifest,
 };
 
 pub mod prelude {
@@ -21,14 +21,15 @@ pub mod prelude {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub use frosh_server::{
-        App, ConnectionInfo, Context, CorsConfig, CspConfig, CspNonce, CsrfConfig, CsrfToken,
-        EmbeddedAsset, EmbeddedAssets, ErrorHandler, FallibleResponse, FromParams, FsRoute,
-        FsRouter, Handler, HttpError, IntoMiddlewareStack, IntoRouteResult, IpFilterConfig, IpNet,
-        LayoutChain, LayoutFn, MethodNotAllowedError, Middleware, MiddlewareGroup, Next,
-        NotFoundError, PlainResponse, RenderOptions, RouteConfig, RouteResult, SharedMiddleware,
-        StaticFilesMiddleware, TrailingSlash, content_hash, cors, csp, csrf, ip_filter,
-        middleware_fn, mime_from_path, render_element, render_page_response, static_files,
-        static_files_embedded, trailing_slashes,
+        App, AssetManifest, ConnectionInfo, Context, CorsConfig, CspConfig, CspNonce, CsrfConfig,
+        CsrfToken, EmbeddedAsset, EmbeddedAssets, ErrorHandler, FallibleResponse, FromParams,
+        FsRoute, FsRouter, Handler, HttpError, IntoMiddlewareStack, IntoRouteResult,
+        IpFilterConfig, IpNet, LayoutChain, LayoutFn, MethodNotAllowedError, Middleware,
+        MiddlewareGroup, Next, NotFoundError, PlainResponse, RenderOptions, RouteConfig,
+        RouteResult, SharedMiddleware, StaticFilesMiddleware, TrailingSlash, asset, asset_srcset,
+        content_hash, cors, csp, csrf, ip_filter, middleware_fn, mime_from_path, render_element,
+        render_page_response, rewrite_img_locks, static_files, static_files_embedded,
+        trailing_slashes, with_asset_manifest,
     };
 }
 

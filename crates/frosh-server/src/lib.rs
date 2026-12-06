@@ -2,6 +2,7 @@ mod app;
 pub mod assets;
 mod context;
 mod error;
+pub mod fingerprint;
 mod fs_routes;
 mod info;
 mod layout;
@@ -19,6 +20,7 @@ pub use context::{
     PlainResponse, RouteResult,
 };
 pub use error::{HttpError, MethodNotAllowedError, NotFoundError};
+pub use fingerprint::{AssetManifest, asset, asset_srcset, rewrite_img_locks, with_asset_manifest};
 pub use frosh_core::CsrfInput;
 pub use fs_routes::{FromParams, FsRoute, FsRouter};
 pub use info::ConnectionInfo;

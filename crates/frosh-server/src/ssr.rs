@@ -3,6 +3,7 @@ use frosh_core::island::{collect_islands, inject_state_script};
 use poem::Response;
 use poem::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 
+use crate::fingerprint::{AssetManifest, rewrite_img_locks, with_asset_manifest};
 use crate::layout::{LayoutChain, RouteConfig};
 
 #[derive(Clone, Debug)]
@@ -52,8 +53,18 @@ pub fn render_page_response(
     layouts: &LayoutChain,
     options: RenderOptions,
 ) -> Response {
-    let collected = collect_islands(|| render_element(element));
-    let wrapped = layouts.apply(collected.html, &options.route_config);
+    render_page_with_assets(element, layouts, &AssetManifest::default(), options)
+}
+
+pub fn render_page_with_assets(
+    element: Element,
+    layouts: &LayoutChain,
+    assets: &AssetManifest,
+    options: RenderOptions,
+) -> Response {
+    let collected = with_asset_manifest(assets, || collect_islands(|| render_element(element)));
+    let locked = rewrite_img_locks(&collected.html, assets);
+    let wrapped = layouts.apply(locked, &options.route_config);
     let full_html = inject_state_script(wrapped, &collected.state);
     let mut builder = Response::builder()
         .status(options.status)

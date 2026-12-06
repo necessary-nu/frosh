@@ -153,6 +153,10 @@ impl EmbeddedAssets {
     pub fn hash_for(&self, url_path: &str) -> Option<&str> {
         self.get(url_path).map(|e| e.hash.as_str())
     }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&String, &EmbeddedAsset)> {
+        self.entries.iter()
+    }
 }
 
 enum StaticSource {

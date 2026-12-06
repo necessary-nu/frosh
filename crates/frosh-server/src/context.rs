@@ -8,11 +8,12 @@ use poem::http::{StatusCode, Uri, header};
 use poem::{Endpoint, IntoResponse, Request, Response};
 
 use crate::error::HttpError;
+use crate::fingerprint::AssetManifest;
 use crate::fs_routes::{FromParams, MatchedParams};
 use crate::info::ConnectionInfo;
 use crate::layout::{LayoutChain, RouteConfig};
 use crate::security::{CspNonce, CsrfToken};
-use crate::ssr::{RenderOptions, render_page_response};
+use crate::ssr::{RenderOptions, render_page_with_assets};
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 pub type RouteResult = poem::Result<Response>;
@@ -282,26 +283,44 @@ impl<S: Clone + Send + Sync + 'static> Context<S> {
             .map(|n| n.0.as_str())
     }
 
+    pub fn asset(&self, path: &str) -> String {
+        self.req
+            .extensions()
+            .get::<AssetManifest>()
+            .map(|m| m.asset(path))
+            .unwrap_or_else(|| path.to_owned())
+    }
+
+    pub fn asset_srcset(&self, srcset: &str) -> String {
+        self.req
+            .extensions()
+            .get::<AssetManifest>()
+            .map(|m| m.asset_srcset(srcset))
+            .unwrap_or_else(|| srcset.to_owned())
+    }
+
     pub(crate) fn into_parts(self) -> (Request, S, ConnectionInfo, LayoutChain, Option<Next<S>>) {
         (self.req, self.state, self.info, self.layouts, self.next)
     }
 
     // [spec:frosh:req:ssr.render-html]
     pub fn render(&self, element: Element) -> Response {
-        render_page_response(element, &self.layouts, RenderOptions::default())
+        self.render_with(element, RenderOptions::default())
     }
 
     pub fn render_with(&self, element: Element, options: RenderOptions) -> Response {
-        render_page_response(element, &self.layouts, options)
+        let empty = AssetManifest::default();
+        let manifest = self
+            .req
+            .extensions()
+            .get::<AssetManifest>()
+            .unwrap_or(&empty);
+        render_page_with_assets(element, &self.layouts, manifest, options)
     }
 
     // [spec:frosh:req:ssr.shell-and-layouts]
     pub fn render_error(&self, err: &poem::Error, element: Element) -> Response {
-        render_page_response(
-            element,
-            &self.layouts,
-            RenderOptions::default().status(err.status()),
-        )
+        self.render_with(element, RenderOptions::default().status(err.status()))
     }
 
     // [spec:frosh:sem:app.layout-hooks]

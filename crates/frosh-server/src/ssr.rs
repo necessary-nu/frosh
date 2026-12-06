@@ -1,8 +1,13 @@
+use std::collections::HashSet;
+
 use dioxus::prelude::Element;
-use frosh_core::head::inject_head_into_document;
-use frosh_core::island::{collect_islands, inject_state_script};
+use frosh_core::head::{
+    deduplicate_head_elements, extract_head_templates, inject_head_into_document,
+};
+use frosh_core::island::{FroshPageState, collect_islands, inject_state_script};
+use frosh_core::partial::{materialize_partial_markers, parse_partial_regions};
 use poem::Response;
-use poem::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
+use poem::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 
 use crate::fingerprint::{AssetManifest, rewrite_img_locks, with_asset_manifest};
 use crate::layout::{LayoutChain, RouteConfig};
@@ -57,17 +62,86 @@ pub fn render_page_response(
     render_page_with_assets(element, layouts, &AssetManifest::default(), options)
 }
 
+fn append_vary_partial(headers: &mut HeaderMap) {
+    match headers.get(header::VARY).and_then(|v| v.to_str().ok()) {
+        Some(existing) if existing.to_ascii_lowercase().contains("frosh-partial") => {}
+        Some(existing) => {
+            if let Ok(val) = HeaderValue::from_str(&format!("{existing}, Frosh-Partial")) {
+                headers.insert(header::VARY, val);
+            }
+        }
+        None => {
+            headers.insert(header::VARY, HeaderValue::from_static("Frosh-Partial"));
+        }
+    }
+}
+
+fn filter_state_to_html(html: &str, state: &FroshPageState) -> FroshPageState {
+    let mut active_ids = HashSet::new();
+    let needle = "data-frosh-id=\"";
+    let mut pos = 0;
+    while let Some(rel) = html[pos..].find(needle) {
+        let start = pos + rel + needle.len();
+        if let Some(end) = html[start..].find('"')
+            && let Ok(id) = html[start..start + end].parse::<usize>()
+        {
+            active_ids.insert(id);
+        }
+        pos = start;
+    }
+
+    let islands: Vec<_> = state
+        .islands
+        .iter()
+        .filter(|i| active_ids.contains(&i.id))
+        .cloned()
+        .collect();
+    let mut referenced_signals = HashSet::new();
+    for isl in &islands {
+        collect_signal_refs(&isl.props, &mut referenced_signals);
+    }
+    let signals = state
+        .signals
+        .iter()
+        .filter(|(k, _)| referenced_signals.contains(*k))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+
+    FroshPageState { islands, signals }
+}
+
+fn collect_signal_refs(val: &frosh_core::serde_json::Value, out: &mut HashSet<String>) {
+    match val {
+        frosh_core::serde_json::Value::Object(map) => {
+            if let Some(id) = map.get("$frosh_signal").and_then(|v| v.as_str()) {
+                out.insert(id.to_owned());
+            }
+            for v in map.values() {
+                collect_signal_refs(v, out);
+            }
+        }
+        frosh_core::serde_json::Value::Array(arr) => {
+            for v in arr {
+                collect_signal_refs(v, out);
+            }
+        }
+        _ => {}
+    }
+}
+
 pub fn render_page_with_assets(
     element: Element,
     layouts: &LayoutChain,
     assets: &AssetManifest,
-    options: RenderOptions,
+    mut options: RenderOptions,
 ) -> Response {
     let collected = with_asset_manifest(assets, || collect_islands(|| render_element(element)));
     let locked = rewrite_img_locks(&collected.html, assets);
-    let wrapped = layouts.apply(locked, &options.route_config);
+    let with_partials = materialize_partial_markers(&locked);
+    let wrapped = layouts.apply(with_partials, &options.route_config);
     let with_head = inject_head_into_document(wrapped);
     let full_html = inject_state_script(with_head, &collected.state);
+    append_vary_partial(&mut options.headers);
     let mut builder = Response::builder()
         .status(options.status)
         .content_type("text/html; charset=utf-8");
@@ -75,6 +149,50 @@ pub fn render_page_with_assets(
         builder = builder.header(name, value);
     }
     builder.body(full_html)
+}
+
+// [spec:frosh:req:partials.server-protocol]
+pub fn render_partial_response(
+    element: Element,
+    layouts: &LayoutChain,
+    assets: &AssetManifest,
+    mut options: RenderOptions,
+) -> Response {
+    let collected = with_asset_manifest(assets, || collect_islands(|| render_element(element)));
+    let locked = rewrite_img_locks(&collected.html, assets);
+    let materialized = materialize_partial_markers(&locked);
+    let (stripped, head_elements) = extract_head_templates(&materialized);
+    let deduped_head = deduplicate_head_elements(head_elements);
+
+    let regions_html = match parse_partial_regions(&stripped) {
+        Ok(regions) if !regions.is_empty() => regions
+            .into_iter()
+            .map(|r| r.raw_html)
+            .collect::<Vec<_>>()
+            .join(""),
+        _ => layouts.apply(stripped, &options.route_config),
+    };
+
+    let scoped_state = filter_state_to_html(&regions_html, &collected.state);
+    let mut out = String::new();
+    if !deduped_head.is_empty() {
+        out.push_str("<template data-frosh-head-delta=\"true\">");
+        for elem in deduped_head {
+            out.push_str(&elem.raw);
+        }
+        out.push_str("</template>");
+    }
+    out.push_str(&regions_html);
+    let final_html = inject_state_script(out, &scoped_state);
+
+    append_vary_partial(&mut options.headers);
+    let mut builder = Response::builder()
+        .status(options.status)
+        .content_type("text/html; charset=utf-8");
+    for (name, value) in &options.headers {
+        builder = builder.header(name, value);
+    }
+    builder.body(final_html)
 }
 
 #[cfg(test)]

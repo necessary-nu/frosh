@@ -1,6 +1,6 @@
 schema_version 7
 
-last_sync_at 2026-12-06T17:48:44.210893Z
+last_sync_at 2026-12-06T17:50:31.171503Z
 
 rule_versions (
     {id app.base-path, version 0}
@@ -182,6 +182,16 @@ impl_evidence (
         {id islands.control-flow-helpers, version 0}
         {id islands.shared-signal, version 0}
         {id islands.signal-sync, version 0}
+    )}
+    {id partials.server, covered_rules (
+        partials.marker-format
+        partials.server-protocol
+    ), covered_claims (
+        {impl_name main, rule partials.marker-format}
+        {impl_name main, rule partials.server-protocol}
+    ), rule_versions_seen (
+        {id partials.marker-format, version 0}
+        {id partials.server-protocol, version 0}
     )}
     {id routing.dispatch, covered_rules (
         routing.auto-get-and-methods

@@ -241,6 +241,14 @@ children (
                     main ([spec:frosh:syn:partials.marker-format] [spec:frosh:req:partials.server-protocol])
                 }
                 deps (ssr.head)
+                log (
+                    {
+                        at 2026-12-06T17:48:59.454168Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
 
             {

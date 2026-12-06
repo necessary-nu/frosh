@@ -270,6 +270,15 @@ impl<S: Clone + Send + Sync + 'static> Context<S> {
         &self.layouts
     }
 
+    // [spec:frosh:req:partials.server-protocol]
+    pub fn is_partial(&self) -> bool {
+        self.req
+            .headers()
+            .get("frosh-partial")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.trim().eq_ignore_ascii_case("true"))
+    }
+
     pub fn csrf_token(&self) -> Option<&str> {
         self.req
             .extensions()
@@ -316,7 +325,11 @@ impl<S: Clone + Send + Sync + 'static> Context<S> {
             .extensions()
             .get::<AssetManifest>()
             .unwrap_or(&empty);
-        render_page_with_assets(element, &self.layouts, manifest, options)
+        if self.is_partial() {
+            crate::ssr::render_partial_response(element, &self.layouts, manifest, options)
+        } else {
+            render_page_with_assets(element, &self.layouts, manifest, options)
+        }
     }
 
     // [spec:frosh:req:ssr.shell-and-layouts]

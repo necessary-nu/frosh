@@ -16,14 +16,16 @@ pub use frosh_server::{
     LayoutChain, LayoutFn, MethodNotAllowedError, Middleware, MiddlewareGroup, Next, NotFoundError,
     PlainResponse, RenderOptions, RouteConfig, RouteResult, SharedMiddleware,
     StaticFilesMiddleware, SuspenseCollector, TrailingSlash, asset, asset_srcset, content_hash,
-    cors, csp, csrf, ip_filter, middleware_fn, mime_from_path, render_async_page, render_element,
-    render_page_response, render_streaming_response, rewrite_img_locks, static_files,
-    static_files_embedded, trailing_slashes, with_asset_manifest,
+    cors, csp, csrf, ip_filter, middleware_fn, mime_from_path, poem, render_async_page,
+    render_element, render_page_response, render_streaming_response, rewrite_img_locks,
+    static_files, static_files_embedded, trailing_slashes, with_asset_manifest,
 };
 
 pub mod prelude {
     pub use dioxus::prelude::*;
-    pub use frosh_core::{CsrfInput, Each, Head, IS_BROWSER, If, IslandSignal};
+    pub use frosh_core::{
+        CsrfInput, Each, Head, IS_BROWSER, If, IslandSignal, Partial, PartialMode,
+    };
     pub use frosh_macros::island;
 
     #[cfg(not(target_arch = "wasm32"))]

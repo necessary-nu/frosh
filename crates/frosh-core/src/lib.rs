@@ -1,11 +1,15 @@
 pub mod head;
 pub mod island;
+pub mod partial;
 pub mod signal;
 
 use dioxus::prelude::*;
 pub use head::{
     Head, HeadElement, compute_head_dedup_key, deduplicate_head_elements, extract_head_templates,
     inject_head_into_document, split_head_elements,
+};
+pub use partial::{
+    Partial, PartialMode, PartialRegion, materialize_partial_markers, parse_partial_regions,
 };
 pub use serde;
 pub use serde_json;

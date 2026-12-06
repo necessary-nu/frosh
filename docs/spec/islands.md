@@ -86,3 +86,32 @@
 > MUST automatically inject the `<script type="module">` client boot
 > loader (carrying the CSP nonce when present) on pages with islands or
 > `f-client-nav`, while omitting scripts on purely static pages.
+
+## JavaScript / TypeScript Compatibility Bridge
+
+> [spec:frosh:req:islands.js-island]
+> `<JsIsland>` MUST render a mount boundary (`<frosh-js-island>` or
+> configured wrapper) carrying optional SSR fallback or pre-rendered HTML
+> and serialize `{ id, module, export, props }` into
+> `__FROSH_STATE__.js_islands`. SSR MUST inject the client boot loader
+> on pages containing `<JsIsland>` (omitting WASM init when no Rust
+> islands exist), and `js/runtime.js` MUST lazily `import()` only the JS
+> island modules present in the rendered root (initial load and partial
+> swaps), invoke their mount/cleanup lifecycle, and expose a
+> bi-directional signal bridge synchronized with `IslandSignal`.
+
+> [spec:frosh:req:islands.js-bundle]
+> `frosh-build` MUST discover JS/TS/JSX/TSX island modules under
+> `js_islands/**` and `islands/**` (emitting a manifest and
+> `cargo:rerun-if-changed` directives), and `frosh build` MUST bundle
+> discovered JS islands (supporting `deno bundle`, `bun build`,
+> `esbuild`, or direct ESM copy, with automatic Preact/mount adapter
+> shimming) into fingerprinted `/_frosh/js/<name>.<hash>.js` assets
+> loaded by `ClientBootConfig`.
+
+> [spec:frosh:req:islands.js-server-bridge]
+> `frosh-server` MUST provide a persistent, multiplexed NDJSON
+> `JsBridge` worker (`deno`, `bun`, or `node`) allowing async Rust
+> handlers to invoke exported JS/TS functions (`call`), read module
+> constants, and optionally pre-render JS/Preact island HTML on the
+> server with per-call timeouts and automatic worker restart on exit.

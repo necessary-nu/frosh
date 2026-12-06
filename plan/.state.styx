@@ -27,6 +27,9 @@ rule_versions (
     {id islands.control-flow-helpers, version 0}
     {id islands.discovery, version 0}
     {id islands.is-browser, version 0}
+    {id islands.js-bundle, version 0}
+    {id islands.js-island, version 0}
+    {id islands.js-server-bridge, version 0}
     {id islands.outermost-nesting, version 0}
     {id islands.real-hydration, version 0}
     {id islands.shared-signal, version 0}
@@ -80,6 +83,9 @@ derived_priorities (
     {id cli.dev, priority 6, derived_at 2026-12-06T16:43:30.950911Z}
     {id islands.client-boot, priority 5, derived_at 2026-12-06T18:40:22.968512Z}
     {id islands.hydrate, priority 3, derived_at 2026-12-06T16:43:30.950911Z}
+    {id islands.js-bundle, priority 7, derived_at 2026-12-06T20:41:49.683163Z}
+    {id islands.js-island, priority 6, derived_at 2026-12-06T20:41:49.683163Z}
+    {id islands.js-server-bridge, priority 7, derived_at 2026-12-06T20:41:49.683163Z}
     {id islands.macro-ssr, priority 2, derived_at 2026-12-06T16:43:30.950911Z}
     {id islands.signals, priority 4, derived_at 2026-12-06T16:43:30.950911Z}
     {id islands.slots, priority 4, derived_at 2026-12-06T16:43:30.950911Z}
@@ -205,6 +211,9 @@ impl_evidence (
         {id islands.client-head, version 0}
         {id islands.real-hydration, version 0}
     )}
+    {id islands.js-bundle}
+    {id islands.js-island}
+    {id islands.js-server-bridge}
     {id islands.macro-ssr, covered_rules (
         islands.attribute
         islands.discovery

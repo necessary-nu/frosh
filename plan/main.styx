@@ -344,6 +344,33 @@ children (
                     }
                 )
             }
+
+            {
+                id islands.js-island
+                title "JsIsland component, lazy ESM runtime hydration, and JS-WASM signal bridge"
+                implements {
+                    main ([spec:frosh:req:islands.js-island])
+                }
+                deps (islands.client-boot)
+            }
+
+            {
+                id islands.js-bundle
+                title "JS/TS island discovery in frosh-build and ESM bundling in frosh build"
+                implements {
+                    main ([spec:frosh:req:islands.js-bundle])
+                }
+                deps (islands.js-island cli.build)
+            }
+
+            {
+                id islands.js-server-bridge
+                title "Persistent multiplexed NDJSON JsBridge server worker for JS/TS RPC and SSR"
+                implements {
+                    main ([spec:frosh:req:islands.js-server-bridge])
+                }
+                deps (islands.js-island)
+            }
         )
     }
 

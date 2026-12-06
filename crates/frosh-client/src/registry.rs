@@ -34,9 +34,25 @@ export function ensure_dioxus_hydration_seed() {
         }
     }
 }
+
+export function notify_js_signal_hub(id, value_json) {
+    if (typeof window !== "undefined" && window.__froshSignals && typeof window.__froshSignals.notifyFromWasm === "function") {
+        try {
+            window.__froshSignals.notifyFromWasm(id, JSON.parse(value_json));
+        } catch (_) {}
+    }
+}
+
+export function install_wasm_signal_writer(fn_val) {
+    if (typeof window !== "undefined") {
+        window.__froshWasmWriteSignal = fn_val;
+    }
+}
 "#)]
 extern "C" {
     fn ensure_dioxus_hydration_seed();
+    fn notify_js_signal_hub(id: &str, value_json: &str);
+    fn install_wasm_signal_writer(fn_val: &wasm_bindgen::JsValue);
 }
 
 #[derive(Default)]
@@ -227,9 +243,24 @@ thread_local! {
 }
 
 // [spec:frosh:req:islands.client-boot]
+// [spec:frosh:req:islands.js-island]
 #[cfg(target_arch = "wasm32")]
 pub fn install_global_registry(registry: IslandRegistry) {
+    use wasm_bindgen::closure::Closure;
+
     crate::init_client_head_hook();
+    frosh_core::signal::set_external_signal_notifier(|id, val| {
+        if let Ok(json) = serde_json::to_string(val) {
+            notify_js_signal_hub(id, &json);
+        }
+    });
+    let writer = Closure::<dyn FnMut(String, String)>::new(|id: String, value_json: String| {
+        if let Ok(val) = serde_json::from_str::<Value>(&value_json) {
+            frosh_core::signal::write_hub_signal_from_external(&id, val);
+        }
+    });
+    install_wasm_signal_writer(writer.as_ref());
+    writer.forget();
     GLOBAL_REGISTRY.with(|cell| {
         *cell.borrow_mut() = Some(registry);
     });

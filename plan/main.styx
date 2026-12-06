@@ -384,6 +384,13 @@ children (
                         kind @status
                         text "Doing → Todo (nplan unclaim)"
                     }
+
+                    {
+                        at 2026-12-06T22:33:00.568702Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
                 )
             }
 

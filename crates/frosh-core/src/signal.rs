@@ -10,6 +10,7 @@ use serde_json::Value;
 use crate::island::FroshPageState;
 
 type SubscriberFn = Rc<dyn Fn(&Value)>;
+type ExternalNotifierFn = Rc<dyn Fn(&str, &Value)>;
 
 struct SignalEntry {
     value: Value,
@@ -19,6 +20,7 @@ struct SignalEntry {
 #[derive(Default)]
 struct SignalHub {
     entries: HashMap<String, SignalEntry>,
+    external_notifier: Option<ExternalNotifierFn>,
 }
 
 thread_local! {
@@ -42,7 +44,43 @@ pub fn seed_signals_from_state(state: &FroshPageState) {
 }
 
 pub fn clear_signal_hub() {
-    SIGNAL_HUB.with(|cell| cell.borrow_mut().entries.clear());
+    SIGNAL_HUB.with(|cell| {
+        let mut hub = cell.borrow_mut();
+        hub.entries.clear();
+        hub.external_notifier = None;
+    });
+}
+
+// [spec:frosh:req:islands.js-island]
+pub fn set_external_signal_notifier<F>(notifier: F)
+where
+    F: Fn(&str, &Value) + 'static,
+{
+    SIGNAL_HUB.with(|cell| {
+        cell.borrow_mut().external_notifier = Some(Rc::new(notifier));
+    });
+}
+
+// [spec:frosh:req:islands.js-island]
+pub fn write_hub_signal_from_external(id: &str, json_val: Value) {
+    let listeners: Vec<SubscriberFn> = SIGNAL_HUB.with(|cell| {
+        let mut hub = cell.borrow_mut();
+        let entry = hub
+            .entries
+            .entry(id.to_owned())
+            .or_insert_with(|| SignalEntry {
+                value: json_val.clone(),
+                subscribers: Vec::new(),
+            });
+        if entry.value == json_val {
+            return Vec::new();
+        }
+        entry.value = json_val.clone();
+        entry.subscribers.clone()
+    });
+    for sub in listeners {
+        sub(&json_val);
+    }
 }
 
 pub fn read_hub_signal<T: DeserializeOwned>(id: &str) -> Option<T> {
@@ -63,20 +101,25 @@ pub fn write_hub_signal<T: Serialize>(id: &str, value: &T) {
     let Ok(json_val) = serde_json::to_value(value) else {
         return;
     };
-    let listeners: Vec<SubscriberFn> = SIGNAL_HUB.with(|cell| {
-        let mut hub = cell.borrow_mut();
-        let entry = hub
-            .entries
-            .entry(id.to_owned())
-            .or_insert_with(|| SignalEntry {
-                value: json_val.clone(),
-                subscribers: Vec::new(),
-            });
-        entry.value = json_val.clone();
-        entry.subscribers.clone()
-    });
+    let (listeners, notifier): (Vec<SubscriberFn>, Option<ExternalNotifierFn>) =
+        SIGNAL_HUB.with(|cell| {
+            let mut hub = cell.borrow_mut();
+            let notifier = hub.external_notifier.clone();
+            let entry = hub
+                .entries
+                .entry(id.to_owned())
+                .or_insert_with(|| SignalEntry {
+                    value: json_val.clone(),
+                    subscribers: Vec::new(),
+                });
+            entry.value = json_val.clone();
+            (entry.subscribers.clone(), notifier)
+        });
     for sub in listeners {
         sub(&json_val);
+    }
+    if let Some(notify) = notifier {
+        notify(id, &json_val);
     }
 }
 

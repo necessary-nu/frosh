@@ -1,6 +1,7 @@
 pub mod document;
 pub mod head;
 pub mod island;
+pub mod js_island;
 pub mod partial;
 pub mod signal;
 pub mod slot;
@@ -11,6 +12,8 @@ pub use head::{
     Head, HeadElement, compute_head_dedup_key, deduplicate_head_elements, extract_head_templates,
     inject_head_into_document, split_head_elements,
 };
+pub use island::JsIslandInstance;
+pub use js_island::JsIsland;
 pub use partial::{
     Partial, PartialMode, PartialRegion, materialize_partial_markers, parse_partial_regions,
 };
@@ -18,7 +21,8 @@ pub use serde;
 pub use serde_json;
 pub use signal::{
     Each, If, IslandSignal, clear_signal_hub, read_hub_signal, seed_signals_from_state,
-    subscribe_hub_signal, write_hub_signal,
+    set_external_signal_notifier, subscribe_hub_signal, write_hub_signal,
+    write_hub_signal_from_external,
 };
 pub use slot::{Slot, SlotView};
 

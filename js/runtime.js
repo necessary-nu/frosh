@@ -203,18 +203,22 @@ function applyHeadDelta(doc, headDeltaHtml, parseFragment) {
   }
 }
 
+function isAnyIsland(el) {
+  return Boolean(el.getAttribute("data-frosh-island") || el.getAttribute("data-frosh-js-island"));
+}
+
 function collectKeyedIslands(nodes) {
   const byKey = new Map();
   const all = [];
   for (const node of nodes) {
     if (node.nodeType !== 1) continue;
-    if (node.getAttribute("data-frosh-island")) {
+    if (isAnyIsland(node)) {
       all.push(node);
       const key = node.getAttribute("data-frosh-key");
       if (key) byKey.set(key, node);
     }
     if (typeof node.querySelectorAll === "function") {
-      for (const child of node.querySelectorAll("[data-frosh-island]")) {
+      for (const child of node.querySelectorAll("[data-frosh-island], [data-frosh-js-island]")) {
         all.push(child);
         const key = child.getAttribute("data-frosh-key");
         if (key) byKey.set(key, child);
@@ -233,7 +237,7 @@ export function reconcileIslands(oldNodes, incomingNodes, hooks = {}) {
     for (let i = 0; i < nodes.length; i += 1) {
       const node = nodes[i];
       if (node.nodeType !== 1) continue;
-      const isIsland = Boolean(node.getAttribute("data-frosh-island"));
+      const isIsland = isAnyIsland(node);
       const key = node.getAttribute("data-frosh-key");
       if (isIsland && key && liveByKey.has(key)) {
         const liveEl = liveByKey.get(key);
@@ -254,8 +258,18 @@ export function reconcileIslands(oldNodes, incomingNodes, hooks = {}) {
   walkIncoming(incomingNodes);
 
   for (const oldIsland of liveAll) {
-    if (!preserved.has(oldIsland) && typeof hooks.unmountIsland === "function") {
-      hooks.unmountIsland(oldIsland);
+    if (!preserved.has(oldIsland)) {
+      if (typeof oldIsland.__froshCleanup === "function") {
+        try {
+          oldIsland.__froshCleanup();
+        } catch {
+          // isolate cleanup errors during swap
+        }
+        oldIsland.__froshCleanup = null;
+      }
+      if (typeof hooks.unmountIsland === "function") {
+        hooks.unmountIsland(oldIsland);
+      }
     }
   }
 
@@ -372,6 +386,13 @@ export function applyPartialResponse(doc, html, options = {}) {
 
   if (bootIslands && parsed.state) {
     bootIslands(bootedContainers, parsed.state);
+  }
+  if (parsed.state && Array.isArray(parsed.state.js_islands) && parsed.state.js_islands.length > 0) {
+    for (const node of bootedContainers) {
+      if (node && node.nodeType === 1) {
+        void hydrateJsIslands(node, parsed.state, options.jsManifest || null, options);
+      }
+    }
   }
   return parsed;
 }
@@ -512,4 +533,196 @@ export function installClientNav(env = globalThis) {
     () => env.removeEventListener?.("popstate", onPopState),
   );
   return () => cleanups.forEach((fn) => fn());
+}
+
+function createSignalHub(env = globalThis) {
+  const values = new Map();
+  const listeners = new Map();
+
+  const notifyLocal = (id, value) => {
+    const subs = listeners.get(id);
+    if (!subs) return;
+    for (const fn of [...subs]) fn(value);
+  };
+
+  const hub = {
+    seed(signalsObj) {
+      if (!signalsObj || typeof signalsObj !== "object") return;
+      for (const [id, val] of Object.entries(signalsObj)) {
+        if (!values.has(id)) {
+          values.set(id, val);
+        }
+      }
+    },
+    get(id) {
+      return values.get(id);
+    },
+    set(id, value) {
+      values.set(id, value);
+      notifyLocal(id, value);
+      if (typeof env.__froshWasmWriteSignal === "function") {
+        env.__froshWasmWriteSignal(id, JSON.stringify(value));
+      }
+    },
+    notifyFromWasm(id, value) {
+      values.set(id, value);
+      notifyLocal(id, value);
+    },
+    subscribe(id, fn) {
+      if (!listeners.has(id)) listeners.set(id, new Set());
+      const subs = listeners.get(id);
+      subs.add(fn);
+      return () => subs.delete(fn);
+    },
+    ref(signalRefOrId) {
+      const id =
+        typeof signalRefOrId === "string"
+          ? signalRefOrId
+          : signalRefOrId && typeof signalRefOrId.$frosh_signal === "string"
+            ? signalRefOrId.$frosh_signal
+            : null;
+      if (!id) return null;
+      return {
+        id,
+        get: () => hub.get(id),
+        set: (value) => hub.set(id, value),
+        subscribe: (fn) => hub.subscribe(id, fn),
+      };
+    },
+    resolveProps(value) {
+      if (Array.isArray(value)) return value.map((item) => hub.resolveProps(item));
+      if (!value || typeof value !== "object") return value;
+      if (typeof value.$frosh_signal === "string") return hub.ref(value);
+      const out = {};
+      for (const [k, v] of Object.entries(value)) {
+        out[k] = hub.resolveProps(v);
+      }
+      return out;
+    },
+  };
+  return hub;
+}
+
+// [spec:frosh:req:islands.js-island]
+export function ensureSignalHub(env = globalThis) {
+  if (!env.__froshSignals) {
+    env.__froshSignals = createSignalHub(env);
+  }
+  return env.__froshSignals;
+}
+
+const jsModuleCache = new Map();
+
+function readDocumentFroshState(root) {
+  if (!root || typeof root.getElementById !== "function") return null;
+  const script = root.getElementById("__FROSH_STATE__");
+  if (!script) return null;
+  const raw = script.textContent || "";
+  if (!raw.trim()) return null;
+  try {
+    return JSON.parse(raw.replace(/<\\\//g, "</"));
+  } catch {
+    return null;
+  }
+}
+
+function resolveJsIslandUrl(moduleName, manifest, env) {
+  if (manifest && typeof manifest[moduleName] === "string") {
+    return manifest[moduleName];
+  }
+  const globalManifest = env && env.__froshJsManifest;
+  if (globalManifest && typeof globalManifest[moduleName] === "string") {
+    return globalManifest[moduleName];
+  }
+  if (
+    moduleName.startsWith("/") ||
+    moduleName.startsWith("./") ||
+    moduleName.startsWith("../") ||
+    moduleName.startsWith("http://") ||
+    moduleName.startsWith("https://")
+  ) {
+    return moduleName;
+  }
+  return null;
+}
+
+function collectJsIslandElements(root) {
+  const found = [];
+  if (
+    root &&
+    root.nodeType === 1 &&
+    root.getAttribute("data-frosh-js-island") &&
+    root.getAttribute("data-frosh-js-id") !== null
+  ) {
+    found.push(root);
+  }
+  if (root && typeof root.querySelectorAll === "function") {
+    for (const el of root.querySelectorAll("[data-frosh-js-island][data-frosh-js-id]")) {
+      found.push(el);
+    }
+  }
+  return found;
+}
+
+// [spec:frosh:req:islands.js-island]
+export async function hydrateJsIslands(root, state = null, manifest = null, options = {}) {
+  const env = options.env || globalThis;
+  const effectiveState = state || readDocumentFroshState(root) || {};
+  const hub = ensureSignalHub(env);
+  if (effectiveState.signals) {
+    hub.seed(effectiveState.signals);
+  }
+
+  const instances = Array.isArray(effectiveState.js_islands) ? effectiveState.js_islands : [];
+  if (instances.length === 0) return 0;
+
+  const byId = new Map(instances.map((item) => [Number(item.id), item]));
+  const elements = collectJsIslandElements(root);
+  const importer = options.importer || ((url) => import(url));
+  const useCache = !options.importer;
+
+  let mountedCount = 0;
+  for (const el of elements) {
+    if (el.getAttribute("data-frosh-js-hydrated") === "1") continue;
+    const id = Number(el.getAttribute("data-frosh-js-id"));
+    const instance = byId.get(id);
+    if (!instance) continue;
+
+    const url = resolveJsIslandUrl(instance.module, manifest, env);
+    if (!url) continue;
+
+    el.setAttribute("data-frosh-js-hydrated", "1");
+    let modPromise = useCache ? jsModuleCache.get(url) : null;
+    if (!modPromise) {
+      modPromise = Promise.resolve().then(() => importer(url));
+      if (useCache) jsModuleCache.set(url, modPromise);
+    }
+    const mod = await modPromise;
+    const exportName = instance.export || el.getAttribute("data-frosh-js-export") || "default";
+    const entryFn =
+      typeof mod.mount === "function"
+        ? mod.mount
+        : typeof mod[exportName] === "function"
+          ? mod[exportName]
+          : typeof mod.default === "function"
+            ? mod.default
+            : null;
+    if (!entryFn) continue;
+
+    const ctx = {
+      id: instance.id,
+      module: instance.module,
+      exportName,
+      hasSsr: el.getAttribute("data-frosh-js-ssr") === "true",
+      signals: hub,
+      signal: (refOrId) => hub.ref(refOrId),
+      resolveSignals: (props) => hub.resolveProps(props),
+    };
+    const cleanup = await entryFn(el, instance.props || {}, ctx);
+    if (typeof cleanup === "function") {
+      el.__froshCleanup = cleanup;
+    }
+    mountedCount += 1;
+  }
+  return mountedCount;
 }

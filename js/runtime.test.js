@@ -4,9 +4,12 @@ import assert from "node:assert/strict";
 import {
   _froshIndicator,
   applyPartialResponse,
+  ensureSignalHub,
+  hydrateJsIslands,
   installClientNav,
   isClientNavEnabled,
   performPartialNavigation,
+  reconcileIslands,
   updateActiveLinks,
 } from "./runtime.js";
 
@@ -100,6 +103,12 @@ class MiniNode {
       if (n.nodeType !== 1) return false;
       if (selector === "a[href]") return n.tagName === "A" && n.getAttribute("href") !== null;
       if (selector === "[data-frosh-island]") return n.getAttribute("data-frosh-island") !== null;
+      if (selector === "[data-frosh-island], [data-frosh-js-island]") {
+        return n.getAttribute("data-frosh-island") !== null || n.getAttribute("data-frosh-js-island") !== null;
+      }
+      if (selector === "[data-frosh-js-island][data-frosh-js-id]") {
+        return n.getAttribute("data-frosh-js-island") !== null && n.getAttribute("data-frosh-js-id") !== null;
+      }
       return false;
     };
     const walk = (n) => {
@@ -349,4 +358,102 @@ test("client nav handles opt-out, f-partial, transitions, indicator, and active 
 
   updateActiveLinks(doc, "/");
   assert.equal(navLink.getAttribute("data-current"), null);
+});
+
+// [spec:frosh:req:islands.js-island/test]
+test("hydrateJsIslands lazily imports, cleans up on swap, and syncs signals", async () => {
+  const env = {};
+  const wasmWrites = [];
+  env.__froshWasmWriteSignal = (id, json) => wasmWrites.push([id, JSON.parse(json)]);
+
+  const kbdEl = el("frosh-js-island", {
+    "data-frosh-js-island": "KeyboardPicker",
+    "data-frosh-js-id": "0",
+    "data-frosh-js-export": "default",
+    "data-frosh-js-ssr": "true",
+    "data-frosh-key": "kbd-sme",
+  });
+  const chartEl = el("frosh-js-island", {
+    "data-frosh-js-island": "Chart",
+    "data-frosh-js-id": "1",
+  });
+  const root = el("div", {}, [kbdEl, chartEl]);
+
+  const imported = [];
+  const cleanups = [];
+  const receivedByJs = [];
+
+  const state = {
+    islands: [],
+    js_islands: [
+      {
+        id: 0,
+        module: "KeyboardPicker",
+        export: "default",
+        props: { kbd: "sme", layer: { $frosh_signal: "sig_layer" } },
+      },
+      {
+        id: 1,
+        module: "Chart",
+        props: { points: [1, 2] },
+      },
+    ],
+    signals: { sig_layer: "default" },
+  };
+  const manifest = {
+    KeyboardPicker: "/_frosh/js/KeyboardPicker.abc.js",
+    Chart: "/_frosh/js/Chart.def.js",
+  };
+
+  const mounted = await hydrateJsIslands(root, state, manifest, {
+    env,
+    importer: async (url) => {
+      imported.push(url);
+      if (url.includes("KeyboardPicker")) {
+        return {
+          mount(_el, props, ctx) {
+            assert.equal(ctx.hasSsr, true);
+            const sig = ctx.signal(props.layer);
+            assert.equal(sig.get(), "default");
+            sig.subscribe((v) => receivedByJs.push(v));
+            sig.set("shift");
+            return () => cleanups.push("KeyboardPicker");
+          },
+        };
+      }
+      return {
+        default(_el, props, ctx) {
+          assert.equal(ctx.hasSsr, false);
+          assert.deepEqual(props.points, [1, 2]);
+          return () => cleanups.push("Chart");
+        },
+      };
+    },
+  });
+
+  assert.equal(mounted, 2);
+  assert.deepEqual(imported, [
+    "/_frosh/js/KeyboardPicker.abc.js",
+    "/_frosh/js/Chart.def.js",
+  ]);
+  assert.deepEqual(wasmWrites, [["sig_layer", "shift"]]);
+  assert.deepEqual(receivedByJs, ["shift"]);
+
+  // WASM -> JS notification must not echo back to __froshWasmWriteSignal
+  const hub = ensureSignalHub(env);
+  hub.notifyFromWasm("sig_layer", "alt");
+  assert.equal(hub.get("sig_layer"), "alt");
+  assert.deepEqual(receivedByJs, ["shift", "alt"]);
+  assert.equal(wasmWrites.length, 1);
+
+  // Reconciling preserves keyed KeyboardPicker and runs cleanup on removed Chart
+  const incomingKbd = el("frosh-js-island", {
+    "data-frosh-js-island": "KeyboardPicker",
+    "data-frosh-js-id": "0",
+    "data-frosh-key": "kbd-sme",
+  });
+  const { incomingNodes, preserved } = reconcileIslands([kbdEl, chartEl], [incomingKbd]);
+  assert.equal(incomingNodes[0], kbdEl);
+  assert.equal(preserved.has(kbdEl), true);
+  assert.deepEqual(cleanups, ["Chart"]);
 });

@@ -31,8 +31,8 @@ pub use frosh_server::{
 pub mod prelude {
     pub use dioxus::prelude::*;
     pub use frosh_core::{
-        CsrfInput, Document, Each, Head, IS_BROWSER, If, IslandSignal, Partial, PartialMode, Slot,
-        SlotView,
+        CsrfInput, Document, Each, Head, IS_BROWSER, If, IslandSignal, JsIsland, JsIslandInstance,
+        Partial, PartialMode, Slot, SlotView,
     };
     pub use frosh_macros::island;
 

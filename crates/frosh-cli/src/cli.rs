@@ -1,7 +1,9 @@
 use std::io;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use crate::build::{BuildConfig, CommandRunner, run_build};
+use crate::dev::{DevConfig, run_dev_loop};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CliCommand {
@@ -10,6 +12,11 @@ pub enum CliCommand {
         out_dir: Option<PathBuf>,
         release: bool,
         embed: bool,
+    },
+    Dev {
+        project_dir: PathBuf,
+        reload_port: u16,
+        poll_ms: u64,
     },
     Help,
 }
@@ -61,6 +68,46 @@ where
                 embed,
             })
         }
+        "dev" => {
+            let mut project_dir = PathBuf::from(".");
+            let mut reload_port = 35729u16;
+            let mut poll_ms = 200u64;
+
+            while let Some(flag) = iter.next() {
+                match flag.as_str() {
+                    "--project-dir" => {
+                        let val = iter
+                            .next()
+                            .ok_or_else(|| "--project-dir requires a path".to_owned())?;
+                        project_dir = PathBuf::from(val);
+                    }
+                    "--reload-port" => {
+                        let val = iter
+                            .next()
+                            .ok_or_else(|| "--reload-port requires a port".to_owned())?;
+                        reload_port = val
+                            .parse::<u16>()
+                            .map_err(|_| format!("invalid --reload-port `{val}`"))?;
+                    }
+                    "--poll-ms" => {
+                        let val = iter
+                            .next()
+                            .ok_or_else(|| "--poll-ms requires milliseconds".to_owned())?;
+                        poll_ms = val
+                            .parse::<u64>()
+                            .map_err(|_| format!("invalid --poll-ms `{val}`"))?;
+                    }
+                    "-h" | "--help" => return Ok(CliCommand::Help),
+                    other => return Err(format!("unknown dev flag `{other}`")),
+                }
+            }
+
+            Ok(CliCommand::Dev {
+                project_dir,
+                reload_port,
+                poll_ms,
+            })
+        }
         other => Err(format!("unknown subcommand `{other}`")),
     }
 }
@@ -68,9 +115,20 @@ where
 pub fn dispatch(command: CliCommand, runner: &dyn CommandRunner) -> io::Result<String> {
     match command {
         CliCommand::Help => Ok(
-            "frosh — Fresh 2 islands framework CLI\n\nUsage:\n  frosh build [--release] [--embed] [--project-dir <dir>] [--out-dir <dir>]\n"
+            "frosh — Fresh 2 islands framework CLI\n\nUsage:\n  frosh build [--release] [--embed] [--project-dir <dir>] [--out-dir <dir>]\n  frosh dev [--project-dir <dir>] [--reload-port <port>] [--poll-ms <ms>]\n"
                 .to_owned(),
         ),
+        CliCommand::Dev {
+            project_dir,
+            reload_port,
+            poll_ms,
+        } => {
+            let mut cfg = DevConfig::for_project(project_dir);
+            cfg.reload_port = reload_port;
+            cfg.poll_interval = Duration::from_millis(poll_ms);
+            run_dev_loop(cfg, runner)?;
+            Ok("Dev server stopped".to_owned())
+        }
         CliCommand::Build {
             project_dir,
             out_dir,
@@ -131,9 +189,18 @@ mod tests {
         );
 
         assert_eq!(parse_args::<_, &str>([]).unwrap(), CliCommand::Help);
+        assert_eq!(
+            parse_args(["dev", "--project-dir", "/tmp/web", "--reload-port", "4000"]).unwrap(),
+            CliCommand::Dev {
+                project_dir: PathBuf::from("/tmp/web"),
+                reload_port: 4000,
+                poll_ms: 200,
+            }
+        );
         assert!(parse_args(["unknown"]).is_err());
         assert!(parse_args(["build", "--bogus"]).is_err());
         let help = dispatch(CliCommand::Help, &NoopRunner).unwrap();
         assert!(help.contains("frosh build"));
+        assert!(help.contains("frosh dev"));
     }
 }

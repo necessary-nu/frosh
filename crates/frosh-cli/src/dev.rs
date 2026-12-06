@@ -1,0 +1,566 @@
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::{self, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::{Component, Path, PathBuf};
+use std::process::{Child, Command};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, SystemTime};
+
+use crate::build::{BuildConfig, CommandRunner, CommandSpec, detect_package_name};
+
+pub const LIVE_RELOAD_CLIENT_JS: &str = r#"(() => {
+  const es = new EventSource("/__frosh_reload");
+  es.addEventListener("reload", () => location.reload());
+})();"#;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ChangeKind {
+    Ignored,
+    Static,
+    IslandOnly,
+    Server,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReloadEvent {
+    StaticAsset,
+    IslandBundle,
+    FullReload,
+}
+
+impl ReloadEvent {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::StaticAsset => "static",
+            Self::IslandBundle => "island",
+            Self::FullReload => "full",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DevReaction {
+    Noop,
+    ReloadedStatic,
+    RebuiltIslands,
+    RestartedServer,
+}
+
+pub trait ReloadBroadcaster {
+    fn notify(&self, event: ReloadEvent);
+}
+
+pub trait ServerProcess {
+    fn start(&mut self, binary: &Path, cwd: &Path) -> io::Result<()>;
+    fn restart(&mut self, binary: &Path, cwd: &Path) -> io::Result<()>;
+    fn stop(&mut self) -> io::Result<()>;
+}
+
+#[derive(Default)]
+pub struct ChildServerProcess {
+    child: Option<Child>,
+}
+
+impl ServerProcess for ChildServerProcess {
+    fn start(&mut self, binary: &Path, cwd: &Path) -> io::Result<()> {
+        let child = Command::new(binary).current_dir(cwd).spawn()?;
+        self.child = Some(child);
+        Ok(())
+    }
+
+    fn restart(&mut self, binary: &Path, cwd: &Path) -> io::Result<()> {
+        self.stop()?;
+        self.start(binary, cwd)
+    }
+
+    fn stop(&mut self) -> io::Result<()> {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        Ok(())
+    }
+}
+
+impl Drop for ChildServerProcess {
+    fn drop(&mut self) {
+        let _ = self.stop();
+    }
+}
+
+#[derive(Clone)]
+pub struct SseReloadBroadcaster {
+    clients: Arc<Mutex<Vec<TcpStream>>>,
+    local_port: u16,
+}
+
+impl SseReloadBroadcaster {
+    pub fn bind(port: u16) -> io::Result<Self> {
+        let listener = TcpListener::bind(("127.0.0.1", port))?;
+        let local_port = listener.local_addr()?.port();
+        let clients: Arc<Mutex<Vec<TcpStream>>> = Arc::new(Mutex::new(Vec::new()));
+        let accept_clients = Arc::clone(&clients);
+        thread::spawn(move || {
+            for incoming in listener.incoming().flatten() {
+                let mut stream = incoming;
+                let header = "HTTP/1.1 200 OK\r\n\
+                              Content-Type: text/event-stream\r\n\
+                              Cache-Control: no-cache\r\n\
+                              Connection: keep-alive\r\n\r\n";
+                if stream.write_all(header.as_bytes()).is_ok()
+                    && stream.flush().is_ok()
+                    && let Ok(mut list) = accept_clients.lock()
+                {
+                    list.push(stream);
+                }
+            }
+        });
+        Ok(Self {
+            clients,
+            local_port,
+        })
+    }
+
+    pub fn port(&self) -> u16 {
+        self.local_port
+    }
+}
+
+impl ReloadBroadcaster for SseReloadBroadcaster {
+    fn notify(&self, event: ReloadEvent) {
+        let payload = format!("event: reload\ndata: {}\n\n", event.as_str());
+        if let Ok(mut list) = self.clients.lock() {
+            list.retain_mut(|stream| {
+                stream.write_all(payload.as_bytes()).is_ok() && stream.flush().is_ok()
+            });
+        }
+    }
+}
+
+fn is_ignored_component(name: &str) -> bool {
+    matches!(name, "target" | "dist" | ".git" | "node_modules")
+        || name.ends_with(".swp")
+        || name.ends_with('~')
+        || name == ".DS_Store"
+}
+
+// [spec:frosh:req:cli.smart-dev-watcher]
+pub fn classify_path(project_dir: &Path, path: &Path) -> ChangeKind {
+    let rel = path.strip_prefix(project_dir).unwrap_or(path);
+    let parts: Vec<&str> = rel
+        .components()
+        .filter_map(|c| match c {
+            Component::Normal(os) => os.to_str(),
+            _ => None,
+        })
+        .collect();
+
+    if parts.is_empty() || parts.iter().any(|p| is_ignored_component(p)) {
+        return ChangeKind::Ignored;
+    }
+    if parts[0] == "static" || parts[0] == "public" {
+        return ChangeKind::Static;
+    }
+    if parts[0] == "islands"
+        || (parts.len() >= 2 && parts[0] == "src" && parts[1] == "islands")
+        || parts.contains(&"_islands")
+    {
+        return ChangeKind::IslandOnly;
+    }
+    ChangeKind::Server
+}
+
+// [spec:frosh:req:cli.smart-dev-watcher]
+pub fn classify_batch(project_dir: &Path, paths: &[PathBuf]) -> ChangeKind {
+    paths
+        .iter()
+        .map(|p| classify_path(project_dir, p))
+        .max()
+        .unwrap_or(ChangeKind::Ignored)
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DirSnapshot {
+    files: BTreeMap<PathBuf, (u64, SystemTime)>,
+}
+
+impl DirSnapshot {
+    pub fn capture(root: &Path) -> io::Result<Self> {
+        let mut files = BTreeMap::new();
+        scan_snapshot(root, root, &mut files)?;
+        Ok(Self { files })
+    }
+
+    pub fn diff(&self, next: &Self) -> Vec<PathBuf> {
+        let mut changed = Vec::new();
+        for (path, meta) in &next.files {
+            if self.files.get(path) != Some(meta) {
+                changed.push(path.clone());
+            }
+        }
+        for path in self.files.keys() {
+            if !next.files.contains_key(path) {
+                changed.push(path.clone());
+            }
+        }
+        changed.sort();
+        changed
+    }
+}
+
+fn scan_snapshot(
+    root: &Path,
+    current: &Path,
+    out: &mut BTreeMap<PathBuf, (u64, SystemTime)>,
+) -> io::Result<()> {
+    if !current.is_dir() {
+        return Ok(());
+    }
+    for entry in fs::read_dir(current)?.flatten() {
+        let path = entry.path();
+        if let Some(name) = path.file_name().and_then(|n| n.to_str())
+            && is_ignored_component(name)
+        {
+            continue;
+        }
+        if path.is_dir() {
+            scan_snapshot(root, &path, out)?;
+        } else if let Ok(meta) = entry.metadata()
+            && meta.is_file()
+        {
+            let modified = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+            let rel = path.strip_prefix(root).unwrap_or(&path).to_path_buf();
+            out.insert(rel, (meta.len(), modified));
+        }
+    }
+    Ok(())
+}
+
+#[derive(Clone, Debug)]
+pub struct DevConfig {
+    pub project_dir: PathBuf,
+    pub out_dir: PathBuf,
+    pub package_name: Option<String>,
+    pub reload_port: u16,
+    pub poll_interval: Duration,
+}
+
+impl DevConfig {
+    pub fn for_project(project_dir: impl Into<PathBuf>) -> Self {
+        let root = project_dir.into();
+        Self {
+            out_dir: root.join("dist"),
+            project_dir: root,
+            package_name: None,
+            reload_port: 35729,
+            poll_interval: Duration::from_millis(200),
+        }
+    }
+}
+
+pub struct DevSession<'a, P: ServerProcess, B: ReloadBroadcaster> {
+    config: DevConfig,
+    package_name: String,
+    runner: &'a dyn CommandRunner,
+    server: P,
+    broadcaster: B,
+}
+
+impl<'a, P: ServerProcess, B: ReloadBroadcaster> DevSession<'a, P, B> {
+    pub fn new(
+        config: DevConfig,
+        runner: &'a dyn CommandRunner,
+        server: P,
+        broadcaster: B,
+    ) -> io::Result<Self> {
+        let package_name = match &config.package_name {
+            Some(name) => name.clone(),
+            None => detect_package_name(&config.project_dir)?,
+        };
+        Ok(Self {
+            config,
+            package_name,
+            runner,
+            server,
+            broadcaster,
+        })
+    }
+
+    pub fn into_parts(self) -> (P, B) {
+        (self.server, self.broadcaster)
+    }
+
+    fn server_binary(&self) -> PathBuf {
+        self.config
+            .project_dir
+            .join("target")
+            .join("debug")
+            .join(&self.package_name)
+    }
+
+    fn wasm_rebuild_commands(&self) -> Vec<CommandSpec> {
+        let lib_name = self.package_name.replace('-', "_");
+        let wasm_input = self
+            .config
+            .project_dir
+            .join("target")
+            .join("wasm32-unknown-unknown")
+            .join("debug")
+            .join(format!("{lib_name}.wasm"));
+        let pkg_dir = self.config.out_dir.join("pkg");
+
+        vec![
+            CommandSpec {
+                program: "cargo".to_owned(),
+                args: vec![
+                    "build".to_owned(),
+                    "--target".to_owned(),
+                    "wasm32-unknown-unknown".to_owned(),
+                    "--lib".to_owned(),
+                ],
+                cwd: self.config.project_dir.clone(),
+                env: BTreeMap::new(),
+            },
+            CommandSpec {
+                program: "wasm-bindgen".to_owned(),
+                args: vec![
+                    wasm_input.to_string_lossy().into_owned(),
+                    "--target".to_owned(),
+                    "web".to_owned(),
+                    "--out-dir".to_owned(),
+                    pkg_dir.to_string_lossy().into_owned(),
+                    "--no-typescript".to_owned(),
+                ],
+                cwd: self.config.project_dir.clone(),
+                env: BTreeMap::new(),
+            },
+        ]
+    }
+
+    fn native_build_command(&self) -> CommandSpec {
+        CommandSpec {
+            program: "cargo".to_owned(),
+            args: vec!["build".to_owned()],
+            cwd: self.config.project_dir.clone(),
+            env: BTreeMap::new(),
+        }
+    }
+
+    pub fn initial_start(&mut self) -> io::Result<()> {
+        let mut build_cfg = BuildConfig::for_project(&self.config.project_dir);
+        build_cfg.out_dir = self.config.out_dir.clone();
+        build_cfg.package_name = Some(self.package_name.clone());
+        crate::build::run_build(&build_cfg, self.runner)?;
+        let bin = self.server_binary();
+        self.server.start(&bin, &self.config.project_dir)
+    }
+
+    // [spec:frosh:req:cli.smart-dev-watcher]
+    pub fn handle_changes(&mut self, changed_paths: &[PathBuf]) -> io::Result<DevReaction> {
+        match classify_batch(&self.config.project_dir, changed_paths) {
+            ChangeKind::Ignored => Ok(DevReaction::Noop),
+            ChangeKind::Static => {
+                self.broadcaster.notify(ReloadEvent::StaticAsset);
+                Ok(DevReaction::ReloadedStatic)
+            }
+            ChangeKind::IslandOnly => {
+                for spec in self.wasm_rebuild_commands() {
+                    self.runner.run(&spec)?;
+                }
+                self.broadcaster.notify(ReloadEvent::IslandBundle);
+                Ok(DevReaction::RebuiltIslands)
+            }
+            ChangeKind::Server => {
+                self.runner.run(&self.native_build_command())?;
+                let bin = self.server_binary();
+                self.server.restart(&bin, &self.config.project_dir)?;
+                self.broadcaster.notify(ReloadEvent::FullReload);
+                Ok(DevReaction::RestartedServer)
+            }
+        }
+    }
+}
+
+pub fn run_dev_loop(config: DevConfig, runner: &dyn CommandRunner) -> io::Result<()> {
+    let broadcaster = SseReloadBroadcaster::bind(config.reload_port)?;
+    let poll_interval = config.poll_interval;
+    let project_dir = config.project_dir.clone();
+    let mut session = DevSession::new(config, runner, ChildServerProcess::default(), broadcaster)?;
+    session.initial_start()?;
+
+    let mut prev = DirSnapshot::capture(&project_dir)?;
+    loop {
+        thread::sleep(poll_interval);
+        let next = DirSnapshot::capture(&project_dir)?;
+        let changed = prev.diff(&next);
+        if !changed.is_empty() {
+            let _ = session.handle_changes(&changed);
+        }
+        prev = next;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::fs;
+    use std::io;
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::{
+        ChangeKind, DevConfig, DevReaction, DevSession, DirSnapshot, ReloadBroadcaster,
+        ReloadEvent, ServerProcess, classify_batch, classify_path,
+    };
+    use crate::build::{CommandRunner, CommandSpec};
+
+    static DEV_TMP_SEQ: AtomicUsize = AtomicUsize::new(0);
+
+    fn temp_dev_project() -> PathBuf {
+        let id = DEV_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let root =
+            std::env::temp_dir().join(format!("frosh_dev_test_{}_{}", std::process::id(), id));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("static")).unwrap();
+        fs::create_dir_all(root.join("islands")).unwrap();
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(
+            root.join("Cargo.toml"),
+            "[package]\nname = \"live-demo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        )
+        .unwrap();
+        fs::write(root.join("static/app.css"), "body{}").unwrap();
+        root
+    }
+
+    #[derive(Default)]
+    struct RecordingRunner {
+        cmds: RefCell<Vec<CommandSpec>>,
+    }
+
+    impl CommandRunner for RecordingRunner {
+        fn run(&self, spec: &CommandSpec) -> io::Result<()> {
+            self.cmds.borrow_mut().push(spec.clone());
+            Ok(())
+        }
+    }
+
+    #[derive(Default)]
+    struct FakeServer {
+        starts: usize,
+        restarts: usize,
+        stops: usize,
+    }
+
+    impl ServerProcess for FakeServer {
+        fn start(&mut self, _binary: &Path, _cwd: &Path) -> io::Result<()> {
+            self.starts += 1;
+            Ok(())
+        }
+        fn restart(&mut self, _binary: &Path, _cwd: &Path) -> io::Result<()> {
+            self.restarts += 1;
+            Ok(())
+        }
+        fn stop(&mut self) -> io::Result<()> {
+            self.stops += 1;
+            Ok(())
+        }
+    }
+
+    #[derive(Default)]
+    struct RecordingBroadcaster {
+        events: RefCell<Vec<ReloadEvent>>,
+    }
+
+    impl ReloadBroadcaster for RecordingBroadcaster {
+        fn notify(&self, event: ReloadEvent) {
+            self.events.borrow_mut().push(event);
+        }
+    }
+
+    // [spec:frosh:req:cli.smart-dev-watcher/test]
+    #[test]
+    fn dev_watcher_classifies_changes_and_minimizes_rebuilds() {
+        let root = temp_dev_project();
+        assert_eq!(
+            classify_path(&root, &root.join("static/app.css")),
+            ChangeKind::Static
+        );
+        assert_eq!(
+            classify_path(&root, &root.join("islands/counter.rs")),
+            ChangeKind::IslandOnly
+        );
+        assert_eq!(
+            classify_path(&root, &root.join("src/routes/blog/_islands/like.rs")),
+            ChangeKind::IslandOnly
+        );
+        assert_eq!(
+            classify_path(&root, &root.join("src/routes/index.rs")),
+            ChangeKind::Server
+        );
+        assert_eq!(
+            classify_path(&root, &root.join("target/debug/app")),
+            ChangeKind::Ignored
+        );
+        assert_eq!(
+            classify_batch(
+                &root,
+                &[root.join("static/a.css"), root.join("islands/counter.rs")]
+            ),
+            ChangeKind::IslandOnly
+        );
+
+        let snap1 = DirSnapshot::capture(&root).unwrap();
+        fs::write(root.join("static/new.css"), "h1{color:red}").unwrap();
+        let snap2 = DirSnapshot::capture(&root).unwrap();
+        assert_eq!(snap1.diff(&snap2), vec![PathBuf::from("static/new.css")]);
+
+        let runner = RecordingRunner::default();
+        let cfg = DevConfig::for_project(&root);
+        let mut session = DevSession::new(
+            cfg,
+            &runner,
+            FakeServer::default(),
+            RecordingBroadcaster::default(),
+        )
+        .unwrap();
+
+        let r_static = session
+            .handle_changes(&[root.join("static/app.css")])
+            .unwrap();
+        assert_eq!(r_static, DevReaction::ReloadedStatic);
+        assert!(runner.cmds.borrow().is_empty());
+
+        let r_island = session
+            .handle_changes(&[root.join("islands/counter.rs")])
+            .unwrap();
+        assert_eq!(r_island, DevReaction::RebuiltIslands);
+        assert_eq!(runner.cmds.borrow().len(), 2);
+        assert!(
+            runner.cmds.borrow()[0]
+                .args
+                .contains(&"wasm32-unknown-unknown".to_owned())
+        );
+        assert_eq!(runner.cmds.borrow()[1].program, "wasm-bindgen");
+
+        let r_server = session.handle_changes(&[root.join("src/main.rs")]).unwrap();
+        assert_eq!(r_server, DevReaction::RestartedServer);
+        assert_eq!(runner.cmds.borrow().len(), 3);
+        assert_eq!(runner.cmds.borrow()[2].args, vec!["build"]);
+
+        let (server, broadcaster) = session.into_parts();
+        assert_eq!(server.restarts, 1);
+        assert_eq!(
+            *broadcaster.events.borrow(),
+            vec![
+                ReloadEvent::StaticAsset,
+                ReloadEvent::IslandBundle,
+                ReloadEvent::FullReload,
+            ]
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+}

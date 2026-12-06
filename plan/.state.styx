@@ -1,6 +1,6 @@
 schema_version 7
 
-last_sync_at 2026-12-06T18:04:34.334814Z
+last_sync_at 2026-12-06T18:06:05.239052Z
 
 rule_versions (
     {id app.base-path, version 0}
@@ -150,6 +150,13 @@ impl_evidence (
     ), rule_versions_seen (
         {id cli.dual-target-build, version 0}
         {id cli.single-binary-output, version 0}
+    )}
+    {id cli.dev, covered_rules (
+        cli.smart-dev-watcher
+    ), covered_claims (
+        {impl_name main, rule cli.smart-dev-watcher}
+    ), rule_versions_seen (
+        {id cli.smart-dev-watcher, version 0}
     )}
     {id islands.hydrate, covered_rules (
         islands.client-head

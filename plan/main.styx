@@ -431,6 +431,14 @@ children (
                     main ([spec:frosh:req:cli.smart-dev-watcher])
                 }
                 deps (cli.build)
+                log (
+                    {
+                        at 2026-12-06T18:04:55.476636Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
         )
     }

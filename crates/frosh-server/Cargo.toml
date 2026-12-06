@@ -1,0 +1,12 @@
+[package]
+name = "frosh-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+poem.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true

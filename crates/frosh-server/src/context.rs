@@ -1,0 +1,197 @@
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+
+use poem::endpoint::BoxEndpoint;
+use poem::http::{StatusCode, Uri, header};
+use poem::{Endpoint, IntoResponse, Request, Response};
+
+pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+pub type RouteResult = poem::Result<Response>;
+
+pub struct PlainResponse;
+pub struct FallibleResponse;
+
+pub trait IntoRouteResult<M> {
+    fn into_route_result(self) -> RouteResult;
+}
+
+impl<T: IntoResponse> IntoRouteResult<PlainResponse> for T {
+    fn into_route_result(self) -> RouteResult {
+        Ok(self.into_response())
+    }
+}
+
+impl<T: IntoResponse> IntoRouteResult<FallibleResponse> for poem::Result<T> {
+    fn into_route_result(self) -> RouteResult {
+        self.map(IntoResponse::into_response)
+    }
+}
+
+pub trait Handler<S>: Send + Sync + 'static {
+    fn call(&self, ctx: Context<S>) -> BoxFuture<'static, RouteResult>;
+}
+
+pub(crate) struct FnHandler<F, M> {
+    f: F,
+    _marker: std::marker::PhantomData<fn() -> M>,
+}
+
+impl<F, M> FnHandler<F, M> {
+    pub(crate) fn new(f: F) -> Self {
+        Self {
+            f,
+            _marker: std::marker::PhantomData,
+        }
+    }
+}
+
+impl<S, F, Fut, R, M> Handler<S> for FnHandler<F, M>
+where
+    S: Send + Sync + 'static,
+    M: 'static,
+    F: Fn(Context<S>) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = R> + Send + 'static,
+    R: IntoRouteResult<M>,
+{
+    fn call(&self, ctx: Context<S>) -> BoxFuture<'static, RouteResult> {
+        let fut = (self.f)(ctx);
+        Box::pin(async move { fut.await.into_route_result() })
+    }
+}
+
+pub trait Middleware<S>: Send + Sync + 'static {
+    fn call(&self, ctx: Context<S>) -> BoxFuture<'static, RouteResult>;
+}
+
+pub(crate) struct FnMiddleware<F, M> {
+    f: F,
+    _marker: std::marker::PhantomData<fn() -> M>,
+}
+
+impl<F, M> FnMiddleware<F, M> {
+    pub(crate) fn new(f: F) -> Self {
+        Self {
+            f,
+            _marker: std::marker::PhantomData,
+        }
+    }
+}
+
+impl<S, F, Fut, R, M> Middleware<S> for FnMiddleware<F, M>
+where
+    S: Send + Sync + 'static,
+    M: 'static,
+    F: Fn(Context<S>) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = R> + Send + 'static,
+    R: IntoRouteResult<M>,
+{
+    fn call(&self, ctx: Context<S>) -> BoxFuture<'static, RouteResult> {
+        let fut = (self.f)(ctx);
+        Box::pin(async move { fut.await.into_route_result() })
+    }
+}
+
+pub struct Next<S> {
+    middlewares: Arc<[Arc<dyn Middleware<S>>]>,
+    index: usize,
+    terminal: Arc<BoxEndpoint<'static>>,
+}
+
+impl<S: Clone + Send + Sync + 'static> Next<S> {
+    pub(crate) fn new(
+        middlewares: Arc<[Arc<dyn Middleware<S>>]>,
+        terminal: Arc<BoxEndpoint<'static>>,
+    ) -> Self {
+        Self {
+            middlewares,
+            index: 0,
+            terminal,
+        }
+    }
+
+    // [spec:frosh:req:app.middleware-chain]
+    pub(crate) async fn run(self, mut req: Request, state: S) -> RouteResult {
+        if let Some(mw) = self.middlewares.get(self.index).cloned() {
+            let next = Next {
+                middlewares: Arc::clone(&self.middlewares),
+                index: self.index + 1,
+                terminal: Arc::clone(&self.terminal),
+            };
+            let ctx = Context::with_next(req, state, next);
+            mw.call(ctx).await
+        } else {
+            req.extensions_mut().insert(state);
+            self.terminal.call(req).await
+        }
+    }
+}
+
+pub struct Context<S = ()> {
+    req: Request,
+    state: S,
+    next: Option<Next<S>>,
+}
+
+impl<S: Clone + Send + Sync + 'static> Context<S> {
+    pub(crate) fn new(req: Request, state: S) -> Self {
+        Self {
+            req,
+            state,
+            next: None,
+        }
+    }
+
+    pub(crate) fn with_next(req: Request, state: S, next: Next<S>) -> Self {
+        Self {
+            req,
+            state,
+            next: Some(next),
+        }
+    }
+
+    pub fn req(&self) -> &Request {
+        &self.req
+    }
+
+    pub fn req_mut(&mut self) -> &mut Request {
+        &mut self.req
+    }
+
+    pub fn url(&self) -> &Uri {
+        self.req.uri()
+    }
+
+    pub fn param(&self, name: &str) -> Option<&str> {
+        self.req.raw_path_param(name)
+    }
+
+    pub fn state(&self) -> &S {
+        &self.state
+    }
+
+    pub fn state_mut(&mut self) -> &mut S {
+        &mut self.state
+    }
+
+    // [spec:frosh:req:app.middleware-chain]
+    pub async fn next(self) -> RouteResult {
+        match self.next {
+            Some(next) => next.run(self.req, self.state).await,
+            None => Err(poem::Error::from_status(StatusCode::NOT_FOUND)),
+        }
+    }
+
+    // [spec:frosh:req:app.redirect-safety]
+    pub fn redirect(&self, path: &str, status: StatusCode) -> Response {
+        let location = sanitize_redirect_target(path);
+        Response::builder()
+            .status(status)
+            .header(header::LOCATION, location)
+            .finish()
+    }
+}
+
+fn sanitize_redirect_target(path: &str) -> &str {
+    if path.starts_with("//") { "/" } else { path }
+}

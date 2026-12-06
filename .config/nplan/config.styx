@@ -1,0 +1,5 @@
+platforms ()
+
+commit {
+    type-prefix "required"
+}

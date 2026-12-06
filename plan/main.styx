@@ -1,0 +1,7 @@
+name frosh
+source {
+    url "git@github.com:necessary-nu/frosh.git"
+    ref main
+}
+
+children ()

@@ -1,0 +1,5 @@
+specs ({
+    name frosh,
+    include (docs/spec/**/*.md),
+    impls ({name main, languages (@rust), include (src/**/*.rs crates/**/*.rs), exclude (target/**)})
+})

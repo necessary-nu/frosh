@@ -27,9 +27,11 @@ pub trait FromParams: Sized {
 enum PatternSegment {
     Static(String),
     Dynamic(String),
+    Optional(String),
     CatchAll(String),
 }
 
+// [spec:frosh:req:routing.optional-segments]
 fn parse_pattern(pattern: &str) -> Vec<PatternSegment> {
     let trimmed = pattern.trim_matches('/');
     if trimmed.is_empty() {
@@ -40,6 +42,8 @@ fn parse_pattern(pattern: &str) -> Vec<PatternSegment> {
         .map(|part| {
             if let Some(name) = part.strip_prefix('*') {
                 PatternSegment::CatchAll(name.to_owned())
+            } else if let Some(name) = part.strip_prefix(':').and_then(|s| s.strip_suffix('?')) {
+                PatternSegment::Optional(name.to_owned())
             } else if let Some(name) = part.strip_prefix(':') {
                 PatternSegment::Dynamic(name.to_owned())
             } else {
@@ -53,7 +57,8 @@ fn segment_rank(seg: &PatternSegment) -> u8 {
     match seg {
         PatternSegment::Static(_) => 0,
         PatternSegment::Dynamic(_) => 1,
-        PatternSegment::CatchAll(_) => 2,
+        PatternSegment::Optional(_) => 2,
+        PatternSegment::CatchAll(_) => 3,
     }
 }
 
@@ -72,7 +77,31 @@ fn compare_patterns(a: &[PatternSegment], b: &[PatternSegment]) -> std::cmp::Ord
         .then_with(|| a.len().cmp(&b.len()))
 }
 
-fn match_pattern(pattern: &[PatternSegment], path: &str) -> Option<HashMap<String, String>> {
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct MatchScore {
+    trace: Vec<u8>,
+    omitted_optionals: usize,
+}
+
+impl Ord for MatchScore {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.trace
+            .cmp(&other.trace)
+            .then_with(|| self.omitted_optionals.cmp(&other.omitted_optionals))
+    }
+}
+
+impl PartialOrd for MatchScore {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+// [spec:frosh:req:routing.optional-segments]
+fn match_pattern(
+    pattern: &[PatternSegment],
+    path: &str,
+) -> Option<(HashMap<String, String>, MatchScore)> {
     let trimmed = path.trim_matches('/');
     let req_parts: Vec<&str> = if trimmed.is_empty() {
         Vec::new()
@@ -80,36 +109,155 @@ fn match_pattern(pattern: &[PatternSegment], path: &str) -> Option<HashMap<Strin
         trimmed.split('/').collect()
     };
 
-    let mut params = HashMap::new();
-    let mut i = 0;
-    while i < pattern.len() {
-        match &pattern[i] {
-            PatternSegment::CatchAll(name) => {
-                if i >= req_parts.len() {
-                    return None;
-                }
-                params.insert(name.clone(), req_parts[i..].join("/"));
-                return Some(params);
-            }
-            PatternSegment::Dynamic(name) => {
-                let val = *req_parts.get(i)?;
-                params.insert(name.clone(), val.to_owned());
-            }
+    fn recurse(
+        pattern: &[PatternSegment],
+        req_parts: &[&str],
+        p_idx: usize,
+        r_idx: usize,
+        params: &mut HashMap<String, String>,
+        trace: &mut Vec<u8>,
+        omitted: usize,
+    ) -> Option<(HashMap<String, String>, MatchScore)> {
+        if p_idx == pattern.len() {
+            return if r_idx == req_parts.len() {
+                Some((
+                    params.clone(),
+                    MatchScore {
+                        trace: trace.clone(),
+                        omitted_optionals: omitted,
+                    },
+                ))
+            } else {
+                None
+            };
+        }
+
+        match &pattern[p_idx] {
             PatternSegment::Static(expected) => {
-                let actual = *req_parts.get(i)?;
+                let actual = *req_parts.get(r_idx)?;
                 if actual != expected {
                     return None;
                 }
+                trace.push(0);
+                let res = recurse(
+                    pattern,
+                    req_parts,
+                    p_idx + 1,
+                    r_idx + 1,
+                    params,
+                    trace,
+                    omitted,
+                );
+                trace.pop();
+                res
+            }
+            PatternSegment::Dynamic(name) => {
+                let val = *req_parts.get(r_idx)?;
+                let prev = params.insert(name.clone(), val.to_owned());
+                trace.push(1);
+                let res = recurse(
+                    pattern,
+                    req_parts,
+                    p_idx + 1,
+                    r_idx + 1,
+                    params,
+                    trace,
+                    omitted,
+                );
+                trace.pop();
+                match prev {
+                    Some(v) => {
+                        params.insert(name.clone(), v);
+                    }
+                    None => {
+                        params.remove(name);
+                    }
+                }
+                res
+            }
+            PatternSegment::Optional(name) => {
+                let mut best: Option<(HashMap<String, String>, MatchScore)> = None;
+
+                if let Some(cand) = recurse(
+                    pattern,
+                    req_parts,
+                    p_idx + 1,
+                    r_idx,
+                    params,
+                    trace,
+                    omitted + 1,
+                ) {
+                    best = Some(cand);
+                }
+
+                if let Some(&val) = req_parts.get(r_idx) {
+                    let prev = params.insert(name.clone(), val.to_owned());
+                    trace.push(2);
+                    if let Some(cand) = recurse(
+                        pattern,
+                        req_parts,
+                        p_idx + 1,
+                        r_idx + 1,
+                        params,
+                        trace,
+                        omitted,
+                    ) {
+                        let replace = match &best {
+                            None => true,
+                            Some((_, best_score)) => cand.1 < *best_score,
+                        };
+                        if replace {
+                            best = Some(cand);
+                        }
+                    }
+                    trace.pop();
+                    match prev {
+                        Some(v) => {
+                            params.insert(name.clone(), v);
+                        }
+                        None => {
+                            params.remove(name);
+                        }
+                    }
+                }
+
+                best
+            }
+            PatternSegment::CatchAll(name) => {
+                if r_idx >= req_parts.len() {
+                    return None;
+                }
+                let prev = params.insert(name.clone(), req_parts[r_idx..].join("/"));
+                let added = req_parts.len() - r_idx;
+                for _ in 0..added {
+                    trace.push(3);
+                }
+                let res = Some((
+                    params.clone(),
+                    MatchScore {
+                        trace: trace.clone(),
+                        omitted_optionals: omitted,
+                    },
+                ));
+                for _ in 0..added {
+                    trace.pop();
+                }
+                match prev {
+                    Some(v) => {
+                        params.insert(name.clone(), v);
+                    }
+                    None => {
+                        params.remove(name);
+                    }
+                }
+                res
             }
         }
-        i += 1;
     }
 
-    if req_parts.len() == pattern.len() {
-        Some(params)
-    } else {
-        None
-    }
+    let mut params = HashMap::new();
+    let mut trace = Vec::new();
+    recurse(pattern, &req_parts, 0, 0, &mut params, &mut trace, 0)
 }
 
 pub struct FsRoute<S = ()> {
@@ -357,9 +505,15 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for FsRouterEndpoint<S> {
     // [spec:frosh:sem:routing.specificity]
     async fn call(&self, mut req: Request) -> poem::Result<Self::Output> {
         let path = req.uri().path().to_owned();
-        let matched = self.routes.iter().find_map(|route| {
-            match_pattern(&route.segments, &path).map(|params| (Arc::clone(route), params))
-        });
+        let matched = self
+            .routes
+            .iter()
+            .filter_map(|route| {
+                match_pattern(&route.segments, &path)
+                    .map(|(params, score)| (Arc::clone(route), params, score))
+            })
+            .min_by(|a, b| a.2.cmp(&b.2))
+            .map(|(route, params, _)| (route, params));
 
         let Some((route, params)) = matched else {
             return Err(poem::error::NotFoundError.into());
@@ -532,5 +686,98 @@ mod tests {
         bad.assert_status(StatusCode::METHOD_NOT_ALLOWED);
         bad.assert_header(header::ALLOW, "POST");
         bad.assert_text("scoped-405").await;
+    }
+
+    // [spec:frosh:req:routing.optional-segments/test]
+    #[tokio::test]
+    async fn optional_segments_match_present_omitted_and_rank_specificity() {
+        let router =
+            FsRouter::<()>::default()
+                .route(FsRoute::new("/:lang?").get(|ctx| async move {
+                    format!("home:{}", ctx.param("lang").unwrap_or("none"))
+                }))
+                .route(FsRoute::new("/:lang?/about").get(|ctx| async move {
+                    format!("about:{}", ctx.param("lang").unwrap_or("none"))
+                }))
+                .route(FsRoute::new("/:lang?/resource/:id").get(|ctx| async move {
+                    format!(
+                        "resource:{}:{}",
+                        ctx.param("lang").unwrap_or("none"),
+                        ctx.param("id").unwrap_or("")
+                    )
+                }))
+                .route(FsRoute::new("/:lang?/doc/*slug").get(|ctx| async move {
+                    format!(
+                        "doc:{}:{}",
+                        ctx.param("lang").unwrap_or("none"),
+                        ctx.param("slug").unwrap_or("")
+                    )
+                }))
+                .route(FsRoute::new("/api/search").get(|_ctx| async move { "api:search" }))
+                .route(FsRoute::new("/blog/:slug").get(|ctx| async move {
+                    format!("req-dyn:{}", ctx.param("slug").unwrap_or(""))
+                }))
+                .route(FsRoute::new("/blog/:slug?").get(|ctx| async move {
+                    format!("opt-dyn:{}", ctx.param("slug").unwrap_or("none"))
+                }));
+
+        let client = App::<()>::new().fs_routes(router).test_client();
+
+        client.get("/").send().await.assert_text("home:none").await;
+        client.get("/se").send().await.assert_text("home:se").await;
+        client
+            .get("/about")
+            .send()
+            .await
+            .assert_text("about:none")
+            .await;
+        client
+            .get("/se/about")
+            .send()
+            .await
+            .assert_text("about:se")
+            .await;
+        client
+            .get("/resource/divvun-kbd")
+            .send()
+            .await
+            .assert_text("resource:none:divvun-kbd")
+            .await;
+        client
+            .get("/nb/resource/divvun-kbd")
+            .send()
+            .await
+            .assert_text("resource:nb:divvun-kbd")
+            .await;
+        client
+            .get("/doc/tts/mac")
+            .send()
+            .await
+            .assert_text("doc:none:tts/mac")
+            .await;
+        client
+            .get("/en/doc/tts/mac")
+            .send()
+            .await
+            .assert_text("doc:en:tts/mac")
+            .await;
+        client
+            .get("/api/search")
+            .send()
+            .await
+            .assert_text("api:search")
+            .await;
+        client
+            .get("/blog/post-1")
+            .send()
+            .await
+            .assert_text("req-dyn:post-1")
+            .await;
+        client
+            .get("/blog")
+            .send()
+            .await
+            .assert_text("opt-dyn:none")
+            .await;
     }
 }

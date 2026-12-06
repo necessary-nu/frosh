@@ -205,6 +205,14 @@ children (
                     main ([spec:frosh:req:routing.optional-segments])
                 }
                 deps (routing.auto-codegen)
+                log (
+                    {
+                        at 2026-12-06T19:25:48.715993Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
         )
     }

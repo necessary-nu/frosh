@@ -1,6 +1,6 @@
 schema_version 7
 
-last_sync_at 2026-12-06T18:56:05.352452Z
+last_sync_at 2026-12-06T19:28:14.993637Z
 
 rule_versions (
     {id app.base-path, version 0}
@@ -299,7 +299,13 @@ impl_evidence (
         {id routing.specificity, version 0}
         {id routing.typed-params, version 0}
     )}
-    {id routing.optional-segments}
+    {id routing.optional-segments, covered_rules (
+        routing.optional-segments
+    ), covered_claims (
+        {impl_name main, rule routing.optional-segments}
+    ), rule_versions_seen (
+        {id routing.optional-segments, version 0}
+    )}
     {id routing.scanner, covered_rules (
         routing.codegen-determinism
         routing.file-conventions

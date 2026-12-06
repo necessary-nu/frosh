@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 pub enum Segment {
     Static(String),
     Dynamic(String),
+    Optional(String),
     CatchAll(String),
 }
 
@@ -70,6 +71,14 @@ pub fn parse_route_segment(stem: &str) -> Result<ParsedSegment, String> {
     }
     if stem.starts_with('(') || stem.ends_with(')') {
         return Err(format!("unbalanced group delimiter in `{stem}`"));
+    }
+
+    // [spec:frosh:req:routing.optional-segments]
+    if let Some(inner) = stem.strip_prefix("[[").and_then(|s| s.strip_suffix("]]")) {
+        if !is_valid_param_name(inner) {
+            return Err(format!("invalid optional parameter `{stem}`"));
+        }
+        return Ok(ParsedSegment::Segment(Segment::Optional(inner.to_owned())));
     }
 
     if let Some(inner) = stem.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
@@ -140,6 +149,11 @@ fn format_url_pattern(segments: &[Segment]) -> String {
                 out.push(':');
                 out.push_str(name);
             }
+            Segment::Optional(name) => {
+                out.push(':');
+                out.push_str(name);
+                out.push('?');
+            }
             Segment::CatchAll(name) => {
                 out.push('*');
                 out.push_str(name);
@@ -153,7 +167,8 @@ fn segment_rank(seg: &Segment) -> u8 {
     match seg {
         Segment::Static(_) => 0,
         Segment::Dynamic(_) => 1,
-        Segment::CatchAll(_) => 2,
+        Segment::Optional(_) => 2,
+        Segment::CatchAll(_) => 3,
     }
 }
 
@@ -166,6 +181,7 @@ fn compare_routes(a: &DiscoveredRoute, b: &DiscoveredRoute) -> std::cmp::Orderin
         let text_ord = match (sa, sb) {
             (Segment::Static(x), Segment::Static(y))
             | (Segment::Dynamic(x), Segment::Dynamic(y))
+            | (Segment::Optional(x), Segment::Optional(y))
             | (Segment::CatchAll(x), Segment::CatchAll(y)) => x.cmp(y),
             _ => std::cmp::Ordering::Equal,
         };
@@ -257,7 +273,9 @@ fn walk_dir(
         let param_names: Vec<String> = segments
             .iter()
             .filter_map(|s| match s {
-                Segment::Dynamic(n) | Segment::CatchAll(n) => Some(n.clone()),
+                Segment::Dynamic(n) | Segment::Optional(n) | Segment::CatchAll(n) => {
+                    Some(n.clone())
+                }
                 Segment::Static(_) => None,
             })
             .collect();
@@ -346,27 +364,44 @@ fn route_struct_name(module_path: &str) -> String {
 }
 
 // [spec:frosh:req:routing.typed-params]
+// [spec:frosh:req:routing.optional-segments]
 pub fn generate_typed_params(tree: &RouteTree) -> String {
     let mut out = String::new();
     for r in &tree.routes {
         if r.param_names.is_empty() {
             continue;
         }
+        let optional_params: BTreeSet<&str> = r
+            .segments
+            .iter()
+            .filter_map(|s| match s {
+                Segment::Optional(n) => Some(n.as_str()),
+                _ => None,
+            })
+            .collect();
         let struct_name = route_struct_name(&r.module_path);
         out.push_str(&format!(
             "#[derive(Clone, Debug, PartialEq, Eq)]\npub struct {struct_name} {{\n"
         ));
         for p in &r.param_names {
-            out.push_str(&format!("    pub {p}: String,\n"));
+            if optional_params.contains(p.as_str()) {
+                out.push_str(&format!("    pub {p}: Option<String>,\n"));
+            } else {
+                out.push_str(&format!("    pub {p}: String,\n"));
+            }
         }
         out.push_str("}\n\n");
         out.push_str(&format!(
             "impl {struct_name} {{\n    pub fn from_map(map: &::std::collections::HashMap<String, String>) -> Result<Self, String> {{\n        Ok(Self {{\n"
         ));
         for p in &r.param_names {
-            out.push_str(&format!(
-                "            {p}: map.get({p:?}).cloned().ok_or_else(|| \"missing param `{p}`\".to_owned())?,\n"
-            ));
+            if optional_params.contains(p.as_str()) {
+                out.push_str(&format!("            {p}: map.get({p:?}).cloned(),\n"));
+            } else {
+                out.push_str(&format!(
+                    "            {p}: map.get({p:?}).cloned().ok_or_else(|| \"missing param `{p}`\".to_owned())?,\n"
+                ));
+            }
         }
         out.push_str("        })\n    }\n}\n\n");
         out.push_str(&format!(
@@ -738,6 +773,75 @@ mod tests {
         assert!(code.contains(".with_layout(__frosh_routes::"));
         assert!(code.contains(".with_middlewares(__frosh_routes::"));
         assert!(code.contains(".with_error_handler(__frosh_routes::"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    // [spec:frosh:req:routing.optional-segments/test]
+    #[test]
+    fn optional_route_segments_scan_and_generate_option_params() {
+        assert_eq!(
+            parse_route_segment("[[lang]]").unwrap(),
+            ParsedSegment::Segment(Segment::Optional("lang".into()))
+        );
+        assert!(parse_route_segment("[[]]").is_err());
+        assert!(parse_route_segment("[[...rest]]").is_err());
+        assert!(parse_route_segment("[[lang]").is_err());
+
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("frosh-optional-routes-{unique}"));
+        fs::create_dir_all(dir.join("routes/[[lang]]/resource")).unwrap();
+        fs::create_dir_all(dir.join("routes/[[lang]]/doc")).unwrap();
+        fs::create_dir_all(dir.join("routes/api")).unwrap();
+
+        fs::write(
+            dir.join("routes/[[lang]]/_layout.rs"),
+            "pub fn layout() {}\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("routes/[[lang]]/index.rs"),
+            "pub async fn page() {}\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("routes/[[lang]]/about.rs"),
+            "pub async fn page() {}\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("routes/[[lang]]/resource/[id].rs"),
+            "pub async fn page() {}\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("routes/[[lang]]/doc/[...slug].rs"),
+            "pub async fn page() {}\n",
+        )
+        .unwrap();
+        fs::write(dir.join("routes/api/search.rs"), "pub async fn get() {}\n").unwrap();
+
+        let tree = scan_routes(&dir).unwrap();
+        let patterns: Vec<&str> = tree.routes.iter().map(|r| r.url_pattern.as_str()).collect();
+        assert_eq!(
+            patterns,
+            vec![
+                "/api/search",
+                "/:lang?",
+                "/:lang?/about",
+                "/:lang?/doc/*slug",
+                "/:lang?/resource/:id",
+            ]
+        );
+
+        let manifest = generate_routes_manifest(&tree);
+        assert!(manifest.contains("pub lang: Option<String>"));
+        assert!(manifest.contains("pub id: String"));
+        assert!(manifest.contains("pub slug: String"));
+        assert!(manifest.contains("lang: map.get(\"lang\").cloned(),"));
 
         let _ = fs::remove_dir_all(&dir);
     }

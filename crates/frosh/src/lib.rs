@@ -2,6 +2,12 @@ pub use dioxus;
 pub use frosh_core::*;
 pub use frosh_macros::island;
 
+#[cfg(target_arch = "wasm32")]
+pub use frosh_client::{
+    HeadMutation, IslandRegistry, apply_head_mutations_html, init_client_head_hook,
+    parse_frosh_state, plan_head_mutations, sync_document_head,
+};
+
 #[cfg(not(target_arch = "wasm32"))]
 pub use frosh_server::{
     App, AssetManifest, ConnectionInfo, Context, CorsConfig, CspConfig, CspNonce, CsrfConfig,

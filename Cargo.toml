@@ -5,6 +5,7 @@ members = [
     "crates/frosh-macros",
     "crates/frosh-build",
     "crates/frosh-server",
+    "crates/frosh-client",
     "crates/frosh",
 ]
 
@@ -17,6 +18,7 @@ repository = "https://github.com/necessary-nu/frosh"
 [workspace.dependencies]
 dioxus = { version = "0.7.10", default-features = false, features = ["macro", "html", "signals", "hooks"] }
 dioxus-ssr = "0.7.10"
+dioxus-web = { version = "0.7.10", default-features = false, features = ["hydrate"] }
 getrandom = "0.3"
 poem = { version = "3.1.12", features = ["test"] }
 proc-macro2 = "1"
@@ -26,6 +28,9 @@ serde_json = "1"
 syn = { version = "2", features = ["full"] }
 tokio = { version = "1", features = ["fs", "io-util", "macros", "rt-multi-thread", "sync", "time"] }
 tokio-stream = "0.1"
+wasm-bindgen = "0.2"
+web-sys = { version = "0.3", features = ["Document", "DocumentFragment", "Element", "HtmlCollection", "HtmlElement", "HtmlHeadElement", "HtmlTemplateElement", "Node", "NodeList", "Window"] }
 frosh-core = { path = "crates/frosh-core" }
 frosh-macros = { path = "crates/frosh-macros" }
 frosh-server = { path = "crates/frosh-server" }
+frosh-client = { path = "crates/frosh-client" }

@@ -1,0 +1,210 @@
+use std::collections::HashMap;
+
+use dioxus::dioxus_core::ComponentFunction;
+use dioxus::prelude::*;
+use frosh_core::island::FroshPageState;
+#[cfg(target_arch = "wasm32")]
+use frosh_core::island::IslandInstance;
+use serde_json::Value;
+
+#[cfg(target_arch = "wasm32")]
+type IslandMounter = Box<dyn Fn(Value, web_sys::Element) -> Result<(), String>>;
+
+#[cfg(not(target_arch = "wasm32"))]
+type IslandMounter = Box<dyn Fn(Value) -> Result<String, String>>;
+
+#[derive(Default)]
+pub struct IslandRegistry {
+    mounters: HashMap<String, IslandMounter>,
+}
+
+impl IslandRegistry {
+    pub fn contains(&self, name: &str) -> bool {
+        self.mounters.contains_key(name)
+    }
+
+    // [spec:frosh:req:islands.real-hydration]
+    #[cfg(target_arch = "wasm32")]
+    pub fn register<P, M, D, C>(&mut self, name: impl Into<String>, decode: D, component: C)
+    where
+        P: Clone + 'static,
+        M: 'static,
+        D: Fn(Value) -> Result<P, serde_json::Error> + 'static,
+        C: ComponentFunction<P, M> + Copy + 'static,
+    {
+        self.mounters.insert(
+            name.into(),
+            Box::new(move |props_json, root_el| {
+                let props = decode(props_json).map_err(|e| e.to_string())?;
+                let vdom = VirtualDom::new_with_props(component, props);
+                let cfg = dioxus_web::Config::new().rootelement(root_el).hydrate(true);
+                dioxus_web::launch::launch_virtual_dom(vdom, cfg);
+                Ok(())
+            }),
+        );
+    }
+
+    // [spec:frosh:req:islands.real-hydration]
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn register<P, M, D, C>(&mut self, name: impl Into<String>, decode: D, component: C)
+    where
+        P: Clone + 'static,
+        M: 'static,
+        D: Fn(Value) -> Result<P, serde_json::Error> + 'static,
+        C: ComponentFunction<P, M> + Copy + 'static,
+    {
+        let label = name.into();
+        let component_name = label.clone();
+        self.mounters.insert(
+            label,
+            Box::new(move |props_json| {
+                let props = decode(props_json).map_err(|e| e.to_string())?;
+                let mut vdom = VirtualDom::new_with_props(component, props);
+                vdom.rebuild_in_place();
+                Ok(component_name.clone())
+            }),
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn hydrate_from_state(
+        &self,
+        state: &FroshPageState,
+    ) -> Result<Vec<(usize, String)>, String> {
+        let mut hydrated = Vec::with_capacity(state.islands.len());
+        for instance in &state.islands {
+            let mounter = self
+                .mounters
+                .get(&instance.name)
+                .ok_or_else(|| format!("unregistered island `{}`", instance.name))?;
+            let mounted = mounter(instance.props.clone())?;
+            hydrated.push((instance.id, mounted));
+        }
+        Ok(hydrated)
+    }
+
+    // [spec:frosh:req:islands.real-hydration]
+    #[cfg(target_arch = "wasm32")]
+    pub fn hydrate_document(&self) -> Result<usize, String> {
+        let window = web_sys::window().ok_or("missing window")?;
+        let document = window.document().ok_or("missing document")?;
+        let state = read_document_state(&document)?;
+        self.hydrate_in_root(&document.into(), &state)
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn hydrate_in_root(
+        &self,
+        root: &web_sys::Node,
+        state: &FroshPageState,
+    ) -> Result<usize, String> {
+        use wasm_bindgen::JsCast;
+
+        let by_id: HashMap<usize, &IslandInstance> =
+            state.islands.iter().map(|i| (i.id, i)).collect();
+
+        let nodes = if let Some(doc) = root.dyn_ref::<web_sys::Document>() {
+            doc.query_selector_all("[data-frosh-island][data-frosh-id]")
+                .map_err(|_| "query_selector_all failed".to_owned())?
+        } else if let Some(el) = root.dyn_ref::<web_sys::Element>() {
+            el.query_selector_all("[data-frosh-island][data-frosh-id]")
+                .map_err(|_| "query_selector_all failed".to_owned())?
+        } else {
+            return Ok(0);
+        };
+
+        let mut count = 0usize;
+        for idx in 0..nodes.length() {
+            let Some(node) = nodes.item(idx) else {
+                continue;
+            };
+            let Ok(el) = node.dyn_into::<web_sys::Element>() else {
+                continue;
+            };
+            if el.get_attribute("data-frosh-hydrated").as_deref() == Some("1") {
+                continue;
+            }
+            let Some(name) = el.get_attribute("data-frosh-island") else {
+                continue;
+            };
+            let Some(id_str) = el.get_attribute("data-frosh-id") else {
+                continue;
+            };
+            let Ok(id) = id_str.parse::<usize>() else {
+                continue;
+            };
+            let Some(instance) = by_id.get(&id) else {
+                continue;
+            };
+            let Some(mounter) = self.mounters.get(&name) else {
+                return Err(format!("unregistered island `{name}`"));
+            };
+            let _ = el.set_attribute("data-frosh-hydrated", "1");
+            mounter(instance.props.clone(), el)?;
+            count += 1;
+        }
+        Ok(count)
+    }
+}
+
+pub fn parse_frosh_state(json: &str) -> Result<FroshPageState, serde_json::Error> {
+    let trimmed = json.trim();
+    if trimmed.is_empty() {
+        return Ok(FroshPageState::default());
+    }
+    serde_json::from_str(trimmed)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn read_document_state(document: &web_sys::Document) -> Result<FroshPageState, String> {
+    let Some(script) = document.get_element_by_id("__FROSH_STATE__") else {
+        return Ok(FroshPageState::default());
+    };
+    let text = script.text_content().unwrap_or_default();
+    parse_frosh_state(&text).map_err(|e| format!("invalid __FROSH_STATE__: {e}"))
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use dioxus::prelude::*;
+    use serde_json::json;
+
+    use super::{IslandRegistry, parse_frosh_state};
+
+    #[derive(Clone, PartialEq)]
+    struct CounterProps {
+        initial: i32,
+    }
+
+    fn counter_island(props: CounterProps) -> Element {
+        let count = use_signal(|| props.initial);
+        rsx! { button { "{count}" } }
+    }
+
+    // [spec:frosh:req:islands.real-hydration/test]
+    #[test]
+    fn island_registry_decodes_state_and_hydrates_instances() {
+        let mut registry = IslandRegistry::default();
+        registry.register(
+            "Counter",
+            |val| {
+                let initial = val["initial"].as_i64().ok_or_else(|| {
+                    serde_json::Error::io(std::io::Error::other("missing initial"))
+                })? as i32;
+                Ok(CounterProps { initial })
+            },
+            counter_island,
+        );
+
+        let payload = json!({
+            "islands": [
+                { "id": 0, "name": "Counter", "props": { "initial": 12 } }
+            ]
+        })
+        .to_string();
+        let state = parse_frosh_state(&payload).unwrap();
+        let hydrated = registry.hydrate_from_state(&state).unwrap();
+        assert_eq!(hydrated, vec![(0, "Counter".to_owned())]);
+        assert!(registry.contains("Counter"));
+    }
+}

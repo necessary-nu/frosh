@@ -1,6 +1,27 @@
 use std::collections::HashMap;
+#[cfg(target_arch = "wasm32")]
+use std::sync::RwLock;
 
 use dioxus::prelude::*;
+
+#[cfg(target_arch = "wasm32")]
+static CLIENT_HEAD_SYNC: RwLock<Option<fn()>> = RwLock::new(None);
+
+#[cfg(target_arch = "wasm32")]
+pub fn register_client_head_sync(sync_fn: fn()) {
+    if let Ok(mut guard) = CLIENT_HEAD_SYNC.write() {
+        *guard = Some(sync_fn);
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn notify_client_head_sync() {
+    if let Ok(guard) = CLIENT_HEAD_SYNC.read()
+        && let Some(f) = *guard
+    {
+        f();
+    }
+}
 
 // [spec:frosh:def:ssr.head-component]
 #[component]
@@ -16,8 +37,16 @@ pub fn Head(children: Element) -> Element {
 
     #[cfg(target_arch = "wasm32")]
     {
-        let _ = children;
-        rsx! {}
+        use_effect(move || {
+            notify_client_head_sync();
+        });
+        rsx! {
+            template {
+                "data-frosh-client-head": "true",
+                onmounted: move |_| notify_client_head_sync(),
+                {children}
+            }
+        }
     }
 }
 

@@ -1,6 +1,6 @@
 schema_version 7
 
-last_sync_at 2026-12-06T17:42:27.792221Z
+last_sync_at 2026-12-06T17:45:17.76357Z
 
 rule_versions (
     {id app.base-path, version 0}
@@ -140,6 +140,16 @@ impl_evidence (
     ), rule_versions_seen (
         {id assets.single-binary-embed, version 0}
         {id assets.static-serving, version 0}
+    )}
+    {id islands.hydrate, covered_rules (
+        islands.client-head
+        islands.real-hydration
+    ), covered_claims (
+        {impl_name main, rule islands.client-head}
+        {impl_name main, rule islands.real-hydration}
+    ), rule_versions_seen (
+        {id islands.client-head, version 0}
+        {id islands.real-hydration, version 0}
     )}
     {id islands.macro-ssr, covered_rules (
         islands.attribute

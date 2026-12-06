@@ -191,6 +191,14 @@ children (
                     main ([spec:frosh:req:islands.real-hydration] [spec:frosh:req:islands.client-head])
                 }
                 deps (islands.macro-ssr)
+                log (
+                    {
+                        at 2026-12-06T17:43:16.540564Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
 
             {

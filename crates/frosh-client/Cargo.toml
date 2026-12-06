@@ -1,0 +1,16 @@
+[package]
+name = "frosh-client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+dioxus.workspace = true
+frosh-core.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+dioxus-web.workspace = true
+wasm-bindgen.workspace = true
+web-sys.workspace = true

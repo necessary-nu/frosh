@@ -641,6 +641,15 @@ name = "frosh-build"
 version = "0.1.0"
 
 [[package]]
+name = "frosh-cli"
+version = "0.1.0"
+dependencies = [
+ "frosh-server",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "frosh-client"
 version = "0.1.0"
 dependencies = [

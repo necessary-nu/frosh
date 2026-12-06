@@ -6,6 +6,7 @@ members = [
     "crates/frosh-build",
     "crates/frosh-server",
     "crates/frosh-client",
+    "crates/frosh-cli",
     "crates/frosh",
 ]
 

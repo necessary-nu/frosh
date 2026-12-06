@@ -398,6 +398,14 @@ children (
                     partials.client
                     assets.fingerprint
                 )
+                log (
+                    {
+                        at 2026-12-06T17:57:59.983526Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
 
             {

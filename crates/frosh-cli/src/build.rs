@@ -1,0 +1,516 @@
+use std::collections::BTreeMap;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use frosh_server::content_hash;
+use serde::{Deserialize, Serialize};
+
+pub const BUNDLED_RUNTIME_JS: &str = include_str!("../../../js/runtime.js");
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommandSpec {
+    pub program: String,
+    pub args: Vec<String>,
+    pub cwd: PathBuf,
+    pub env: BTreeMap<String, String>,
+}
+
+pub trait CommandRunner {
+    fn run(&self, spec: &CommandSpec) -> io::Result<()>;
+}
+
+pub struct SystemRunner;
+
+impl CommandRunner for SystemRunner {
+    fn run(&self, spec: &CommandSpec) -> io::Result<()> {
+        let mut cmd = Command::new(&spec.program);
+        cmd.args(&spec.args).current_dir(&spec.cwd).envs(&spec.env);
+        let status = cmd.status()?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(io::Error::other(format!(
+                "command `{}` exited with status {status}",
+                spec.program
+            )))
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct BuildConfig {
+    pub project_dir: PathBuf,
+    pub out_dir: PathBuf,
+    pub package_name: Option<String>,
+    pub release: bool,
+    pub embed: bool,
+    pub static_dir: PathBuf,
+    pub runtime_js: Option<PathBuf>,
+}
+
+impl BuildConfig {
+    pub fn for_project(project_dir: impl Into<PathBuf>) -> Self {
+        let root = project_dir.into();
+        Self {
+            out_dir: root.join("dist"),
+            static_dir: root.join("static"),
+            project_dir: root,
+            package_name: None,
+            release: false,
+            embed: false,
+            runtime_js: None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ManifestEntry {
+    pub hashed_path: String,
+    pub hash: String,
+    pub size: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BuildManifest {
+    pub entries: BTreeMap<String, ManifestEntry>,
+}
+
+#[derive(Clone, Debug)]
+pub struct BuildOutput {
+    pub pkg_dir: PathBuf,
+    pub assets_dir: PathBuf,
+    pub manifest_path: PathBuf,
+    pub manifest: BuildManifest,
+    pub embedded_module_path: Option<PathBuf>,
+    pub server_binary: PathBuf,
+}
+
+pub fn detect_package_name(project_dir: &Path) -> io::Result<String> {
+    let manifest_path = project_dir.join("Cargo.toml");
+    let contents = fs::read_to_string(&manifest_path)?;
+    let mut in_package = false;
+    for raw_line in contents.lines() {
+        let line = raw_line.trim();
+        if line.starts_with('[') {
+            in_package = line == "[package]";
+            continue;
+        }
+        if in_package
+            && let Some((k, v)) = line.split_once('=')
+            && k.trim() == "name"
+        {
+            let name = v.trim().trim_matches('"').trim_matches('\'');
+            if !name.is_empty() {
+                return Ok(name.to_owned());
+            }
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::InvalidData,
+        format!("missing [package] name in {}", manifest_path.display()),
+    ))
+}
+
+// [spec:frosh:req:cli.dual-target-build]
+pub fn plan_build_commands(
+    config: &BuildConfig,
+    package_name: &str,
+    embedded_module: Option<&Path>,
+) -> Vec<CommandSpec> {
+    let profile = if config.release { "release" } else { "debug" };
+    let lib_name = package_name.replace('-', "_");
+    let wasm_input = config
+        .project_dir
+        .join("target")
+        .join("wasm32-unknown-unknown")
+        .join(profile)
+        .join(format!("{lib_name}.wasm"));
+    let pkg_dir = config.out_dir.join("pkg");
+
+    let mut wasm_args = vec![
+        "build".to_owned(),
+        "--target".to_owned(),
+        "wasm32-unknown-unknown".to_owned(),
+        "--lib".to_owned(),
+    ];
+    if config.release {
+        wasm_args.push("--release".to_owned());
+    }
+
+    let mut steps = vec![
+        CommandSpec {
+            program: "cargo".to_owned(),
+            args: wasm_args,
+            cwd: config.project_dir.clone(),
+            env: BTreeMap::new(),
+        },
+        CommandSpec {
+            program: "wasm-bindgen".to_owned(),
+            args: vec![
+                wasm_input.to_string_lossy().into_owned(),
+                "--target".to_owned(),
+                "web".to_owned(),
+                "--out-dir".to_owned(),
+                pkg_dir.to_string_lossy().into_owned(),
+                "--no-typescript".to_owned(),
+            ],
+            cwd: config.project_dir.clone(),
+            env: BTreeMap::new(),
+        },
+    ];
+
+    if config.release {
+        let bg_wasm = pkg_dir.join(format!("{lib_name}_bg.wasm"));
+        steps.push(CommandSpec {
+            program: "wasm-opt".to_owned(),
+            args: vec![
+                "-Oz".to_owned(),
+                bg_wasm.to_string_lossy().into_owned(),
+                "-o".to_owned(),
+                bg_wasm.to_string_lossy().into_owned(),
+            ],
+            cwd: config.project_dir.clone(),
+            env: BTreeMap::new(),
+        });
+    }
+
+    let mut native_args = vec!["build".to_owned()];
+    if config.release {
+        native_args.push("--release".to_owned());
+    }
+    let mut native_env = BTreeMap::new();
+    if let Some(module_path) = embedded_module {
+        native_env.insert(
+            "FROSH_EMBEDDED_ASSETS".to_owned(),
+            module_path.to_string_lossy().into_owned(),
+        );
+    }
+    steps.push(CommandSpec {
+        program: "cargo".to_owned(),
+        args: native_args,
+        cwd: config.project_dir.clone(),
+        env: native_env,
+    });
+
+    steps
+}
+
+fn hashed_rel_path(rel_url: &str, hash: &str) -> String {
+    let trimmed = rel_url.trim_start_matches('/');
+    let path = Path::new(trimmed);
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("asset");
+    let hashed_file = match path.extension().and_then(|e| e.to_str()) {
+        Some(ext) if !ext.is_empty() => format!("{stem}.{hash}.{ext}"),
+        _ => format!("{stem}.{hash}"),
+    };
+    match path.parent().and_then(|p| p.to_str()) {
+        Some(parent) if !parent.is_empty() => format!("{parent}/{hashed_file}"),
+        _ => hashed_file,
+    }
+}
+
+fn collect_dir_files(current: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
+    if !current.is_dir() {
+        return Ok(());
+    }
+    let mut entries: Vec<PathBuf> = fs::read_dir(current)?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .collect();
+    entries.sort();
+    for path in entries {
+        if path.is_dir() {
+            collect_dir_files(&path, out)?;
+        } else if path.is_file() {
+            out.push(path);
+        }
+    }
+    Ok(())
+}
+
+fn write_hashed_asset(
+    assets_dir: &Path,
+    url_path: &str,
+    bytes: &[u8],
+    manifest: &mut BuildManifest,
+) -> io::Result<PathBuf> {
+    let hash = content_hash(bytes);
+    let rel_hashed = hashed_rel_path(url_path, &hash);
+    let dest = assets_dir.join(&rel_hashed);
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(&dest, bytes)?;
+    manifest.entries.insert(
+        url_path.to_owned(),
+        ManifestEntry {
+            hashed_path: format!("/{rel_hashed}"),
+            hash,
+            size: bytes.len(),
+        },
+    );
+    Ok(dest)
+}
+
+// [spec:frosh:req:cli.single-binary-output]
+pub fn generate_embedded_module(assets_dir: &Path, manifest: &BuildManifest) -> io::Result<String> {
+    let canonical_dir = fs::canonicalize(assets_dir).unwrap_or_else(|_| assets_dir.to_path_buf());
+    let mut code = String::from(
+        "// Auto-generated by `frosh build --embed`. Do not edit.\n\
+         pub fn embedded_assets() -> frosh_server::EmbeddedAssets {\n\
+             let mut assets = frosh_server::EmbeddedAssets::default();\n",
+    );
+    for (url_path, entry) in &manifest.entries {
+        let rel = entry.hashed_path.trim_start_matches('/');
+        let abs = canonical_dir.join(rel);
+        let escaped_abs = abs
+            .to_string_lossy()
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"");
+        let escaped_url = url_path.replace('"', "\\\"");
+        code.push_str(&format!(
+            "    assets.insert(\"{escaped_url}\", include_bytes!(\"{escaped_abs}\"));\n"
+        ));
+    }
+    code.push_str("    assets\n}\n");
+    Ok(code)
+}
+
+// [spec:frosh:req:cli.dual-target-build]
+// [spec:frosh:req:cli.single-binary-output]
+pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result<BuildOutput> {
+    let package_name = match &config.package_name {
+        Some(name) => name.clone(),
+        None => detect_package_name(&config.project_dir)?,
+    };
+
+    let pkg_dir = config.out_dir.join("pkg");
+    let assets_dir = config.out_dir.join("assets");
+    fs::create_dir_all(&pkg_dir)?;
+    fs::create_dir_all(&assets_dir)?;
+
+    let embedded_module_path = config
+        .embed
+        .then(|| config.out_dir.join("embedded_assets.rs"));
+
+    let mut commands = plan_build_commands(config, &package_name, embedded_module_path.as_deref());
+    let native_cmd = commands
+        .pop()
+        .expect("plan_build_commands always includes native build");
+
+    for spec in &commands {
+        runner.run(spec)?;
+    }
+
+    let mut manifest = BuildManifest::default();
+
+    let runtime_bytes = match &config.runtime_js {
+        Some(path) => fs::read(path)?,
+        None => BUNDLED_RUNTIME_JS.as_bytes().to_vec(),
+    };
+    write_hashed_asset(
+        &assets_dir,
+        "/_frosh/runtime.js",
+        &runtime_bytes,
+        &mut manifest,
+    )?;
+
+    let mut pkg_files = Vec::new();
+    collect_dir_files(&pkg_dir, &mut pkg_files)?;
+    for file in pkg_files {
+        let rel = file
+            .strip_prefix(&pkg_dir)
+            .map_err(io::Error::other)?
+            .to_string_lossy()
+            .replace('\\', "/");
+        let bytes = fs::read(&file)?;
+        write_hashed_asset(
+            &assets_dir,
+            &format!("/_frosh/{rel}"),
+            &bytes,
+            &mut manifest,
+        )?;
+    }
+
+    let mut static_files = Vec::new();
+    collect_dir_files(&config.static_dir, &mut static_files)?;
+    for file in static_files {
+        let rel = file
+            .strip_prefix(&config.static_dir)
+            .map_err(io::Error::other)?
+            .to_string_lossy()
+            .replace('\\', "/");
+        let bytes = fs::read(&file)?;
+        write_hashed_asset(&assets_dir, &format!("/{rel}"), &bytes, &mut manifest)?;
+    }
+
+    let manifest_path = config.out_dir.join("frosh-assets.json");
+    let manifest_json = serde_json::to_string_pretty(&manifest).map_err(io::Error::other)?;
+    fs::write(&manifest_path, manifest_json)?;
+
+    if let Some(ref module_path) = embedded_module_path {
+        let module_src = generate_embedded_module(&assets_dir, &manifest)?;
+        fs::write(module_path, module_src)?;
+    }
+
+    runner.run(&native_cmd)?;
+
+    let profile = if config.release { "release" } else { "debug" };
+    let server_binary = config
+        .project_dir
+        .join("target")
+        .join(profile)
+        .join(&package_name);
+
+    Ok(BuildOutput {
+        pkg_dir,
+        assets_dir,
+        manifest_path,
+        manifest,
+        embedded_module_path,
+        server_binary,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::fs;
+    use std::io;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::{
+        BuildConfig, CommandRunner, CommandSpec, detect_package_name, plan_build_commands,
+        run_build,
+    };
+
+    static TEMP_SEQ: AtomicUsize = AtomicUsize::new(0);
+
+    fn temp_project(name: &str) -> PathBuf {
+        let id = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "frosh_cli_test_{}_{}_{}",
+            std::process::id(),
+            id,
+            name
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("static")).unwrap();
+        fs::write(
+            dir.join("Cargo.toml"),
+            format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n"),
+        )
+        .unwrap();
+        fs::write(dir.join("static/logo.svg"), b"<svg/>").unwrap();
+        dir
+    }
+
+    struct StubRunner {
+        recorded: RefCell<Vec<CommandSpec>>,
+    }
+
+    impl StubRunner {
+        fn new() -> Self {
+            Self {
+                recorded: RefCell::new(Vec::new()),
+            }
+        }
+    }
+
+    impl CommandRunner for StubRunner {
+        fn run(&self, spec: &CommandSpec) -> io::Result<()> {
+            self.recorded.borrow_mut().push(spec.clone());
+            if spec.program == "wasm-bindgen"
+                && let Some(pos) = spec.args.iter().position(|a| a == "--out-dir")
+            {
+                let out_dir = PathBuf::from(&spec.args[pos + 1]);
+                fs::create_dir_all(&out_dir)?;
+                fs::write(out_dir.join("demo_app.js"), b"export default function() {}")?;
+                fs::write(out_dir.join("demo_app_bg.wasm"), b"\0asm\x01\0\0\0")?;
+            }
+            Ok(())
+        }
+    }
+
+    // [spec:frosh:req:cli.dual-target-build/test]
+    #[test]
+    fn dual_target_build_runs_pipeline_and_manifest() {
+        let root = temp_project("demo-app");
+        assert_eq!(detect_package_name(&root).unwrap(), "demo-app");
+
+        let mut cfg = BuildConfig::for_project(&root);
+        cfg.release = true;
+        let runner = StubRunner::new();
+        let output = run_build(&cfg, &runner).unwrap();
+
+        let cmds = runner.recorded.borrow();
+        assert_eq!(cmds.len(), 4);
+        assert_eq!(cmds[0].program, "cargo");
+        assert!(cmds[0].args.contains(&"wasm32-unknown-unknown".to_owned()));
+        assert!(cmds[0].args.contains(&"--release".to_owned()));
+        assert_eq!(cmds[1].program, "wasm-bindgen");
+        assert!(cmds[1].args.contains(&"web".to_owned()));
+        assert_eq!(cmds[2].program, "wasm-opt");
+        assert_eq!(cmds[2].args[0], "-Oz");
+        assert_eq!(cmds[3].program, "cargo");
+        assert_eq!(cmds[3].args, vec!["build", "--release"]);
+
+        assert!(output.manifest_path.is_file());
+        assert!(output.manifest.entries.contains_key("/_frosh/runtime.js"));
+        assert!(output.manifest.entries.contains_key("/_frosh/demo_app.js"));
+        assert!(
+            output
+                .manifest
+                .entries
+                .contains_key("/_frosh/demo_app_bg.wasm")
+        );
+        assert!(output.manifest.entries.contains_key("/logo.svg"));
+        assert!(output.embedded_module_path.is_none());
+
+        for entry in output.manifest.entries.values() {
+            let rel = entry.hashed_path.trim_start_matches('/');
+            assert!(output.assets_dir.join(rel).is_file());
+            assert!(rel.contains(&entry.hash));
+        }
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    // [spec:frosh:req:cli.single-binary-output/test]
+    #[test]
+    fn release_embed_generates_standalone_embedded_assets_module() {
+        let root = temp_project("demo-app");
+        let mut cfg = BuildConfig::for_project(&root);
+        cfg.release = true;
+        cfg.embed = true;
+
+        let runner = StubRunner::new();
+        let output = run_build(&cfg, &runner).unwrap();
+
+        let module_path = output
+            .embedded_module_path
+            .expect("embed must generate module");
+        assert!(module_path.is_file());
+        let src = fs::read_to_string(&module_path).unwrap();
+        assert!(src.contains("pub fn embedded_assets() -> frosh_server::EmbeddedAssets"));
+        assert!(src.contains("\"/_frosh/demo_app_bg.wasm\""));
+        assert!(src.contains("\"/_frosh/runtime.js\""));
+        assert!(src.contains("\"/logo.svg\""));
+        assert!(src.contains("include_bytes!("));
+
+        let cmds = runner.recorded.borrow();
+        let native = cmds.last().unwrap();
+        assert_eq!(
+            native.env.get("FROSH_EMBEDDED_ASSETS").map(String::as_str),
+            Some(module_path.to_string_lossy().as_ref())
+        );
+
+        let dev_plan = plan_build_commands(&BuildConfig::for_project(&root), "demo-app", None);
+        assert!(!dev_plan.iter().any(|c| c.program == "wasm-opt"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+}

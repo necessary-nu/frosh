@@ -1,6 +1,6 @@
 schema_version 7
 
-last_sync_at 2026-12-06T17:57:37.940347Z
+last_sync_at 2026-12-06T17:59:43.162553Z
 
 rule_versions (
     {id app.base-path, version 0}
@@ -140,6 +140,16 @@ impl_evidence (
     ), rule_versions_seen (
         {id assets.single-binary-embed, version 0}
         {id assets.static-serving, version 0}
+    )}
+    {id cli.build, covered_rules (
+        cli.dual-target-build
+        cli.single-binary-output
+    ), covered_claims (
+        {impl_name main, rule cli.dual-target-build}
+        {impl_name main, rule cli.single-binary-output}
+    ), rule_versions_seen (
+        {id cli.dual-target-build, version 0}
+        {id cli.single-binary-output, version 0}
     )}
     {id islands.hydrate, covered_rules (
         islands.client-head

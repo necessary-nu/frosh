@@ -536,6 +536,14 @@ children (
                     cli.build
                     kitchen-sink.suite
                 )
+                log (
+                    {
+                        at 2026-12-06T18:46:45.125431Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
         )
     }

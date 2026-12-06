@@ -113,6 +113,25 @@ pub fn detect_package_name(project_dir: &Path) -> io::Result<String> {
     ))
 }
 
+fn resolve_target_dir(project_dir: &Path) -> PathBuf {
+    if let Ok(explicit) = std::env::var("CARGO_TARGET_DIR")
+        && !explicit.trim().is_empty()
+    {
+        return PathBuf::from(explicit);
+    }
+    let mut cursor = Some(project_dir);
+    while let Some(dir) = cursor {
+        let manifest = dir.join("Cargo.toml");
+        if let Ok(text) = fs::read_to_string(&manifest)
+            && text.contains("[workspace]")
+        {
+            return dir.join("target");
+        }
+        cursor = dir.parent();
+    }
+    project_dir.join("target")
+}
+
 // [spec:frosh:req:cli.dual-target-build]
 pub fn plan_build_commands(
     config: &BuildConfig,
@@ -121,9 +140,8 @@ pub fn plan_build_commands(
 ) -> Vec<CommandSpec> {
     let profile = if config.release { "release" } else { "debug" };
     let lib_name = package_name.replace('-', "_");
-    let wasm_input = config
-        .project_dir
-        .join("target")
+    let target_dir = resolve_target_dir(&config.project_dir);
+    let wasm_input = target_dir
         .join("wasm32-unknown-unknown")
         .join(profile)
         .join(format!("{lib_name}.wasm"));
@@ -358,9 +376,7 @@ pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result
     runner.run(&native_cmd)?;
 
     let profile = if config.release { "release" } else { "debug" };
-    let server_binary = config
-        .project_dir
-        .join("target")
+    let server_binary = resolve_target_dir(&config.project_dir)
         .join(profile)
         .join(&package_name);
 

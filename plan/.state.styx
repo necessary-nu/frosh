@@ -91,6 +91,10 @@ derived_priorities (
     {id ssr.streaming, priority 2, derived_at 2026-12-06T16:43:30.950911Z}
 )
 
+assertions (
+    {id kitchen-sink.browser-e2e, kind @doing, author "brendan@necessary.nu", at 2026-12-06T18:46:45.125431Z}
+)
+
 impl_evidence (
     {id app.builder, covered_rules (
         app.builder

@@ -1,0 +1,486 @@
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Segment {
+    Static(String),
+    Dynamic(String),
+    CatchAll(String),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConventionKind {
+    App,
+    Layout,
+    Middleware,
+    Error,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ParsedSegment {
+    Index,
+    Group(String),
+    Convention(ConventionKind),
+    Ignored,
+    Segment(Segment),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DiscoveredRoute {
+    pub url_pattern: String,
+    pub segments: Vec<Segment>,
+    pub param_names: Vec<String>,
+    pub source_file: PathBuf,
+    pub module_path: String,
+    pub app_wrapper: Option<String>,
+    pub layouts: Vec<String>,
+    pub middlewares: Vec<String>,
+    pub error_handler: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RouteTree {
+    pub routes: Vec<DiscoveredRoute>,
+    pub rerun_paths: Vec<PathBuf>,
+}
+
+// [spec:frosh:syn:routing.file-conventions]
+pub fn parse_route_segment(stem: &str) -> Result<ParsedSegment, String> {
+    if stem.is_empty() {
+        return Err("empty route segment".to_owned());
+    }
+    match stem {
+        "index" => return Ok(ParsedSegment::Index),
+        "_app" => return Ok(ParsedSegment::Convention(ConventionKind::App)),
+        "_layout" => return Ok(ParsedSegment::Convention(ConventionKind::Layout)),
+        "_middleware" => return Ok(ParsedSegment::Convention(ConventionKind::Middleware)),
+        "_error" => return Ok(ParsedSegment::Convention(ConventionKind::Error)),
+        "_islands" | "mod" => return Ok(ParsedSegment::Ignored),
+        _ => {}
+    }
+
+    if let Some(inner) = stem.strip_prefix('(').and_then(|s| s.strip_suffix(')')) {
+        if inner.is_empty() || inner.contains(['(', ')']) {
+            return Err(format!("invalid route group `{stem}`"));
+        }
+        return Ok(ParsedSegment::Group(inner.to_owned()));
+    }
+    if stem.starts_with('(') || stem.ends_with(')') {
+        return Err(format!("unbalanced group delimiter in `{stem}`"));
+    }
+
+    if let Some(inner) = stem.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        if let Some(rest) = inner.strip_prefix("...") {
+            if !is_valid_param_name(rest) {
+                return Err(format!("invalid catch-all parameter `{stem}`"));
+            }
+            return Ok(ParsedSegment::Segment(Segment::CatchAll(rest.to_owned())));
+        }
+        if !is_valid_param_name(inner) {
+            return Err(format!("invalid dynamic parameter `{stem}`"));
+        }
+        return Ok(ParsedSegment::Segment(Segment::Dynamic(inner.to_owned())));
+    }
+    if stem.contains('[') || stem.contains(']') {
+        return Err(format!("unbalanced bracket in `{stem}`"));
+    }
+
+    if stem.starts_with('_') {
+        return Ok(ParsedSegment::Ignored);
+    }
+
+    Ok(ParsedSegment::Segment(Segment::Static(stem.to_owned())))
+}
+
+fn is_valid_param_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        && !name.starts_with(|c: char| c.is_ascii_digit())
+}
+
+#[derive(Clone, Default)]
+struct ScopeContext {
+    segments: Vec<Segment>,
+    app_wrapper: Option<String>,
+    layouts: Vec<String>,
+    middlewares: Vec<String>,
+    error_handler: Option<String>,
+}
+
+fn file_to_module(root: &Path, file: &Path) -> String {
+    let rel = file.strip_prefix(root).unwrap_or(file);
+    let mut parts: Vec<String> = rel
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    if parts.first().map(String::as_str) == Some("src") {
+        parts.remove(0);
+    }
+    if let Some(last) = parts.last_mut()
+        && let Some(stem) = last.strip_suffix(".rs")
+    {
+        *last = stem.to_owned();
+    }
+    parts.join("::")
+}
+
+fn format_url_pattern(segments: &[Segment]) -> String {
+    if segments.is_empty() {
+        return "/".to_owned();
+    }
+    let mut out = String::new();
+    for seg in segments {
+        out.push('/');
+        match seg {
+            Segment::Static(s) => out.push_str(s),
+            Segment::Dynamic(name) => {
+                out.push(':');
+                out.push_str(name);
+            }
+            Segment::CatchAll(name) => {
+                out.push('*');
+                out.push_str(name);
+            }
+        }
+    }
+    out
+}
+
+fn segment_rank(seg: &Segment) -> u8 {
+    match seg {
+        Segment::Static(_) => 0,
+        Segment::Dynamic(_) => 1,
+        Segment::CatchAll(_) => 2,
+    }
+}
+
+fn compare_routes(a: &DiscoveredRoute, b: &DiscoveredRoute) -> std::cmp::Ordering {
+    for (sa, sb) in a.segments.iter().zip(b.segments.iter()) {
+        let ord = segment_rank(sa).cmp(&segment_rank(sb));
+        if ord != std::cmp::Ordering::Equal {
+            return ord;
+        }
+        let text_ord = match (sa, sb) {
+            (Segment::Static(x), Segment::Static(y))
+            | (Segment::Dynamic(x), Segment::Dynamic(y))
+            | (Segment::CatchAll(x), Segment::CatchAll(y)) => x.cmp(y),
+            _ => std::cmp::Ordering::Equal,
+        };
+        if text_ord != std::cmp::Ordering::Equal {
+            return text_ord;
+        }
+    }
+    a.segments
+        .len()
+        .cmp(&b.segments.len())
+        .then_with(|| a.module_path.cmp(&b.module_path))
+}
+
+fn walk_dir(
+    project_root: &Path,
+    dir: &Path,
+    parent_scope: &ScopeContext,
+    tree: &mut RouteTree,
+) -> io::Result<()> {
+    if !dir.is_dir() {
+        return Ok(());
+    }
+    tree.rerun_paths.push(dir.to_path_buf());
+
+    let mut entries: Vec<PathBuf> = fs::read_dir(dir)?
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .map(|e| e.path())
+        .collect();
+    entries.sort();
+
+    let mut scope = parent_scope.clone();
+    let mut route_files = Vec::new();
+    let mut subdirs = Vec::new();
+
+    for path in entries {
+        if path.is_dir() {
+            subdirs.push(path);
+            continue;
+        }
+        if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+            continue;
+        }
+        tree.rerun_paths.push(path.clone());
+        let stem = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default();
+        let parsed = parse_route_segment(stem)
+            .map_err(|msg| io::Error::new(io::ErrorKind::InvalidData, msg))?;
+        let module_path = file_to_module(project_root, &path);
+
+        match parsed {
+            ParsedSegment::Convention(ConventionKind::App) => {
+                scope.app_wrapper = Some(module_path);
+            }
+            ParsedSegment::Convention(ConventionKind::Layout) => {
+                scope.layouts.push(module_path);
+            }
+            ParsedSegment::Convention(ConventionKind::Middleware) => {
+                scope.middlewares.push(module_path);
+            }
+            ParsedSegment::Convention(ConventionKind::Error) => {
+                scope.error_handler = Some(module_path);
+            }
+            ParsedSegment::Ignored | ParsedSegment::Group(_) => {}
+            ParsedSegment::Index => {
+                route_files.push((path, module_path, None));
+            }
+            ParsedSegment::Segment(seg) => {
+                route_files.push((path, module_path, Some(seg)));
+            }
+        }
+    }
+
+    for (path, module_path, tail) in route_files {
+        let mut segments = scope.segments.clone();
+        if let Some(seg) = tail {
+            segments.push(seg);
+        }
+        let param_names: Vec<String> = segments
+            .iter()
+            .filter_map(|s| match s {
+                Segment::Dynamic(n) | Segment::CatchAll(n) => Some(n.clone()),
+                Segment::Static(_) => None,
+            })
+            .collect();
+        let url_pattern = format_url_pattern(&segments);
+        tree.routes.push(DiscoveredRoute {
+            url_pattern,
+            segments,
+            param_names,
+            source_file: path,
+            module_path,
+            app_wrapper: scope.app_wrapper.clone(),
+            layouts: scope.layouts.clone(),
+            middlewares: scope.middlewares.clone(),
+            error_handler: scope.error_handler.clone(),
+        });
+    }
+
+    for subdir in subdirs {
+        let name = subdir
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default();
+        let parsed = parse_route_segment(name)
+            .map_err(|msg| io::Error::new(io::ErrorKind::InvalidData, msg))?;
+        match parsed {
+            ParsedSegment::Ignored | ParsedSegment::Convention(_) => continue,
+            ParsedSegment::Group(_) | ParsedSegment::Index => {
+                walk_dir(project_root, &subdir, &scope, tree)?;
+            }
+            ParsedSegment::Segment(seg) => {
+                let mut child_scope = scope.clone();
+                child_scope.segments.push(seg);
+                walk_dir(project_root, &subdir, &child_scope, tree)?;
+            }
+        }
+    }
+
+    Ok(())
+}
+
+// [spec:frosh:req:routing.codegen-determinism]
+pub fn scan_routes(project_root: &Path) -> io::Result<RouteTree> {
+    let routes_root = if project_root.join("src/routes").is_dir() {
+        project_root.join("src/routes")
+    } else {
+        project_root.join("routes")
+    };
+
+    let mut tree = RouteTree::default();
+    walk_dir(
+        project_root,
+        &routes_root,
+        &ScopeContext::default(),
+        &mut tree,
+    )?;
+    tree.routes.sort_by(compare_routes);
+    tree.rerun_paths.sort();
+    tree.rerun_paths.dedup();
+    Ok(tree)
+}
+
+pub fn format_rerun_directives(tree: &RouteTree) -> Vec<String> {
+    tree.rerun_paths
+        .iter()
+        .map(|p| format!("cargo:rerun-if-changed={}", p.display()))
+        .collect()
+}
+
+// [spec:frosh:req:routing.codegen-determinism]
+pub fn generate_routes_manifest(tree: &RouteTree) -> String {
+    let mut out = String::from(
+        "#[derive(Clone, Copy, Debug, PartialEq, Eq)]\npub struct RouteManifestEntry {\n    pub url_pattern: &'static str,\n    pub module_path: &'static str,\n    pub params: &'static [&'static str],\n    pub app_wrapper: Option<&'static str>,\n    pub layouts: &'static [&'static str],\n    pub middlewares: &'static [&'static str],\n    pub error_handler: Option<&'static str>,\n}\n\npub const ROUTE_MANIFEST: &[RouteManifestEntry] = &[\n",
+    );
+    for r in &tree.routes {
+        let params: Vec<String> = r.param_names.iter().map(|p| format!("{p:?}")).collect();
+        let layouts: Vec<String> = r.layouts.iter().map(|l| format!("{l:?}")).collect();
+        let mws: Vec<String> = r.middlewares.iter().map(|m| format!("{m:?}")).collect();
+        out.push_str(&format!(
+            "    RouteManifestEntry {{\n        url_pattern: {:?},\n        module_path: {:?},\n        params: &[{}],\n        app_wrapper: {:?},\n        layouts: &[{}],\n        middlewares: &[{}],\n        error_handler: {:?},\n    }},\n",
+            r.url_pattern,
+            r.module_path,
+            params.join(", "),
+            r.app_wrapper,
+            layouts.join(", "),
+            mws.join(", "),
+            r.error_handler,
+        ));
+    }
+    out.push_str("];\n");
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use super::{
+        ConventionKind, ParsedSegment, Segment, format_rerun_directives, generate_routes_manifest,
+        parse_route_segment, scan_routes,
+    };
+
+    // [spec:frosh:syn:routing.file-conventions/test]
+    #[test]
+    fn route_segment_corpus_covers_all_productions_and_errors() {
+        let valid: &[(&str, ParsedSegment)] = &[
+            ("index", ParsedSegment::Index),
+            (
+                "about",
+                ParsedSegment::Segment(Segment::Static("about".into())),
+            ),
+            (
+                "[slug]",
+                ParsedSegment::Segment(Segment::Dynamic("slug".into())),
+            ),
+            (
+                "[...path]",
+                ParsedSegment::Segment(Segment::CatchAll("path".into())),
+            ),
+            ("(marketing)", ParsedSegment::Group("marketing".into())),
+            ("_app", ParsedSegment::Convention(ConventionKind::App)),
+            ("_layout", ParsedSegment::Convention(ConventionKind::Layout)),
+            (
+                "_middleware",
+                ParsedSegment::Convention(ConventionKind::Middleware),
+            ),
+            ("_error", ParsedSegment::Convention(ConventionKind::Error)),
+            ("_islands", ParsedSegment::Ignored),
+            ("_helper", ParsedSegment::Ignored),
+        ];
+        for (input, expected) in valid {
+            assert_eq!(parse_route_segment(input).unwrap(), *expected, "{input}");
+        }
+
+        let invalid = [
+            "",
+            "[]",
+            "[...]",
+            "[1bad]",
+            "[a-b]",
+            "[unclosed",
+            "()",
+            "(a(b))",
+            "(unclosed",
+        ];
+        for bad in invalid {
+            assert!(parse_route_segment(bad).is_err(), "expected err for {bad}");
+        }
+    }
+
+    // [spec:frosh:req:routing.codegen-determinism/test]
+    #[test]
+    fn scan_routes_is_deterministic_and_emits_rerun_directives() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("frosh-routes-test-{unique}"));
+        fs::create_dir_all(dir.join("src/routes/(marketing)")).unwrap();
+        fs::create_dir_all(dir.join("src/routes/blog/_islands")).unwrap();
+
+        for (rel, body) in [
+            ("src/routes/_app.rs", "// app"),
+            ("src/routes/_layout.rs", "// root layout"),
+            ("src/routes/_middleware.rs", "// root mw"),
+            ("src/routes/_error.rs", "// root err"),
+            ("src/routes/index.rs", "// home"),
+            ("src/routes/(marketing)/_layout.rs", "// group layout"),
+            ("src/routes/(marketing)/about.rs", "// about"),
+            ("src/routes/blog/_middleware.rs", "// blog mw"),
+            ("src/routes/blog/_islands/Like.rs", "// ignored island"),
+            ("src/routes/blog/featured.rs", "// static"),
+            ("src/routes/blog/[slug].rs", "// dynamic"),
+            ("src/routes/blog/[...rest].rs", "// catchall"),
+        ] {
+            fs::write(dir.join(rel), body).unwrap();
+        }
+
+        let first = scan_routes(&dir).unwrap();
+        let second = scan_routes(&dir).unwrap();
+        assert_eq!(first, second);
+
+        let urls: Vec<&str> = first
+            .routes
+            .iter()
+            .map(|r| r.url_pattern.as_str())
+            .collect();
+        assert_eq!(
+            urls,
+            vec![
+                "/",
+                "/about",
+                "/blog/featured",
+                "/blog/:slug",
+                "/blog/*rest"
+            ]
+        );
+
+        let about = first
+            .routes
+            .iter()
+            .find(|r| r.url_pattern == "/about")
+            .unwrap();
+        assert_eq!(about.app_wrapper.as_deref(), Some("routes::_app"));
+        assert_eq!(
+            about.layouts,
+            vec!["routes::_layout", "routes::(marketing)::_layout"]
+        );
+        assert_eq!(about.middlewares, vec!["routes::_middleware"]);
+
+        let slug = first
+            .routes
+            .iter()
+            .find(|r| r.url_pattern == "/blog/:slug")
+            .unwrap();
+        assert_eq!(slug.param_names, vec!["slug"]);
+        assert_eq!(
+            slug.middlewares,
+            vec!["routes::_middleware", "routes::blog::_middleware"]
+        );
+
+        let reruns = format_rerun_directives(&first);
+        assert!(
+            reruns
+                .iter()
+                .any(|l| l.starts_with("cargo:rerun-if-changed="))
+        );
+
+        let m1 = generate_routes_manifest(&first);
+        let m2 = generate_routes_manifest(&second);
+        assert_eq!(m1, m2);
+        assert!(m1.contains("url_pattern: \"/blog/:slug\""));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

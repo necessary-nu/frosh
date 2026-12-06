@@ -111,6 +111,14 @@ children (
                     main ([spec:frosh:syn:routing.file-conventions] [spec:frosh:req:routing.codegen-determinism] [spec:frosh:req:routing.middleware-forms])
                 }
                 deps (app.composition ssr.render)
+                log (
+                    {
+                        at 2026-12-06T17:30:30.974328Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
 
             {

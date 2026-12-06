@@ -3,6 +3,7 @@ mod context;
 mod error;
 mod info;
 mod layout;
+mod middleware_list;
 pub mod security;
 pub mod ssr;
 
@@ -15,6 +16,7 @@ pub use error::{HttpError, MethodNotAllowedError, NotFoundError};
 pub use frosh_core::CsrfInput;
 pub use info::ConnectionInfo;
 pub use layout::{LayoutChain, LayoutFn, RouteConfig};
+pub use middleware_list::{IntoMiddlewareStack, MiddlewareGroup, SharedMiddleware, middleware_fn};
 pub use poem;
 pub use security::{
     CorsConfig, CspConfig, CspNonce, CsrfConfig, CsrfToken, IpFilterConfig, IpNet, TrailingSlash,

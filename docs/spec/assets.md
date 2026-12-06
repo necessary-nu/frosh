@@ -26,3 +26,12 @@
 > During SSR, Frosh MUST rewrite `<img src>` and `srcset` attributes
 > targeting `static/` files to their fingerprinted asset URLs unless the
 > element carries the `data-frosh-disable-lock` attribute.
+
+## SCSS Compilation
+
+> [spec:frosh:req:assets.scss-compile]
+> `frosh-build` and `frosh build` MUST support compiling SCSS entrypoints
+> (resolving `@use` and `@import` partials from configured load paths via
+> `grass`) into CSS output files included in the fingerprinted asset
+> manifest, with deterministic `cargo:rerun-if-changed` tracking across
+> partial directories.

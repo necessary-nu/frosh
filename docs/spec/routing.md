@@ -48,3 +48,13 @@
 > and generate a ready-to-mount `build_fs_router()` function that binds
 > every discovered route, middleware stack, layout, and error boundary
 > onto `FsRouter` without manual per-route registration.
+
+## Optional Route Segments
+
+> [spec:frosh:req:routing.optional-segments]
+> `frosh-build` and `FsRouter` MUST support `[[name]]` optional dynamic
+> route segments on both directories and leaf files (represented as
+> `:name?` in URL patterns), matching requests whether the segment is
+> present or omitted, binding `Option<String>` in generated `Params`
+> structs, and ranking specificity as static before required dynamic
+> before optional dynamic before catch-all.

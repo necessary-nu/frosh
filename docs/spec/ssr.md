@@ -47,3 +47,23 @@
 > the SSR renderer MUST support chunked streaming HTML responses that
 > flush the initial shell immediately and stream resolved boundary
 > replacements in completion order.
+
+## Context-Aware RSX Layouts & Handler-Page Pairing
+
+> [spec:frosh:req:ssr.context-layouts]
+> `_app` and `_layout` hooks MUST support context-aware RSX functions
+> receiving `(&Context<S>, Element)` so shells and layouts can read
+> request state, URLs, and query parameters, emit `<Head>` tags, and
+> render islands. Route modules defining both a `get` handler and a
+> `page` component MUST allow the handler to populate request state and
+> delegate rendering via `ctx.page()`, and `_error` handlers MUST
+> receive middleware-populated state and render within active layouts.
+
+## Markdown & Syntax Highlighting
+
+> [spec:frosh:req:ssr.markdown]
+> Frosh MUST provide a server-side Markdown pipeline backed by `markdawn`
+> supporting YAML frontmatter extraction, deterministic Unicode heading
+> slugification and nested table-of-contents extraction, Dioxus `Element`
+> and HTML rendering, and tree-sitter syntax highlighting via `markdawn`'s
+> `Highlighter`.

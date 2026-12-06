@@ -54,6 +54,15 @@ children (
                     }
                 )
             }
+
+            {
+                id app.trailing-slashes
+                title "Trailing-slash canonicalization middleware with prefix and file exclusions"
+                implements {
+                    main ([spec:frosh:req:app.trailing-slashes])
+                }
+                deps (routing.optional-segments)
+            }
         )
     }
 
@@ -112,6 +121,24 @@ children (
                     }
                 )
             }
+
+            {
+                id ssr.context-layouts
+                title "Context-aware RSX _app/_layout hooks, GET-to-page pairing, and wrapped _error"
+                implements {
+                    main ([spec:frosh:req:ssr.context-layouts])
+                }
+                deps (ssr.render routing.auto-codegen)
+            }
+
+            {
+                id ssr.markdown
+                title "Server-side Markdown, frontmatter, TOC, and syntax highlighting via markdawn"
+                implements {
+                    main ([spec:frosh:req:ssr.markdown])
+                }
+                deps (ssr.render)
+            }
         )
     }
 
@@ -169,6 +196,15 @@ children (
                         text "Todo → Doing (nplan start)"
                     }
                 )
+            }
+
+            {
+                id routing.optional-segments
+                title "Optional [[param]] route segments in scanner, router, and FromParams"
+                implements {
+                    main ([spec:frosh:req:routing.optional-segments])
+                }
+                deps (routing.auto-codegen)
             }
         )
     }
@@ -364,6 +400,15 @@ children (
                         text "Todo → Doing (nplan start)"
                     }
                 )
+            }
+
+            {
+                id assets.scss
+                title "Pure-Rust SCSS compilation via grass into fingerprinted assets"
+                implements {
+                    main ([spec:frosh:req:assets.scss-compile])
+                }
+                deps (assets.fingerprint cli.build)
             }
         )
     }

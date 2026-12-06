@@ -58,3 +58,13 @@
 > page output from outermost (`app_wrapper`) through registered `layout`
 > functions in registration order, unless a route opts out via
 > `RouteConfig`.
+
+## Trailing Slash Canonicalization
+
+> [spec:frosh:req:app.trailing-slashes]
+> `trailing_slashes(mode)` middleware MUST canonicalize non-root request
+> paths with a `301 Moved Permanently` redirect preserving query strings
+> in `Always` or `Never` mode while skipping file paths (final segment
+> containing `.`) and configured excluded prefixes (such as `/api/`), and
+> MUST normalize paths transparently so downstream `FsRouter` matching
+> succeeds for optional and nested routes.

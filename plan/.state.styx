@@ -1,6 +1,6 @@
 schema_version 7
 
-last_sync_at 2026-12-06T19:39:25.901347Z
+last_sync_at 2026-12-06T19:45:57.200977Z
 
 rule_versions (
     {id app.base-path, version 0}
@@ -381,7 +381,13 @@ impl_evidence (
         {id ssr.head-component, version 0}
         {id ssr.head-dedup, version 0}
     )}
-    {id ssr.markdown}
+    {id ssr.markdown, covered_rules (
+        ssr.markdown
+    ), covered_claims (
+        {impl_name main, rule ssr.markdown}
+    ), rule_versions_seen (
+        {id ssr.markdown, version 0}
+    )}
     {id ssr.render, covered_rules (
         ssr.http-errors
         ssr.render-html

@@ -154,6 +154,14 @@ children (
                     main ([spec:frosh:req:ssr.markdown])
                 }
                 deps (ssr.render)
+                log (
+                    {
+                        at 2026-12-06T19:39:40.287438Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
         )
     }

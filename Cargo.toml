@@ -17,6 +17,21 @@ edition = "2024"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/necessary-nu/frosh"
 
+[profile.dev.build-override]
+opt-level = 3
+
+[profile.release.build-override]
+opt-level = 3
+
+[profile.dev.package.ntreesitter]
+opt-level = 2
+
+[profile.dev.package.ntreesitter-catalog]
+opt-level = 2
+
+[profile.dev.package.ntreesitter-highlight]
+opt-level = 2
+
 [workspace.dependencies]
 dioxus = { version = "0.7.10", default-features = false, features = ["macro", "html", "signals", "hooks"] }
 dioxus-ssr = "0.7.10"
@@ -24,15 +39,19 @@ dioxus-web = { version = "0.7.10", default-features = false, features = ["hydrat
 futures-util = "0.3"
 getrandom = "0.3"
 grass = "0.13"
+markdawn = { path = "../markdawn", default-features = false, features = ["dioxus", "highlight"] }
+ntreesitter-catalog = { git = "https://github.com/necessary-nu/ntreesitter", default-features = false, features = ["bash", "css", "diff", "html", "javascript", "json", "markdown", "rust", "scss", "toml", "tsx", "typescript", "yaml"] }
 poem = { version = "3.1.12", features = ["test", "websocket"] }
 proc-macro2 = "1"
 quote = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+serde_yaml = "0.9"
 syn = { version = "2", features = ["full"] }
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 tokio-stream = "0.1"
 tracing = "0.1"
+unicode-normalization = "0.1"
 wasm-bindgen = "=0.2.118"
 web-sys = { version = "0.3", features = ["Document", "DocumentFragment", "Element", "HtmlCollection", "HtmlElement", "HtmlHeadElement", "HtmlTemplateElement", "Node", "NodeList", "Window"] }
 frosh-core = { path = "crates/frosh-core" }

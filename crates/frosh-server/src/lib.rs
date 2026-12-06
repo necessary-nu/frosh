@@ -7,6 +7,7 @@ pub mod fingerprint;
 mod fs_routes;
 mod info;
 mod layout;
+pub mod markdown;
 mod middleware_list;
 pub mod otel;
 pub mod security;
@@ -31,6 +32,12 @@ pub use frosh_core::CsrfInput;
 pub use fs_routes::{FromParams, FsRoute, FsRouter};
 pub use info::ConnectionInfo;
 pub use layout::{LayoutChain, LayoutFn, RouteConfig, RsxLayoutChain, RsxLayoutFn};
+pub use markdawn;
+pub use markdown::{
+    MarkdownError, MarkdownOptions, ParsedMarkdown, TocEntry, extract_toc, parse_frontmatter,
+    parse_markdown, render_markdown_element, render_markdown_html, slugify_heading,
+    split_frontmatter,
+};
 pub use middleware_list::{IntoMiddlewareStack, MiddlewareGroup, SharedMiddleware, middleware_fn};
 pub use otel::{
     OtelConfig, OtelMiddleware, SpanRecord, TraceContext, TraceSampler, opentelemetry,

@@ -71,6 +71,7 @@ impl IslandRegistry {
         &self,
         state: &FroshPageState,
     ) -> Result<Vec<(usize, String)>, String> {
+        frosh_core::signal::seed_signals_from_state(state);
         let mut hydrated = Vec::with_capacity(state.islands.len());
         for instance in &state.islands {
             let mounter = self
@@ -99,6 +100,8 @@ impl IslandRegistry {
         state: &FroshPageState,
     ) -> Result<usize, String> {
         use wasm_bindgen::JsCast;
+
+        frosh_core::signal::seed_signals_from_state(state);
 
         let by_id: HashMap<usize, &IslandInstance> =
             state.islands.iter().map(|i| (i.id, i)).collect();

@@ -217,6 +217,14 @@ children (
                     main ([spec:frosh:def:islands.shared-signal] [spec:frosh:req:islands.signal-sync] [spec:frosh:def:islands.control-flow-helpers])
                 }
                 deps (islands.hydrate)
+                log (
+                    {
+                        at 2026-12-06T17:46:40.38108Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
         )
     }

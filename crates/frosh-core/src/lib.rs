@@ -1,5 +1,6 @@
 pub mod head;
 pub mod island;
+pub mod signal;
 
 use dioxus::prelude::*;
 pub use head::{
@@ -8,6 +9,10 @@ pub use head::{
 };
 pub use serde;
 pub use serde_json;
+pub use signal::{
+    Each, If, IslandSignal, clear_signal_hub, read_hub_signal, seed_signals_from_state,
+    subscribe_hub_signal, write_hub_signal,
+};
 
 // [spec:frosh:def:islands.is-browser]
 pub const IS_BROWSER: bool = cfg!(target_arch = "wasm32");

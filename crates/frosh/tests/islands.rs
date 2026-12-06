@@ -30,6 +30,18 @@ pub fn TableBodyIsland(label: String) -> Element {
     }
 }
 
+#[island]
+pub fn SignalReader(shared: IslandSignal<i32>) -> Element {
+    let val = shared.bind_signal();
+    rsx! { span { "Read: {val}" } }
+}
+
+#[island]
+pub fn SignalWriter(shared: IslandSignal<i32>) -> Element {
+    let val = shared.bind_signal();
+    rsx! { button { "Write: {val}" } }
+}
+
 // [spec:frosh:req:islands.ssr-boundary/test]
 #[tokio::test]
 async fn island_renders_boundary_wrapper_and_state_payload() {
@@ -104,4 +116,36 @@ async fn nested_island_hydrates_only_outermost_boundary() {
     assert!(!html.contains("data-frosh-island=\"Counter\""));
     assert!(html.contains("Wrapper"));
     assert!(html.contains("Count: 42"));
+}
+
+// [spec:frosh:req:islands.signal-sync/test]
+#[tokio::test]
+async fn shared_signal_serializes_once_across_two_islands() {
+    let client = App::<()>::new()
+        .get("/shared", |ctx| async move {
+            let shared = IslandSignal::named("shared_count", 5i32);
+            ctx.render(rsx! {
+                div {
+                    SignalReader { shared: shared.clone() }
+                    SignalWriter { shared }
+                }
+            })
+        })
+        .test_client();
+
+    let res = client.get("/shared").send().await;
+    res.assert_status_is_ok();
+    let html = res.0.into_body().into_string().await.unwrap();
+    let marker = "<script id=\"__FROSH_STATE__\" type=\"application/json\">";
+    let start = html.find(marker).unwrap() + marker.len();
+    let end = html[start..].find("</script>").unwrap() + start;
+    let payload: Value = frosh::serde_json::from_str(&html[start..end]).unwrap();
+
+    assert_eq!(payload["signals"]["shared_count"], 5);
+    assert_eq!(payload["signals"].as_object().unwrap().len(), 1);
+    let islands = payload["islands"].as_array().unwrap();
+    assert_eq!(islands.len(), 2);
+    for isl in islands {
+        assert_eq!(isl["props"]["shared"]["$frosh_signal"], "shared_count");
+    }
 }

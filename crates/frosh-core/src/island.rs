@@ -50,6 +50,7 @@ mod ssr_support {
     #[derive(Default)]
     struct IslandCollector {
         depth: usize,
+        next_signal: usize,
         state: FroshPageState,
         rendered: Vec<RenderedIsland>,
     }
@@ -61,6 +62,21 @@ mod ssr_support {
     pub struct CollectedRender {
         pub html: String,
         pub state: FroshPageState,
+    }
+
+    pub fn next_signal_id() -> String {
+        COLLECTOR.with(|cell| {
+            let mut borrow = cell.borrow_mut();
+            if let Some(collector) = borrow.as_mut() {
+                let id = collector.next_signal;
+                collector.next_signal += 1;
+                format!("sig_{id}")
+            } else {
+                use std::sync::atomic::{AtomicUsize, Ordering};
+                static FALLBACK_ID: AtomicUsize = AtomicUsize::new(0);
+                format!("sig_{}", FALLBACK_ID.fetch_add(1, Ordering::Relaxed))
+            }
+        })
     }
 
     // [spec:frosh:req:islands.outermost-nesting]
@@ -216,8 +232,8 @@ mod ssr_support {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use ssr_support::{
-    CollectedRender, collect_islands, inject_state_script, is_inside_island, register_signal_value,
-    render_island_boundary,
+    CollectedRender, collect_islands, inject_state_script, is_inside_island, next_signal_id,
+    register_signal_value, render_island_boundary,
 };
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

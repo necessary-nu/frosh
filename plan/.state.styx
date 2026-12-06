@@ -1,6 +1,6 @@
 schema_version 7
 
-last_sync_at 2026-12-06T19:35:10.839285Z
+last_sync_at 2026-12-06T19:37:13.329533Z
 
 rule_versions (
     {id app.base-path, version 0}
@@ -137,7 +137,13 @@ impl_evidence (
         {id app.mount-app, version 0}
         {id app.trust-proxy, version 0}
     )}
-    {id app.trailing-slashes}
+    {id app.trailing-slashes, covered_rules (
+        app.trailing-slashes
+    ), covered_claims (
+        {impl_name main, rule app.trailing-slashes}
+    ), rule_versions_seen (
+        {id app.trailing-slashes, version 0}
+    )}
     {id assets.fingerprint, covered_rules (
         assets.auto-img-lock
         assets.url-helpers

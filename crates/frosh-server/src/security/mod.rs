@@ -225,4 +225,72 @@ mod tests {
         r.assert_status(StatusCode::PERMANENT_REDIRECT);
         r.assert_header(header::LOCATION, "/about/?tab=2");
     }
+
+    // [spec:frosh:req:app.trailing-slashes/test]
+    #[tokio::test]
+    async fn trailing_slashes_exclusions_and_fs_routes() {
+        let router = crate::FsRouter::<()>::default()
+            .route(crate::FsRoute::new("/:lang?").get(|ctx| async move {
+                format!(
+                    "home:{}:{}",
+                    ctx.param("lang").unwrap_or("none"),
+                    ctx.url().path()
+                )
+            }))
+            .route(crate::FsRoute::new("/:lang?/about").get(|ctx| async move {
+                format!(
+                    "about:{}:{}",
+                    ctx.param("lang").unwrap_or("none"),
+                    ctx.url().path()
+                )
+            }))
+            .route(crate::FsRoute::new("/api/search").get(|ctx| async move {
+                format!("api:{}", ctx.query_param("q").unwrap_or_default())
+            }));
+
+        let client = App::<()>::new()
+            .with(
+                trailing_slashes(TrailingSlash::Always)
+                    .with_status(StatusCode::MOVED_PERMANENTLY)
+                    .exclude_prefix("/api/"),
+            )
+            .get("/favicon.svg", |_ctx| async { "svg-icon" })
+            .fs_routes(router)
+            .test_client();
+
+        let redir = client.get("/se/about?q=1").send().await;
+        redir.assert_status(StatusCode::MOVED_PERMANENTLY);
+        redir.assert_header(header::LOCATION, "/se/about/?q=1");
+
+        client
+            .get("/se/")
+            .send()
+            .await
+            .assert_text("home:se:/se/")
+            .await;
+        client
+            .get("/se/about/")
+            .send()
+            .await
+            .assert_text("about:se:/se/about/")
+            .await;
+        client
+            .get("/about/")
+            .send()
+            .await
+            .assert_text("about:none:/about/")
+            .await;
+        client
+            .get("/favicon.svg")
+            .send()
+            .await
+            .assert_text("svg-icon")
+            .await;
+        client
+            .get("/api/search?q=sami")
+            .send()
+            .await
+            .assert_text("api:sami")
+            .await;
+    }
 }

@@ -62,6 +62,14 @@ children (
                     main ([spec:frosh:req:app.trailing-slashes])
                 }
                 deps (routing.optional-segments)
+                log (
+                    {
+                        at 2026-12-06T19:36:23.446221Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
         )
     }

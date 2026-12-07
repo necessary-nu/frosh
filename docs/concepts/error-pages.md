@@ -1,0 +1,81 @@
+# Error Pages
+
+Frosh provides structured HTTP errors (`HttpError`), directory-scoped `_error.rs` boundaries, and app-level `.not_found(...)` / `.on_error(...)` handlers.
+
+## Raising Errors (`HttpError`)
+
+Return an `HttpError` (converted into `poem::Error` with `.into()`) from any route handler or middleware:
+
+```rust
+use frosh::prelude::*;
+
+pub async fn get(ctx: Context<AppState>) -> RouteResult {
+    let id = ctx.param("id").unwrap_or("");
+    let Some(doc) = load_doc(id) else {
+        return Err(HttpError::not_found(format!("Document not found: {id}")).into());
+    };
+    Ok(ctx.render(rsx! { h1 { "{doc.title}" } }))
+}
+```
+
+Common constructors include `HttpError::bad_request`, `HttpError::unauthorized`, `HttpError::forbidden`, `HttpError::not_found`, `HttpError::internal_server_error`, and `HttpError::new(status, message)`.
+
+## File-Based Error Boundaries (`_error.rs`)
+
+Create `routes/_error.rs` (or a nested `routes/blog/_error.rs`) and export `pub async fn error(ctx: Context<S>, err: frosh::poem::Error) -> frosh::poem::Response`.
+
+Use `ctx.render_error(&err, rsx! { ... })` to render the error page wrapped in your `_app.rs` and active `_layout.rs` chain while preserving the HTTP error status code:
+
+```rust
+use frosh::poem::{Error, Response};
+use frosh::prelude::*;
+use crate::state::AppState;
+
+pub async fn error(ctx: Context<AppState>, err: Error) -> Response {
+    let status = err.status().as_u16();
+    let heading = if status == 404 {
+        "Page not found"
+    } else {
+        "Something went wrong"
+    };
+
+    ctx.render_error(
+        &err,
+        rsx! {
+            Head { title { "{status} - {heading}" } }
+            main { class: "error-page",
+                h1 { "{status}" }
+                p { "{heading}" }
+                a { href: "/", "Back to home" }
+            }
+        },
+    )
+}
+```
+
+When an error occurs inside a nested directory (for example `/blog/missing`), Frosh walks upward to find the nearest `_error.rs` (`routes/blog/_error.rs` before `routes/_error.rs`).
+
+## Programmatic Handlers
+
+You can also register fallbacks directly on `App<S>`:
+
+```rust
+use frosh::poem::{Response, http::StatusCode};
+use frosh::prelude::*;
+
+let app = App::<AppState>::new()
+    .not_found(|ctx| async move {
+        Response::builder()
+            .status(StatusCode::NOT_FOUND)
+            .body(format!("Not found: {}", ctx.url().path()))
+    })
+    .on_error(|_ctx, err| async move {
+        Response::builder()
+            .status(err.status())
+            .body(format!("Error {}: {err}", err.status().as_u16()))
+    });
+```
+
+## Method Not Allowed (`405`)
+
+When a path matches a route that does not implement the requested HTTP method, Frosh automatically returns `405 Method Not Allowed` with an `Allow` header listing the valid methods for that path.

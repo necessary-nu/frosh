@@ -1,0 +1,165 @@
+# Islands (Rust / WASM)
+
+Frosh uses the **islands architecture**: pages render on the server as static HTML and ship **zero WASM/JS** unless a page actually includes an interactive island.
+
+## Creating an Island (`#[island]`)
+
+Place Rust islands under `src/islands/` (or `islands/`) and annotate the component with `#[island]`:
+
+```rust
+use frosh::prelude::*;
+
+#[island]
+pub fn Counter(initial: i32) -> Element {
+    let mut count = use_signal(|| initial);
+    rsx! {
+        div { class: "counter",
+            button { onclick: move |_| count += 1, "Count: {count}" }
+        }
+    }
+}
+```
+
+Use it from any server route or component just like a normal Dioxus component:
+
+```rust
+use crate::islands::Counter;
+
+pub async fn page(_ctx: Context<AppState>) -> Element {
+    rsx! {
+        h1 { "Interactive Counter" }
+        Counter { initial: 3 }
+    }
+}
+```
+
+### How SSR & Hydration Work
+
+1. **Server render:** `#[island]` wraps the rendered HTML in `<frosh-island data-frosh-island="Counter" data-frosh-id="0" style="display:contents">...</frosh-island>` and records its serialized JSON props in `<script id="__FROSH_STATE__" type="application/json">`.
+2. **Conditional boot script:** If a page has zero Rust islands, Frosh injects **no WASM boot script at all**. When Rust islands are present, Frosh injects a tiny `<script type="module">` that loads the hashed WASM bundle and calls `frosh_hydrate_document()`.
+3. **In-place hydration:** `frosh-client` deserializes props from `__FROSH_STATE__`, syncs any SSR `<textarea value>` / `<select value>` DOM properties, and hydrates each `<frosh-island>` in place with `dioxus-web`, marking `data-frosh-hydrated="1"`.
+
+## Island Options
+
+### Custom Wrapper Element (`wrapper = "..."`)
+
+When an island renders inside strict HTML content models (such as `<table>` where `<frosh-island>` would be foster-parented out by the HTML parser), set a valid wrapper tag:
+
+```rust
+#[island(wrapper = "tbody")]
+pub fn TableRows(label: String) -> Element {
+    rsx! {
+        tr { td { "{label}" } }
+    }
+}
+```
+
+### Keyed Preservation (`frosh_key`)
+
+Every `#[island]` automatically accepts an optional `frosh_key: String` prop. When used inside a `<Partial>`, islands with matching keys keep their client state across partial swaps:
+
+```rust
+Counter { initial: 3, frosh_key: "hero-counter".to_owned() }
+```
+
+## Passing Server-Rendered Children (`<Slot>` & `<SlotView>`)
+
+You can pass arbitrary server-rendered RSX (including other islands!) into a Rust island without shipping the server component's code to WASM, using `Slot` and `SlotView`:
+
+```rust
+#[island]
+pub fn Card(heading: String, body: Slot) -> Element {
+    rsx! {
+        article { class: "card",
+            h3 { "{heading}" }
+            SlotView { slot: body }
+        }
+    }
+}
+```
+
+On the server route:
+
+```rust
+Card {
+    heading: "Server Body".to_owned(),
+    body: Slot::from_element(rsx! {
+        p { "Rendered on the server only" }
+        Counter { initial: 11 }
+    }),
+}
+```
+
+Frosh emits the slotted markup into a `<template data-frosh-slot="...">` and revives it into the island DOM during hydration (including hydrating any nested islands inside the slot).
+
+## Cross-Island Shared State (`IslandSignal<T>`)
+
+Share reactive state between sibling islands (and JS islands!) with `IslandSignal::named(...)`:
+
+```rust
+// Server route
+let shared = IslandSignal::named("count", 10i32);
+rsx! {
+    SignalDisplay { shared: shared.clone() }
+    SignalTrigger { shared }
+}
+```
+
+```rust
+// src/islands/signals.rs
+#[island]
+pub fn SignalDisplay(shared: IslandSignal<i32>) -> Element {
+    let val = shared.bind_signal();
+    let is_positive = IslandSignal::named("is_pos", val() > 0);
+    rsx! {
+        div {
+            span { "Shared: {val}" }
+            If { when: is_positive,
+                strong { " positive!" }
+            }
+        }
+    }
+}
+
+#[island]
+pub fn SignalTrigger(shared: IslandSignal<i32>) -> Element {
+    let mut val = shared.bind_signal();
+    rsx! {
+        button { onclick: move |_| val += 1, "Bump ({val})" }
+    }
+}
+```
+
+Frosh also provides `<If when: signal { ... }>` and `<Each items: list_signal, render: |item| rsx! { ... }>` helper components for signal-driven conditional and list rendering.
+
+## Nested Islands
+
+Islands can freely render other islands inside their RSX tree:
+
+```rust
+#[island]
+pub fn OuterCard(title: String, start: i32) -> Element {
+    rsx! {
+        section {
+            h3 { "{title}" }
+            Counter { initial: start }
+        }
+    }
+}
+```
+
+## Environment Guard (`IS_BROWSER`)
+
+Use the `const IS_BROWSER: bool` constant (or `#[cfg(target_arch = "wasm32")]`) to branch between server and browser code:
+
+```rust
+if IS_BROWSER {
+    // Runs in the browser WASM bundle
+}
+```
+
+For WASM-only crates like `web_sys` or `wasm_bindgen_futures`, gate code with `#[cfg(target_arch = "wasm32")]` so server builds stay lean.
+
+## Build-Time Island Discovery
+
+`frosh_build::discover_islands(&manifest_dir)` scans `src/islands/` (or `islands/`) in `build.rs` and generates `frosh_hydrate_document` and `frosh_hydrate_root` via `frosh_build::generate_island_registry(&islands)`. See [Getting Started](../getting-started/index.md#build-script-buildrs) for the `build.rs` snippet.

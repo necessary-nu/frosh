@@ -1,0 +1,143 @@
+# JS/TS Islands & Server Bridge
+
+When you need an existing JavaScript/TypeScript library (D3, Preact/React components, Web Components, CodeMirror, MapLibre, etc.), Frosh supports **JS/TS islands** directly alongside Rust islands — without forcing you to rewrite JS ecosystems in Rust.
+
+## Client-Side JS/TS Islands (`<JsIsland>`)
+
+Place modules in `js_islands/` at the root of your project (`.js`, `.mjs`, `.ts`, `.jsx`, `.tsx`).
+
+### Supported Adapters
+
+Frosh automatically detects how to mount each module in `js_islands/`:
+
+1. **Vanilla JS / Web Components:** Export `mount(el, props, ctx)` (optionally returning a cleanup function) or a default function `(el, props, ctx) => cleanup?`.
+2. **Preact:** Modules using `preact` / `/** @jsxImportSource preact */` or exporting a default Preact component are automatically wrapped in a Preact hydrate/render shim.
+3. **React:** Modules using `react` / `react-dom` are automatically wrapped in a React hydrate/render shim.
+
+### Example: Vanilla / Web Component Island (`js_islands/Chart.ts`)
+
+```ts
+export function mount(el: HTMLElement, props: { values: number[] }) {
+  el.textContent = `Chart with ${props.values.length} points`;
+  return () => {
+    el.textContent = "";
+  };
+}
+```
+
+### Example: Preact Island (`js_islands/KeyboardPicker.tsx`)
+
+```tsx
+/** @jsxImportSource preact */
+import { useState } from "preact/hooks";
+
+export default function KeyboardPicker({ layout }: { layout: string }) {
+  const [active, setActive] = useState(layout);
+  return <button onClick={() => setActive("alt")}>Layout: {active}</button>;
+}
+```
+
+### Rendering `<JsIsland>` from Rust
+
+```rust
+use frosh::prelude::*;
+use serde_json::json;
+
+pub async fn page(_ctx: Context<AppState>) -> Element {
+    rsx! {
+        JsIsland {
+            module: "KeyboardPicker",
+            export: Some("default".to_owned()),
+            props: json!({ "layout": "se" }),
+            island_key: Some("kbd-se".to_owned()),
+            ssr_html: None, // Optional pre-rendered HTML from JsBridge
+            div { class: "loading", "Loading keyboard..." }
+        }
+    }
+}
+```
+
+`<JsIsland>` props:
+
+| Prop | Type | Purpose |
+| --- | --- | --- |
+| `module` | `String` | Stem of the file in `js_islands/` (e.g. `"KeyboardPicker"`) |
+| `export` | `Option<String>` | Export name to invoke (`None` defaults to `mount` / `default`) |
+| `props` | `serde_json::Value` | JSON props passed to the island (supports `IslandSignal`!) |
+| `wrapper` | `Option<String>` | Custom HTML wrapper tag (defaults to `<frosh-js-island style="display:contents">`) |
+| `island_key` | `Option<String>` | Key for preserving island state across `<Partial>` swaps |
+| `ssr_html` | `Option<String>` | Optional server-rendered HTML inserted inside the island boundary |
+| `children` | `Element` | Fallback RSX rendered when `ssr_html` is `None` |
+
+### Zero-WASM Guarantee
+
+If a page renders **only** `<JsIsland>` components and zero Rust `#[island]` components, Frosh emits a lightweight JS-only boot script and downloads **0 KB of WASM**. Each JS island module is lazily fetched via `import()` only on pages that use it.
+
+### Bundling
+
+`frosh build` and `frosh dev` automatically discover and bundle `js_islands/` into hashed `/_frosh/js/<Name>.<hash>.js` assets using `JsBundler::Auto` (`deno bundle` → `bun build` → `esbuild` → copy ESM fallback), reading your `deno.json` / `package.json` import map if present.
+
+## Bi-Directional WASM ↔ JS Signals
+
+Pass an `IslandSignal<T>` inside `<JsIsland>` `props`, and both Rust WASM islands and JS islands stay synchronized without echo loops via `window.__froshSignals`:
+
+```rust
+let theme = IslandSignal::named("theme", "dark".to_owned());
+rsx! {
+    ThemeToggle { theme: theme.clone() } // Rust #[island]
+    JsIsland {
+        module: "Chart",
+        props: serde_json::json!({ "theme": theme }),
+    }
+}
+```
+
+Inside the JS island:
+
+```ts
+export function mount(el: HTMLElement, props: { theme: { $frosh_signal: string } }) {
+  const sig = window.__froshSignals.get(props.theme.$frosh_signal);
+  const unsub = sig.subscribe((val: string) => {
+    el.dataset.theme = val;
+  });
+  return unsub;
+}
+```
+
+## Server-Side JS Execution & SSR (`JsBridge`)
+
+When a route needs to call an npm/JSR library on the server (e.g. fetching data, computing layouts, or server-rendering a Preact/React component for `<JsIsland ssr_html: ...>`), use `JsBridge` — a persistent, multiplexed NDJSON worker process with automatic runtime detection (`Deno` → `Bun` → `Node`), per-call timeouts, crash restarts, and least-privilege Deno permissions:
+
+```rust
+use std::time::Duration;
+use frosh::prelude::*;
+use serde_json::json;
+
+let bridge = JsBridge::start(
+    JsBridgeConfig::for_project(".")
+        .deno_config("deno.json")
+        .allow_net(["api.example.com"])
+        .call_timeout(Duration::from_secs(10)),
+)
+.await?;
+
+// 1. Call an exported JS/TS function
+let result: serde_json::Value = bridge
+    .call("@my-org/pkg", "computeLayout", vec![json!("se")])
+    .await?;
+
+// 2. Read a module export value (e.g. CSS string)
+let css: String = bridge.get("@my-org/pkg", "componentCss").await?;
+
+// 3. Server-render a Preact/React/Vanilla JS island to HTML
+let html: String = bridge
+    .render_island(
+        "./js_islands/KeyboardPicker.tsx",
+        "default",
+        json!({ "layout": "se" }),
+        JsRenderFramework::Preact,
+    )
+    .await?;
+```
+
+Pass the returned `html` directly into `JsIsland { ssr_html: Some(html), ... }` for instant server-rendered HTML with seamless client-side hydration.

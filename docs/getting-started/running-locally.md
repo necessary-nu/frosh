@@ -1,0 +1,74 @@
+# Running Locally & Testing
+
+## Development Loop (`frosh dev`)
+
+Start the development watcher and live-reload loop:
+
+```bash
+frosh dev
+# Options:
+# frosh dev --project-dir ./my-app --reload-port 35729 --poll-ms 200
+```
+
+`frosh dev` classifies file changes so it only rebuilds what changed:
+
+| Changed Path | Action |
+| --- | --- |
+| `static/**` | Refresh assets & trigger live reload (no Rust compile) |
+| `assets/**/*.scss` | Recompile SCSS via `grass` & trigger live reload |
+| `js_islands/**` | Re-bundle changed JS/TS islands & trigger live reload |
+| `src/islands/**` | Rebuild WASM + `wasm-bindgen` + server |
+| `src/routes/**` or `routes/**` | Re-sync `routes/mod.rs` + rebuild server |
+| Other Rust source | Rebuild server binary |
+
+When a rebuild succeeds, `frosh dev` notifies connected browser clients over the live-reload WebSocket (`--reload-port`, default `35729`).
+
+## Manual Builds (`frosh build`)
+
+To build without the watcher:
+
+```bash
+# Fast dev build (unoptimized WASM + debug server binary)
+frosh build
+
+# Optimized production build (size-optimized wasm-release + wasm-opt -Oz + release server)
+frosh build --release
+```
+
+After `frosh build`, hashed client assets are written to `dist/assets/` and indexed in `dist/frosh-assets.json`. Run the resulting server binary directly:
+
+```bash
+./target/debug/my-app       # after `frosh build`
+./target/release/my-app     # after `frosh build --release`
+```
+
+## Integration Testing (`App::test_client()`)
+
+Because `App<S>` compiles to a Poem `Endpoint`, you can test routes, middleware, redirects, SSR output, partials, and APIs in-process without binding a TCP port:
+
+```rust
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use frosh::poem::http::StatusCode;
+    use frosh::prelude::*;
+    use crate::{AppState, routes};
+
+    #[tokio::test]
+    async fn home_page_renders_ssr_and_islands() {
+        let client = App::<AppState>::new()
+            .fs_routes(routes::build_fs_router())
+            .test_client();
+
+        let res = client.get("/").send().await;
+        res.assert_status(StatusCode::OK);
+
+        let html = res.0.into_body().into_string().await.unwrap();
+        assert!(html.starts_with("<!DOCTYPE html>"));
+        assert!(html.contains("data-frosh-island=\"Counter\""));
+    }
+}
+```
+
+Run tests with standard `cargo test`.
+
+Next: [Routing](../concepts/routing.md).

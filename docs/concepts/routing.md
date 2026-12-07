@@ -1,0 +1,169 @@
+# Routing
+
+Frosh supports both **file-system routing** (`routes/` or `src/routes/`) and **programmatic routing** via `App<S>`, and you can combine both in the same application.
+
+## File-System Routing Conventions
+
+Place route files inside `src/routes/` (or top-level `routes/`):
+
+| File Path | URL Pattern | Description |
+| --- | --- | --- |
+| `routes/index.rs` | `/` | Root index route |
+| `routes/about.rs` | `/about` | Static route |
+| `routes/blog/[slug].rs` | `/blog/:slug` | Single dynamic segment |
+| `routes/[[lang]]/about.rs` | `/:lang?/about` | Optional dynamic segment |
+| `routes/docs/[...path].rs` | `/docs/*path` | Catch-all rest segment |
+| `routes/(marketing)/pricing.rs` | `/pricing` | Route group (directory omitted from URL) |
+| `routes/_app.rs` | *(special)* | Outer HTML document wrapper |
+| `routes/_layout.rs` | *(special)* | Nested layout wrapper for this directory and children |
+| `routes/_middleware.rs` | *(special)* | Directory-scoped middleware |
+| `routes/_error.rs` | *(special)* | Directory-scoped error boundary |
+
+### Generated `routes/mod.rs` (`frosh gen`)
+
+Running `frosh gen` (also run automatically by `frosh dev` and `frosh build`) scans your routes directory and generates a portable `routes/mod.rs` with relative `#[path = "..."]` module declarations, typed parameter structs, `ROUTE_MANIFEST`, and `build_fs_router() -> FsRouter<S>`:
+
+```bash
+frosh gen
+# Or override the state type without Cargo.toml metadata:
+frosh gen --state crate::state::AppState
+```
+
+Configure the default state type in `Cargo.toml`:
+
+```toml
+[package.metadata.frosh]
+state = "crate::state::AppState"
+```
+
+Because `routes/mod.rs` lives in-tree with strictly relative `#[path = "..."]` paths (never absolute paths in `OUT_DIR`), `rust-analyzer` resolves every route file and typed param struct cleanly.
+
+Mount the generated router on `App`:
+
+```rust
+let app = App::<AppState>::new()
+    .fs_routes(crate::routes::build_fs_router());
+```
+
+## Route Exports
+
+A route module can export any combination of:
+
+- **HTTP method handlers:** `pub async fn get(ctx: Context<S>) -> ...`, `post`, `put`, `delete`, `head`
+- **Page renderer:** `pub async fn page(ctx: Context<S>) -> Element`
+- **Route config:** `pub fn config() -> RouteConfig`
+
+### Page-only route
+
+```rust
+use frosh::prelude::*;
+use crate::state::AppState;
+
+pub async fn page(_ctx: Context<AppState>) -> Element {
+    rsx! {
+        Head { title { "About" } }
+        h1 { "About Us" }
+    }
+}
+```
+
+### Handler + Page route
+
+Use a `get` handler to load data, validate parameters, return redirects or `HttpError::not_found(...)`, store data in `ctx.state_mut()`, and delegate rendering to `page()` via `ctx.page().await`:
+
+```rust
+use frosh::prelude::*;
+use crate::state::AppState;
+
+pub async fn get(mut ctx: Context<AppState>) -> RouteResult {
+    let id = ctx.param("id").unwrap_or("").to_owned();
+    let Some(item) = load_item(&id).await else {
+        return Err(HttpError::not_found(format!("Item not found: {id}")).into());
+    };
+    ctx.state_mut().item = Some(item);
+    ctx.page().await
+}
+
+pub async fn page(ctx: Context<AppState>) -> Element {
+    let item = ctx.state().item.as_ref().unwrap();
+    rsx! {
+        Head { title { "{item.title}" } }
+        h1 { "{item.title}" }
+    }
+}
+```
+
+### API routes (JSON / raw responses)
+
+Return any type implementing `IntoRouteResult` (`String`, `&'static str`, `poem::Response`, `Result<T, poem::Error>`):
+
+```rust
+use frosh::poem::Response;
+use frosh::prelude::*;
+use crate::state::AppState;
+
+pub async fn get(ctx: Context<AppState>) -> Response {
+    let q = ctx.query_param("q").unwrap_or_default();
+    let body = serde_json::json!({ "query": q }).to_string();
+    Response::builder()
+        .content_type("application/json; charset=utf-8")
+        .body(body)
+}
+```
+
+## Dynamic Parameters & Percent-Decoding
+
+Access route parameters dynamically with `ctx.param("slug")` or with the auto-generated typed struct via `ctx.typed_params()?`:
+
+```rust
+use frosh::prelude::*;
+use crate::routes::RoutesBlogSlugParams;
+use crate::state::AppState;
+
+pub async fn get(ctx: Context<AppState>) -> frosh::poem::Result<frosh::poem::Response> {
+    let params: RoutesBlogSlugParams = ctx.typed_params()?;
+    Ok(ctx.render(rsx! {
+        h1 { "Post: {params.slug}" }
+    }))
+}
+```
+
+Percent-encoded UTF-8 segments (such as `/en/post/datamaskiner-snakker-s%C3%B8rsamisk/`) are automatically decoded per segment before matching and parameter extraction.
+
+## Route Configuration (`RouteConfig`)
+
+Export `pub fn config() -> RouteConfig` from a route file to override its URL pattern or opt out of wrappers/layouts:
+
+```rust
+use frosh::prelude::*;
+
+pub fn config() -> RouteConfig {
+    RouteConfig {
+        route_override: Some("/custom/:id".to_owned()),
+        skip_app_wrapper: false,
+        skip_inherited_layouts: true,
+    }
+}
+```
+
+## Precedence & Method Dispatch
+
+- Static segments take precedence over dynamic `[param]`, optional `[[param]]`, and catch-all `[...rest]` segments.
+- If a path matches a route that does not handle the requested HTTP method, Frosh automatically responds with `405 Method Not Allowed` and an `Allow` header listing the supported methods (`HEAD` is automatically supported on `GET` routes).
+
+## Programmatic Routing, `base_path`, and Sub-Apps
+
+You can also register routes, mount isolated sub-apps, or set a base URL prefix directly on `App<S>`:
+
+```rust
+let admin = App::<AdminState>::new()
+    .get("/status", |ctx| async move { ctx.render_html("admin-ok") });
+
+let app = App::<AppState>::new()
+    .base_path("/app")
+    .get("/health", |_ctx| async { "ok" })
+    .page("/hello", |_ctx| async { rsx! { h1 { "Hello" } } })
+    .post("/submit", |_ctx| async { "submitted" })
+    .mount_app("/admin", admin)
+    .fs_routes(crate::routes::build_fs_router());
+```

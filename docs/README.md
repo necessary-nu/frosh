@@ -13,7 +13,7 @@ Welcome to the documentation for **Frosh** — a Fresh 2–equivalent full-stack
 - [App Wrapper & Layouts](concepts/app-wrapper-and-layouts.md) — `_app.rs` (`<Document>`), nested `_layout.rs` inheritance, and `RouteConfig` opt-outs.
 - [Middleware & State](concepts/middleware.md) — Onion-model middleware, typed `Context<S>` state, `_middleware.rs`, and `.use_middleware()` / `.with()`.
 - [Error Pages](concepts/error-pages.md) — `HttpError`, directory-scoped `_error.rs` boundaries, `ctx.render_error()`, `.not_found()`, and `.on_error()`.
-- [Islands (Rust / WASM)](concepts/islands.md) — `#[island]`, hydration boundaries, `<Slot>` / `<SlotView>`, shared `IslandSignal<T>`, `<If>` / `<Each>`, and `IS_BROWSER`.
+- [Islands (Rust / WASM)](concepts/islands.md) — `#[island]`, hydration boundaries, `<Slot>` / `<SlotView>`, shared `IslandSignal<T>`, `<If>` / `<Each>`, and `#[cfg(browser)]` / `#[cfg(server)]`.
 - [JS/TS Islands & Server Bridge](concepts/js-islands.md) — `<JsIsland>`, `js_islands/` bundling (Preact/React/Vanilla/Web Components), server-side `JsBridge`, and WASM ↔ JS signals.
 - [Partials & Client Navigation](concepts/partials.md) — `<Partial name mode>`, `f-client-nav`, `f-partial`, `f-view-transition`, keyed island preservation, and active link markers.
 - [`<Head>` Management](concepts/head.md) — Server and client `<Head>` tags, deduplication rules, and CSP nonces.

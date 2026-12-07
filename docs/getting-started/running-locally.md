@@ -47,7 +47,7 @@ After `frosh build`, hashed client assets are written to `dist/assets/` and inde
 Because `App<S>` compiles to a Poem `Endpoint`, you can test routes, middleware, redirects, SSR output, partials, and APIs in-process without binding a TCP port:
 
 ```rust
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, server))]
 mod tests {
     use frosh::poem::http::StatusCode;
     use frosh::prelude::*;

@@ -1,6 +1,6 @@
 schema_version 7
 
-last_sync_at 2026-12-07T12:51:30.414946Z
+last_sync_at 2026-12-07T14:38:29.170442Z
 
 rule_versions (
     {id app.base-path, version 0}

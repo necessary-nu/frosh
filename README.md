@@ -207,4 +207,4 @@ Full guides and reference documentation live in [`docs/`](docs/README.md):
 
 ## License
 
-Dual-licensed under MIT or Apache-2.0 (see `Cargo.toml`).
+Copyright © 2026 Necessary Innovations AB. Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE).

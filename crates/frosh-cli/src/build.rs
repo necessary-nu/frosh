@@ -143,18 +143,39 @@ fn resolve_target_dir(project_dir: &Path) -> PathBuf {
     project_dir.join("target")
 }
 
+fn has_custom_wasm_release_profile(project_dir: &Path) -> bool {
+    let mut cursor = Some(project_dir);
+    while let Some(dir) = cursor {
+        let manifest = dir.join("Cargo.toml");
+        if let Ok(text) = fs::read_to_string(&manifest) {
+            if text.contains("[profile.wasm-release]") {
+                return true;
+            }
+            if text.contains("[workspace]") {
+                break;
+            }
+        }
+        cursor = dir.parent();
+    }
+    false
+}
+
 // [spec:frosh:req:cli.dual-target-build]
 pub fn plan_build_commands(
     config: &BuildConfig,
     package_name: &str,
     embedded_module: Option<&Path>,
 ) -> Vec<CommandSpec> {
-    let profile = if config.release { "release" } else { "debug" };
+    let wasm_profile = if config.release {
+        "wasm-release"
+    } else {
+        "debug"
+    };
     let lib_name = package_name.replace('-', "_");
     let target_dir = resolve_target_dir(&config.project_dir);
     let wasm_input = target_dir
         .join("wasm32-unknown-unknown")
-        .join(profile)
+        .join(wasm_profile)
         .join(format!("{lib_name}.wasm"));
     let pkg_dir = config.out_dir.join("pkg");
 
@@ -165,7 +186,21 @@ pub fn plan_build_commands(
         "--lib".to_owned(),
     ];
     if config.release {
-        wasm_args.push("--release".to_owned());
+        wasm_args.push("--profile".to_owned());
+        wasm_args.push("wasm-release".to_owned());
+        if !has_custom_wasm_release_profile(&config.project_dir) {
+            for cfg in [
+                "profile.wasm-release.inherits=\"release\"",
+                "profile.wasm-release.opt-level=\"z\"",
+                "profile.wasm-release.lto=true",
+                "profile.wasm-release.codegen-units=1",
+                "profile.wasm-release.panic=\"abort\"",
+                "profile.wasm-release.strip=true",
+            ] {
+                wasm_args.push("--config".to_owned());
+                wasm_args.push(cfg.to_owned());
+            }
+        }
     }
 
     let mut steps = vec![
@@ -196,6 +231,14 @@ pub fn plan_build_commands(
             program: "wasm-opt".to_owned(),
             args: vec![
                 "-Oz".to_owned(),
+                "--enable-bulk-memory".to_owned(),
+                "--enable-nontrapping-float-to-int".to_owned(),
+                "--enable-sign-ext".to_owned(),
+                "--enable-mutable-globals".to_owned(),
+                "--enable-multivalue".to_owned(),
+                "--enable-reference-types".to_owned(),
+                "--strip-debug".to_owned(),
+                "--strip-producers".to_owned(),
                 bg_wasm.to_string_lossy().into_owned(),
                 "-o".to_owned(),
                 bg_wasm.to_string_lossy().into_owned(),
@@ -333,6 +376,12 @@ pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result
 
     let pkg_dir = config.out_dir.join("pkg");
     let assets_dir = config.out_dir.join("assets");
+    if pkg_dir.exists() {
+        fs::remove_dir_all(&pkg_dir)?;
+    }
+    if assets_dir.exists() {
+        fs::remove_dir_all(&assets_dir)?;
+    }
     fs::create_dir_all(&pkg_dir)?;
     fs::create_dir_all(&assets_dir)?;
 
@@ -542,11 +591,19 @@ mod tests {
         assert_eq!(cmds.len(), 4);
         assert_eq!(cmds[0].program, "cargo");
         assert!(cmds[0].args.contains(&"wasm32-unknown-unknown".to_owned()));
-        assert!(cmds[0].args.contains(&"--release".to_owned()));
+        assert!(cmds[0].args.contains(&"--profile".to_owned()));
+        assert!(cmds[0].args.contains(&"wasm-release".to_owned()));
+        assert!(
+            cmds[0]
+                .args
+                .contains(&"profile.wasm-release.opt-level=\"z\"".to_owned())
+        );
         assert_eq!(cmds[1].program, "wasm-bindgen");
         assert!(cmds[1].args.contains(&"web".to_owned()));
+        assert!(cmds[1].args[0].contains("wasm-release"));
         assert_eq!(cmds[2].program, "wasm-opt");
         assert_eq!(cmds[2].args[0], "-Oz");
+        assert!(cmds[2].args.contains(&"--enable-bulk-memory".to_owned()));
         assert_eq!(cmds[3].program, "cargo");
         assert_eq!(cmds[3].args, vec!["build", "--release"]);
 
@@ -671,6 +728,26 @@ mod tests {
             boot.js_islands.get("Chart").map(String::as_str),
             Some(js_entry.hashed_path.as_str())
         );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn custom_wasm_release_profile_skips_cli_config_overrides() {
+        let root = temp_project("custom-profile");
+        fs::write(
+            root.join("Cargo.toml"),
+            "[package]\nname = \"custom-profile\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
+             [profile.wasm-release]\ninherits = \"release\"\nopt-level = \"s\"\n",
+        )
+        .unwrap();
+
+        let mut cfg = BuildConfig::for_project(&root);
+        cfg.release = true;
+        let cmds = plan_build_commands(&cfg, "custom-profile", None);
+        assert!(cmds[0].args.contains(&"--profile".to_owned()));
+        assert!(cmds[0].args.contains(&"wasm-release".to_owned()));
+        assert!(!cmds[0].args.contains(&"--config".to_owned()));
 
         let _ = fs::remove_dir_all(&root);
     }

@@ -667,6 +667,23 @@ children (
                     }
                 )
             }
+
+            {
+                id cli.build-helper
+                title "Quiet build.rs helper and browser/server cfg flags"
+                implements {
+                    main ([spec:frosh:req:cli.build-helper])
+                }
+                deps (cli.init)
+                log (
+                    {
+                        at 2026-12-07T12:49:24.994257Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
+            }
         )
     }
 

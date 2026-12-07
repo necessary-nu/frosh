@@ -1,6 +1,6 @@
 schema_version 7
 
-last_sync_at 2026-12-07T12:46:16.569523Z
+last_sync_at 2026-12-07T12:51:30.414946Z
 
 rule_versions (
     {id app.base-path, version 0}
@@ -18,6 +18,7 @@ rule_versions (
     {id assets.single-binary-embed, version 0}
     {id assets.static-serving, version 0}
     {id assets.url-helpers, version 0}
+    {id cli.build-helper, version 0}
     {id cli.dual-target-build, version 0}
     {id cli.init, version 0}
     {id cli.single-binary-output, version 0}
@@ -82,6 +83,7 @@ derived_priorities (
     {id assets.scss, priority 6, derived_at 2026-12-06T19:25:38.471705Z}
     {id assets.static-files, priority 1, derived_at 2026-12-06T16:43:30.950911Z}
     {id cli.build, priority 5, derived_at 2026-12-06T16:43:30.950911Z}
+    {id cli.build-helper, priority 8, derived_at 2026-12-07T12:51:30.414946Z}
     {id cli.dev, priority 6, derived_at 2026-12-06T16:43:30.950911Z}
     {id cli.init, priority 7, derived_at 2026-12-07T12:40:36.948726Z}
     {id islands.client-boot, priority 5, derived_at 2026-12-06T18:40:22.968512Z}
@@ -190,6 +192,13 @@ impl_evidence (
     ), rule_versions_seen (
         {id cli.dual-target-build, version 0}
         {id cli.single-binary-output, version 0}
+    )}
+    {id cli.build-helper, covered_rules (
+        cli.build-helper
+    ), covered_claims (
+        {impl_name main, rule cli.build-helper}
+    ), rule_versions_seen (
+        {id cli.build-helper, version 0}
     )}
     {id cli.dev, covered_rules (
         cli.smart-dev-watcher

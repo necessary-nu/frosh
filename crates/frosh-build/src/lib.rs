@@ -1,6 +1,7 @@
 pub mod islands;
 pub mod js_islands;
 pub mod routes;
+pub mod runner;
 pub mod scss;
 
 pub use islands::{
@@ -16,6 +17,7 @@ pub use routes::{
     generate_routes_module, generate_typed_params, parse_route_segment, scan_routes,
     write_routes_module,
 };
+pub use runner::{BuildReport, Builder, build};
 pub use scss::{
     CompiledCss, compile_scss_file, compile_scss_to_file, discover_default_scss_entrypoints,
     format_scss_rerun_directives,

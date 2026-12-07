@@ -148,18 +148,23 @@ pub fn OuterCard(title: String, start: i32) -> Element {
 }
 ```
 
-## Environment Guard (`IS_BROWSER`)
+## Environment Guards (`#[cfg(browser)]` / `#[cfg(server)]`)
 
-Use the `const IS_BROWSER: bool` constant (or `#[cfg(target_arch = "wasm32")]`) to branch between server and browser code:
+When using `frosh_build::build()` in `build.rs`, Frosh automatically configures the `browser` (on `wasm32`) and `server` (on native) cfg flags so you never have to write `#[cfg(target_arch = "wasm32")]` / `#[cfg(not(target_arch = "wasm32"))]`:
 
 ```rust
-if IS_BROWSER {
-    // Runs in the browser WASM bundle
+#[cfg(browser)]
+wasm_bindgen_futures::spawn_local(async move {
+    // Browser-only code (web_sys, fetch, Audio, etc.)
+});
+
+if cfg!(browser) {
+    // Runtime branch compiled away on the server
 }
 ```
 
-For WASM-only crates like `web_sys` or `wasm_bindgen_futures`, gate code with `#[cfg(target_arch = "wasm32")]` so server builds stay lean.
+(`frosh::prelude::IS_BROWSER` is also still exported for Fresh compatibility.)
 
 ## Build-Time Island Discovery
 
-`frosh_build::discover_islands(&manifest_dir)` scans `src/islands/` (or `islands/`) in `build.rs` and generates `frosh_hydrate_document` and `frosh_hydrate_root` via `frosh_build::generate_island_registry(&islands)`. See [Getting Started](../getting-started/index.md#build-script-buildrs) for the `build.rs` snippet.
+`frosh_build::build()` scans `src/islands/` (or `islands/`) in `build.rs`, generates the WASM hydration registry (`frosh_hydrate_document` and `frosh_hydrate_root`), and `frosh::include_islands!()` wires it into `src/lib.rs`. See [Getting Started](../getting-started/index.md#build-script-buildrs).

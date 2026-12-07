@@ -60,23 +60,22 @@ Place your entrypoint at `assets/styles.scss` (with partials imported via `@impo
 
 ### Via `build.rs`
 
-You can also compile `assets/styles.scss` directly into `static/styles.css` in `build.rs` so `cargo run` and `cargo test` always have up-to-date CSS:
+`frosh_build::build()` automatically compiles `assets/styles.scss` → `static/styles.css` (minified in release builds) and emits all transitive `rerun-if-changed` directives whenever `assets/styles.scss` exists:
 
 ```rust
-let assets_dir = manifest_dir.join("assets");
-let scss_entry = assets_dir.join("styles.scss");
-if scss_entry.is_file() {
-    let compressed = env::var("PROFILE").as_deref() == Ok("release");
-    let compiled = frosh_build::compile_scss_to_file(
-        &scss_entry,
-        &manifest_dir.join("static/styles.css"),
-        std::slice::from_ref(&assets_dir),
-        compressed,
-    )
-    .expect("compile SCSS");
-    for directive in frosh_build::format_scss_rerun_directives(&compiled) {
-        println!("{directive}");
-    }
+fn main() {
+    frosh_build::build();
+}
+```
+
+To configure custom SCSS entrypoints or disable automatic SCSS compilation:
+
+```rust
+fn main() {
+    frosh_build::Builder::new()
+        .scss("assets/app.scss", "static/app.css")
+        .run()
+        .expect("frosh build failed");
 }
 ```
 

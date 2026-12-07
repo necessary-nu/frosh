@@ -33,3 +33,15 @@
 > and `.gitignore`) so the user can immediately run `frosh dev`,
 > `frosh build`, or `cargo test`, refusing to overwrite an existing
 > project unless `--force` is specified.
+
+## Build Script Helper & Target Cfgs
+
+> [spec:frosh:req:cli.build-helper]
+> `frosh-build` MUST provide a one-line `frosh_build::build()` entrypoint
+> (and customizable `Builder`) for user `build.rs` scripts that
+> automatically discovers Rust/JS islands, generates island registries and
+> manifests into `OUT_DIR`, compiles default SCSS entrypoints when present,
+> emits rerun directives, and configures `cargo::rustc-check-cfg` and
+> `cargo::rustc-cfg` for `browser` (on `wasm32`) and `server` (otherwise)
+> so applications can use `#[cfg(browser)]`, `#[cfg(server)]`, and
+> `cfg!(browser)` cleanly without `target_arch` boilerplate.

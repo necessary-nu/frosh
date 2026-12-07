@@ -1,0 +1,325 @@
+use std::env;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use crate::islands::{
+    DiscoveredIsland, discover_islands, generate_island_registry, generate_islands_manifest,
+};
+use crate::js_islands::{
+    DiscoveredJsIsland, discover_js_islands, format_js_island_rerun_directives,
+    generate_js_islands_manifest,
+};
+use crate::scss::{CompiledCss, compile_scss_to_file, format_scss_rerun_directives};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BuildReport {
+    pub directives: Vec<String>,
+    pub islands: Vec<DiscoveredIsland>,
+    pub js_islands: Vec<DiscoveredJsIsland>,
+    pub compiled_scss: Vec<CompiledCss>,
+    pub is_browser: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct Builder {
+    manifest_dir: Option<PathBuf>,
+    out_dir: Option<PathBuf>,
+    target_arch: Option<String>,
+    release: Option<bool>,
+    scss_pairs: Vec<(PathBuf, PathBuf)>,
+    auto_scss: bool,
+    emit_cargo_directives: bool,
+}
+
+impl Default for Builder {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Builder {
+    pub fn new() -> Self {
+        Self {
+            manifest_dir: None,
+            out_dir: None,
+            target_arch: None,
+            release: None,
+            scss_pairs: Vec::new(),
+            auto_scss: true,
+            emit_cargo_directives: true,
+        }
+    }
+
+    pub fn manifest_dir(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.manifest_dir = Some(dir.into());
+        self
+    }
+
+    pub fn out_dir(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.out_dir = Some(dir.into());
+        self
+    }
+
+    pub fn target_arch(mut self, arch: impl Into<String>) -> Self {
+        self.target_arch = Some(arch.into());
+        self
+    }
+
+    pub fn release(mut self, release: bool) -> Self {
+        self.release = Some(release);
+        self
+    }
+
+    pub fn scss(mut self, entry: impl Into<PathBuf>, output: impl Into<PathBuf>) -> Self {
+        self.scss_pairs.push((entry.into(), output.into()));
+        self
+    }
+
+    pub fn no_scss(mut self) -> Self {
+        self.auto_scss = false;
+        self.scss_pairs.clear();
+        self
+    }
+
+    pub fn emit_cargo_directives(mut self, emit: bool) -> Self {
+        self.emit_cargo_directives = emit;
+        self
+    }
+
+    // [spec:frosh:req:cli.build-helper]
+    pub fn run(self) -> io::Result<BuildReport> {
+        let manifest_dir = match self.manifest_dir {
+            Some(dir) => dir,
+            None => PathBuf::from(env::var("CARGO_MANIFEST_DIR").map_err(|_| {
+                io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "CARGO_MANIFEST_DIR is not set (call Builder::manifest_dir outside build.rs)",
+                )
+            })?),
+        };
+        let out_dir = match self.out_dir {
+            Some(dir) => dir,
+            None => PathBuf::from(env::var("OUT_DIR").map_err(|_| {
+                io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "OUT_DIR is not set (call Builder::out_dir outside build.rs)",
+                )
+            })?),
+        };
+        let target_arch = match self.target_arch {
+            Some(arch) => arch,
+            None => env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default(),
+        };
+        let release = self
+            .release
+            .unwrap_or_else(|| env::var("PROFILE").as_deref() == Ok("release"));
+        let is_browser = target_arch == "wasm32";
+
+        fs::create_dir_all(&out_dir)?;
+
+        let mut directives = vec![
+            "cargo::rustc-check-cfg=cfg(browser)".to_owned(),
+            "cargo::rustc-check-cfg=cfg(server)".to_owned(),
+            if is_browser {
+                "cargo::rustc-cfg=browser".to_owned()
+            } else {
+                "cargo::rustc-cfg=server".to_owned()
+            },
+        ];
+
+        let islands = discover_islands(&manifest_dir)?;
+        for island in &islands {
+            directives.push(format!(
+                "cargo::rerun-if-changed={}",
+                island.source_file.display()
+            ));
+        }
+        for candidate in [
+            manifest_dir.join("src/islands"),
+            manifest_dir.join("islands"),
+        ] {
+            if candidate.exists() {
+                directives.push(format!("cargo::rerun-if-changed={}", candidate.display()));
+            }
+        }
+
+        let island_registry_src = generate_island_registry(&islands);
+        let islands_manifest_src = generate_islands_manifest(&islands);
+        fs::write(out_dir.join("island_registry.rs"), &island_registry_src)?;
+        fs::write(out_dir.join("islands_manifest.rs"), &islands_manifest_src)?;
+        fs::write(
+            out_dir.join("frosh_generated.rs"),
+            format!("{island_registry_src}\n{islands_manifest_src}"),
+        )?;
+
+        let js_islands = discover_js_islands(&manifest_dir)?;
+        if !js_islands.is_empty() || manifest_dir.join("js_islands").is_dir() {
+            for directive in format_js_island_rerun_directives(&manifest_dir, &js_islands) {
+                directives
+                    .push(directive.replace("cargo:rerun-if-changed=", "cargo::rerun-if-changed="));
+            }
+            let js_manifest_src = generate_js_islands_manifest(&js_islands);
+            fs::write(out_dir.join("js_islands_manifest.rs"), js_manifest_src)?;
+        }
+
+        let mut scss_jobs = self.scss_pairs;
+        if self.auto_scss && scss_jobs.is_empty() {
+            let default_entry = manifest_dir.join("assets/styles.scss");
+            if default_entry.is_file() {
+                scss_jobs.push((default_entry, manifest_dir.join("static/styles.css")));
+            }
+        }
+
+        let assets_dir = manifest_dir.join("assets");
+        let load_paths = if assets_dir.is_dir() {
+            vec![assets_dir]
+        } else {
+            Vec::new()
+        };
+
+        let mut compiled_scss = Vec::new();
+        for (entry, output) in scss_jobs {
+            let resolved_entry = resolve_rel(&manifest_dir, &entry);
+            let resolved_output = resolve_rel(&manifest_dir, &output);
+            let compiled =
+                compile_scss_to_file(&resolved_entry, &resolved_output, &load_paths, release)?;
+            for directive in format_scss_rerun_directives(&compiled) {
+                directives
+                    .push(directive.replace("cargo:rerun-if-changed=", "cargo::rerun-if-changed="));
+            }
+            compiled_scss.push(compiled);
+        }
+
+        if self.emit_cargo_directives {
+            for line in &directives {
+                println!("{line}");
+            }
+        }
+
+        Ok(BuildReport {
+            directives,
+            islands,
+            js_islands,
+            compiled_scss,
+            is_browser,
+        })
+    }
+}
+
+fn resolve_rel(base: &Path, p: &Path) -> PathBuf {
+    if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        base.join(p)
+    }
+}
+
+// [spec:frosh:req:cli.build-helper]
+pub fn build() {
+    Builder::new().run().expect("frosh_build::build failed");
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::Builder;
+
+    static RUNNER_SEQ: AtomicUsize = AtomicUsize::new(0);
+
+    fn temp_project(label: &str) -> (PathBuf, PathBuf) {
+        let id = RUNNER_SEQ.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!(
+            "frosh_build_runner_{}_{}_{}",
+            std::process::id(),
+            id,
+            label
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let out = root.join("out");
+        fs::create_dir_all(root.join("src/islands")).unwrap();
+        fs::create_dir_all(root.join("assets")).unwrap();
+        fs::write(
+            root.join("src/islands/counter.rs"),
+            "#[island]\npub fn Counter() {}\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("assets/styles.scss"),
+            "$fg: #111;\nbody { color: $fg; }\n",
+        )
+        .unwrap();
+        (root, out)
+    }
+
+    // [spec:frosh:req:cli.build-helper/test]
+    #[test]
+    fn builder_emits_browser_server_cfgs_islands_and_scss() {
+        let (root, out) = temp_project("cfgs");
+
+        let server = Builder::new()
+            .manifest_dir(&root)
+            .out_dir(&out)
+            .target_arch("aarch64")
+            .release(false)
+            .emit_cargo_directives(false)
+            .run()
+            .expect("server build");
+        assert!(!server.is_browser);
+        assert!(
+            server
+                .directives
+                .contains(&"cargo::rustc-check-cfg=cfg(browser)".to_owned())
+        );
+        assert!(
+            server
+                .directives
+                .contains(&"cargo::rustc-check-cfg=cfg(server)".to_owned())
+        );
+        assert!(
+            server
+                .directives
+                .contains(&"cargo::rustc-cfg=server".to_owned())
+        );
+        assert!(
+            !server
+                .directives
+                .contains(&"cargo::rustc-cfg=browser".to_owned())
+        );
+        assert_eq!(server.islands.len(), 1);
+        assert_eq!(server.islands[0].component, "Counter");
+        assert!(out.join("island_registry.rs").is_file());
+        assert!(out.join("islands_manifest.rs").is_file());
+        assert!(out.join("frosh_generated.rs").is_file());
+        assert!(root.join("static/styles.css").is_file());
+        let css = fs::read_to_string(root.join("static/styles.css")).unwrap();
+        assert!(css.contains("color: #111"));
+
+        let browser = Builder::new()
+            .manifest_dir(&root)
+            .out_dir(&out)
+            .target_arch("wasm32")
+            .release(true)
+            .emit_cargo_directives(false)
+            .run()
+            .expect("browser build");
+        assert!(browser.is_browser);
+        assert!(
+            browser
+                .directives
+                .contains(&"cargo::rustc-cfg=browser".to_owned())
+        );
+        assert!(
+            !browser
+                .directives
+                .contains(&"cargo::rustc-cfg=server".to_owned())
+        );
+        let minified = fs::read_to_string(root.join("static/styles.css")).unwrap();
+        assert!(minified.contains("body{color:#111}"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+}

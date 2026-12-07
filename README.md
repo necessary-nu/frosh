@@ -75,25 +75,15 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 frosh-build = { git = "https://github.com/necessary-nu/frosh" }
 ```
 
-### 2. Discover islands in `build.rs`
+### 2. Discover islands & cfgs in `build.rs`
 
 ```rust
-use std::{env, fs, path::PathBuf};
-
 fn main() {
-    let root = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
-    let out = PathBuf::from(env::var("OUT_DIR").unwrap());
-
-    let islands = frosh_build::discover_islands(&root).unwrap();
-    for island in &islands {
-        println!("cargo:rerun-if-changed={}", island.source_file.display());
-    }
-    println!("cargo:rerun-if-changed={}", root.join("src/islands").display());
-
-    let registry = frosh_build::generate_island_registry(&islands);
-    fs::write(out.join("island_registry.rs"), registry).unwrap();
+    frosh_build::build();
 }
 ```
+
+`frosh_build::build()` discovers Rust/JS islands, compiles `assets/styles.scss` when present, and registers `#[cfg(browser)]` (on `wasm32`) and `#[cfg(server)]` (on native) with zero `unexpected_cfgs` warnings.
 
 ### 3. Create an island (`src/islands/counter.rs`)
 
@@ -139,12 +129,7 @@ pub mod routes;
 #[derive(Clone, Default)]
 pub struct AppState;
 
-pub mod generated {
-    include!(concat!(env!("OUT_DIR"), "/island_registry.rs"));
-}
-
-#[cfg(target_arch = "wasm32")]
-pub use generated::{build_island_registry, frosh_hydrate_document, frosh_hydrate_root};
+frosh::include_islands!();
 ```
 
 ```rust

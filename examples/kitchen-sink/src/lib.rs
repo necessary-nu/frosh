@@ -3,24 +3,19 @@ pub mod islands;
 #[path = "../routes/mod.rs"]
 pub mod routes;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(server)]
 pub mod app;
 
-pub mod generated {
-    #![allow(dead_code, unused_imports)]
-    include!(concat!(env!("OUT_DIR"), "/frosh_generated.rs"));
-}
+frosh::include_islands!();
 
-#[cfg(target_arch = "wasm32")]
-pub use generated::{build_island_registry, frosh_hydrate_document, frosh_hydrate_root};
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, server))]
 mod tests {
-    use crate::generated::DISCOVERED_ISLANDS;
+    use crate::generated::ISLAND_MANIFEST;
     use crate::routes::ROUTE_MANIFEST;
 
     #[test]
     fn build_script_discovers_routes_and_islands() {
+        const { assert!(cfg!(server) && !cfg!(browser)) };
         assert!(ROUTE_MANIFEST.iter().any(|r| r.url_pattern == "/"));
         assert!(
             ROUTE_MANIFEST
@@ -33,8 +28,9 @@ mod tests {
                 .any(|r| r.url_pattern == "/docs/*path")
         );
         assert!(ROUTE_MANIFEST.iter().any(|r| r.url_pattern == "/about"));
-        assert!(DISCOVERED_ISLANDS.contains(&"Counter"));
-        assert!(DISCOVERED_ISLANDS.contains(&"SlotShell"));
-        assert!(DISCOVERED_ISLANDS.contains(&"TableRows"));
+        let island_names: Vec<&str> = ISLAND_MANIFEST.iter().map(|i| i.name).collect();
+        assert!(island_names.contains(&"Counter"));
+        assert!(island_names.contains(&"SlotShell"));
+        assert!(island_names.contains(&"TableRows"));
     }
 }

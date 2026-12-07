@@ -110,46 +110,29 @@ frosh-build = { git = "https://github.com/necessary-nu/frosh" }
 
 ## Build Script (`build.rs`)
 
-`frosh-build` scans `src/islands/` (or `islands/`) for `#[island]` components and generates the WASM hydration registry (`frosh_hydrate_document` and `frosh_hydrate_root`):
+`frosh_build::build()` keeps `build.rs` to a single line — it discovers Rust/JS islands, generates the WASM hydration registry and manifests in `OUT_DIR`, compiles `assets/styles.scss` → `static/styles.css` when present, emits rerun directives, and configures `#[cfg(browser)]` / `#[cfg(server)]` (with `cargo::rustc-check-cfg` so there are zero warnings):
 
 ```rust
-use std::{env, fs, path::PathBuf};
-
 fn main() {
-    let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
-    let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
-
-    let islands = frosh_build::discover_islands(&manifest_dir).expect("discover islands");
-    for island in &islands {
-        println!("cargo:rerun-if-changed={}", island.source_file.display());
-    }
-    println!(
-        "cargo:rerun-if-changed={}",
-        manifest_dir.join("src/islands").display()
-    );
-
-    let registry = frosh_build::generate_island_registry(&islands);
-    fs::write(out_dir.join("island_registry.rs"), registry).expect("write island_registry.rs");
+    frosh_build::build();
 }
 ```
 
+For custom SCSS entrypoints or options, use `frosh_build::Builder::new().scss("assets/app.scss", "static/app.css").run().unwrap()`.
+
 ## Wiring `src/lib.rs` and `src/main.rs`
 
-In `src/lib.rs`, expose your `islands` and `routes` modules and re-export the generated WASM hydration hooks on `wasm32`:
+In `src/lib.rs`, expose your `islands` and `routes` modules, gate server-only modules with `#[cfg(server)]`, and invoke `frosh::include_islands!()`:
 
 ```rust
 pub mod islands;
 pub mod routes;
-
-#[cfg(not(target_arch = "wasm32"))]
 pub mod state;
 
-pub mod generated {
-    include!(concat!(env!("OUT_DIR"), "/island_registry.rs"));
-}
+#[cfg(server)]
+pub mod app;
 
-#[cfg(target_arch = "wasm32")]
-pub use generated::{build_island_registry, frosh_hydrate_document, frosh_hydrate_root};
+frosh::include_islands!();
 ```
 
 In `src/main.rs`, assemble your `App<AppState>` and mount the generated `routes::build_fs_router()`:

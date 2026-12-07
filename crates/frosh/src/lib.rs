@@ -2,6 +2,19 @@ pub use dioxus;
 pub use frosh_core::*;
 pub use frosh_macros::island;
 
+#[macro_export]
+macro_rules! include_islands {
+    () => {
+        pub mod generated {
+            #![allow(dead_code, unused_imports)]
+            include!(concat!(env!("OUT_DIR"), "/frosh_generated.rs"));
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        pub use generated::{build_island_registry, frosh_hydrate_document, frosh_hydrate_root};
+    };
+}
+
 #[cfg(target_arch = "wasm32")]
 pub use frosh_client::{
     HeadMutation, IslandRegistry, apply_head_mutations_html, extract_slot_templates,

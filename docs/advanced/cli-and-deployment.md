@@ -70,7 +70,7 @@ If you prefer serving assets from disk (or behind a CDN/reverse proxy like Nginx
 | `<Head>` | `<Head>` (`frosh::prelude::Head`) |
 | `<Partial name="x" mode="replace">` | `<Partial name: "x", mode: PartialMode::Replace>` |
 | `f-client-nav`, `f-partial`, `f-view-transition` | Identical HTML attributes |
-| `IS_BROWSER` | `frosh::prelude::IS_BROWSER` |
+| `IS_BROWSER` | `#[cfg(browser)]` / `cfg!(browser)` (or `IS_BROWSER`) |
 | `asset("/logo.svg")` | `ctx.asset("/logo.svg")` |
 | `staticFiles()`, `cors()`, `csp()`, `csrf()`, `trailingSlashes()` | `static_files()`, `cors()`, `csp()`, `csrf()`, `trailing_slashes()` |
 | `deno task dev` / `deno task build` | `frosh dev` / `frosh build --release` |

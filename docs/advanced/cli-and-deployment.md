@@ -4,8 +4,9 @@
 
 | Command | Description |
 | --- | --- |
+| `frosh init [dir] [--name <pkg>] [--force] [--frosh-path <path>]` | Scaffold a ready-to-develop Frosh project (`Cargo.toml`, `build.rs`, starter routes + generated `src/routes/mod.rs`, `Counter` island, SCSS, static favicon, and tests). |
 | `frosh gen [--project-dir <dir>] [--state <type>]` | Scan `routes/` or `src/routes/` and write a portable `routes/mod.rs` with relative `#[path]` imports, typed param structs, and `build_fs_router()`. |
-| `frosh dev [--project-dir <dir>] [--reload-port <port>] [--poll-ms <ms>]` | Run the incremental dev watcher + live-reload WebSocket server. |
+| `frosh dev [--project-dir <dir>] [--reload-port <port>] [--poll-ms <ms>]` | Run the incremental dev watcher + SSE live-reload server. |
 | `frosh build [--release] [--embed] [--project-dir <dir>] [--out-dir <dir>]` | Build WASM (`wasm-bindgen` + `wasm-opt -Oz` in `--release`), bundle `js_islands/`, compile SCSS, hash `static/` into `dist/assets/`, write `dist/frosh-assets.json`, and compile the native server binary. |
 
 ## WASM Release Size Optimization

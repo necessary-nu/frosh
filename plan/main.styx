@@ -650,6 +650,23 @@ children (
                     }
                 )
             }
+
+            {
+                id cli.init
+                title "Project scaffolding via frosh init"
+                implements {
+                    main ([spec:frosh:req:cli.init])
+                }
+                deps (cli.build routing.generated-module)
+                log (
+                    {
+                        at 2026-12-07T12:38:19.127108Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
+            }
         )
     }
 

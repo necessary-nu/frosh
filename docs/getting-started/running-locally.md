@@ -21,7 +21,7 @@ frosh dev
 | `src/routes/**` or `routes/**` | Re-sync `routes/mod.rs` + rebuild server |
 | Other Rust source | Rebuild server binary |
 
-When a rebuild succeeds, `frosh dev` notifies connected browser clients over the live-reload WebSocket (`--reload-port`, default `35729`).
+When a rebuild succeeds, `frosh dev` notifies connected browser clients over the SSE live-reload endpoint (`--reload-port`, default `35729`).
 
 ## Manual Builds (`frosh build`)
 

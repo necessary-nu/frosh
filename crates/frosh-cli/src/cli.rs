@@ -4,9 +4,16 @@ use std::time::Duration;
 
 use crate::build::{BuildConfig, CommandRunner, run_build};
 use crate::dev::{DevConfig, run_dev_loop};
+use crate::init::{InitConfig, run_init};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CliCommand {
+    Init {
+        target_dir: PathBuf,
+        name: Option<String>,
+        force: bool,
+        frosh_path: Option<PathBuf>,
+    },
     Gen {
         project_dir: PathBuf,
         state: Option<String>,
@@ -38,6 +45,47 @@ where
 
     match subcmd.as_str() {
         "help" | "-h" | "--help" => Ok(CliCommand::Help),
+        "init" => {
+            let mut target_dir: Option<PathBuf> = None;
+            let mut name = None;
+            let mut force = false;
+            let mut frosh_path = None;
+
+            while let Some(arg) = iter.next() {
+                match arg.as_str() {
+                    "--name" => {
+                        let val = iter
+                            .next()
+                            .ok_or_else(|| "--name requires a package name".to_owned())?;
+                        name = Some(val);
+                    }
+                    "--force" => force = true,
+                    "--frosh-path" => {
+                        let val = iter
+                            .next()
+                            .ok_or_else(|| "--frosh-path requires a path".to_owned())?;
+                        frosh_path = Some(PathBuf::from(val));
+                    }
+                    "-h" | "--help" => return Ok(CliCommand::Help),
+                    other if other.starts_with('-') => {
+                        return Err(format!("unknown init flag `{other}`"));
+                    }
+                    positional => {
+                        if target_dir.is_some() {
+                            return Err(format!("unexpected extra init argument `{positional}`"));
+                        }
+                        target_dir = Some(PathBuf::from(positional));
+                    }
+                }
+            }
+
+            Ok(CliCommand::Init {
+                target_dir: target_dir.unwrap_or_else(|| PathBuf::from(".")),
+                name,
+                force,
+                frosh_path,
+            })
+        }
         "gen" => {
             let mut project_dir = PathBuf::from(".");
             let mut state = None;
@@ -144,9 +192,31 @@ where
 pub fn dispatch(command: CliCommand, runner: &dyn CommandRunner) -> io::Result<String> {
     match command {
         CliCommand::Help => Ok(
-            "frosh — Fresh 2 islands framework CLI\n\nUsage:\n  frosh gen [--project-dir <dir>] [--state <type>]\n  frosh build [--release] [--embed] [--project-dir <dir>] [--out-dir <dir>]\n  frosh dev [--project-dir <dir>] [--reload-port <port>] [--poll-ms <ms>]\n"
+            "frosh — Fresh 2 islands framework CLI\n\nUsage:\n  frosh init [dir] [--name <pkg>] [--force] [--frosh-path <path>]\n  frosh gen [--project-dir <dir>] [--state <type>]\n  frosh build [--release] [--embed] [--project-dir <dir>] [--out-dir <dir>]\n  frosh dev [--project-dir <dir>] [--reload-port <port>] [--poll-ms <ms>]\n"
                 .to_owned(),
         ),
+        // [spec:frosh:req:cli.init]
+        CliCommand::Init {
+            target_dir,
+            name,
+            force,
+            frosh_path,
+        } => {
+            let cfg = InitConfig {
+                target_dir,
+                name,
+                force,
+                frosh_path,
+            };
+            let out = run_init(&cfg)?;
+            Ok(format!(
+                "Initialized Frosh project `{}` in {} ({} files)\n\nNext steps:\n  cd {}\n  frosh dev",
+                out.package_name,
+                out.project_dir.display(),
+                out.created_files.len(),
+                out.project_dir.display(),
+            ))
+        }
         // [spec:frosh:req:routing.generated-module]
         CliCommand::Gen { project_dir, state } => {
             match frosh_build::write_routes_module(&project_dir, state.as_deref())? {
@@ -252,7 +322,28 @@ mod tests {
         );
         assert!(parse_args(["unknown"]).is_err());
         assert!(parse_args(["build", "--bogus"]).is_err());
+        assert!(parse_args(["init", "--bogus"]).is_err());
+        assert!(parse_args(["init", "a", "b"]).is_err());
+        assert_eq!(
+            parse_args([
+                "init",
+                "my-site",
+                "--name",
+                "site-pkg",
+                "--force",
+                "--frosh-path",
+                "../frosh",
+            ])
+            .unwrap(),
+            CliCommand::Init {
+                target_dir: PathBuf::from("my-site"),
+                name: Some("site-pkg".to_owned()),
+                force: true,
+                frosh_path: Some(PathBuf::from("../frosh")),
+            }
+        );
         let help = dispatch(CliCommand::Help, &NoopRunner).unwrap();
+        assert!(help.contains("frosh init"));
         assert!(help.contains("frosh gen"));
         assert!(help.contains("frosh build"));
         assert!(help.contains("frosh dev"));

@@ -16,6 +16,27 @@ Optional tools recommended for production builds and JS/TS interop:
 - **`wasm-opt`** (from [Binaryen](https://github.com/WebAssembly/binaryen), e.g. `brew install binaryen`) — runs automatically during `frosh build --release` to shrink the WASM bundle further.
 - **`deno`** (or **`bun`** / **`esbuild`**) — bundles `js_islands/` modules and powers server-side `JsBridge` calls when interoperating with npm/JSR packages.
 
+## Creating a Project (`frosh init`)
+
+Install the CLI and scaffold a ready-to-develop project:
+
+```bash
+cargo install --git https://github.com/necessary-nu/frosh frosh-cli
+
+frosh init my-app
+cd my-app
+frosh dev
+```
+
+`frosh init` flags:
+
+- `frosh init [dir]` — Target directory (defaults to `.`)
+- `--name <pkg>` — Override the Cargo package name (defaults to sanitized directory name)
+- `--force` — Allow overwriting an existing `Cargo.toml`
+- `--frosh-path <path>` — Point `frosh` and `frosh-build` dependencies at a local Frosh checkout
+
+You can immediately run `cargo test`, `frosh dev`, or `frosh build --release` in the generated directory.
+
 ## Project Structure
 
 A Frosh project is a dual-target Rust crate (`cdylib` for browser WASM + `rlib`/binary for the native server):

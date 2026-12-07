@@ -22,3 +22,14 @@
 > rebuild only the `wasm32` client bundle when server code is unchanged,
 > and server edits MUST rebuild and restart the native server cleanly
 > before signaling browser reload.
+
+## Project Scaffolding
+
+> [spec:frosh:req:cli.init]
+> `frosh init` MUST scaffold a ready-to-develop dual-target Frosh project
+> (`Cargo.toml`, `build.rs`, `src/lib.rs`, `src/main.rs`, `src/app.rs`,
+> `src/state.rs`, starter `src/routes/` with generated `src/routes/mod.rs`,
+> a starter `src/islands/` `#[island]`, `assets/styles.scss`, `static/`,
+> and `.gitignore`) so the user can immediately run `frosh dev`,
+> `frosh build`, or `cargo test`, refusing to overwrite an existing
+> project unless `--force` is specified.

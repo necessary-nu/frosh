@@ -1,6 +1,7 @@
 pub mod build;
 pub mod cli;
 pub mod dev;
+pub mod init;
 pub mod js_bundle;
 
 pub use build::{
@@ -12,4 +13,5 @@ pub use dev::{
     LIVE_RELOAD_CLIENT_JS, ReloadBroadcaster, ReloadEvent, ServerProcess, SseReloadBroadcaster,
     classify_batch, classify_path, run_dev_loop,
 };
+pub use init::{InitConfig, InitOutput, run_init, sanitize_package_name};
 pub use js_bundle::{JsBundler, bundle_js_islands, plan_js_bundle_command, resolve_js_bundler};

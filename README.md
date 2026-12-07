@@ -26,6 +26,22 @@ cargo install wasm-bindgen-cli
 # brew install deno       # for JS/TS islands and JsBridge
 ```
 
+### Scaffold a new project (`frosh init`)
+
+Install the `frosh` CLI and scaffold a ready-to-develop app in one command:
+
+```bash
+cargo install --git https://github.com/necessary-nu/frosh frosh-cli
+
+frosh init my-app
+cd my-app
+frosh dev
+```
+
+`frosh init` generates a dual-target `Cargo.toml` (with `[package.metadata.frosh]` and `[profile.wasm-release]`), `build.rs`, `assets/styles.scss`, `static/favicon.svg`, an interactive `Counter` `#[island]`, starter `_app.rs` / `_layout.rs` / `_error.rs` / `index.rs` / `api/hello.rs` routes, a generated `src/routes/mod.rs`, and a passing `cargo test` suite.
+
+Or set up an existing crate manually:
+
 ### 1. Configure `Cargo.toml`
 
 A Frosh app builds both a native server binary (`src/main.rs`) and a WASM library (`src/lib.rs`) for islands:

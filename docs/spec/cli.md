@@ -45,3 +45,11 @@
 > `cargo::rustc-cfg` for `browser` (on `wasm32`) and `server` (otherwise)
 > so applications can use `#[cfg(browser)]`, `#[cfg(server)]`, and
 > `cfg!(browser)` cleanly without `target_arch` boilerplate.
+
+> [spec:frosh:req:cli.guard-cargo-build]
+> `frosh build` and `frosh dev` MUST set `FROSH_CLI` on every `cargo`
+> invocation they spawn, and `frosh_build::build()` MUST reject direct
+> `cargo build` / `cargo run` invocations early with a clear `cargo::error`
+> instructing the user to run `frosh build` or `frosh dev`, while
+> continuing to allow `cargo check`, `cargo test`, `cargo clippy`, and
+> `rust-analyzer` without extra configuration.

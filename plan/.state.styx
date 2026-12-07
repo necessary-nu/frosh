@@ -1,6 +1,6 @@
 schema_version 7
 
-last_sync_at 2026-12-07T14:38:29.170442Z
+last_sync_at 2026-12-07T14:42:31.972198Z
 
 rule_versions (
     {id app.base-path, version 0}
@@ -20,6 +20,7 @@ rule_versions (
     {id assets.url-helpers, version 0}
     {id cli.build-helper, version 0}
     {id cli.dual-target-build, version 0}
+    {id cli.guard-cargo-build, version 0}
     {id cli.init, version 0}
     {id cli.single-binary-output, version 0}
     {id cli.smart-dev-watcher, version 0}
@@ -85,6 +86,7 @@ derived_priorities (
     {id cli.build, priority 5, derived_at 2026-12-06T16:43:30.950911Z}
     {id cli.build-helper, priority 8, derived_at 2026-12-07T12:51:30.414946Z}
     {id cli.dev, priority 6, derived_at 2026-12-06T16:43:30.950911Z}
+    {id cli.guard-cargo-build, priority 9, derived_at 2026-12-07T14:42:31.972198Z}
     {id cli.init, priority 7, derived_at 2026-12-07T12:40:36.948726Z}
     {id islands.client-boot, priority 5, derived_at 2026-12-06T18:40:22.968512Z}
     {id islands.hydrate, priority 3, derived_at 2026-12-06T16:43:30.950911Z}
@@ -206,6 +208,13 @@ impl_evidence (
         {impl_name main, rule cli.smart-dev-watcher}
     ), rule_versions_seen (
         {id cli.smart-dev-watcher, version 0}
+    )}
+    {id cli.guard-cargo-build, covered_rules (
+        cli.guard-cargo-build
+    ), covered_claims (
+        {impl_name main, rule cli.guard-cargo-build}
+    ), rule_versions_seen (
+        {id cli.guard-cargo-build, version 0}
     )}
     {id cli.init, covered_rules (
         cli.init

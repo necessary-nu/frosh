@@ -1,5 +1,6 @@
 fn main() {
-    if let Err(err) = frosh_build::Builder::new().run() {
-        panic!("frosh build script failed: {err}");
+    if let Err(err) = frosh_build::Builder::new().require_frosh_cli(false).run() {
+        println!("cargo::error={err}");
+        std::process::exit(1);
     }
 }

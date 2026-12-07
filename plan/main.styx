@@ -684,6 +684,23 @@ children (
                     }
                 )
             }
+
+            {
+                id cli.guard-cargo-build
+                title "Reject direct cargo build/run via FROSH_CLI guard"
+                implements {
+                    main ([spec:frosh:req:cli.guard-cargo-build])
+                }
+                deps (cli.build-helper)
+                log (
+                    {
+                        at 2026-12-07T14:41:05.32725Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
+            }
         )
     }
 

@@ -203,12 +203,15 @@ pub fn plan_build_commands(
         }
     }
 
+    let mut wasm_env = BTreeMap::new();
+    wasm_env.insert("FROSH_CLI".to_owned(), "build".to_owned());
+
     let mut steps = vec![
         CommandSpec {
             program: "cargo".to_owned(),
             args: wasm_args,
             cwd: config.project_dir.clone(),
-            env: BTreeMap::new(),
+            env: wasm_env,
         },
         CommandSpec {
             program: "wasm-bindgen".to_owned(),
@@ -253,6 +256,7 @@ pub fn plan_build_commands(
         native_args.push("--release".to_owned());
     }
     let mut native_env = BTreeMap::new();
+    native_env.insert("FROSH_CLI".to_owned(), "build".to_owned());
     if let Some(module_path) = embedded_module {
         native_env.insert(
             "FROSH_EMBEDDED_ASSETS".to_owned(),
@@ -590,6 +594,10 @@ mod tests {
         let cmds = runner.recorded.borrow();
         assert_eq!(cmds.len(), 4);
         assert_eq!(cmds[0].program, "cargo");
+        assert_eq!(
+            cmds[0].env.get("FROSH_CLI").map(String::as_str),
+            Some("build")
+        );
         assert!(cmds[0].args.contains(&"wasm32-unknown-unknown".to_owned()));
         assert!(cmds[0].args.contains(&"--profile".to_owned()));
         assert!(cmds[0].args.contains(&"wasm-release".to_owned()));
@@ -605,6 +613,10 @@ mod tests {
         assert_eq!(cmds[2].args[0], "-Oz");
         assert!(cmds[2].args.contains(&"--enable-bulk-memory".to_owned()));
         assert_eq!(cmds[3].program, "cargo");
+        assert_eq!(
+            cmds[3].env.get("FROSH_CLI").map(String::as_str),
+            Some("build")
+        );
         assert_eq!(cmds[3].args, vec!["build", "--release"]);
 
         assert!(output.manifest_path.is_file());

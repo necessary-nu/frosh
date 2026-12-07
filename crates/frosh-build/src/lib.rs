@@ -17,7 +17,7 @@ pub use routes::{
     generate_routes_module, generate_typed_params, parse_route_segment, scan_routes,
     write_routes_module,
 };
-pub use runner::{BuildReport, Builder, build};
+pub use runner::{BuildReport, Builder, FROSH_CLI_ENV, build, extract_cargo_subcommand};
 pub use scss::{
     CompiledCss, compile_scss_file, compile_scss_to_file, discover_default_scss_entrypoints,
     format_scss_rerun_directives,

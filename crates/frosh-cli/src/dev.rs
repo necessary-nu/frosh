@@ -326,6 +326,9 @@ impl<'a, P: ServerProcess, B: ReloadBroadcaster> DevSession<'a, P, B> {
             .join(format!("{lib_name}.wasm"));
         let pkg_dir = self.config.out_dir.join("pkg");
 
+        let mut wasm_env = BTreeMap::new();
+        wasm_env.insert("FROSH_CLI".to_owned(), "dev".to_owned());
+
         vec![
             CommandSpec {
                 program: "cargo".to_owned(),
@@ -336,7 +339,7 @@ impl<'a, P: ServerProcess, B: ReloadBroadcaster> DevSession<'a, P, B> {
                     "--lib".to_owned(),
                 ],
                 cwd: self.config.project_dir.clone(),
-                env: BTreeMap::new(),
+                env: wasm_env,
             },
             CommandSpec {
                 program: "wasm-bindgen".to_owned(),
@@ -355,11 +358,13 @@ impl<'a, P: ServerProcess, B: ReloadBroadcaster> DevSession<'a, P, B> {
     }
 
     fn native_build_command(&self) -> CommandSpec {
+        let mut env = BTreeMap::new();
+        env.insert("FROSH_CLI".to_owned(), "dev".to_owned());
         CommandSpec {
             program: "cargo".to_owned(),
             args: vec!["build".to_owned()],
             cwd: self.config.project_dir.clone(),
-            env: BTreeMap::new(),
+            env,
         }
     }
 

@@ -2,6 +2,9 @@ use std::env;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::process::Command;
+
+pub const FROSH_CLI_ENV: &str = "FROSH_CLI";
 
 use crate::islands::{
     DiscoveredIsland, discover_islands, generate_island_registry, generate_islands_manifest,
@@ -30,6 +33,9 @@ pub struct Builder {
     scss_pairs: Vec<(PathBuf, PathBuf)>,
     auto_scss: bool,
     emit_cargo_directives: bool,
+    require_frosh_cli: bool,
+    frosh_cli_override: Option<Option<String>>,
+    parent_args_override: Option<Vec<String>>,
 }
 
 impl Default for Builder {
@@ -48,6 +54,9 @@ impl Builder {
             scss_pairs: Vec::new(),
             auto_scss: true,
             emit_cargo_directives: true,
+            require_frosh_cli: true,
+            frosh_cli_override: None,
+            parent_args_override: None,
         }
     }
 
@@ -87,8 +96,54 @@ impl Builder {
         self
     }
 
+    pub fn require_frosh_cli(mut self, require: bool) -> Self {
+        self.require_frosh_cli = require;
+        self
+    }
+
+    pub fn frosh_cli_env(mut self, value: Option<impl Into<String>>) -> Self {
+        self.frosh_cli_override = Some(value.map(Into::into));
+        self
+    }
+
+    pub fn parent_args<I, S>(mut self, args: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.parent_args_override = Some(args.into_iter().map(Into::into).collect());
+        self
+    }
+
     // [spec:frosh:req:cli.build-helper]
+    // [spec:frosh:req:cli.guard-cargo-build]
     pub fn run(self) -> io::Result<BuildReport> {
+        let frosh_cli_val = match self.frosh_cli_override {
+            Some(v) => v,
+            None => env::var(FROSH_CLI_ENV).ok(),
+        };
+        let has_frosh_cli = frosh_cli_val
+            .as_deref()
+            .is_some_and(|v| !v.trim().is_empty());
+
+        if self.require_frosh_cli && !has_frosh_cli {
+            let parent_args = match self.parent_args_override {
+                Some(args) => Some(args),
+                None => read_parent_cmdline(),
+            };
+            if let Some(subcmd) = parent_args
+                .as_deref()
+                .and_then(extract_cargo_subcommand)
+                .filter(|s| is_disallowed_cargo_subcommand(s))
+            {
+                return Err(io::Error::other(format!(
+                    "Frosh apps must be built with `frosh build` or `frosh dev`, not `cargo {subcmd}` \
+                     (plain `cargo {subcmd}` skips WASM islands, JS bundling, and the asset manifest). \
+                     Use `frosh build` / `frosh dev`, or set `{FROSH_CLI_ENV}=1` to bypass."
+                )));
+            }
+        }
+
         let manifest_dir = match self.manifest_dir {
             Some(dir) => dir,
             None => PathBuf::from(env::var("CARGO_MANIFEST_DIR").map_err(|_| {
@@ -119,14 +174,19 @@ impl Builder {
         fs::create_dir_all(&out_dir)?;
 
         let mut directives = vec![
+            format!("cargo::rerun-if-env-changed={FROSH_CLI_ENV}"),
             "cargo::rustc-check-cfg=cfg(browser)".to_owned(),
             "cargo::rustc-check-cfg=cfg(server)".to_owned(),
+            "cargo::rustc-check-cfg=cfg(frosh_cli)".to_owned(),
             if is_browser {
                 "cargo::rustc-cfg=browser".to_owned()
             } else {
                 "cargo::rustc-cfg=server".to_owned()
             },
         ];
+        if has_frosh_cli {
+            directives.push("cargo::rustc-cfg=frosh_cli".to_owned());
+        }
 
         let islands = discover_islands(&manifest_dir)?;
         for island in &islands {
@@ -215,9 +275,79 @@ fn resolve_rel(base: &Path, p: &Path) -> PathBuf {
     }
 }
 
+fn is_disallowed_cargo_subcommand(subcmd: &str) -> bool {
+    matches!(subcmd, "build" | "b" | "run" | "r" | "install")
+}
+
+pub fn extract_cargo_subcommand(args: &[String]) -> Option<&str> {
+    let bin = args.first()?;
+    let bin_name = Path::new(bin)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or(bin);
+    if !bin_name.starts_with("cargo") {
+        return None;
+    }
+
+    let mut i = 1;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        if arg.starts_with('+') {
+            i += 1;
+            continue;
+        }
+        if matches!(arg, "-C" | "--color" | "--config" | "-Z" | "--explain") {
+            i += 2;
+            continue;
+        }
+        if arg.starts_with('-') {
+            i += 1;
+            continue;
+        }
+        return Some(arg);
+    }
+    None
+}
+
+#[cfg(target_os = "linux")]
+fn read_parent_cmdline() -> Option<Vec<String>> {
+    let ppid = std::os::unix::process::parent_id();
+    let bytes = fs::read(format!("/proc/{ppid}/cmdline")).ok()?;
+    let args: Vec<String> = bytes
+        .split(|&b| b == 0)
+        .filter(|s| !s.is_empty())
+        .map(|s| String::from_utf8_lossy(s).into_owned())
+        .collect();
+    (!args.is_empty()).then_some(args)
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn read_parent_cmdline() -> Option<Vec<String>> {
+    let ppid = std::os::unix::process::parent_id();
+    let out = Command::new("ps")
+        .args(["-o", "args=", "-p", &ppid.to_string()])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let line = String::from_utf8_lossy(&out.stdout);
+    let args: Vec<String> = line.split_whitespace().map(ToOwned::to_owned).collect();
+    (!args.is_empty()).then_some(args)
+}
+
+#[cfg(not(unix))]
+fn read_parent_cmdline() -> Option<Vec<String>> {
+    None
+}
+
 // [spec:frosh:req:cli.build-helper]
+// [spec:frosh:req:cli.guard-cargo-build]
 pub fn build() {
-    Builder::new().run().expect("frosh_build::build failed");
+    if let Err(err) = Builder::new().run() {
+        println!("cargo::error={err}");
+        std::process::exit(1);
+    }
 }
 
 #[cfg(test)]
@@ -319,6 +449,68 @@ mod tests {
         );
         let minified = fs::read_to_string(root.join("static/styles.css")).unwrap();
         assert!(minified.contains("body{color:#111}"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    // [spec:frosh:req:cli.guard-cargo-build/test]
+    #[test]
+    fn guard_rejects_cargo_build_and_allows_check_cli() {
+        let (root, out) = temp_project("guard");
+
+        for disallowed in [
+            vec!["cargo", "build"],
+            vec!["/usr/bin/cargo", "+stable", "-v", "build", "--release"],
+            vec!["cargo", "-C", "app", "b"],
+            vec!["cargo", "run"],
+            vec!["cargo", "--offline", "r"],
+        ] {
+            let err = Builder::new()
+                .manifest_dir(&root)
+                .out_dir(&out)
+                .target_arch("aarch64")
+                .frosh_cli_env(None::<&str>)
+                .parent_args(disallowed.clone())
+                .emit_cargo_directives(false)
+                .run()
+                .expect_err(&format!("expected {disallowed:?} to be rejected"));
+            assert!(
+                err.to_string().contains("frosh build"),
+                "error should direct user to frosh build: {err}"
+            );
+        }
+
+        for allowed in [
+            vec!["cargo", "check"],
+            vec!["cargo", "test", "--workspace"],
+            vec!["cargo", "clippy", "--all-targets"],
+            vec!["cargo", "doc"],
+        ] {
+            Builder::new()
+                .manifest_dir(&root)
+                .out_dir(&out)
+                .target_arch("aarch64")
+                .frosh_cli_env(None::<&str>)
+                .parent_args(allowed.clone())
+                .emit_cargo_directives(false)
+                .run()
+                .unwrap_or_else(|e| panic!("expected {allowed:?} to be allowed, got {e}"));
+        }
+
+        let via_cli = Builder::new()
+            .manifest_dir(&root)
+            .out_dir(&out)
+            .target_arch("aarch64")
+            .frosh_cli_env(Some("build"))
+            .parent_args(["cargo", "build", "--release"])
+            .emit_cargo_directives(false)
+            .run()
+            .expect("cargo build with FROSH_CLI=build must succeed");
+        assert!(
+            via_cli
+                .directives
+                .contains(&"cargo::rustc-cfg=frosh_cli".to_owned())
+        );
 
         let _ = fs::remove_dir_all(&root);
     }

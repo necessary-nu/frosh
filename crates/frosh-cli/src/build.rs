@@ -130,7 +130,8 @@ fn resolve_target_dir(project_dir: &Path) -> PathBuf {
     {
         return PathBuf::from(explicit);
     }
-    let mut cursor = Some(project_dir);
+    let abs = fs::canonicalize(project_dir).unwrap_or_else(|_| project_dir.to_path_buf());
+    let mut cursor = Some(abs.as_path());
     while let Some(dir) = cursor {
         let manifest = dir.join("Cargo.toml");
         if let Ok(text) = fs::read_to_string(&manifest)
@@ -140,11 +141,12 @@ fn resolve_target_dir(project_dir: &Path) -> PathBuf {
         }
         cursor = dir.parent();
     }
-    project_dir.join("target")
+    abs.join("target")
 }
 
 fn has_custom_wasm_release_profile(project_dir: &Path) -> bool {
-    let mut cursor = Some(project_dir);
+    let abs = fs::canonicalize(project_dir).unwrap_or_else(|_| project_dir.to_path_buf());
+    let mut cursor = Some(abs.as_path());
     while let Some(dir) = cursor {
         let manifest = dir.join("Cargo.toml");
         if let Ok(text) = fs::read_to_string(&manifest) {

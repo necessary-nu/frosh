@@ -83,6 +83,7 @@ derived_priorities (
     {id assets.fingerprint, priority 2, derived_at 2026-12-06T16:43:30.950911Z}
     {id assets.scss, priority 6, derived_at 2026-12-06T19:25:38.471705Z}
     {id assets.static-files, priority 1, derived_at 2026-12-06T16:43:30.950911Z}
+    {id cli-relative-project-dir, priority 0, derived_at 2026-12-08T11:45:50.551232635Z}
     {id cli.build, priority 5, derived_at 2026-12-06T16:43:30.950911Z}
     {id cli.build-helper, priority 8, derived_at 2026-12-07T12:51:30.414946Z}
     {id cli.dev, priority 6, derived_at 2026-12-06T16:43:30.950911Z}

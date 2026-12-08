@@ -780,4 +780,10 @@ children (
         title "Pin markdawn to public git revision and align wasm-bindgen to 0.2.130"
         kind @chore
     }
+
+    {
+        id cli-relative-project-dir
+        title "Canonicalize project_dir when resolving workspace target dir in frosh build"
+        kind @fix
+    }
 )

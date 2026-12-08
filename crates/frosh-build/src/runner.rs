@@ -2,7 +2,6 @@ use std::env;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 pub const FROSH_CLI_ENV: &str = "FROSH_CLI";
 

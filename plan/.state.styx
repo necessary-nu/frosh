@@ -88,6 +88,7 @@ derived_priorities (
     {id cli.dev, priority 6, derived_at 2026-12-06T16:43:30.950911Z}
     {id cli.guard-cargo-build, priority 9, derived_at 2026-12-07T14:42:31.972198Z}
     {id cli.init, priority 7, derived_at 2026-12-07T12:40:36.948726Z}
+    {id deps-alignment, priority 0, derived_at 2026-12-08T11:30:32.723058161Z}
     {id islands.client-boot, priority 5, derived_at 2026-12-06T18:40:22.968512Z}
     {id islands.hydrate, priority 3, derived_at 2026-12-06T16:43:30.950911Z}
     {id islands.js-bundle, priority 7, derived_at 2026-12-06T20:41:49.683163Z}

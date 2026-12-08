@@ -774,4 +774,10 @@ children (
             }
         )
     }
+
+    {
+        id deps-alignment
+        title "Pin markdawn to public git revision and align wasm-bindgen to 0.2.130"
+        kind @chore
+    }
 )

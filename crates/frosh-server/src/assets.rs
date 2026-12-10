@@ -5,6 +5,7 @@ use std::sync::Arc;
 use poem::http::{HeaderValue, Method, StatusCode, header};
 use poem::{Body, Response};
 
+use crate::compression::{ContentEncoding, accepted_encodings, vary_on_accept_encoding};
 use crate::context::{BoxFuture, Context, Middleware, RouteResult};
 
 pub fn content_hash(bytes: &[u8]) -> String {
@@ -37,6 +38,7 @@ pub fn mime_from_path(path: &str) -> &'static str {
         Some("woff2") => "font/woff2",
         Some("woff") => "font/woff",
         Some("txt") => "text/plain; charset=utf-8",
+        Some("md" | "markdown") => "text/markdown; charset=utf-8",
         Some("xml") => "application/xml; charset=utf-8",
         _ => "application/octet-stream",
     }
@@ -197,6 +199,7 @@ fn build_asset_headers(
 // [spec:frosh:req:assets.static-serving]
 // [spec:frosh:req:assets.single-binary-embed]
 // [spec:frosh:req:assets.directory-index]
+// [spec:frosh:req:assets.precompressed]
 impl<S: Clone + Send + Sync + 'static> Middleware<S> for StaticFilesMiddleware {
     fn call(&self, ctx: Context<S>) -> BoxFuture<'static, RouteResult> {
         let source = match &self.source {
@@ -225,6 +228,7 @@ impl<S: Clone + Send + Sync + 'static> Middleware<S> for StaticFilesMiddleware {
                 .and_then(|v| v.to_str().ok())
                 .map(ToOwned::to_owned);
             let query_hash = extract_frosh_query_hash(ctx.url().query()).map(ToOwned::to_owned);
+            let accepted = accepted_encodings(ctx.req().headers());
             // As in Fresh, `/dir` (never `/dir/`) serves `dir/index.html`.
             let directory_index = !ctx.url().path().ends_with('/');
 
@@ -232,20 +236,42 @@ impl<S: Clone + Send + Sync + 'static> Middleware<S> for StaticFilesMiddleware {
                 StaticSource::Embedded(assets) => {
                     let key = rel.to_string_lossy().replace('\\', "/");
                     let index_key = format!("{key}/index.html");
-                    let Some(entry) = assets
-                        .get(&key)
-                        .or_else(|| directory_index.then(|| assets.get(&index_key)).flatten())
-                    else {
+                    let resolved = if assets.get(&key).is_some() {
+                        key
+                    } else if directory_index && assets.get(&index_key).is_some() {
+                        index_key
+                    } else {
                         return ctx.next().await;
                     };
-                    let etag = format!("\"{}\"", entry.hash);
-                    let headers = build_asset_headers(
+                    let Some(entry) = assets.get(&resolved) else {
+                        return ctx.next().await;
+                    };
+                    let siblings: Vec<(ContentEncoding, &EmbeddedAsset)> = PRECOMPRESSED
+                        .into_iter()
+                        .filter_map(|enc| {
+                            assets
+                                .get(&format!("{resolved}{}", enc.file_suffix()))
+                                .map(|sibling| (enc, sibling))
+                        })
+                        .collect();
+                    let chosen = accepted
+                        .iter()
+                        .find_map(|enc| siblings.iter().find(|(e, _)| e == enc).copied());
+                    let (encoding, bytes) = match chosen {
+                        Some((enc, sibling)) => (Some(enc), sibling.bytes),
+                        None => (None, entry.bytes),
+                    };
+                    let etag = encoded_etag(&entry.hash, encoding);
+                    let mut headers = build_asset_headers(
                         entry.content_type,
-                        entry.bytes.len() as u64,
+                        bytes.len() as u64,
                         &etag,
                         query_hash.as_deref(),
                         &entry.hash,
                     );
+                    if !siblings.is_empty() {
+                        mark_representation(&mut headers, encoding);
+                    }
                     if if_none_match
                         .as_deref()
                         .is_some_and(|inm| etag_matches(inm, &etag))
@@ -255,7 +281,7 @@ impl<S: Clone + Send + Sync + 'static> Middleware<S> for StaticFilesMiddleware {
                     let mut resp = Response::builder().status(StatusCode::OK).finish();
                     *resp.headers_mut() = headers;
                     if method == Method::GET {
-                        resp.set_body(Body::from(entry.bytes));
+                        resp.set_body(Body::from(bytes));
                     }
                     Ok(resp)
                 }
@@ -300,15 +326,33 @@ impl<S: Clone + Send + Sync + 'static> Middleware<S> for StaticFilesMiddleware {
                         .await
                         .map_err(poem::error::InternalServerError)?;
                     let hash = content_hash(&bytes_for_hash);
-                    let etag = format!("\"{hash}\"");
                     let content_type = mime_from_path(&canon_file.to_string_lossy());
-                    let headers = build_asset_headers(
-                        content_type,
-                        meta.len(),
-                        &etag,
-                        query_hash.as_deref(),
-                        &hash,
-                    );
+
+                    let mut siblings = Vec::new();
+                    for enc in PRECOMPRESSED {
+                        let mut path = canon_file.clone().into_os_string();
+                        path.push(enc.file_suffix());
+                        if let Ok(sibling) = tokio::fs::canonicalize(&path).await
+                            && sibling.starts_with(&canon_root)
+                            && let Ok(sibling_meta) = tokio::fs::metadata(&sibling).await
+                            && sibling_meta.is_file()
+                        {
+                            siblings.push((enc, sibling, sibling_meta.len()));
+                        }
+                    }
+                    let chosen = accepted
+                        .iter()
+                        .find_map(|enc| siblings.iter().find(|(e, _, _)| e == enc));
+                    let (encoding, serve_path, len) = match chosen {
+                        Some((enc, sibling, len)) => (Some(*enc), sibling.clone(), *len),
+                        None => (None, canon_file.clone(), meta.len()),
+                    };
+                    let etag = encoded_etag(&hash, encoding);
+                    let mut headers =
+                        build_asset_headers(content_type, len, &etag, query_hash.as_deref(), &hash);
+                    if !siblings.is_empty() {
+                        mark_representation(&mut headers, encoding);
+                    }
                     if if_none_match
                         .as_deref()
                         .is_some_and(|inm| etag_matches(inm, &etag))
@@ -319,7 +363,7 @@ impl<S: Clone + Send + Sync + 'static> Middleware<S> for StaticFilesMiddleware {
                     let mut resp = Response::builder().status(StatusCode::OK).finish();
                     *resp.headers_mut() = headers;
                     if method == Method::GET {
-                        let file = tokio::fs::File::open(&canon_file)
+                        let file = tokio::fs::File::open(&serve_path)
                             .await
                             .map_err(poem::error::InternalServerError)?;
                         resp.set_body(Body::from_async_read(file));
@@ -339,7 +383,30 @@ fn not_modified_response(headers: &poem::http::HeaderMap) -> Response {
     if let Some(cc) = headers.get(header::CACHE_CONTROL) {
         builder = builder.header(header::CACHE_CONTROL, cc);
     }
+    if let Some(vary) = headers.get(header::VARY) {
+        builder = builder.header(header::VARY, vary);
+    }
     builder.finish()
+}
+
+const PRECOMPRESSED: [ContentEncoding; 2] = [ContentEncoding::Brotli, ContentEncoding::Gzip];
+
+// Each encoding is its own representation, so it needs its own strong ETag.
+fn encoded_etag(hash: &str, encoding: Option<ContentEncoding>) -> String {
+    match encoding {
+        Some(enc) => format!("\"{hash}-{}\"", enc.as_str()),
+        None => format!("\"{hash}\""),
+    }
+}
+
+fn mark_representation(headers: &mut poem::http::HeaderMap, encoding: Option<ContentEncoding>) {
+    vary_on_accept_encoding(headers);
+    if let Some(enc) = encoding {
+        headers.insert(
+            header::CONTENT_ENCODING,
+            HeaderValue::from_static(enc.as_str()),
+        );
+    }
 }
 
 // [spec:frosh:req:assets.static-serving]
@@ -511,6 +578,82 @@ mod tests {
             .await
             .assert_status(StatusCode::NOT_FOUND);
         client.get("/").send().await.assert_text("route-root").await;
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    // [spec:frosh:req:assets.precompressed/test]
+    #[tokio::test]
+    async fn precompressed_siblings_are_served_when_accepted() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("frosh-static-precompressed-{unique}"));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("app.js"), "export const plain = true;").unwrap();
+        fs::write(dir.join("app.js.br"), "brotli-bytes").unwrap();
+        fs::write(dir.join("app.js.gz"), "gzip-bytes").unwrap();
+        fs::write(dir.join("notes.md"), "# Notes").unwrap();
+        let hash = content_hash(b"export const plain = true;");
+
+        let disk = App::<()>::new()
+            .compression(false)
+            .with(static_files(&dir))
+            .test_client();
+        let embedded = App::<()>::new()
+            .compression(false)
+            .with(static_files_embedded(
+                EmbeddedAssets::default()
+                    .insert("/app.js", b"export const plain = true;")
+                    .insert("/app.js.br", b"brotli-bytes")
+                    .insert("/app.js.gz", b"gzip-bytes"),
+            ))
+            .test_client();
+
+        for client in [&disk, &embedded] {
+            let res = client
+                .get("/app.js")
+                .header(header::ACCEPT_ENCODING, "gzip, br")
+                .send()
+                .await;
+            res.assert_status_is_ok();
+            res.assert_header(header::CONTENT_ENCODING, "br");
+            res.assert_header(
+                header::CONTENT_TYPE,
+                "application/javascript; charset=utf-8",
+            );
+            res.assert_header(header::VARY, "Accept-Encoding");
+            res.assert_header(header::ETAG, format!("\"{hash}-br\""));
+            res.assert_text("brotli-bytes").await;
+
+            let res = client
+                .get("/app.js")
+                .header(header::ACCEPT_ENCODING, "gzip")
+                .send()
+                .await;
+            res.assert_header(header::CONTENT_ENCODING, "gzip");
+            res.assert_text("gzip-bytes").await;
+
+            let res = client.get("/app.js").send().await;
+            assert!(res.0.headers().get(header::CONTENT_ENCODING).is_none());
+            res.assert_header(header::VARY, "Accept-Encoding");
+            res.assert_header(header::ETAG, format!("\"{hash}\""));
+            res.assert_text("export const plain = true;").await;
+
+            let not_mod = client
+                .get("/app.js")
+                .header(header::ACCEPT_ENCODING, "br")
+                .header(header::IF_NONE_MATCH, format!("\"{hash}-br\""))
+                .send()
+                .await;
+            not_mod.assert_status(StatusCode::NOT_MODIFIED);
+            not_mod.assert_header(header::VARY, "Accept-Encoding");
+        }
+
+        let md = disk.get("/notes.md").send().await;
+        md.assert_header(header::CONTENT_TYPE, "text/markdown; charset=utf-8");
+        assert!(md.0.headers().get(header::VARY).is_none());
 
         let _ = fs::remove_dir_all(&dir);
     }

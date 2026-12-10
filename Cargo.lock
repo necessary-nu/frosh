@@ -1126,6 +1126,8 @@ dependencies = [
 name = "frosh-cli"
 version = "0.1.0"
 dependencies = [
+ "brotli",
+ "flate2",
  "frosh-build",
  "frosh-server",
  "serde",

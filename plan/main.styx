@@ -615,6 +615,23 @@ children (
                     }
                 )
             }
+
+            {
+                id assets.precompressed
+                title "Precompress release assets with brotli and gzip and serve the siblings from static_files"
+                kind @perf
+                implements {
+                    main ([spec:frosh:req:assets.precompressed])
+                }
+                log (
+                    {
+                        at 2026-12-10T11:18:07.749948Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
+            }
         )
     }
 

@@ -17,6 +17,12 @@ A file at `static/images/logo.svg` is served at `/images/logo.svg` with:
 - Strong `ETag` headers and `If-None-Match` → `304 Not Modified`
 - Immutable cache headers (`Cache-Control: public, max-age=31536000, immutable`) when requested with a matching `__frosh=<hash>` query parameter or content-hashed filename
 - Path traversal and null-byte protection
+- A directory's `index.html` at the directory's path (`static/talk/index.html` at `/talk`), as in Fresh
+- A precompressed sibling (`logo.svg.br`, `logo.svg.gz`) in place of the file when the browser accepts that encoding
+
+## Compression
+
+Like Deno, an `App` compresses compressible responses (HTML, CSS, JavaScript, JSON, WASM, SVG, ...) with brotli or gzip, whichever the browser prefers. `frosh build --release` also writes maximum-quality brotli and gzip siblings for every compressible asset of 1 KiB or more, embedded too under `--embed`, so the island bundle is served at its smallest without compressing it per request.
 
 ## Content-Hashed Asset Fingerprinting (`AssetManifest`)
 

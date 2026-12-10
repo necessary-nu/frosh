@@ -1,11 +1,11 @@
 use std::collections::BTreeMap;
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use frosh_build::{FROSH_EMBEDDED_ASSETS_ENV, JsFrameworkAdapter};
-use frosh_server::content_hash;
+use frosh_server::{ContentEncoding, content_hash, is_compressible_content_type, mime_from_path};
 use serde::{Deserialize, Serialize};
 
 use crate::js_bundle::{JsBundler, bundle_js_islands};
@@ -81,6 +81,9 @@ pub struct ManifestEntry {
     pub hashed_path: String,
     pub hash: String,
     pub size: usize,
+    /// Precompressed siblings written beside the asset, by `Content-Encoding`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub encodings: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -332,6 +335,7 @@ fn write_asset(
             hashed_path: format!("/{rel_dest}"),
             hash,
             size: bytes.len(),
+            encodings: Vec::new(),
         },
     );
     Ok(dest)
@@ -356,9 +360,72 @@ pub fn generate_embedded_module(assets_dir: &Path, manifest: &BuildManifest) -> 
         code.push_str(&format!(
             "    assets = assets.insert(\"{escaped_url}\", include_bytes!(\"{escaped_abs}\"));\n"
         ));
+        for encoding in &entry.encodings {
+            let Some(suffix) = encoding_suffix(encoding) else {
+                continue;
+            };
+            code.push_str(&format!(
+                "    assets = assets.insert(\"{escaped_url}{suffix}\", include_bytes!(\"{escaped_abs}{suffix}\"));\n"
+            ));
+        }
     }
     code.push_str("    assets\n}\n");
     Ok(code)
+}
+
+const PRECOMPRESS_MIN_SIZE: usize = 1024;
+
+fn encoding_suffix(encoding: &str) -> Option<&'static str> {
+    [ContentEncoding::Brotli, ContentEncoding::Gzip]
+        .into_iter()
+        .find(|e| e.as_str() == encoding)
+        .map(ContentEncoding::file_suffix)
+}
+
+// Compression at maximum quality is too slow for every response (brotli 11
+// takes about a second on a 500 KB bundle), so release builds pay it once.
+// [spec:frosh:req:assets.precompressed]
+fn precompress_assets(assets_dir: &Path, manifest: &mut BuildManifest) -> io::Result<()> {
+    for (url_path, entry) in &mut manifest.entries {
+        if entry.size < PRECOMPRESS_MIN_SIZE
+            || !is_compressible_content_type(mime_from_path(url_path))
+        {
+            continue;
+        }
+        let path = assets_dir.join(entry.hashed_path.trim_start_matches('/'));
+        let bytes = fs::read(&path)?;
+        for encoding in [ContentEncoding::Brotli, ContentEncoding::Gzip] {
+            let compressed = compress_at_best(&bytes, encoding)?;
+            if compressed.len() >= bytes.len() {
+                continue;
+            }
+            let mut sibling = path.clone().into_os_string();
+            sibling.push(encoding.file_suffix());
+            fs::write(sibling, compressed)?;
+            entry.encodings.push(encoding.as_str().to_owned());
+        }
+    }
+    Ok(())
+}
+
+fn compress_at_best(bytes: &[u8], encoding: ContentEncoding) -> io::Result<Vec<u8>> {
+    let mut out = Vec::new();
+    match encoding {
+        ContentEncoding::Brotli => {
+            let params = brotli::enc::BrotliEncoderParams {
+                quality: 11,
+                lgwin: 22,
+                ..Default::default()
+            };
+            brotli::BrotliCompress(&mut &bytes[..], &mut out, &params)?;
+        }
+        ContentEncoding::Gzip => {
+            let mut encoder = flate2::write::GzEncoder::new(out, flate2::Compression::best());
+            encoder.write_all(bytes)?;
+            out = encoder.finish()?;
+        }
+    }
+    Ok(out)
 }
 
 // [spec:frosh:req:routing.generated-module]
@@ -496,6 +563,10 @@ pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result
     for (url_path, bundled_file) in &bundled_js {
         let bytes = fs::read(bundled_file)?;
         write_asset(&assets_dir, url_path, &bytes, false, &mut manifest)?;
+    }
+
+    if config.release {
+        precompress_assets(&assets_dir, &mut manifest)?;
     }
 
     let manifest_path = config.out_dir.join("frosh-assets.json");
@@ -641,6 +712,46 @@ mod tests {
             assert!(output.assets_dir.join(rel).is_file());
             assert!(rel.contains(&entry.hash));
         }
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    // [spec:frosh:req:assets.precompressed/test]
+    #[test]
+    fn release_build_precompresses_text_assets() {
+        let root = temp_project("precompress");
+        let css = "body { color: #111; margin: 0 auto; }\n".repeat(64);
+        fs::write(root.join("static/big.css"), &css).unwrap();
+        let mut cfg = BuildConfig::for_project(&root);
+        cfg.release = true;
+        cfg.embed = true;
+
+        let output = run_build(&cfg, &StubRunner::new()).unwrap();
+
+        let big = &output.manifest.entries["/big.css"];
+        assert_eq!(big.encodings, ["br", "gzip"]);
+        let hashed = output
+            .assets_dir
+            .join(big.hashed_path.trim_start_matches('/'));
+        let mut br = hashed.clone().into_os_string();
+        br.push(".br");
+        let mut decoded = String::new();
+        std::io::Read::read_to_string(
+            &mut brotli::Decompressor::new(&fs::read(&br).unwrap()[..], 4096),
+            &mut decoded,
+        )
+        .unwrap();
+        assert_eq!(decoded, css);
+
+        assert!(output.manifest.entries["/logo.svg"].encodings.is_empty());
+
+        let module = fs::read_to_string(output.embedded_module_path.unwrap()).unwrap();
+        assert!(module.contains("assets = assets.insert(\"/big.css.br\""));
+        assert!(module.contains("assets = assets.insert(\"/big.css.gz\""));
+        assert!(!module.contains("/logo.svg.br"));
+
+        let debug = run_build(&BuildConfig::for_project(&root), &StubRunner::new()).unwrap();
+        assert!(debug.manifest.entries["/big.css"].encodings.is_empty());
 
         let _ = fs::remove_dir_all(&root);
     }

@@ -10,6 +10,8 @@ name = "frosh"
 path = "src/main.rs"
 
 [dependencies]
+brotli = { workspace = true }
+flate2 = { workspace = true }
 frosh-build = { workspace = true }
 frosh-server = { workspace = true }
 serde = { workspace = true }

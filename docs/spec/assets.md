@@ -20,6 +20,17 @@
 > trailing slash, and the root `/`, MUST NOT be served an `index.html`;
 > they fall through to the routes.
 
+> [spec:frosh:req:assets.precompressed]
+> `static_files()` MUST serve a file's precompressed sibling
+> (`<path>.br` or `<path>.gz`, on disk or embedded) when the request
+> accepts that encoding, preferring the request's order and brotli on a
+> tie, with the original `Content-Type`, the matching `Content-Encoding`,
+> `Vary: Accept-Encoding` and a strong `ETag` distinct per encoding.
+> `frosh build --release` MUST write brotli (quality 11) and gzip
+> siblings for compressible assets of at least 1 KiB when they are
+> smaller than the asset, record them in the build manifest, and embed
+> them under `--embed`.
+
 ## Asset Fingerprinting & Auto-Lock
 
 > [spec:frosh:req:assets.url-helpers]

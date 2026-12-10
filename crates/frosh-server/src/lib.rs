@@ -1,6 +1,7 @@
 pub mod active_links;
 mod app;
 pub mod assets;
+mod compression;
 mod context;
 mod error;
 pub mod fingerprint;
@@ -23,6 +24,7 @@ pub use assets::{
     EmbeddedAsset, EmbeddedAssets, StaticFilesMiddleware, content_hash, mime_from_path,
     static_files, static_files_embedded,
 };
+pub use compression::{ContentEncoding, accepted_encodings, is_compressible_content_type};
 pub use context::{
     Context, ErrorHandler, FallibleResponse, Handler, IntoRouteResult, Middleware, Next,
     PageRenderer, PlainResponse, RouteResult,

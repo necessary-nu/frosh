@@ -8,6 +8,7 @@ use poem::listener::TcpListener;
 use poem::test::TestClient;
 use poem::{Body, Endpoint, EndpointExt, Request, Response, Route, Server};
 
+use crate::compression::CompressionEndpoint;
 use crate::context::{
     Context, ErrorHandler, ErrorStateSlot, FnErrorHandler, FnHandler, FnMiddleware, Handler,
     IntoRouteResult, Middleware, Next, RequestEnvelope, copy_render_extensions,
@@ -286,6 +287,7 @@ pub struct App<S = ()> {
     client_boot: Option<crate::ssr::ClientBootConfig>,
     on_error: Option<Arc<dyn ErrorHandler<S>>>,
     not_found: Option<Arc<dyn Handler<S>>>,
+    compression: bool,
 }
 
 impl<S: Default + Clone + Send + Sync + 'static> Default for App<S> {
@@ -317,6 +319,7 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
             client_boot: None,
             on_error: None,
             not_found: None,
+            compression: true,
         }
     }
 
@@ -340,6 +343,12 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
     // [spec:frosh:req:app.trust-proxy]
     pub fn trust_proxy(mut self, trust: bool) -> Self {
         self.trust_proxy = trust;
+        self
+    }
+
+    // [spec:frosh:req:app.response-compression]
+    pub fn compression(mut self, enabled: bool) -> Self {
+        self.compression = enabled;
         self
     }
 
@@ -414,7 +423,8 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
         } else {
             norm
         };
-        self.mounts.push((mount_path, sub_app.into_endpoint()));
+        self.mounts
+            .push((mount_path, sub_app.into_uncompressed_endpoint()));
         self
     }
 
@@ -544,7 +554,20 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
         self
     }
 
+    // [spec:frosh:req:app.response-compression]
     pub fn into_endpoint(self) -> BoxEndpoint<'static> {
+        let compression = self.compression;
+        let endpoint = self.into_uncompressed_endpoint();
+        if compression {
+            CompressionEndpoint { inner: endpoint }.boxed()
+        } else {
+            endpoint
+        }
+    }
+
+    // A mounted sub-app is never compressed on its own: the outer app's
+    // middlewares may still read or rewrite its response bodies.
+    fn into_uncompressed_endpoint(self) -> BoxEndpoint<'static> {
         let mut inner = Route::new();
         for (path, map) in self.routes {
             let ep = PathEndpoint {

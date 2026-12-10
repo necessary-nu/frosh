@@ -10,8 +10,10 @@ default = []
 markdown-all-languages = ["markdawn/highlight-all-languages"]
 
 [dependencies]
+brotli.workspace = true
 dioxus.workspace = true
 dioxus-ssr.workspace = true
+flate2.workspace = true
 frosh-core.workspace = true
 futures-util.workspace = true
 getrandom.workspace = true

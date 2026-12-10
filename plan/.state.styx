@@ -11,6 +11,7 @@ rule_versions (
     {id app.middleware-chain, version 0}
     {id app.mount-app, version 0}
     {id app.redirect-safety, version 0}
+    {id app.response-compression, version 0}
     {id app.trailing-slashes, version 0}
     {id app.trust-proxy, version 0}
     {id assets.auto-img-lock, version 0}
@@ -83,6 +84,7 @@ rule_versions (
 derived_priorities (
     {id app.builder, priority 0, derived_at 2026-12-06T16:43:30.950911Z}
     {id app.composition, priority 1, derived_at 2026-12-06T16:43:30.950911Z}
+    {id app.response-compression, priority 0, derived_at 2026-12-10T11:15:22.815358Z}
     {id app.trailing-slashes, priority 6, derived_at 2026-12-06T19:25:38.471705Z}
     {id assets.directory-index, priority 0, derived_at 2026-12-10T11:00:30.872821Z}
     {id assets.fingerprint, priority 2, derived_at 2026-12-06T16:43:30.950911Z}
@@ -169,6 +171,13 @@ impl_evidence (
         {id app.layout-hooks, version 0}
         {id app.mount-app, version 0}
         {id app.trust-proxy, version 0}
+    )}
+    {id app.response-compression, covered_rules (
+        app.response-compression
+    ), covered_claims (
+        {impl_name main, rule app.response-compression}
+    ), rule_versions_seen (
+        {id app.response-compression, version 0}
     )}
     {id app.trailing-slashes, covered_rules (
         app.trailing-slashes

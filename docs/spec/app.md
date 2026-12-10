@@ -59,6 +59,21 @@
 > functions in registration order, unless a route opts out via
 > `RouteConfig`.
 
+## Response Compression
+
+> [spec:frosh:req:app.response-compression]
+> As Deno does for Fresh, an `App` MUST compress a response body with
+> brotli or gzip, whichever the request's `Accept-Encoding` prefers
+> (brotli on a tie), when the response has a compressible `Content-Type`
+> (`text/*`, JavaScript, JSON, XML, WASM, SVG and similar), a body, no
+> `Content-Encoding`, no `Content-Range`, no `Cache-Control: no-transform`
+> and no declared length under 64 bytes, and the request is not `HEAD`.
+> A compressed response MUST drop `Content-Length` and weaken a strong
+> `ETag`, and every such compressible response MUST carry
+> `Vary: Accept-Encoding`. A body of unknown length MUST be flushed after
+> each chunk so streamed HTML still arrives progressively. Only the
+> outermost app compresses; `App::compression(false)` MUST disable it.
+
 ## Trailing Slash Canonicalization
 
 > [spec:frosh:req:app.trailing-slashes]

@@ -71,6 +71,23 @@ children (
                     }
                 )
             }
+
+            {
+                id app.response-compression
+                title "Compress responses with brotli or gzip by Accept-Encoding, as Deno does for Fresh"
+                kind @perf
+                implements {
+                    main ([spec:frosh:req:app.response-compression])
+                }
+                log (
+                    {
+                        at 2026-12-10T11:14:45.011266Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
+            }
         )
     }
 

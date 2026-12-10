@@ -266,6 +266,7 @@ test("partial swaps handle replace/append/prepend, head delta, and keyed islands
 // [spec:frosh:req:partials.client-nav/test]
 // [spec:frosh:req:partials.f-partial-and-transitions/test]
 // [spec:frosh:req:partials.indicator-and-active-links/test]
+// [spec:frosh:req:partials.ancestor-aria-current/test]
 test("client nav handles opt-out, f-partial, transitions, indicator, and active links", async () => {
   const doc = createMockDoc();
   const optedOut = el("div", { "f-client-nav": "false" });
@@ -332,6 +333,7 @@ test("client nav handles opt-out, f-partial, transitions, indicator, and active 
   assert.equal(navLink.getAttribute("data-current"), "true");
   assert.equal(navLink.getAttribute("aria-current"), "page");
   assert.equal(parentLink.getAttribute("data-ancestor"), "true");
+  assert.equal(parentLink.getAttribute("aria-current"), "true");
 
   let intercepted = false;
   const navApiListeners = new Map();
@@ -359,6 +361,8 @@ test("client nav handles opt-out, f-partial, transitions, indicator, and active 
 
   updateActiveLinks(doc, "/");
   assert.equal(navLink.getAttribute("data-current"), null);
+  assert.equal(parentLink.getAttribute("data-ancestor"), null);
+  assert.equal(parentLink.getAttribute("aria-current"), null);
 });
 
 // A page opting into client navigation on an inner frame rather than <body>.

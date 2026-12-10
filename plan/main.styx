@@ -490,6 +490,24 @@ children (
                     }
                 )
             }
+
+            {
+                id partials.ancestor-aria-current
+                title "Mark ancestor links aria-current=\"true\" in SSR and client navigation, as Fresh does"
+                kind @fix
+                implements {
+                    main ([spec:frosh:req:partials.ancestor-aria-current])
+                    runtime ([spec:frosh:req:partials.ancestor-aria-current])
+                }
+                log (
+                    {
+                        at 2026-12-10T11:00:40.164484Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
+            }
         )
     }
 

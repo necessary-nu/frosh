@@ -50,3 +50,9 @@
 > Both SSR and post-navigation client updates MUST mark links matching
 > the active URL with `data-current`, `data-ancestor`, and
 > `aria-current="page"`.
+
+> [spec:frosh:req:partials.ancestor-aria-current]
+> As in Fresh, both SSR and post-navigation client updates MUST mark a
+> local link to an ancestor of the active URL with `aria-current="true"`
+> beside `data-ancestor="true"`, and a client update MUST remove both from
+> a link that is no longer an ancestor.

@@ -66,6 +66,7 @@ fn append_attrs_to_tag(tag: &str, extra: &str) -> String {
 }
 
 // [spec:frosh:req:partials.indicator-and-active-links]
+// [spec:frosh:req:partials.ancestor-aria-current]
 pub fn mark_active_links(html: &str, current_path: &str) -> String {
     if !html.contains("<a") {
         return html.to_owned();
@@ -107,12 +108,14 @@ pub fn mark_active_links(html: &str, current_path: &str) -> String {
                 }
                 out.push_str(&append_attrs_to_tag(tag, &extra));
             } else if is_ancestor(&target, &current) {
-                let extra = if tag.contains("data-ancestor=") {
-                    ""
-                } else {
-                    " data-ancestor=\"true\""
-                };
-                out.push_str(&append_attrs_to_tag(tag, extra));
+                let mut extra = String::new();
+                if !tag.contains("data-ancestor=") {
+                    extra.push_str(" data-ancestor=\"true\"");
+                }
+                if !tag.contains("aria-current=") {
+                    extra.push_str(" aria-current=\"true\"");
+                }
+                out.push_str(&append_attrs_to_tag(tag, &extra));
             } else {
                 out.push_str(tag);
             }
@@ -134,6 +137,7 @@ mod tests {
     use crate::App;
 
     // [spec:frosh:req:partials.indicator-and-active-links/test]
+    // [spec:frosh:req:partials.ancestor-aria-current/test]
     #[tokio::test]
     async fn ssr_marks_current_and_ancestor_active_links() {
         let client = App::<()>::new()
@@ -154,8 +158,14 @@ mod tests {
         res.assert_status_is_ok();
         let html = res.0.into_body().into_string().await.unwrap();
 
-        assert!(html.contains("<a href=\"/\" data-ancestor=\"true\">Home</a>"));
-        assert!(html.contains("<a href=\"/blog\" data-ancestor=\"true\">Blog</a>"));
+        assert!(
+            html.contains("<a href=\"/\" data-ancestor=\"true\" aria-current=\"true\">Home</a>")
+        );
+        assert!(
+            html.contains(
+                "<a href=\"/blog\" data-ancestor=\"true\" aria-current=\"true\">Blog</a>"
+            )
+        );
         assert!(html.contains(
             "<a href=\"/blog/rust-ssr\" data-current=\"true\" aria-current=\"page\">Current</a>"
         ));

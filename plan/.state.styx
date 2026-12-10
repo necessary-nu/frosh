@@ -45,6 +45,7 @@ rule_versions (
     {id islands.ssr-boundary, version 0}
     {id kitchen-sink.browser-e2e, version 0}
     {id kitchen-sink.fresh2-parity, version 0}
+    {id partials.ancestor-aria-current, version 0}
     {id partials.client-nav, version 0}
     {id partials.f-partial-and-transitions, version 0}
     {id partials.indicator-and-active-links, version 0}
@@ -107,6 +108,7 @@ derived_priorities (
     {id islands.slots, priority 4, derived_at 2026-12-06T16:43:30.950911Z}
     {id kitchen-sink.browser-e2e, priority 8, derived_at 2026-12-06T18:40:22.968512Z}
     {id kitchen-sink.suite, priority 7, derived_at 2026-12-06T16:43:30.950911Z}
+    {id partials.ancestor-aria-current, priority 0, derived_at 2026-12-10T11:01:04.00757Z}
     {id partials.client, priority 4, derived_at 2026-12-06T16:43:30.950911Z}
     {id partials.server, priority 3, derived_at 2026-12-06T16:43:30.950911Z}
     {id partials.traversal-swap, priority 5, derived_at 2026-12-10T06:41:28.995377557Z}
@@ -352,6 +354,14 @@ impl_evidence (
         {impl_name main, rule kitchen-sink.fresh2-parity}
     ), rule_versions_seen (
         {id kitchen-sink.fresh2-parity, version 0}
+    )}
+    {id partials.ancestor-aria-current, covered_rules (
+        partials.ancestor-aria-current
+    ), covered_claims (
+        {impl_name main, rule partials.ancestor-aria-current}
+        {impl_name runtime, rule partials.ancestor-aria-current}
+    ), rule_versions_seen (
+        {id partials.ancestor-aria-current, version 0}
     )}
     {id partials.client, covered_rules (
         partials.client-nav

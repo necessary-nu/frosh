@@ -82,6 +82,7 @@ function isLocalHref(href) {
 }
 
 // [spec:frosh:req:partials.indicator-and-active-links]
+// [spec:frosh:req:partials.ancestor-aria-current]
 export function updateActiveLinks(doc, currentUrlPath) {
   const current = normalizePathname(currentUrlPath);
   const links = doc.querySelectorAll("a[href]");
@@ -99,6 +100,7 @@ export function updateActiveLinks(doc, currentUrlPath) {
       target === "/" ? current !== "/" : current.startsWith(`${target}/`)
     ) {
       link.setAttribute("data-ancestor", "true");
+      link.setAttribute("aria-current", "true");
     }
   }
 }

@@ -102,6 +102,7 @@ derived_priorities (
     {id kitchen-sink.suite, priority 7, derived_at 2026-12-06T16:43:30.950911Z}
     {id partials.client, priority 4, derived_at 2026-12-06T16:43:30.950911Z}
     {id partials.server, priority 3, derived_at 2026-12-06T16:43:30.950911Z}
+    {id partials.traversal-swap, priority 5, derived_at 2026-12-10T06:41:28.995377557Z}
     {id routing.auto-codegen, priority 4, derived_at 2026-12-06T18:40:22.968512Z}
     {id routing.dispatch, priority 3, derived_at 2026-12-06T16:43:30.950911Z}
     {id routing.generated-module, priority 6, derived_at 2026-12-06T20:57:40.5414Z}
@@ -115,6 +116,10 @@ derived_priorities (
     {id ssr.markdown, priority 2, derived_at 2026-12-06T19:25:38.471705Z}
     {id ssr.render, priority 1, derived_at 2026-12-06T16:43:30.950911Z}
     {id ssr.streaming, priority 2, derived_at 2026-12-06T16:43:30.950911Z}
+)
+
+assertions (
+    {id partials.traversal-swap, kind @doing, author "brendan@necessary.nu", at 2026-12-10T06:40:21.775594618Z}
 )
 
 impl_evidence (

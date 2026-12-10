@@ -103,6 +103,7 @@ class MiniNode {
       if (n.nodeType !== 1) return false;
       if (selector === "a[href]") return n.tagName === "A" && n.getAttribute("href") !== null;
       if (selector === "[data-frosh-island]") return n.getAttribute("data-frosh-island") !== null;
+      if (selector === "[f-client-nav]") return n.getAttribute("f-client-nav") !== null;
       if (selector === "[data-frosh-island], [data-frosh-js-island]") {
         return n.getAttribute("data-frosh-island") !== null || n.getAttribute("data-frosh-js-island") !== null;
       }
@@ -358,6 +359,205 @@ test("client nav handles opt-out, f-partial, transitions, indicator, and active 
 
   updateActiveLinks(doc, "/");
   assert.equal(navLink.getAttribute("data-current"), null);
+});
+
+// A page opting into client navigation on an inner frame rather than <body>.
+function createInnerFrameDoc() {
+  const doc = createMockDoc();
+  doc.body.removeAttribute("f-client-nav");
+  const link = el("a", { href: "/ledger/drafts/7" });
+  const frame = el("div", { "f-client-nav": "true" }, [
+    link,
+    comment("frosh-partial:main:replace"),
+    el("p", {}, [text("/ledger")]),
+    comment("/frosh-partial"),
+  ]);
+  doc.body.appendChild(frame);
+  return { doc, frame, link };
+}
+
+function regionText(frame) {
+  return frame.children.find((n) => n.tagName === "P").childNodes[0].textContent;
+}
+
+function recordingFetch(fetches) {
+  return async (url) => {
+    fetches.push(url);
+    return {
+      text: async () => `<!--frosh-partial:main:replace--><p>${url}</p><!--/frosh-partial-->`,
+    };
+  };
+}
+
+// The Navigation API as a browser runs a navigation: listeners see it, the
+// entry commits, then an intercepting handler runs. A same-document
+// traversal commits whether or not it was intercepted.
+function createNavigation(url) {
+  const entries = [{ url, state: undefined }];
+  let index = 0;
+  const listeners = new Map();
+  const run = async (event, commit) => {
+    let handler = null;
+    listeners.get("navigate")({
+      canIntercept: true,
+      hashChange: false,
+      downloadRequest: null,
+      formData: null,
+      ...event,
+      intercept: (opts) => {
+        handler = opts.handler;
+      },
+    });
+    commit();
+    if (!handler) return false;
+    await handler();
+    return true;
+  };
+  const nav = {
+    get currentEntry() {
+      const entry = entries[index];
+      return { url: entry.url, getState: () => entry.state };
+    },
+    updateCurrentEntry({ state }) {
+      entries[index].state = state;
+    },
+    addEventListener: (t, fn) => listeners.set(t, fn),
+    removeEventListener: (t) => listeners.delete(t),
+    push(sourceElement, to) {
+      return run({ navigationType: "push", sourceElement, destination: { url: to } }, () => {
+        entries.splice(index + 1);
+        entries.push({ url: to, state: undefined });
+        index += 1;
+      });
+    },
+    pushByOtherCode(to, state) {
+      entries.splice(index + 1);
+      entries.push({ url: to, state });
+      index += 1;
+    },
+    traverse(to) {
+      const dest = entries[to];
+      return run(
+        {
+          navigationType: "traverse",
+          sourceElement: null,
+          destination: { url: dest.url, sameDocument: true, getState: () => dest.state },
+        },
+        () => {
+          index = to;
+        },
+      );
+    },
+  };
+  return nav;
+}
+
+function expectTraversalsSwap(navigation, frame, fetches) {
+  return (async () => {
+    assert.equal(await navigation.push(frame.children[0], "/ledger/drafts/7"), true);
+    assert.equal(regionText(frame), "/ledger/drafts/7");
+    assert.equal(await navigation.traverse(0), true, "back to the page load's entry");
+    assert.equal(regionText(frame), "/ledger");
+    assert.equal(await navigation.traverse(1), true, "forward to the client navigation's entry");
+    assert.equal(regionText(frame), "/ledger/drafts/7");
+    navigation.pushByOtherCode("/ledger/drafts/7?tab=lines", { tab: "lines" });
+    assert.equal(await navigation.traverse(1), true, "back from another's entry to frosh's");
+    assert.equal(await navigation.traverse(2), false, "forward to an entry other code pushed");
+    assert.deepEqual(fetches, ["/ledger/drafts/7", "/ledger", "/ledger/drafts/7", "/ledger/drafts/7"]);
+  })();
+}
+
+// [spec:frosh:req:partials.client-nav/test]
+test("a traversal swaps the page when f-client-nav is set below body", async () => {
+  const { doc, frame } = createInnerFrameDoc();
+  const fetches = [];
+  const navigation = createNavigation("/ledger");
+  const detach = installClientNav({
+    document: doc,
+    location: { pathname: "/ledger", search: "" },
+    history: {},
+    parseFragment: parseMiniFragment,
+    fetch: recordingFetch(fetches),
+    navigation,
+  });
+  await expectTraversalsSwap(navigation, frame, fetches);
+  detach();
+
+  const plain = createMockDoc();
+  plain.body.removeAttribute("f-client-nav");
+  const plainNav = createNavigation("/about");
+  const detachPlain = installClientNav({
+    document: plain,
+    parseFragment: parseMiniFragment,
+    fetch: recordingFetch([]),
+    navigation: plainNav,
+  });
+  plainNav.pushByOtherCode("/about?section=2", null);
+  assert.equal(await plainNav.traverse(0), false, "a page without client navigation");
+  detachPlain();
+});
+
+function createHistory(url) {
+  const entries = [{ url, state: null }];
+  let index = 0;
+  return {
+    get state() {
+      return entries[index].state;
+    },
+    pushState(state, _title, to) {
+      entries.splice(index + 1);
+      entries.push({ url: to, state });
+      index += 1;
+    },
+    replaceState(state, _title, to) {
+      entries[index] = { url: to ?? entries[index].url, state };
+    },
+    go(to) {
+      index = to;
+      return entries[to];
+    },
+  };
+}
+
+function expectPopstateSwaps(env, frame, fetches, popstate) {
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const traverse = async (to) => {
+    const dest = env.history.go(to);
+    const [pathname, query] = dest.url.split("?");
+    env.location.pathname = pathname;
+    env.location.search = query ? `?${query}` : "";
+    popstate({ state: dest.state });
+    await settle();
+  };
+  return (async () => {
+    env.document.dispatch("click", { target: frame.children[0], preventDefault() {} });
+    await settle();
+    assert.equal(regionText(frame), "/ledger/drafts/7");
+    await traverse(0);
+    assert.equal(regionText(frame), "/ledger?year=2026");
+    env.history.pushState({ tab: "lines" }, "", "/ledger?year=2026&tab=lines");
+    await traverse(2);
+    assert.deepEqual(fetches, ["/ledger/drafts/7", "/ledger?year=2026"]);
+  })();
+}
+
+// [spec:frosh:req:partials.client-nav/test]
+test("the popstate fallback swaps frosh's entries with their query", async () => {
+  const { doc, frame } = createInnerFrameDoc();
+  const fetches = [];
+  const listeners = new Map();
+  const env = {
+    document: doc,
+    location: { pathname: "/ledger", search: "?year=2026" },
+    history: createHistory("/ledger?year=2026"),
+    parseFragment: parseMiniFragment,
+    fetch: recordingFetch(fetches),
+    addEventListener: (t, fn) => listeners.set(t, fn),
+    removeEventListener: (t) => listeners.delete(t),
+  };
+  const detach = installClientNav(env);
+  await expectPopstateSwaps(env, frame, fetches, (event) => listeners.get("popstate")(event));
+  detach();
 });
 
 // [spec:frosh:req:islands.js-island/test]

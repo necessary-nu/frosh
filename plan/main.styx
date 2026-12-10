@@ -475,6 +475,21 @@ children (
                     }
                 )
             }
+
+            {
+                id partials.traversal-swap
+                title "A back or forward traversal is not intercepted when f-client-nav is set below <body> (found by nbooks' web.parity.ledger.page-own-entity, 2026-12-10), against [spec:frosh:req:partials.client-nav], which partials.client owns. The runtime decides a traversal, which has no source element, by f-client-nav on <body>; an app that opts in on an inner element gets a same-document traversal that changes the address and swaps nothing, leaving one page's content under another's URL. Decide a traversal by the history entry instead: swap partials on a traversal to an entry frosh made by a client navigation, or to the entry of a page load whose document opts into client navigation anywhere; leave entries other code pushed to that code. The popstate fallback also drops the query string from the URL it fetches."
+                kind @fix
+                deps (partials.client)
+                log (
+                    {
+                        at 2026-12-10T06:40:21.775594618Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
+            }
         )
     }
 

@@ -441,16 +441,63 @@ export async function performPartialNavigation(env, requestSpec) {
   }
 }
 
+// A traversal has no source element to read `f-client-nav` from, so the
+// history entry decides it: frosh swaps back to an entry it made, or to the
+// entry of a page load that opted into client navigation anywhere. An entry
+// other code pushed stays that code's to restore.
+function isFroshEntry(state) {
+  return Boolean(state) && typeof state === "object" && state.frosh === true;
+}
+
+function withFroshMark(state) {
+  if (state === null || state === undefined) return { frosh: true };
+  if (typeof state === "object" && !Array.isArray(state)) return { ...state, frosh: true };
+  return null;
+}
+
+function opensClientNav(doc) {
+  if (isClientNavEnabled(doc.body)) return true;
+  const optedIn =
+    typeof doc.querySelectorAll === "function" ? doc.querySelectorAll("[f-client-nav]") : [];
+  for (const el of optedIn) {
+    if (isClientNavEnabled(el)) return true;
+  }
+  return false;
+}
+
 // [spec:frosh:req:partials.client-nav]
 export function installClientNav(env = globalThis) {
   const doc = env.document;
   if (!doc) return () => {};
 
   const cleanups = [];
+  const clientNavOnLoad = opensClientNav(doc);
 
   if (env.navigation && typeof env.navigation.addEventListener === "function") {
+    const nav = env.navigation;
+    const markCurrentEntry = () => {
+      const state = withFroshMark(nav.currentEntry?.getState?.());
+      if (state && typeof nav.updateCurrentEntry === "function") {
+        nav.updateCurrentEntry({ state });
+      }
+    };
+    if (clientNavOnLoad) markCurrentEntry();
     const onNavigate = (event) => {
       if (!event.canIntercept || event.hashChange || event.downloadRequest) return;
+      if (event.navigationType === "traverse") {
+        if (!isFroshEntry(event.destination?.getState?.())) return;
+        const targetUrl = event.destination.url;
+        event.intercept({
+          handler: () =>
+            performPartialNavigation(env, {
+              targetUrl,
+              method: "GET",
+              skipHistory: true,
+              viewTransition: isViewTransitionEnabled(doc.body),
+            }),
+        });
+        return;
+      }
       const sourceEl = event.sourceElement || doc.body;
       if (!isClientNavEnabled(sourceEl)) return;
       const targetUrl = event.destination?.url || "";
@@ -461,6 +508,7 @@ export function installClientNav(env = globalThis) {
       const viewTransition = isViewTransitionEnabled(sourceEl);
       event.intercept({
         async handler() {
+          markCurrentEntry();
           await performPartialNavigation(env, {
             targetUrl,
             partialUrl: partialUrl || undefined,
@@ -472,9 +520,15 @@ export function installClientNav(env = globalThis) {
         },
       });
     };
-    env.navigation.addEventListener("navigate", onNavigate);
-    cleanups.push(() => env.navigation.removeEventListener("navigate", onNavigate));
+    nav.addEventListener("navigate", onNavigate);
+    cleanups.push(() => nav.removeEventListener("navigate", onNavigate));
     return () => cleanups.forEach((fn) => fn());
+  }
+
+  const history = env.history;
+  if (clientNavOnLoad && history && typeof history.replaceState === "function") {
+    const state = withFroshMark(history.state);
+    if (state) history.replaceState(state, "");
   }
 
   const onClick = (event) => {
@@ -513,9 +567,9 @@ export function installClientNav(env = globalThis) {
     });
   };
 
-  const onPopState = () => {
-    if (!isClientNavEnabled(doc.body)) return;
-    const targetUrl = env.location?.pathname || "/";
+  const onPopState = (event) => {
+    if (!isFroshEntry(event?.state)) return;
+    const targetUrl = `${env.location?.pathname || "/"}${env.location?.search || ""}`;
     performPartialNavigation(env, {
       targetUrl,
       method: "GET",

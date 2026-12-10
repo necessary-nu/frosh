@@ -536,8 +536,9 @@ function expectPopstateSwaps(env, frame, fetches, popstate) {
     await traverse(0);
     assert.equal(regionText(frame), "/ledger?year=2026");
     env.history.pushState({ tab: "lines" }, "", "/ledger?year=2026&tab=lines");
-    await traverse(2);
-    assert.deepEqual(fetches, ["/ledger/drafts/7", "/ledger?year=2026"]);
+    await traverse(0);
+    await traverse(1);
+    assert.deepEqual(fetches, ["/ledger/drafts/7", "/ledger?year=2026", "/ledger?year=2026"]);
   })();
 }
 

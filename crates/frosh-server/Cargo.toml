@@ -6,8 +6,9 @@ license.workspace = true
 repository.workspace = true
 
 [features]
-default = []
-markdown-all-languages = ["markdawn/highlight-all-languages"]
+default = ["markdown"]
+markdown = ["dep:markdawn", "dep:ntreesitter-catalog", "dep:serde_yaml", "dep:unicode-normalization"]
+markdown-all-languages = ["markdown", "markdawn/highlight-all-languages"]
 
 [dependencies]
 dioxus.workspace = true
@@ -15,16 +16,16 @@ dioxus-ssr.workspace = true
 frosh-core.workspace = true
 futures-util.workspace = true
 getrandom.workspace = true
-markdawn.workspace = true
-ntreesitter-catalog.workspace = true
+markdawn = { workspace = true, optional = true }
+ntreesitter-catalog = { workspace = true, optional = true }
 poem.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-serde_yaml.workspace = true
+serde_yaml = { workspace = true, optional = true }
 tokio.workspace = true
 tokio-stream.workspace = true
 tracing.workspace = true
-unicode-normalization.workspace = true
+unicode-normalization = { workspace = true, optional = true }
 
 [dev-dependencies]
 tokio.workspace = true

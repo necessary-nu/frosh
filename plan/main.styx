@@ -163,6 +163,22 @@ children (
                     }
                 )
             }
+
+            {
+                id ssr.markdown-optional
+                title "Put the Markdown pipeline behind a default-on `markdown` feature"
+                implements {
+                    main ([spec:frosh:req:ssr.markdown.optional])
+                }
+                log (
+                    {
+                        at 2026-12-10T11:18:16.805771Z
+                        author "brendan@bbqsrc.net"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
+            }
         )
     }
 

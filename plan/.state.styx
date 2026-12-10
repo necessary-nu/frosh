@@ -75,6 +75,7 @@ rule_versions (
     {id ssr.head-dedup, version 0}
     {id ssr.http-errors, version 0}
     {id ssr.markdown, version 0}
+    {id ssr.markdown.optional, version 0}
     {id ssr.render-html, version 0}
     {id ssr.shell-and-layouts, version 0}
     {id ssr.streaming-suspense, version 0}
@@ -123,6 +124,7 @@ derived_priorities (
     {id ssr.context-layouts, priority 5, derived_at 2026-12-06T19:25:38.471705Z}
     {id ssr.head, priority 2, derived_at 2026-12-06T16:43:30.950911Z}
     {id ssr.markdown, priority 2, derived_at 2026-12-06T19:25:38.471705Z}
+    {id ssr.markdown-optional, priority 0, derived_at 2026-12-10T11:21:16.645232Z}
     {id ssr.render, priority 1, derived_at 2026-12-06T16:43:30.950911Z}
     {id ssr.streaming, priority 2, derived_at 2026-12-06T16:43:30.950911Z}
 )
@@ -496,6 +498,13 @@ impl_evidence (
         {impl_name main, rule ssr.markdown}
     ), rule_versions_seen (
         {id ssr.markdown, version 0}
+    )}
+    {id ssr.markdown-optional, covered_rules (
+        ssr.markdown.optional
+    ), covered_claims (
+        {impl_name main, rule ssr.markdown.optional}
+    ), rule_versions_seen (
+        {id ssr.markdown.optional, version 0}
     )}
     {id ssr.render, covered_rules (
         ssr.http-errors

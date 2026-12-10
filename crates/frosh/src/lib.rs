@@ -30,16 +30,22 @@ pub use frosh_server::{
     CsrfConfig, CsrfToken, EmbeddedAsset, EmbeddedAssets, ErrorHandler, FallibleResponse,
     FromParams, FsRoute, FsRouter, Handler, HttpError, IntoMiddlewareStack, IntoRouteResult,
     IpFilterConfig, IpNet, JsBridge, JsBridgeConfig, JsBridgeError, JsRenderFramework, JsRuntime,
-    LayoutChain, LayoutFn, MarkdownError, MarkdownOptions, MethodNotAllowedError, Middleware,
-    MiddlewareGroup, Next, NotFoundError, OtelConfig, OtelMiddleware, PageRenderer, ParsedMarkdown,
-    PlainResponse, RenderOptions, RouteConfig, RouteResult, RsxLayoutChain, RsxLayoutFn,
-    SharedMiddleware, SpanRecord, StaticFilesMiddleware, SuspenseCollector, TocEntry, TraceContext,
-    TraceSampler, TrailingSlash, WebSocket, WebSocketStream, WsMessage, asset, asset_srcset,
-    content_hash, cors, csp, csrf, extract_toc, ip_filter, markdawn, middleware_fn, mime_from_path,
-    opentelemetry, opentelemetry_with, parse_frontmatter, parse_markdown, poem, render_async_page,
-    render_element, render_markdown_element, render_markdown_html, render_page_response,
-    render_streaming_response, rewrite_img_locks, slugify_heading, split_frontmatter, static_files,
+    LayoutChain, LayoutFn, MethodNotAllowedError, Middleware, MiddlewareGroup, Next, NotFoundError,
+    OtelConfig, OtelMiddleware, PageRenderer, PlainResponse, RenderOptions, RouteConfig,
+    RouteResult, RsxLayoutChain, RsxLayoutFn, SharedMiddleware, SpanRecord, StaticFilesMiddleware,
+    SuspenseCollector, TraceContext, TraceSampler, TrailingSlash, WebSocket, WebSocketStream,
+    WsMessage, asset, asset_srcset, content_hash, cors, csp, csrf, ip_filter, middleware_fn,
+    mime_from_path, opentelemetry, opentelemetry_with, poem, render_async_page, render_element,
+    render_page_response, render_streaming_response, rewrite_img_locks, static_files,
     static_files_embedded, trailing_slashes, with_asset_manifest,
+};
+
+// [spec:frosh:req:ssr.markdown.optional]
+#[cfg(all(not(target_arch = "wasm32"), feature = "markdown"))]
+pub use frosh_server::{
+    MarkdownError, MarkdownOptions, ParsedMarkdown, TocEntry, extract_toc, markdawn,
+    parse_frontmatter, parse_markdown, render_markdown_element, render_markdown_html,
+    slugify_heading, split_frontmatter,
 };
 
 pub mod prelude {
@@ -56,17 +62,23 @@ pub mod prelude {
         CspNonce, CsrfConfig, CsrfToken, EmbeddedAsset, EmbeddedAssets, ErrorHandler,
         FallibleResponse, FromParams, FsRoute, FsRouter, Handler, HttpError, IntoMiddlewareStack,
         IntoRouteResult, IpFilterConfig, IpNet, JsBridge, JsBridgeConfig, JsBridgeError,
-        JsRenderFramework, JsRuntime, LayoutChain, LayoutFn, MarkdownError, MarkdownOptions,
-        MethodNotAllowedError, Middleware, MiddlewareGroup, Next, NotFoundError, OtelConfig,
-        OtelMiddleware, PageRenderer, ParsedMarkdown, PlainResponse, RenderOptions, RouteConfig,
-        RouteResult, RsxLayoutChain, RsxLayoutFn, SharedMiddleware, SpanRecord,
-        StaticFilesMiddleware, SuspenseCollector, TocEntry, TraceContext, TraceSampler,
-        TrailingSlash, WebSocket, WebSocketStream, WsMessage, asset, asset_srcset, content_hash,
-        cors, csp, csrf, extract_toc, ip_filter, markdawn, middleware_fn, mime_from_path,
-        opentelemetry, opentelemetry_with, parse_frontmatter, parse_markdown, render_async_page,
-        render_element, render_markdown_element, render_markdown_html, render_page_response,
-        render_streaming_response, rewrite_img_locks, slugify_heading, split_frontmatter,
-        static_files, static_files_embedded, trailing_slashes, with_asset_manifest,
+        JsRenderFramework, JsRuntime, LayoutChain, LayoutFn, MethodNotAllowedError, Middleware,
+        MiddlewareGroup, Next, NotFoundError, OtelConfig, OtelMiddleware, PageRenderer,
+        PlainResponse, RenderOptions, RouteConfig, RouteResult, RsxLayoutChain, RsxLayoutFn,
+        SharedMiddleware, SpanRecord, StaticFilesMiddleware, SuspenseCollector, TraceContext,
+        TraceSampler, TrailingSlash, WebSocket, WebSocketStream, WsMessage, asset, asset_srcset,
+        content_hash, cors, csp, csrf, ip_filter, middleware_fn, mime_from_path, opentelemetry,
+        opentelemetry_with, render_async_page, render_element, render_page_response,
+        render_streaming_response, rewrite_img_locks, static_files, static_files_embedded,
+        trailing_slashes, with_asset_manifest,
+    };
+
+    // [spec:frosh:req:ssr.markdown.optional]
+    #[cfg(all(not(target_arch = "wasm32"), feature = "markdown"))]
+    pub use frosh_server::{
+        MarkdownError, MarkdownOptions, ParsedMarkdown, TocEntry, extract_toc, markdawn,
+        parse_frontmatter, parse_markdown, render_markdown_element, render_markdown_html,
+        slugify_heading, split_frontmatter,
     };
 }
 
@@ -83,5 +95,18 @@ mod tests {
         let res = client.get("/ping").send().await;
         res.assert_status_is_ok();
         res.assert_text("pong").await;
+    }
+
+    // [spec:frosh:req:ssr.markdown.optional/test]
+    #[cfg(feature = "markdown")]
+    #[test]
+    fn the_markdown_feature_exports_the_pipeline() {
+        let options = MarkdownOptions::default();
+        let html = crate::render_markdown_html("# Hello *frosh*", &options).unwrap();
+        assert!(html.contains("<h1"), "{html}");
+        assert_eq!(slugify_heading("Hello, frosh!"), "hello-frosh");
+        let toc = extract_toc("# One\n\n## Two\n", &options);
+        assert_eq!(toc.len(), 1);
+        assert_eq!(toc[0].children.len(), 1);
     }
 }

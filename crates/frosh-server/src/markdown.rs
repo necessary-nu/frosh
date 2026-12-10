@@ -436,6 +436,33 @@ mod tests {
     };
     use crate::App;
 
+    // [spec:frosh:req:ssr.markdown.optional/test]
+    #[test]
+    fn markdown_dependencies_come_only_with_the_feature() {
+        let server = include_str!("../Cargo.toml");
+        assert!(server.contains(r#"default = ["markdown"]"#));
+        for dependency in [
+            "markdawn",
+            "ntreesitter-catalog",
+            "serde_yaml",
+            "unicode-normalization",
+        ] {
+            assert!(
+                server.contains(&format!(
+                    "{dependency} = {{ workspace = true, optional = true }}"
+                )),
+                "{dependency} must be optional"
+            );
+            assert!(server.contains(&format!("\"dep:{dependency}\"")));
+        }
+        let umbrella = include_str!("../../frosh/Cargo.toml");
+        assert!(umbrella.contains(r#"markdown = ["frosh-server/markdown"]"#));
+        let workspace = include_str!("../../../Cargo.toml");
+        assert!(workspace.contains(
+            r#"frosh-server = { path = "crates/frosh-server", default-features = false }"#
+        ));
+    }
+
     #[derive(Debug, Deserialize, PartialEq, Eq)]
     struct DocMeta {
         id: String,

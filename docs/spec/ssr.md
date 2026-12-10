@@ -67,3 +67,10 @@
 > slugification and nested table-of-contents extraction, Dioxus `Element`
 > and HTML rendering, and tree-sitter syntax highlighting via `markdawn`'s
 > `Highlighter`.
+
+> [spec:frosh:req:ssr.markdown.optional]
+> The Markdown pipeline MUST sit behind a `markdown` feature of `frosh-server`
+> and of `frosh`, on by default. Without it, neither crate depends on
+> `markdawn`, `ntreesitter-catalog`, `serde_yaml`, or `unicode-normalization`,
+> and neither exports the pipeline's types or functions, so an app that renders
+> no Markdown builds without them.

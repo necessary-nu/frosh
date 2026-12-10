@@ -154,10 +154,15 @@ pub fn generate_islands_manifest(islands: &[DiscoveredIsland]) -> String {
 // [spec:frosh:req:islands.client-boot]
 // [spec:frosh:req:cli.generated-cfgs]
 pub fn generate_island_registry(islands: &[DiscoveredIsland]) -> String {
-    let mut out = String::from(
+    let binding = if islands.is_empty() {
+        "let registry"
+    } else {
+        "let mut registry"
+    };
+    let mut out = format!(
         "#[cfg(browser)]\n\
-         pub fn build_island_registry() -> ::frosh::IslandRegistry {\n\
-             let mut registry = ::frosh::IslandRegistry::default();\n",
+         pub fn build_island_registry() -> ::frosh::IslandRegistry {{\n\
+             {binding} = ::frosh::IslandRegistry::default();\n"
     );
     for island in islands {
         let prefix = if island.module_path.is_empty() {
@@ -250,5 +255,14 @@ mod tests {
         assert!(!registry_src.contains("target_arch"));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    // [spec:frosh:req:islands.client-boot/test]
+    #[test]
+    fn island_less_apps_get_a_warning_free_registry() {
+        let registry_src = generate_island_registry(&[]);
+        assert!(registry_src.contains("let registry = ::frosh::IslandRegistry::default();"));
+        assert!(!registry_src.contains("let mut registry"));
+        assert!(!registry_src.contains("registry.register("));
     }
 }

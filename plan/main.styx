@@ -475,6 +475,21 @@ children (
                     }
                 )
             }
+
+            {
+                id islands.empty-registry
+                title "Generate a warning-free island registry for apps without Rust islands"
+                kind @fix
+                sealed true
+                log (
+                    {
+                        at 2026-12-10T11:39:12.809793Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Done (nplan complete)"
+                    }
+                )
+            }
         )
     }
 

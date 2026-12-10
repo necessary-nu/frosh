@@ -4,6 +4,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 pub const FROSH_CLI_ENV: &str = "FROSH_CLI";
+/// Set by `frosh build --embed` to the generated `embedded_assets.rs` module.
+pub const FROSH_EMBEDDED_ASSETS_ENV: &str = "FROSH_EMBEDDED_ASSETS";
 
 use crate::islands::{
     DiscoveredIsland, discover_islands, generate_island_registry, generate_islands_manifest,
@@ -34,6 +36,7 @@ pub struct Builder {
     emit_cargo_directives: bool,
     require_frosh_cli: bool,
     frosh_cli_override: Option<Option<String>>,
+    embedded_assets_override: Option<Option<String>>,
     parent_args_override: Option<Vec<String>>,
 }
 
@@ -55,6 +58,7 @@ impl Builder {
             emit_cargo_directives: true,
             require_frosh_cli: true,
             frosh_cli_override: None,
+            embedded_assets_override: None,
             parent_args_override: None,
         }
     }
@@ -105,6 +109,11 @@ impl Builder {
         self
     }
 
+    pub fn embedded_assets_env(mut self, value: Option<impl Into<String>>) -> Self {
+        self.embedded_assets_override = Some(value.map(Into::into));
+        self
+    }
+
     pub fn parent_args<I, S>(mut self, args: I) -> Self
     where
         I: IntoIterator<Item = S>,
@@ -116,6 +125,7 @@ impl Builder {
 
     // [spec:frosh:req:cli.build-helper]
     // [spec:frosh:req:cli.guard-cargo-build]
+    // [spec:frosh:req:cli.embedded-assets-cfg]
     pub fn run(self) -> io::Result<BuildReport> {
         let frosh_cli_val = match self.frosh_cli_override {
             Some(v) => v,
@@ -124,6 +134,11 @@ impl Builder {
         let has_frosh_cli = frosh_cli_val
             .as_deref()
             .is_some_and(|v| !v.trim().is_empty());
+        let has_embedded_assets = match self.embedded_assets_override {
+            Some(v) => v,
+            None => env::var(FROSH_EMBEDDED_ASSETS_ENV).ok(),
+        }
+        .is_some_and(|v| !v.trim().is_empty());
 
         if self.require_frosh_cli && !has_frosh_cli {
             let parent_args = match self.parent_args_override {
@@ -185,6 +200,13 @@ impl Builder {
         ];
         if has_frosh_cli {
             directives.push("cargo::rustc-cfg=frosh_cli".to_owned());
+        }
+        directives.push(format!(
+            "cargo::rerun-if-env-changed={FROSH_EMBEDDED_ASSETS_ENV}"
+        ));
+        directives.push("cargo::rustc-check-cfg=cfg(frosh_embedded_assets)".to_owned());
+        if has_embedded_assets && !is_browser {
+            directives.push("cargo::rustc-cfg=frosh_embedded_assets".to_owned());
         }
 
         let islands = discover_islands(&manifest_dir)?;
@@ -323,7 +345,7 @@ fn read_parent_cmdline() -> Option<Vec<String>> {
 #[cfg(all(unix, not(target_os = "linux")))]
 fn read_parent_cmdline() -> Option<Vec<String>> {
     let ppid = std::os::unix::process::parent_id();
-    let out = Command::new("ps")
+    let out = std::process::Command::new("ps")
         .args(["-o", "args=", "-p", &ppid.to_string()])
         .output()
         .ok()?;
@@ -448,6 +470,37 @@ mod tests {
         );
         let minified = fs::read_to_string(root.join("static/styles.css")).unwrap();
         assert!(minified.contains("body{color:#111}"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    // [spec:frosh:req:cli.embedded-assets-cfg/test]
+    #[test]
+    fn embedded_assets_cfg_tracks_embed_server_builds() {
+        let (root, out) = temp_project("embed-cfg");
+        let run = |arch: &str, module: Option<&str>| {
+            Builder::new()
+                .manifest_dir(&root)
+                .out_dir(&out)
+                .target_arch(arch)
+                .embedded_assets_env(module)
+                .emit_cargo_directives(false)
+                .run()
+                .expect("build")
+                .directives
+        };
+        let cfg = "cargo::rustc-cfg=frosh_embedded_assets".to_owned();
+
+        let embed = run("aarch64", Some("/abs/dist/embedded_assets.rs"));
+        assert!(embed.contains(&cfg));
+        assert!(embed.contains(&"cargo::rustc-check-cfg=cfg(frosh_embedded_assets)".to_owned()));
+        assert!(embed.contains(&"cargo::rerun-if-env-changed=FROSH_EMBEDDED_ASSETS".to_owned()));
+
+        let plain = run("aarch64", None);
+        assert!(!plain.contains(&cfg));
+        assert!(plain.contains(&"cargo::rustc-check-cfg=cfg(frosh_embedded_assets)".to_owned()));
+
+        assert!(!run("wasm32", Some("/abs/dist/embedded_assets.rs")).contains(&cfg));
 
         let _ = fs::remove_dir_all(&root);
     }

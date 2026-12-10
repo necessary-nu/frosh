@@ -716,6 +716,38 @@ children (
                     }
                 )
             }
+
+            {
+                id cli.macos-guard-build
+                title "Build frosh-build on macOS: qualify Command in the parent-cmdline guard"
+                kind @fix
+                sealed true
+                log (
+                    {
+                        at 2026-12-10T10:56:53.255051Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Done (nplan complete)"
+                    }
+                )
+            }
+
+            {
+                id cli.embed-module
+                title "Make frosh build --embed compile: absolute module path, ::frosh paths, chained inserts, frosh_embedded_assets cfg"
+                kind @fix
+                implements {
+                    main ([spec:frosh:req:cli.embedded-assets-cfg])
+                }
+                log (
+                    {
+                        at 2026-12-10T10:56:53.005473Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
+            }
         )
     }
 

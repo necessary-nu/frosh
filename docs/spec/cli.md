@@ -46,6 +46,21 @@
 > so applications can use `#[cfg(browser)]`, `#[cfg(server)]`, and
 > `cfg!(browser)` cleanly without `target_arch` boilerplate.
 
+> [spec:frosh:req:cli.generated-cfgs]
+> Code that `frosh-build` and the `frosh` CLI generate into an application
+> (the routes module, the island registry, and the `include_islands!`
+> expansion) MUST gate server-only items with `#[cfg(server)]` and
+> browser-only items with `#[cfg(browser)]`, and MUST NOT gate them on
+> `target_arch`.
+
+> [spec:frosh:req:cli.embedded-assets-cfg]
+> `frosh_build::build()` MUST declare the `frosh_embedded_assets` cfg and
+> rebuild when `FROSH_EMBEDDED_ASSETS` changes, and MUST set
+> `cargo::rustc-cfg=frosh_embedded_assets` for a native build when
+> `FROSH_EMBEDDED_ASSETS` is set, so an application can include the
+> generated module under `#[cfg(frosh_embedded_assets)]` and still build
+> without `--embed`.
+
 > [spec:frosh:req:cli.guard-cargo-build]
 > `frosh build` and `frosh dev` MUST set `FROSH_CLI` on every `cargo`
 > invocation they spawn, and `frosh_build::build()` MUST reject direct

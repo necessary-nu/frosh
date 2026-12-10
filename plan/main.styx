@@ -427,6 +427,21 @@ children (
                     }
                 )
             }
+
+            {
+                id islands.wasm-tracing-off
+                title "Compile tracing callsites out of release WASM island bundles"
+                kind @perf
+                sealed true
+                log (
+                    {
+                        at 2026-12-10T11:12:06.18174Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Done (nplan complete)"
+                    }
+                )
+            }
         )
     }
 

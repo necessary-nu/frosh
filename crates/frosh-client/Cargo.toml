@@ -12,6 +12,9 @@ serde_json.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 dioxus-web.workspace = true
+# Compiles every tracing callsite out of release WASM; Dioxus logs heavily
+# and its messages and formatting code cost about 30 KB.
+tracing = { workspace = true, features = ["release_max_level_off"] }
 wasm-bindgen.workspace = true
 wasm-bindgen-futures = "0.4"
 web-sys.workspace = true

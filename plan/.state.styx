@@ -106,6 +106,7 @@ derived_priorities (
     {id islands.macro-ssr, priority 2, derived_at 2026-12-06T16:43:30.950911Z}
     {id islands.signals, priority 4, derived_at 2026-12-06T16:43:30.950911Z}
     {id islands.slots, priority 4, derived_at 2026-12-06T16:43:30.950911Z}
+    {id islands.wasm-tracing-off, priority 0, derived_at 2026-12-10T11:12:07.276619Z}
     {id kitchen-sink.browser-e2e, priority 8, derived_at 2026-12-06T18:40:22.968512Z}
     {id kitchen-sink.suite, priority 7, derived_at 2026-12-06T16:43:30.950911Z}
     {id partials.ancestor-aria-current, priority 0, derived_at 2026-12-10T11:01:04.00757Z}
@@ -130,6 +131,7 @@ derived_priorities (
 assertions (
     {id partials.traversal-swap, kind @doing, author "brendan@necessary.nu", at 2026-12-10T06:40:21.775594618Z}
     {id cli.macos-guard-build, kind @complete, author "brendan@necessary.nu", at 2026-12-10T10:56:53.255051Z}
+    {id islands.wasm-tracing-off, kind @complete, author "brendan@necessary.nu", at 2026-12-10T11:12:06.18174Z}
 )
 
 impl_evidence (

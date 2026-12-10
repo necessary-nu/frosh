@@ -2,6 +2,7 @@ pub use dioxus;
 pub use frosh_core::*;
 pub use frosh_macros::island;
 
+// [spec:frosh:req:cli.generated-cfgs]
 #[macro_export]
 macro_rules! include_islands {
     () => {
@@ -10,7 +11,7 @@ macro_rules! include_islands {
             include!(concat!(env!("OUT_DIR"), "/frosh_generated.rs"));
         }
 
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(browser)]
         pub use generated::{build_island_registry, frosh_hydrate_document, frosh_hydrate_root};
     };
 }

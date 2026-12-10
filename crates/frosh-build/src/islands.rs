@@ -152,9 +152,10 @@ pub fn generate_islands_manifest(islands: &[DiscoveredIsland]) -> String {
 }
 
 // [spec:frosh:req:islands.client-boot]
+// [spec:frosh:req:cli.generated-cfgs]
 pub fn generate_island_registry(islands: &[DiscoveredIsland]) -> String {
     let mut out = String::from(
-        "#[cfg(target_arch = \"wasm32\")]\n\
+        "#[cfg(browser)]\n\
          pub fn build_island_registry() -> ::frosh::IslandRegistry {\n\
              let mut registry = ::frosh::IslandRegistry::default();\n",
     );
@@ -177,13 +178,13 @@ pub fn generate_island_registry(islands: &[DiscoveredIsland]) -> String {
     out.push_str(
         "    registry\n\
          }\n\n\
-         #[cfg(target_arch = \"wasm32\")]\n\
+         #[cfg(browser)]\n\
          #[::frosh::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = ::frosh::wasm_bindgen)]\n\
          pub fn frosh_hydrate_document() -> ::core::result::Result<usize, ::frosh::wasm_bindgen::JsValue> {\n\
              ::frosh::install_global_registry(build_island_registry());\n\
              ::frosh::hydrate_document_global().map_err(|e| ::frosh::wasm_bindgen::JsValue::from_str(&e))\n\
          }\n\n\
-         #[cfg(target_arch = \"wasm32\")]\n\
+         #[cfg(browser)]\n\
          #[::frosh::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = ::frosh::wasm_bindgen)]\n\
          pub fn frosh_hydrate_root(\n\
              root: ::frosh::web_sys::Node,\n\
@@ -204,6 +205,7 @@ mod tests {
     use super::{discover_islands, generate_island_registry, generate_islands_manifest};
 
     // [spec:frosh:req:islands.discovery/test]
+    // [spec:frosh:req:cli.generated-cfgs/test]
     #[test]
     fn discovers_snake_and_pascal_islands_and_colocated() {
         let unique = SystemTime::now()
@@ -244,6 +246,8 @@ mod tests {
         assert!(registry_src.contains("crate::islands::counter_box::__frosh_hydrate_counter_box"));
         assert!(registry_src.contains("pub fn frosh_hydrate_document()"));
         assert!(registry_src.contains("pub fn frosh_hydrate_root("));
+        assert_eq!(registry_src.matches("#[cfg(browser)]").count(), 3);
+        assert!(!registry_src.contains("target_arch"));
 
         let _ = fs::remove_dir_all(&dir);
     }

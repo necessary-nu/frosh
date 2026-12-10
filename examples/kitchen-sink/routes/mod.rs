@@ -2,31 +2,31 @@
 // Regenerate with `frosh gen` (also run automatically by `frosh dev` and `frosh build`).
 #![allow(dead_code, unused_imports)]
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(server)]
 #[path = "_app.rs"]
 pub mod _app;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(server)]
 #[path = "_error.rs"]
 pub mod _error;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(server)]
 #[path = "_layout.rs"]
 pub mod _layout;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(server)]
 #[path = "_middleware.rs"]
 pub mod _middleware;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(server)]
 #[path = "blog/_error.rs"]
 pub mod blog_error;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(server)]
 #[path = "blog/_middleware.rs"]
 pub mod blog_middleware;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(server)]
 #[path = "blog/[slug].rs"]
 pub mod blog_slug;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(server)]
 #[path = "docs/[...path].rs"]
 pub mod docs_path_all;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(server)]
 #[path = "(marketing)/about.rs"]
 pub mod marketing_about;
 
@@ -46,7 +46,7 @@ impl RoutesBlogSlugParams {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(server)]
 impl ::frosh::FromParams for RoutesBlogSlugParams {
     fn from_params(
         map: &::std::collections::HashMap<String, String>,
@@ -73,7 +73,7 @@ impl RoutesDocsPathParams {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(server)]
 impl ::frosh::FromParams for RoutesDocsPathParams {
     fn from_params(
         map: &::std::collections::HashMap<String, String>,
@@ -134,7 +134,7 @@ pub const ROUTE_MANIFEST: &[RouteManifestEntry] = &[
     },
 ];
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(server)]
 pub fn build_fs_router() -> ::frosh::FsRouter<crate::app::AppState> {
     let mut router = ::frosh::FsRouter::default();
     router = router.route(::frosh::FsRoute::page("/about", marketing_about::page));

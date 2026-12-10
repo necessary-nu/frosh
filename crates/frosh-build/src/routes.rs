@@ -369,6 +369,7 @@ fn route_struct_name(module_path: &str) -> String {
 
 // [spec:frosh:req:routing.typed-params]
 // [spec:frosh:req:routing.optional-segments]
+// [spec:frosh:req:cli.generated-cfgs]
 pub fn generate_typed_params(tree: &RouteTree) -> String {
     let mut out = String::new();
     for r in &tree.routes {
@@ -409,7 +410,7 @@ pub fn generate_typed_params(tree: &RouteTree) -> String {
         }
         out.push_str("        })\n    }\n}\n\n");
         out.push_str(&format!(
-            "#[cfg(not(target_arch = \"wasm32\"))]\nimpl ::frosh::FromParams for {struct_name} {{\n    fn from_params(\n        map: &::std::collections::HashMap<String, String>,\n    ) -> Result<Self, ::frosh::HttpError> {{\n        Self::from_map(map).map_err(|msg| {{\n            ::frosh::HttpError::new(::frosh::poem::http::StatusCode::BAD_REQUEST, msg)\n        }})\n    }}\n}}\n\n"
+            "#[cfg(server)]\nimpl ::frosh::FromParams for {struct_name} {{\n    fn from_params(\n        map: &::std::collections::HashMap<String, String>,\n    ) -> Result<Self, ::frosh::HttpError> {{\n        Self::from_map(map).map_err(|msg| {{\n            ::frosh::HttpError::new(::frosh::poem::http::StatusCode::BAD_REQUEST, msg)\n        }})\n    }}\n}}\n\n"
         ));
     }
     out
@@ -803,6 +804,7 @@ fn build_route_bindings(
 // [spec:frosh:req:routing.generated-module]
 // [spec:frosh:req:routing.auto-router-codegen]
 // [spec:frosh:req:ssr.context-layouts]
+// [spec:frosh:req:cli.generated-cfgs]
 pub fn generate_routes_module(tree: &RouteTree, state_type: &str) -> io::Result<String> {
     let mut used = BTreeSet::new();
     let mut conv_mod_names: BTreeMap<String, (String, BTreeMap<String, usize>)> = BTreeMap::new();
@@ -837,7 +839,7 @@ pub fn generate_routes_module(tree: &RouteTree, state_type: &str) -> io::Result<
     let mut mod_decls = String::new();
     for (ident, rel) in &sorted_mods {
         mod_decls.push_str(&format!(
-            "#[cfg(not(target_arch = \"wasm32\"))]\n#[path = \"{rel}\"]\npub mod {ident};\n"
+            "#[cfg(server)]\n#[path = \"{rel}\"]\npub mod {ident};\n"
         ));
     }
 
@@ -855,7 +857,7 @@ pub fn generate_routes_module(tree: &RouteTree, state_type: &str) -> io::Result<
          #![allow(dead_code, unused_imports)]\n\n\
          {mod_decls}\n\
          {manifest}\n\
-         #[cfg(not(target_arch = \"wasm32\"))]\n\
+         #[cfg(server)]\n\
          pub fn build_fs_router() -> ::frosh::FsRouter<{state_type}> {{\n\
          {router_body}\
          }}\n"
@@ -901,6 +903,7 @@ pub fn write_routes_module(
 
 // [spec:frosh:req:routing.auto-router-codegen]
 // [spec:frosh:req:ssr.context-layouts]
+// [spec:frosh:req:cli.generated-cfgs]
 pub fn generate_fs_router(tree: &RouteTree, state_type: &str) -> io::Result<String> {
     let mut conv_mod_names: BTreeMap<String, (String, BTreeMap<String, usize>)> = BTreeMap::new();
     let mut route_mod_names: BTreeMap<usize, (String, BTreeMap<String, usize>)> = BTreeMap::new();
@@ -943,13 +946,13 @@ pub fn generate_fs_router(tree: &RouteTree, state_type: &str) -> io::Result<Stri
     };
 
     Ok(format!(
-        "#[cfg(not(target_arch = \"wasm32\"))]\n\
+        "#[cfg(server)]\n\
          #[allow(dead_code)]\n\
          {routes_root_attr}\
          pub mod __frosh_routes {{\n\
          {mod_decls}\
          }}\n\n\
-         #[cfg(not(target_arch = \"wasm32\"))]\n\
+         #[cfg(server)]\n\
          pub fn build_fs_router() -> ::frosh::FsRouter<{state_type}> {{\n\
              let mut router = ::frosh::FsRouter::default();\n\
          {route_bindings}\
@@ -1108,6 +1111,7 @@ mod tests {
     }
 
     // [spec:frosh:req:routing.auto-router-codegen/test]
+    // [spec:frosh:req:cli.generated-cfgs/test]
     #[test]
     fn generate_fs_router_wires_conventions_and_handlers() {
         let unique = SystemTime::now()
@@ -1157,6 +1161,9 @@ mod tests {
         assert!(code.contains(".with_layout(__frosh_routes::"));
         assert!(code.contains(".with_middlewares(__frosh_routes::"));
         assert!(code.contains(".with_error_handler(__frosh_routes::"));
+        assert!(code.contains("#[cfg(server)]\n#[allow(dead_code)]\n"));
+        assert!(code.contains("#[cfg(server)]\npub fn build_fs_router()"));
+        assert!(!code.contains("target_arch"));
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -1268,6 +1275,7 @@ mod tests {
     }
 
     // [spec:frosh:req:routing.generated-module/test]
+    // [spec:frosh:req:cli.generated-cfgs/test]
     #[test]
     fn generated_routes_module_uses_relative_paths() {
         let unique = SystemTime::now()
@@ -1335,6 +1343,10 @@ mod tests {
             code.contains("pub fn build_fs_router() -> ::frosh::FsRouter<crate::state::AppState>")
         );
         assert!(code.contains("pub const ROUTE_MANIFEST: &[RouteManifestEntry]"));
+        assert!(code.contains("#[cfg(server)]\n#[path = \"_app.rs\"]\npub mod _app;"));
+        assert!(code.contains("#[cfg(server)]\npub fn build_fs_router()"));
+        assert!(code.contains("#[cfg(server)]\nimpl ::frosh::FromParams for "));
+        assert!(!code.contains("target_arch"));
         assert!(!code.contains(&dir.to_string_lossy().into_owned()));
 
         let tree = scan_routes(&dir).unwrap();

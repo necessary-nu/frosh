@@ -59,7 +59,7 @@ web-sys = { version = "0.3", features = ["Document", "DocumentFragment", "Elemen
 frosh-core = { path = "crates/frosh-core" }
 frosh-macros = { path = "crates/frosh-macros" }
 frosh-build = { path = "crates/frosh-build" }
-frosh-server = { path = "crates/frosh-server" }
+frosh-server = { path = "crates/frosh-server", default-features = false }
 frosh-client = { path = "crates/frosh-client" }
 frosh-cli = { path = "crates/frosh-cli" }
 frosh = { path = "crates/frosh" }

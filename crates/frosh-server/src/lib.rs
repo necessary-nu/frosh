@@ -9,6 +9,8 @@ mod fs_routes;
 mod info;
 pub mod js_bridge;
 mod layout;
+// [spec:frosh:req:ssr.markdown.optional]
+#[cfg(feature = "markdown")]
 pub mod markdown;
 mod middleware_list;
 pub mod otel;
@@ -39,7 +41,10 @@ pub use js_bridge::{
     resolve_js_runtime,
 };
 pub use layout::{LayoutChain, LayoutFn, RouteConfig, RsxLayoutChain, RsxLayoutFn};
+// [spec:frosh:req:ssr.markdown.optional]
+#[cfg(feature = "markdown")]
 pub use markdawn;
+#[cfg(feature = "markdown")]
 pub use markdown::{
     MarkdownError, MarkdownOptions, ParsedMarkdown, TocEntry, extract_toc, parse_frontmatter,
     parse_markdown, render_markdown_element, render_markdown_html, slugify_heading,

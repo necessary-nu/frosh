@@ -13,6 +13,13 @@
 > `static/` files and compiled client island and runtime assets directly
 > from the executable with identical `ETag` and caching headers.
 
+> [spec:frosh:req:assets.directory-index]
+> As in Fresh, a request for a non-root path naming a directory, with no
+> trailing slash, MUST be served that directory's `index.html` by
+> `static_files()`, from disk and from embedded assets alike. A path with a
+> trailing slash, and the root `/`, MUST NOT be served an `index.html`;
+> they fall through to the routes.
+
 ## Asset Fingerprinting & Auto-Lock
 
 > [spec:frosh:req:assets.url-helpers]

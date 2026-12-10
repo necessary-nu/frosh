@@ -548,6 +548,23 @@ children (
                     }
                 )
             }
+
+            {
+                id assets.directory-index
+                title "Serve dir/index.html at /dir from disk and embedded assets, as Fresh does"
+                kind @feat
+                implements {
+                    main ([spec:frosh:req:assets.directory-index])
+                }
+                log (
+                    {
+                        at 2026-12-10T11:00:02.11767Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
+            }
         )
     }
 

@@ -196,6 +196,7 @@ fn build_asset_headers(
 
 // [spec:frosh:req:assets.static-serving]
 // [spec:frosh:req:assets.single-binary-embed]
+// [spec:frosh:req:assets.directory-index]
 impl<S: Clone + Send + Sync + 'static> Middleware<S> for StaticFilesMiddleware {
     fn call(&self, ctx: Context<S>) -> BoxFuture<'static, RouteResult> {
         let source = match &self.source {
@@ -224,11 +225,17 @@ impl<S: Clone + Send + Sync + 'static> Middleware<S> for StaticFilesMiddleware {
                 .and_then(|v| v.to_str().ok())
                 .map(ToOwned::to_owned);
             let query_hash = extract_frosh_query_hash(ctx.url().query()).map(ToOwned::to_owned);
+            // As in Fresh, `/dir` (never `/dir/`) serves `dir/index.html`.
+            let directory_index = !ctx.url().path().ends_with('/');
 
             match source {
                 StaticSource::Embedded(assets) => {
                     let key = rel.to_string_lossy().replace('\\', "/");
-                    let Some(entry) = assets.get(&key) else {
+                    let index_key = format!("{key}/index.html");
+                    let Some(entry) = assets
+                        .get(&key)
+                        .or_else(|| directory_index.then(|| assets.get(&index_key)).flatten())
+                    else {
                         return ctx.next().await;
                     };
                     let etag = format!("\"{}\"", entry.hash);
@@ -257,7 +264,7 @@ impl<S: Clone + Send + Sync + 'static> Middleware<S> for StaticFilesMiddleware {
                     let Ok(canon_root) = tokio::fs::canonicalize(&root).await else {
                         return ctx.next().await;
                     };
-                    let Ok(canon_file) = tokio::fs::canonicalize(&candidate).await else {
+                    let Ok(mut canon_file) = tokio::fs::canonicalize(&candidate).await else {
                         return ctx.next().await;
                     };
                     if !canon_file.starts_with(&canon_root) {
@@ -265,9 +272,26 @@ impl<S: Clone + Send + Sync + 'static> Middleware<S> for StaticFilesMiddleware {
                             .status(StatusCode::FORBIDDEN)
                             .body("Forbidden"));
                     }
-                    let Ok(meta) = tokio::fs::metadata(&canon_file).await else {
+                    let Ok(mut meta) = tokio::fs::metadata(&canon_file).await else {
                         return ctx.next().await;
                     };
+                    if meta.is_dir() && directory_index {
+                        let Ok(index) =
+                            tokio::fs::canonicalize(canon_file.join("index.html")).await
+                        else {
+                            return ctx.next().await;
+                        };
+                        if !index.starts_with(&canon_root) {
+                            return Ok(Response::builder()
+                                .status(StatusCode::FORBIDDEN)
+                                .body("Forbidden"));
+                        }
+                        let Ok(index_meta) = tokio::fs::metadata(&index).await else {
+                            return ctx.next().await;
+                        };
+                        canon_file = index;
+                        meta = index_meta;
+                    }
                     if !meta.is_file() {
                         return ctx.next().await;
                     }
@@ -433,5 +457,61 @@ mod tests {
             .send()
             .await;
         not_mod.assert_status(StatusCode::NOT_MODIFIED);
+    }
+
+    // [spec:frosh:req:assets.directory-index/test]
+    #[tokio::test]
+    async fn directory_paths_serve_their_index_html() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("frosh-static-index-{unique}"));
+        fs::create_dir_all(dir.join("talk/img")).unwrap();
+        fs::write(dir.join("index.html"), "<p>root</p>").unwrap();
+        fs::write(dir.join("talk/index.html"), "<p>talk</p>").unwrap();
+
+        let client = App::<()>::new()
+            .with(static_files(&dir))
+            .get("/", |_ctx| async { "route-root" })
+            .test_client();
+
+        let res = client.get("/talk").send().await;
+        res.assert_status_is_ok();
+        res.assert_header(header::CONTENT_TYPE, "text/html; charset=utf-8");
+        res.assert_text("<p>talk</p>").await;
+
+        client
+            .get("/talk/")
+            .send()
+            .await
+            .assert_status(StatusCode::NOT_FOUND);
+        client
+            .get("/talk/img")
+            .send()
+            .await
+            .assert_status(StatusCode::NOT_FOUND);
+        client.get("/").send().await.assert_text("route-root").await;
+
+        let embedded = EmbeddedAssets::default()
+            .insert("/index.html", b"<p>root</p>")
+            .insert("/talk/index.html", b"<p>talk</p>");
+        let client = App::<()>::new()
+            .with(static_files_embedded(embedded))
+            .get("/", |_ctx| async { "route-root" })
+            .test_client();
+
+        let res = client.get("/talk").send().await;
+        res.assert_status_is_ok();
+        res.assert_header(header::CONTENT_TYPE, "text/html; charset=utf-8");
+        res.assert_text("<p>talk</p>").await;
+        client
+            .get("/talk/")
+            .send()
+            .await
+            .assert_status(StatusCode::NOT_FOUND);
+        client.get("/").send().await.assert_text("route-root").await;
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

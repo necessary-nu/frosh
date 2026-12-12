@@ -15,9 +15,9 @@
 > `PascalCase` filenames and component names) and emit a compiled island
 > registry manifest.
 
-> [spec:frosh:req:islands.ssr-boundary]
+> [spec:frosh:req:islands.ssr-boundary+1]
 > When rendering an outermost `#[island]` on the server, Frosh MUST render
-> an isolated Dioxus `VirtualDom` with `dioxus-ssr` `pre_render = true`,
+> an isolated Dioxus `VirtualDom` with `dioxus-ssr`,
 > wrap the output in `<frosh-island data-frosh-island="<name>" data-frosh-id="<id>" style="display:contents">`
 > (or the configured `wrapper` element), and serialize all `serde` props
 > into the page's `__FROSH_STATE__` JSON payload.

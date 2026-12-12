@@ -411,7 +411,7 @@ impl<S: Clone + Send + Sync + 'static> Context<S> {
         )
     }
 
-    // [spec:frosh:req:ssr.render-html]
+    // [spec:frosh:req:ssr.render-html+1]
     pub fn render(&self, element: Element) -> Response {
         self.render_with(element, RenderOptions::default())
     }

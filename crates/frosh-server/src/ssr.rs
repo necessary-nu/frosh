@@ -266,7 +266,7 @@ impl RenderOptions {
     }
 }
 
-// [spec:frosh:req:ssr.render-html]
+// [spec:frosh:req:ssr.render-html+1]
 pub fn render_element(element: Element) -> String {
     dioxus_ssr::render_element(element)
 }
@@ -512,7 +512,7 @@ mod tests {
         assert_eq!(resp.headers().get(header::ALLOW).unwrap(), "GET, HEAD");
     }
 
-    // [spec:frosh:req:ssr.render-html/test]
+    // [spec:frosh:req:ssr.render-html+1/test]
     #[tokio::test]
     async fn context_render_outputs_clean_html_with_no_scripts() {
         let client = App::<()>::new()

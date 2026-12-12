@@ -8,10 +8,9 @@
 > message, and optional source error, implementing
 > `poem::error::ResponseError`.
 
-> [spec:frosh:req:ssr.render-html]
-> `Context::render` MUST render a Dioxus `Element` tree via `dioxus-ssr`
-> with `pre_render = false` outside islands, returning
-> `Content-Type: text/html; charset=utf-8` with `200 OK` (or caller
+> [spec:frosh:req:ssr.render-html+1]
+> `Context::render` MUST render a Dioxus `Element` tree via `dioxus-ssr`,
+> returning `Content-Type: text/html; charset=utf-8` with `200 OK` (or caller
 > status and header overrides). Pages with no islands and no
 > `f-client-nav` opt-in MUST emit zero script or WASM tags.
 

@@ -52,7 +52,7 @@ pub fn AccordionShell(title: String, body: Slot) -> Element {
     }
 }
 
-// [spec:frosh:req:islands.ssr-boundary/test]
+// [spec:frosh:req:islands.ssr-boundary+1/test]
 #[tokio::test]
 async fn island_renders_boundary_wrapper_and_state_payload() {
     let client = App::<()>::new()

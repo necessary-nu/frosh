@@ -281,7 +281,7 @@ mod ssr_support {
         )
     }
 
-    // [spec:frosh:req:islands.ssr-boundary]
+    // [spec:frosh:req:islands.ssr-boundary+1]
     pub fn render_island_boundary<P, M>(
         name: &str,
         wrapper: Option<&str>,
@@ -370,7 +370,7 @@ mod ssr_support {
             .replace('>', "&gt;")
     }
 
-    // [spec:frosh:req:islands.ssr-boundary]
+    // [spec:frosh:req:islands.ssr-boundary+1]
     pub fn collect_islands<F: FnOnce() -> String>(render_fn: F) -> CollectedRender {
         let prev = COLLECTOR.with(|cell| cell.borrow_mut().replace(IslandCollector::default()));
         let mut html = render_fn();

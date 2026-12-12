@@ -1,86 +1,86 @@
-schema_version 7
+schema_version 8
 
 last_sync_at 2026-12-07T14:42:31.972198Z
 
 rule_versions (
-    {id app.base-path, version 0}
-    {id app.builder, version 0}
-    {id app.error-and-not-found, version 0}
-    {id app.layout-hooks, version 0}
-    {id app.method-routing, version 0}
-    {id app.middleware-chain, version 0}
-    {id app.mount-app, version 0}
-    {id app.redirect-safety, version 0}
-    {id app.response-compression, version 0}
-    {id app.trailing-slashes, version 0}
-    {id app.trust-proxy, version 0}
-    {id assets.auto-img-lock, version 0}
-    {id assets.directory-index, version 0}
-    {id assets.precompressed, version 0}
-    {id assets.scss-compile, version 0}
-    {id assets.single-binary-embed, version 0}
-    {id assets.static-serving, version 0}
-    {id assets.url-helpers, version 0}
-    {id cli.build-helper, version 0}
-    {id cli.dual-target-build, version 0}
-    {id cli.embedded-assets-cfg, version 0}
-    {id cli.generated-cfgs, version 0}
-    {id cli.guard-cargo-build, version 0}
-    {id cli.init, version 0}
-    {id cli.single-binary-output, version 0}
-    {id cli.smart-dev-watcher, version 0}
-    {id islands.attribute, version 0}
-    {id islands.client-boot, version 0}
-    {id islands.client-head, version 0}
-    {id islands.control-flow-helpers, version 0}
-    {id islands.discovery, version 0}
-    {id islands.is-browser, version 0}
-    {id islands.js-bundle, version 0}
-    {id islands.js-island, version 0}
-    {id islands.js-server-bridge, version 0}
-    {id islands.outermost-nesting, version 0}
-    {id islands.real-hydration, version 0}
-    {id islands.shared-signal, version 0}
-    {id islands.signal-sync, version 0}
-    {id islands.slot-reviver, version 0}
-    {id islands.slot-type, version 0}
-    {id islands.ssr-boundary, version 0}
-    {id kitchen-sink.browser-e2e, version 0}
-    {id kitchen-sink.fresh2-parity, version 0}
-    {id partials.ancestor-aria-current, version 0}
-    {id partials.client-nav, version 0}
-    {id partials.f-partial-and-transitions, version 0}
-    {id partials.indicator-and-active-links, version 0}
-    {id partials.island-reconciliation, version 0}
-    {id partials.marker-format, version 0}
-    {id partials.server-protocol, version 0}
-    {id partials.swap-modes-and-head, version 0}
-    {id routing.auto-get-and-methods, version 0}
-    {id routing.auto-router-codegen, version 0}
-    {id routing.codegen-determinism, version 0}
-    {id routing.file-conventions, version 0}
-    {id routing.generated-module, version 0}
-    {id routing.middleware-forms, version 0}
-    {id routing.optional-segments, version 0}
-    {id routing.specificity, version 0}
-    {id routing.typed-params, version 0}
-    {id runtime-net.opentelemetry, version 0}
-    {id runtime-net.websocket-upgrade, version 0}
-    {id security.cors, version 0}
-    {id security.csp, version 0}
-    {id security.csrf, version 0}
-    {id security.ip-filter, version 0}
-    {id security.trailing-slashes, version 0}
-    {id ssr.async-pages, version 0}
-    {id ssr.context-layouts, version 0}
-    {id ssr.head-component, version 0}
-    {id ssr.head-dedup, version 0}
-    {id ssr.http-errors, version 0}
-    {id ssr.markdown, version 0}
-    {id ssr.markdown.optional, version 0}
-    {id ssr.render-html, version 0}
-    {id ssr.shell-and-layouts, version 0}
-    {id ssr.streaming-suspense, version 0}
+    {id frosh:def:app.builder, version 0}
+    {id frosh:def:islands.attribute, version 0}
+    {id frosh:def:islands.control-flow-helpers, version 0}
+    {id frosh:def:islands.is-browser, version 0}
+    {id frosh:def:islands.shared-signal, version 0}
+    {id frosh:def:islands.slot-type, version 0}
+    {id frosh:def:ssr.head-component, version 0}
+    {id frosh:def:ssr.http-errors, version 0}
+    {id frosh:req:app.base-path, version 0}
+    {id frosh:req:app.error-and-not-found, version 0}
+    {id frosh:req:app.method-routing, version 0}
+    {id frosh:req:app.middleware-chain, version 0}
+    {id frosh:req:app.mount-app, version 0}
+    {id frosh:req:app.redirect-safety, version 0}
+    {id frosh:req:app.response-compression, version 0}
+    {id frosh:req:app.trailing-slashes, version 0}
+    {id frosh:req:app.trust-proxy, version 0}
+    {id frosh:req:assets.auto-img-lock, version 0}
+    {id frosh:req:assets.directory-index, version 0}
+    {id frosh:req:assets.precompressed, version 0}
+    {id frosh:req:assets.scss-compile, version 0}
+    {id frosh:req:assets.single-binary-embed, version 0}
+    {id frosh:req:assets.static-serving, version 0}
+    {id frosh:req:assets.url-helpers, version 0}
+    {id frosh:req:cli.build-helper, version 0}
+    {id frosh:req:cli.dual-target-build, version 0}
+    {id frosh:req:cli.embedded-assets-cfg, version 0}
+    {id frosh:req:cli.generated-cfgs, version 0}
+    {id frosh:req:cli.guard-cargo-build, version 0}
+    {id frosh:req:cli.init, version 0}
+    {id frosh:req:cli.single-binary-output, version 0}
+    {id frosh:req:cli.smart-dev-watcher, version 0}
+    {id frosh:req:islands.client-boot, version 0}
+    {id frosh:req:islands.client-head, version 0}
+    {id frosh:req:islands.discovery, version 0}
+    {id frosh:req:islands.js-bundle, version 0}
+    {id frosh:req:islands.js-island, version 0}
+    {id frosh:req:islands.js-server-bridge, version 0}
+    {id frosh:req:islands.outermost-nesting, version 0}
+    {id frosh:req:islands.real-hydration, version 0}
+    {id frosh:req:islands.signal-sync, version 0}
+    {id frosh:req:islands.slot-reviver, version 0}
+    {id frosh:req:islands.ssr-boundary, version 0}
+    {id frosh:req:kitchen-sink.browser-e2e, version 0}
+    {id frosh:req:kitchen-sink.fresh2-parity, version 0}
+    {id frosh:req:partials.ancestor-aria-current, version 0}
+    {id frosh:req:partials.client-nav, version 0}
+    {id frosh:req:partials.f-partial-and-transitions, version 0}
+    {id frosh:req:partials.indicator-and-active-links, version 0}
+    {id frosh:req:partials.island-reconciliation, version 0}
+    {id frosh:req:partials.server-protocol, version 0}
+    {id frosh:req:partials.swap-modes-and-head, version 0}
+    {id frosh:req:routing.auto-get-and-methods, version 0}
+    {id frosh:req:routing.auto-router-codegen, version 0}
+    {id frosh:req:routing.codegen-determinism, version 0}
+    {id frosh:req:routing.generated-module, version 0}
+    {id frosh:req:routing.middleware-forms, version 0}
+    {id frosh:req:routing.optional-segments, version 0}
+    {id frosh:req:routing.typed-params, version 0}
+    {id frosh:req:runtime-net.opentelemetry, version 0}
+    {id frosh:req:runtime-net.websocket-upgrade, version 0}
+    {id frosh:req:security.cors, version 0}
+    {id frosh:req:security.csp, version 0}
+    {id frosh:req:security.csrf, version 0}
+    {id frosh:req:security.ip-filter, version 0}
+    {id frosh:req:security.trailing-slashes, version 0}
+    {id frosh:req:ssr.async-pages, version 0}
+    {id frosh:req:ssr.context-layouts, version 0}
+    {id frosh:req:ssr.head-dedup, version 0}
+    {id frosh:req:ssr.markdown, version 0}
+    {id frosh:req:ssr.markdown.optional, version 0}
+    {id frosh:req:ssr.render-html, version 0}
+    {id frosh:req:ssr.shell-and-layouts, version 0}
+    {id frosh:req:ssr.streaming-suspense, version 0}
+    {id frosh:sem:app.layout-hooks, version 0}
+    {id frosh:sem:routing.specificity, version 0}
+    {id frosh:syn:partials.marker-format, version 0}
+    {id frosh:syn:routing.file-conventions, version 0}
 )
 
 derived_priorities (
@@ -140,416 +140,417 @@ assertions (
     {id islands.empty-registry, kind @complete, author "brendan@necessary.nu", at 2026-12-10T11:39:12.809793Z}
     {id islands.wasm-tracing-off, kind @complete, author "brendan@necessary.nu", at 2026-12-10T11:12:06.18174Z}
     {id partials.traversal-swap, kind @doing, author "brendan@necessary.nu", at 2026-12-10T06:40:21.775594618Z}
+    {id deps-alignment, kind @complete, author "brendan@necessary.nu", at 2026-12-12T02:29:34.068345Z}
 )
 
 impl_evidence (
     {id app.builder, covered_rules (
-        app.builder
-        app.method-routing
-        app.middleware-chain
-        app.redirect-safety
+        frosh:def:app.builder
+        frosh:req:app.method-routing
+        frosh:req:app.middleware-chain
+        frosh:req:app.redirect-safety
     ), covered_claims (
-        {impl_name main, rule app.builder}
-        {impl_name main, rule app.method-routing}
-        {impl_name main, rule app.middleware-chain}
-        {impl_name main, rule app.redirect-safety}
+        {impl_name main, rule frosh:def:app.builder}
+        {impl_name main, rule frosh:req:app.method-routing}
+        {impl_name main, rule frosh:req:app.middleware-chain}
+        {impl_name main, rule frosh:req:app.redirect-safety}
     ), rule_versions_seen (
-        {id app.builder, version 0}
-        {id app.method-routing, version 0}
-        {id app.middleware-chain, version 0}
-        {id app.redirect-safety, version 0}
+        {id frosh:def:app.builder, version 0}
+        {id frosh:req:app.method-routing, version 0}
+        {id frosh:req:app.middleware-chain, version 0}
+        {id frosh:req:app.redirect-safety, version 0}
     )}
     {id app.composition, covered_rules (
-        app.base-path
-        app.error-and-not-found
-        app.layout-hooks
-        app.mount-app
-        app.trust-proxy
+        frosh:req:app.base-path
+        frosh:req:app.error-and-not-found
+        frosh:sem:app.layout-hooks
+        frosh:req:app.mount-app
+        frosh:req:app.trust-proxy
     ), covered_claims (
-        {impl_name main, rule app.base-path}
-        {impl_name main, rule app.error-and-not-found}
-        {impl_name main, rule app.layout-hooks}
-        {impl_name main, rule app.mount-app}
-        {impl_name main, rule app.trust-proxy}
+        {impl_name main, rule frosh:req:app.base-path}
+        {impl_name main, rule frosh:req:app.error-and-not-found}
+        {impl_name main, rule frosh:sem:app.layout-hooks}
+        {impl_name main, rule frosh:req:app.mount-app}
+        {impl_name main, rule frosh:req:app.trust-proxy}
     ), rule_versions_seen (
-        {id app.base-path, version 0}
-        {id app.error-and-not-found, version 0}
-        {id app.layout-hooks, version 0}
-        {id app.mount-app, version 0}
-        {id app.trust-proxy, version 0}
+        {id frosh:req:app.base-path, version 0}
+        {id frosh:req:app.error-and-not-found, version 0}
+        {id frosh:sem:app.layout-hooks, version 0}
+        {id frosh:req:app.mount-app, version 0}
+        {id frosh:req:app.trust-proxy, version 0}
     )}
     {id app.response-compression, covered_rules (
-        app.response-compression
+        frosh:req:app.response-compression
     ), covered_claims (
-        {impl_name main, rule app.response-compression}
+        {impl_name main, rule frosh:req:app.response-compression}
     ), rule_versions_seen (
-        {id app.response-compression, version 0}
+        {id frosh:req:app.response-compression, version 0}
     )}
     {id app.trailing-slashes, covered_rules (
-        app.trailing-slashes
+        frosh:req:app.trailing-slashes
     ), covered_claims (
-        {impl_name main, rule app.trailing-slashes}
+        {impl_name main, rule frosh:req:app.trailing-slashes}
     ), rule_versions_seen (
-        {id app.trailing-slashes, version 0}
+        {id frosh:req:app.trailing-slashes, version 0}
     )}
     {id assets.directory-index, covered_rules (
-        assets.directory-index
+        frosh:req:assets.directory-index
     ), covered_claims (
-        {impl_name main, rule assets.directory-index}
+        {impl_name main, rule frosh:req:assets.directory-index}
     ), rule_versions_seen (
-        {id assets.directory-index, version 0}
+        {id frosh:req:assets.directory-index, version 0}
     )}
     {id assets.fingerprint, covered_rules (
-        assets.auto-img-lock
-        assets.url-helpers
+        frosh:req:assets.auto-img-lock
+        frosh:req:assets.url-helpers
     ), covered_claims (
-        {impl_name main, rule assets.auto-img-lock}
-        {impl_name main, rule assets.url-helpers}
+        {impl_name main, rule frosh:req:assets.auto-img-lock}
+        {impl_name main, rule frosh:req:assets.url-helpers}
     ), rule_versions_seen (
-        {id assets.auto-img-lock, version 0}
-        {id assets.url-helpers, version 0}
+        {id frosh:req:assets.auto-img-lock, version 0}
+        {id frosh:req:assets.url-helpers, version 0}
     )}
     {id assets.precompressed, covered_rules (
-        assets.precompressed
+        frosh:req:assets.precompressed
     ), covered_claims (
-        {impl_name main, rule assets.precompressed}
+        {impl_name main, rule frosh:req:assets.precompressed}
     ), rule_versions_seen (
-        {id assets.precompressed, version 0}
+        {id frosh:req:assets.precompressed, version 0}
     )}
     {id assets.scss, covered_rules (
-        assets.scss-compile
+        frosh:req:assets.scss-compile
     ), covered_claims (
-        {impl_name main, rule assets.scss-compile}
+        {impl_name main, rule frosh:req:assets.scss-compile}
     ), rule_versions_seen (
-        {id assets.scss-compile, version 0}
+        {id frosh:req:assets.scss-compile, version 0}
     )}
     {id assets.static-files, covered_rules (
-        assets.single-binary-embed
-        assets.static-serving
+        frosh:req:assets.single-binary-embed
+        frosh:req:assets.static-serving
     ), covered_claims (
-        {impl_name main, rule assets.single-binary-embed}
-        {impl_name main, rule assets.static-serving}
+        {impl_name main, rule frosh:req:assets.single-binary-embed}
+        {impl_name main, rule frosh:req:assets.static-serving}
     ), rule_versions_seen (
-        {id assets.single-binary-embed, version 0}
-        {id assets.static-serving, version 0}
+        {id frosh:req:assets.single-binary-embed, version 0}
+        {id frosh:req:assets.static-serving, version 0}
     )}
     {id cli.build, covered_rules (
-        cli.dual-target-build
-        cli.single-binary-output
+        frosh:req:cli.dual-target-build
+        frosh:req:cli.single-binary-output
     ), covered_claims (
-        {impl_name main, rule cli.dual-target-build}
-        {impl_name main, rule cli.single-binary-output}
+        {impl_name main, rule frosh:req:cli.dual-target-build}
+        {impl_name main, rule frosh:req:cli.single-binary-output}
     ), rule_versions_seen (
-        {id cli.dual-target-build, version 0}
-        {id cli.single-binary-output, version 0}
+        {id frosh:req:cli.dual-target-build, version 0}
+        {id frosh:req:cli.single-binary-output, version 0}
     )}
     {id cli.build-helper, covered_rules (
-        cli.build-helper
+        frosh:req:cli.build-helper
     ), covered_claims (
-        {impl_name main, rule cli.build-helper}
+        {impl_name main, rule frosh:req:cli.build-helper}
     ), rule_versions_seen (
-        {id cli.build-helper, version 0}
+        {id frosh:req:cli.build-helper, version 0}
     )}
     {id cli.dev, covered_rules (
-        cli.smart-dev-watcher
+        frosh:req:cli.smart-dev-watcher
     ), covered_claims (
-        {impl_name main, rule cli.smart-dev-watcher}
+        {impl_name main, rule frosh:req:cli.smart-dev-watcher}
     ), rule_versions_seen (
-        {id cli.smart-dev-watcher, version 0}
+        {id frosh:req:cli.smart-dev-watcher, version 0}
     )}
     {id cli.embed-module, covered_rules (
-        cli.embedded-assets-cfg
+        frosh:req:cli.embedded-assets-cfg
     ), covered_claims (
-        {impl_name main, rule cli.embedded-assets-cfg}
+        {impl_name main, rule frosh:req:cli.embedded-assets-cfg}
     ), rule_versions_seen (
-        {id cli.embedded-assets-cfg, version 0}
+        {id frosh:req:cli.embedded-assets-cfg, version 0}
     )}
     {id cli.generated-cfgs, covered_rules (
-        cli.generated-cfgs
+        frosh:req:cli.generated-cfgs
     ), covered_claims (
-        {impl_name main, rule cli.generated-cfgs}
+        {impl_name main, rule frosh:req:cli.generated-cfgs}
     ), rule_versions_seen (
-        {id cli.generated-cfgs, version 0}
+        {id frosh:req:cli.generated-cfgs, version 0}
     )}
     {id cli.guard-cargo-build, covered_rules (
-        cli.guard-cargo-build
+        frosh:req:cli.guard-cargo-build
     ), covered_claims (
-        {impl_name main, rule cli.guard-cargo-build}
+        {impl_name main, rule frosh:req:cli.guard-cargo-build}
     ), rule_versions_seen (
-        {id cli.guard-cargo-build, version 0}
+        {id frosh:req:cli.guard-cargo-build, version 0}
     )}
     {id cli.init, covered_rules (
-        cli.init
+        frosh:req:cli.init
     ), covered_claims (
-        {impl_name main, rule cli.init}
+        {impl_name main, rule frosh:req:cli.init}
     ), rule_versions_seen (
-        {id cli.init, version 0}
+        {id frosh:req:cli.init, version 0}
     )}
     {id islands.client-boot, covered_rules (
-        islands.client-boot
+        frosh:req:islands.client-boot
     ), covered_claims (
-        {impl_name main, rule islands.client-boot}
+        {impl_name main, rule frosh:req:islands.client-boot}
     ), rule_versions_seen (
-        {id islands.client-boot, version 0}
+        {id frosh:req:islands.client-boot, version 0}
     )}
     {id islands.hydrate, covered_rules (
-        islands.client-head
-        islands.real-hydration
+        frosh:req:islands.client-head
+        frosh:req:islands.real-hydration
     ), covered_claims (
-        {impl_name main, rule islands.client-head}
-        {impl_name main, rule islands.real-hydration}
+        {impl_name main, rule frosh:req:islands.client-head}
+        {impl_name main, rule frosh:req:islands.real-hydration}
     ), rule_versions_seen (
-        {id islands.client-head, version 0}
-        {id islands.real-hydration, version 0}
+        {id frosh:req:islands.client-head, version 0}
+        {id frosh:req:islands.real-hydration, version 0}
     )}
     {id islands.js-bundle, covered_rules (
-        islands.js-bundle
+        frosh:req:islands.js-bundle
     ), covered_claims (
-        {impl_name main, rule islands.js-bundle}
+        {impl_name main, rule frosh:req:islands.js-bundle}
     ), rule_versions_seen (
-        {id islands.js-bundle, version 0}
+        {id frosh:req:islands.js-bundle, version 0}
     )}
     {id islands.js-island, covered_rules (
-        islands.js-island
+        frosh:req:islands.js-island
     ), covered_claims (
-        {impl_name main, rule islands.js-island}
+        {impl_name main, rule frosh:req:islands.js-island}
     ), rule_versions_seen (
-        {id islands.js-island, version 0}
+        {id frosh:req:islands.js-island, version 0}
     )}
     {id islands.js-server-bridge, covered_rules (
-        islands.js-server-bridge
+        frosh:req:islands.js-server-bridge
     ), covered_claims (
-        {impl_name main, rule islands.js-server-bridge}
+        {impl_name main, rule frosh:req:islands.js-server-bridge}
     ), rule_versions_seen (
-        {id islands.js-server-bridge, version 0}
+        {id frosh:req:islands.js-server-bridge, version 0}
     )}
     {id islands.macro-ssr, covered_rules (
-        islands.attribute
-        islands.discovery
-        islands.is-browser
-        islands.outermost-nesting
-        islands.ssr-boundary
+        frosh:def:islands.attribute
+        frosh:req:islands.discovery
+        frosh:def:islands.is-browser
+        frosh:req:islands.outermost-nesting
+        frosh:req:islands.ssr-boundary
     ), covered_claims (
-        {impl_name main, rule islands.attribute}
-        {impl_name main, rule islands.discovery}
-        {impl_name main, rule islands.is-browser}
-        {impl_name main, rule islands.outermost-nesting}
-        {impl_name main, rule islands.ssr-boundary}
+        {impl_name main, rule frosh:def:islands.attribute}
+        {impl_name main, rule frosh:req:islands.discovery}
+        {impl_name main, rule frosh:def:islands.is-browser}
+        {impl_name main, rule frosh:req:islands.outermost-nesting}
+        {impl_name main, rule frosh:req:islands.ssr-boundary}
     ), rule_versions_seen (
-        {id islands.attribute, version 0}
-        {id islands.discovery, version 0}
-        {id islands.is-browser, version 0}
-        {id islands.outermost-nesting, version 0}
-        {id islands.ssr-boundary, version 0}
+        {id frosh:def:islands.attribute, version 0}
+        {id frosh:req:islands.discovery, version 0}
+        {id frosh:def:islands.is-browser, version 0}
+        {id frosh:req:islands.outermost-nesting, version 0}
+        {id frosh:req:islands.ssr-boundary, version 0}
     )}
     {id islands.signals, covered_rules (
-        islands.control-flow-helpers
-        islands.shared-signal
-        islands.signal-sync
+        frosh:def:islands.control-flow-helpers
+        frosh:def:islands.shared-signal
+        frosh:req:islands.signal-sync
     ), covered_claims (
-        {impl_name main, rule islands.control-flow-helpers}
-        {impl_name main, rule islands.shared-signal}
-        {impl_name main, rule islands.signal-sync}
+        {impl_name main, rule frosh:def:islands.control-flow-helpers}
+        {impl_name main, rule frosh:def:islands.shared-signal}
+        {impl_name main, rule frosh:req:islands.signal-sync}
     ), rule_versions_seen (
-        {id islands.control-flow-helpers, version 0}
-        {id islands.shared-signal, version 0}
-        {id islands.signal-sync, version 0}
+        {id frosh:def:islands.control-flow-helpers, version 0}
+        {id frosh:def:islands.shared-signal, version 0}
+        {id frosh:req:islands.signal-sync, version 0}
     )}
     {id islands.slots, covered_rules (
-        islands.slot-reviver
-        islands.slot-type
+        frosh:req:islands.slot-reviver
+        frosh:def:islands.slot-type
     ), covered_claims (
-        {impl_name main, rule islands.slot-reviver}
-        {impl_name main, rule islands.slot-type}
+        {impl_name main, rule frosh:req:islands.slot-reviver}
+        {impl_name main, rule frosh:def:islands.slot-type}
     ), rule_versions_seen (
-        {id islands.slot-reviver, version 0}
-        {id islands.slot-type, version 0}
+        {id frosh:req:islands.slot-reviver, version 0}
+        {id frosh:def:islands.slot-type, version 0}
     )}
     {id kitchen-sink.browser-e2e, covered_rules (
-        kitchen-sink.browser-e2e
+        frosh:req:kitchen-sink.browser-e2e
     ), covered_claims (
-        {impl_name main, rule kitchen-sink.browser-e2e}
+        {impl_name main, rule frosh:req:kitchen-sink.browser-e2e}
     ), rule_versions_seen (
-        {id kitchen-sink.browser-e2e, version 0}
+        {id frosh:req:kitchen-sink.browser-e2e, version 0}
     )}
     {id kitchen-sink.suite, covered_rules (
-        kitchen-sink.fresh2-parity
+        frosh:req:kitchen-sink.fresh2-parity
     ), covered_claims (
-        {impl_name main, rule kitchen-sink.fresh2-parity}
+        {impl_name main, rule frosh:req:kitchen-sink.fresh2-parity}
     ), rule_versions_seen (
-        {id kitchen-sink.fresh2-parity, version 0}
+        {id frosh:req:kitchen-sink.fresh2-parity, version 0}
     )}
     {id partials.ancestor-aria-current, covered_rules (
-        partials.ancestor-aria-current
+        frosh:req:partials.ancestor-aria-current
     ), covered_claims (
-        {impl_name main, rule partials.ancestor-aria-current}
-        {impl_name runtime, rule partials.ancestor-aria-current}
+        {impl_name main, rule frosh:req:partials.ancestor-aria-current}
+        {impl_name runtime, rule frosh:req:partials.ancestor-aria-current}
     ), rule_versions_seen (
-        {id partials.ancestor-aria-current, version 0}
+        {id frosh:req:partials.ancestor-aria-current, version 0}
     )}
     {id partials.client, covered_rules (
-        partials.client-nav
-        partials.f-partial-and-transitions
-        partials.indicator-and-active-links
-        partials.island-reconciliation
-        partials.swap-modes-and-head
+        frosh:req:partials.client-nav
+        frosh:req:partials.f-partial-and-transitions
+        frosh:req:partials.indicator-and-active-links
+        frosh:req:partials.island-reconciliation
+        frosh:req:partials.swap-modes-and-head
     ), covered_claims (
-        {impl_name main, rule partials.indicator-and-active-links}
-        {impl_name runtime, rule partials.client-nav}
-        {impl_name runtime, rule partials.f-partial-and-transitions}
-        {impl_name runtime, rule partials.indicator-and-active-links}
-        {impl_name runtime, rule partials.island-reconciliation}
-        {impl_name runtime, rule partials.swap-modes-and-head}
+        {impl_name main, rule frosh:req:partials.indicator-and-active-links}
+        {impl_name runtime, rule frosh:req:partials.client-nav}
+        {impl_name runtime, rule frosh:req:partials.f-partial-and-transitions}
+        {impl_name runtime, rule frosh:req:partials.indicator-and-active-links}
+        {impl_name runtime, rule frosh:req:partials.island-reconciliation}
+        {impl_name runtime, rule frosh:req:partials.swap-modes-and-head}
     ), rule_versions_seen (
-        {id partials.client-nav, version 0}
-        {id partials.f-partial-and-transitions, version 0}
-        {id partials.indicator-and-active-links, version 0}
-        {id partials.island-reconciliation, version 0}
-        {id partials.swap-modes-and-head, version 0}
+        {id frosh:req:partials.client-nav, version 0}
+        {id frosh:req:partials.f-partial-and-transitions, version 0}
+        {id frosh:req:partials.indicator-and-active-links, version 0}
+        {id frosh:req:partials.island-reconciliation, version 0}
+        {id frosh:req:partials.swap-modes-and-head, version 0}
     )}
     {id partials.server, covered_rules (
-        partials.marker-format
-        partials.server-protocol
+        frosh:syn:partials.marker-format
+        frosh:req:partials.server-protocol
     ), covered_claims (
-        {impl_name main, rule partials.marker-format}
-        {impl_name main, rule partials.server-protocol}
+        {impl_name main, rule frosh:syn:partials.marker-format}
+        {impl_name main, rule frosh:req:partials.server-protocol}
     ), rule_versions_seen (
-        {id partials.marker-format, version 0}
-        {id partials.server-protocol, version 0}
+        {id frosh:syn:partials.marker-format, version 0}
+        {id frosh:req:partials.server-protocol, version 0}
     )}
     {id routing.auto-codegen, covered_rules (
-        routing.auto-router-codegen
+        frosh:req:routing.auto-router-codegen
     ), covered_claims (
-        {impl_name main, rule routing.auto-router-codegen}
+        {impl_name main, rule frosh:req:routing.auto-router-codegen}
     ), rule_versions_seen (
-        {id routing.auto-router-codegen, version 0}
+        {id frosh:req:routing.auto-router-codegen, version 0}
     )}
     {id routing.dispatch, covered_rules (
-        routing.auto-get-and-methods
-        routing.specificity
-        routing.typed-params
+        frosh:req:routing.auto-get-and-methods
+        frosh:sem:routing.specificity
+        frosh:req:routing.typed-params
     ), covered_claims (
-        {impl_name main, rule routing.auto-get-and-methods}
-        {impl_name main, rule routing.specificity}
-        {impl_name main, rule routing.typed-params}
+        {impl_name main, rule frosh:req:routing.auto-get-and-methods}
+        {impl_name main, rule frosh:sem:routing.specificity}
+        {impl_name main, rule frosh:req:routing.typed-params}
     ), rule_versions_seen (
-        {id routing.auto-get-and-methods, version 0}
-        {id routing.specificity, version 0}
-        {id routing.typed-params, version 0}
+        {id frosh:req:routing.auto-get-and-methods, version 0}
+        {id frosh:sem:routing.specificity, version 0}
+        {id frosh:req:routing.typed-params, version 0}
     )}
     {id routing.generated-module, covered_rules (
-        routing.generated-module
+        frosh:req:routing.generated-module
     ), covered_claims (
-        {impl_name main, rule routing.generated-module}
+        {impl_name main, rule frosh:req:routing.generated-module}
     ), rule_versions_seen (
-        {id routing.generated-module, version 0}
+        {id frosh:req:routing.generated-module, version 0}
     )}
     {id routing.optional-segments, covered_rules (
-        routing.optional-segments
+        frosh:req:routing.optional-segments
     ), covered_claims (
-        {impl_name main, rule routing.optional-segments}
+        {impl_name main, rule frosh:req:routing.optional-segments}
     ), rule_versions_seen (
-        {id routing.optional-segments, version 0}
+        {id frosh:req:routing.optional-segments, version 0}
     )}
     {id routing.scanner, covered_rules (
-        routing.codegen-determinism
-        routing.file-conventions
-        routing.middleware-forms
+        frosh:req:routing.codegen-determinism
+        frosh:syn:routing.file-conventions
+        frosh:req:routing.middleware-forms
     ), covered_claims (
-        {impl_name main, rule routing.codegen-determinism}
-        {impl_name main, rule routing.file-conventions}
-        {impl_name main, rule routing.middleware-forms}
+        {impl_name main, rule frosh:req:routing.codegen-determinism}
+        {impl_name main, rule frosh:syn:routing.file-conventions}
+        {impl_name main, rule frosh:req:routing.middleware-forms}
     ), rule_versions_seen (
-        {id routing.codegen-determinism, version 0}
-        {id routing.file-conventions, version 0}
-        {id routing.middleware-forms, version 0}
+        {id frosh:req:routing.codegen-determinism, version 0}
+        {id frosh:syn:routing.file-conventions, version 0}
+        {id frosh:req:routing.middleware-forms, version 0}
     )}
     {id runtime-net.otel, covered_rules (
-        runtime-net.opentelemetry
+        frosh:req:runtime-net.opentelemetry
     ), covered_claims (
-        {impl_name main, rule runtime-net.opentelemetry}
+        {impl_name main, rule frosh:req:runtime-net.opentelemetry}
     ), rule_versions_seen (
-        {id runtime-net.opentelemetry, version 0}
+        {id frosh:req:runtime-net.opentelemetry, version 0}
     )}
     {id runtime-net.ws, covered_rules (
-        runtime-net.websocket-upgrade
+        frosh:req:runtime-net.websocket-upgrade
     ), covered_claims (
-        {impl_name main, rule runtime-net.websocket-upgrade}
+        {impl_name main, rule frosh:req:runtime-net.websocket-upgrade}
     ), rule_versions_seen (
-        {id runtime-net.websocket-upgrade, version 0}
+        {id frosh:req:runtime-net.websocket-upgrade, version 0}
     )}
     {id security.middleware, covered_rules (
-        security.cors
-        security.csp
-        security.csrf
-        security.ip-filter
-        security.trailing-slashes
+        frosh:req:security.cors
+        frosh:req:security.csp
+        frosh:req:security.csrf
+        frosh:req:security.ip-filter
+        frosh:req:security.trailing-slashes
     ), covered_claims (
-        {impl_name main, rule security.cors}
-        {impl_name main, rule security.csp}
-        {impl_name main, rule security.csrf}
-        {impl_name main, rule security.ip-filter}
-        {impl_name main, rule security.trailing-slashes}
+        {impl_name main, rule frosh:req:security.cors}
+        {impl_name main, rule frosh:req:security.csp}
+        {impl_name main, rule frosh:req:security.csrf}
+        {impl_name main, rule frosh:req:security.ip-filter}
+        {impl_name main, rule frosh:req:security.trailing-slashes}
     ), rule_versions_seen (
-        {id security.cors, version 0}
-        {id security.csp, version 0}
-        {id security.csrf, version 0}
-        {id security.ip-filter, version 0}
-        {id security.trailing-slashes, version 0}
+        {id frosh:req:security.cors, version 0}
+        {id frosh:req:security.csp, version 0}
+        {id frosh:req:security.csrf, version 0}
+        {id frosh:req:security.ip-filter, version 0}
+        {id frosh:req:security.trailing-slashes, version 0}
     )}
     {id ssr.context-layouts, covered_rules (
-        ssr.context-layouts
+        frosh:req:ssr.context-layouts
     ), covered_claims (
-        {impl_name main, rule ssr.context-layouts}
+        {impl_name main, rule frosh:req:ssr.context-layouts}
     ), rule_versions_seen (
-        {id ssr.context-layouts, version 0}
+        {id frosh:req:ssr.context-layouts, version 0}
     )}
     {id ssr.head, covered_rules (
-        ssr.head-component
-        ssr.head-dedup
+        frosh:def:ssr.head-component
+        frosh:req:ssr.head-dedup
     ), covered_claims (
-        {impl_name main, rule ssr.head-component}
-        {impl_name main, rule ssr.head-dedup}
+        {impl_name main, rule frosh:def:ssr.head-component}
+        {impl_name main, rule frosh:req:ssr.head-dedup}
     ), rule_versions_seen (
-        {id ssr.head-component, version 0}
-        {id ssr.head-dedup, version 0}
+        {id frosh:def:ssr.head-component, version 0}
+        {id frosh:req:ssr.head-dedup, version 0}
     )}
     {id ssr.markdown, covered_rules (
-        ssr.markdown
+        frosh:req:ssr.markdown
     ), covered_claims (
-        {impl_name main, rule ssr.markdown}
+        {impl_name main, rule frosh:req:ssr.markdown}
     ), rule_versions_seen (
-        {id ssr.markdown, version 0}
+        {id frosh:req:ssr.markdown, version 0}
     )}
     {id ssr.markdown-optional, covered_rules (
-        ssr.markdown.optional
+        frosh:req:ssr.markdown.optional
     ), covered_claims (
-        {impl_name main, rule ssr.markdown.optional}
+        {impl_name main, rule frosh:req:ssr.markdown.optional}
     ), rule_versions_seen (
-        {id ssr.markdown.optional, version 0}
+        {id frosh:req:ssr.markdown.optional, version 0}
     )}
     {id ssr.render, covered_rules (
-        ssr.http-errors
-        ssr.render-html
-        ssr.shell-and-layouts
+        frosh:def:ssr.http-errors
+        frosh:req:ssr.render-html
+        frosh:req:ssr.shell-and-layouts
     ), covered_claims (
-        {impl_name main, rule ssr.http-errors}
-        {impl_name main, rule ssr.render-html}
-        {impl_name main, rule ssr.shell-and-layouts}
+        {impl_name main, rule frosh:def:ssr.http-errors}
+        {impl_name main, rule frosh:req:ssr.render-html}
+        {impl_name main, rule frosh:req:ssr.shell-and-layouts}
     ), rule_versions_seen (
-        {id ssr.http-errors, version 0}
-        {id ssr.render-html, version 0}
-        {id ssr.shell-and-layouts, version 0}
+        {id frosh:def:ssr.http-errors, version 0}
+        {id frosh:req:ssr.render-html, version 0}
+        {id frosh:req:ssr.shell-and-layouts, version 0}
     )}
     {id ssr.streaming, covered_rules (
-        ssr.async-pages
-        ssr.streaming-suspense
+        frosh:req:ssr.async-pages
+        frosh:req:ssr.streaming-suspense
     ), covered_claims (
-        {impl_name main, rule ssr.async-pages}
-        {impl_name main, rule ssr.streaming-suspense}
+        {impl_name main, rule frosh:req:ssr.async-pages}
+        {impl_name main, rule frosh:req:ssr.streaming-suspense}
     ), rule_versions_seen (
-        {id ssr.async-pages, version 0}
-        {id ssr.streaming-suspense, version 0}
+        {id frosh:req:ssr.async-pages, version 0}
+        {id frosh:req:ssr.streaming-suspense, version 0}
     )}
 )
 

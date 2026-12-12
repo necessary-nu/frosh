@@ -958,6 +958,15 @@ children (
         id deps-alignment
         title "Pin markdawn to public git revision and align wasm-bindgen to 0.2.130"
         kind @chore
+        sealed true
+        log (
+            {
+                at 2026-12-12T02:29:34.068345Z
+                author "brendan@necessary.nu"
+                kind @status
+                text "Todo → Done (nplan complete)"
+            }
+        )
     }
 
     {

@@ -974,4 +974,19 @@ children (
         title "Canonicalize project_dir when resolving workspace target dir in frosh build"
         kind @fix
     }
+
+    {
+        id dioxus-fork
+        title "Build on the necessary-nu/dioxus optimisations fork, reached through frosh::dioxus"
+        kind @build
+        deps (deps-alignment)
+        log (
+            {
+                at 2026-12-12T02:30:17.419188Z
+                author "brendan@necessary.nu"
+                kind @status
+                text "Todo → Doing (nplan start)"
+            }
+        )
+    }
 )

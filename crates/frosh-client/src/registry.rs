@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use dioxus::dioxus_core::ComponentFunction;
+use dioxus::dioxus_vdom::ComponentFunction;
 use dioxus::prelude::*;
 use frosh_core::island::FroshPageState;
 #[cfg(target_arch = "wasm32")]
@@ -13,26 +13,23 @@ type IslandMounter = Box<dyn Fn(Value, web_sys::Element) -> Result<(), String>>;
 #[cfg(not(target_arch = "wasm32"))]
 type IslandMounter = Box<dyn Fn(Value) -> Result<String, String>>;
 
-// Nit: Frosh serializes all island state as JSON in `__FROSH_STATE__`, not CBOR.
-// Dioxus 0.7's `dioxus-web` `hydrate` feature unconditionally base64-decodes
-// `window.initial_dioxus_hydration_data` and feeds it to `dioxus-fullstack-core`'s
-// `ciborium::from_reader` (for Dioxus Fullstack's `use_server_future` transport).
-// Seeding `"gA=="` (CBOR `0x80` = empty array `[]`) plus `hydrate_queue = []`
-// keeps true in-place DOM hydration working without Dioxus Fullstack, at the cost
-// of pulling `dioxus-fullstack-core`/`ciborium` into the WASM bundle. Revisit if
-// upstream Dioxus decouples DOM hydration from fullstack CBOR or if we replace
-// `dioxus-web`'s hydrator to shrink WASM size.
+// Frosh carries island state as JSON in `__FROSH_STATE__`, never as CBOR. The
+// `dioxus-web` `hydrate` feature base64-decodes `data-dx-data` from
+// `<template id="dioxus-hydration-data">` and unwraps it through
+// `dioxus-fullstack-core`'s `ciborium::from_reader`, so a page without that
+// element panics on hydration. Seeding `gA==` (CBOR `0x80`, an empty array)
+// keeps in-place DOM hydration working without Dioxus Fullstack, at the cost
+// of linking `dioxus-fullstack-core` and `ciborium` into the WASM bundle.
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
 export function ensure_dioxus_hydration_seed() {
-    if (typeof window !== "undefined") {
-        if (!window.initial_dioxus_hydration_data) {
-            window.initial_dioxus_hydration_data = "gA==";
-        }
-        if (!window.hydrate_queue) {
-            window.hydrate_queue = [];
-        }
+    if (typeof document === "undefined" || document.getElementById("dioxus-hydration-data")) {
+        return;
     }
+    const seed = document.createElement("template");
+    seed.id = "dioxus-hydration-data";
+    seed.setAttribute("data-dx-data", "gA==");
+    (document.head || document.documentElement).appendChild(seed);
 }
 
 export function sync_ssr_form_values(root) {

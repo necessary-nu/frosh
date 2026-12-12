@@ -47,7 +47,7 @@ pub fn escape_json_for_script(json: &str) -> String {
 mod ssr_support {
     use std::cell::RefCell;
 
-    use dioxus::dioxus_core::ComponentFunction;
+    use dioxus::dioxus_vdom::ComponentFunction;
     use dioxus::prelude::*;
     use serde_json::Value;
 
@@ -302,9 +302,7 @@ mod ssr_support {
 
         let mut vdom = VirtualDom::new_with_props(component, props);
         vdom.rebuild_in_place();
-        let mut renderer = dioxus_ssr::Renderer::new();
-        renderer.pre_render = true;
-        let inner_html = renderer.render(&vdom);
+        let inner_html = dioxus_ssr::render(&vdom);
 
         let outcome: Result<usize, String> = COLLECTOR.with(|cell| {
             let mut borrow = cell.borrow_mut();

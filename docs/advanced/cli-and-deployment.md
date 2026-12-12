@@ -68,7 +68,7 @@ Like Deno, an `App` compresses compressible responses with brotli or gzip as the
 
 ## Migrating from Fresh 2 to Frosh
 
-| Fresh 2 (Deno / Preact) | Frosh (Rust / Poem + Dioxus 0.7) |
+| Fresh 2 (Deno / Preact) | Frosh (Rust / Poem + Dioxus 0.8) |
 | --- | --- |
 | `routes/index.tsx` | `routes/index.rs` (or `src/routes/index.rs`) |
 | `routes/[id].tsx`, `[[lang]]/`, `[...slug].tsx`, `(group)/` | Identical directory/file naming + `frosh gen` |

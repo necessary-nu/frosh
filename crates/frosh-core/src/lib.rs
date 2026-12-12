@@ -47,7 +47,8 @@ pub fn CsrfInput(
 #[cfg(test)]
 mod tests {
     use super::island::{FroshPageState, escape_json_for_script};
-    use super::{CsrfInputProps, IS_BROWSER};
+    use super::{CsrfInput, IS_BROWSER};
+    use dioxus::prelude::*;
 
     // [spec:frosh:def:islands.is-browser/test]
     #[test]
@@ -58,9 +59,9 @@ mod tests {
     // [spec:frosh:req:security.csrf/test]
     #[test]
     fn csrf_input_props_preserve_token_and_name() {
-        let props = CsrfInputProps::builder().token("abc123".to_owned()).build();
-        assert_eq!(props.token, "abc123");
-        assert_eq!(props.name, "_frosh_csrf");
+        let html = dioxus_ssr::render_element(rsx! { CsrfInput { token: "abc123" } });
+        assert!(html.contains(r#"name="_frosh_csrf""#), "{html}");
+        assert!(html.contains(r#"value="abc123""#), "{html}");
     }
 
     #[test]

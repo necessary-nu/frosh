@@ -90,11 +90,7 @@ impl Slot {
     // [spec:frosh:req:islands.slot-reviver]
     #[cfg(not(target_arch = "wasm32"))]
     pub fn from_element(element: Element) -> Self {
-        let collected = collect_islands(|| {
-            let mut renderer = dioxus_ssr::Renderer::new();
-            renderer.pre_render = false;
-            renderer.render_element(element)
-        });
+        let collected = collect_islands(|| dioxus_ssr::render_element(element));
         let slot = Self {
             inner: Arc::new(ServerSlot {
                 assigned_id: OnceLock::new(),

@@ -136,7 +136,6 @@ panic = "abort"
 strip = true
 
 [dependencies]
-dioxus = {{ version = "0.7.10", default-features = false, features = ["macro", "html", "signals", "hooks"] }}
 frosh = {frosh_dep}
 serde = {{ version = "1", features = ["derive"] }}
 serde_json = "1"
@@ -661,6 +660,10 @@ mod tests {
         assert!(cargo_toml.contains("[package.metadata.frosh]"));
         assert!(cargo_toml.contains("[profile.wasm-release]"));
         assert!(cargo_toml.contains("crate-type = [\"cdylib\", \"rlib\"]"));
+        assert!(
+            !cargo_toml.contains("dioxus"),
+            "the scaffold reaches Dioxus through `frosh::dioxus`; a direct dependency links a second copy"
+        );
 
         let routes_mod = fs::read_to_string(dir.join("src/routes/mod.rs")).unwrap();
         assert!(routes_mod.contains("#[path = \"index.rs\"]"));

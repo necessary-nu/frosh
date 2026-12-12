@@ -1,6 +1,6 @@
 # Frosh
 
-**Frosh** is a full-stack, islands-architecture web framework for Rust modeled on [Deno Fresh 2](https://fresh.deno.dev/). It renders HTML on the server with [Poem](https://github.com/poem-web/poem) and [Dioxus 0.7](https://dioxuslabs.com/) RSX, ships **zero JS/WASM by default**, and selectively hydrates interactive components as either Rust/WASM islands or JS/TS islands.
+**Frosh** is a full-stack, islands-architecture web framework for Rust modeled on [Deno Fresh 2](https://fresh.deno.dev/). It renders HTML on the server with [Poem](https://github.com/poem-web/poem) and [Dioxus 0.8](https://dioxuslabs.com/) RSX (from the [necessary-nu fork](https://github.com/necessary-nu/dioxus)), ships **zero JS/WASM by default**, and selectively hydrates interactive components as either Rust/WASM islands or JS/TS islands.
 
 ## Features
 
@@ -63,7 +63,6 @@ name = "my-app"
 path = "src/main.rs"
 
 [dependencies]
-dioxus = { version = "0.7", default-features = false, features = ["macro", "html", "signals", "hooks"] }
 frosh = { git = "https://github.com/necessary-nu/frosh" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -74,6 +73,8 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 [build-dependencies]
 frosh-build = { git = "https://github.com/necessary-nu/frosh" }
 ```
+
+Dioxus comes with `frosh`: reach it through `frosh::prelude::*` or `frosh::dioxus`. Frosh builds on a fork of Dioxus, so a direct `dioxus` dependency would link a second, incompatible copy.
 
 ### 2. Discover islands & cfgs in `build.rs`
 

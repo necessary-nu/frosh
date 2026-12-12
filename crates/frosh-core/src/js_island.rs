@@ -16,11 +16,7 @@ pub fn JsIsland(
     {
         let (inner_html, has_ssr) = match ssr_html {
             Some(html) => (html, true),
-            None => {
-                let mut renderer = dioxus_ssr::Renderer::new();
-                renderer.pre_render = false;
-                (renderer.render_element(children), false)
-            }
+            None => (dioxus_ssr::render_element(children), false),
         };
         crate::island::render_js_island_boundary(
             &module, export, wrapper, island_key, props, inner_html, has_ssr,
@@ -53,9 +49,7 @@ mod tests {
     fn js_island_renders_boundary_ssr_and_state() {
         let collected = collect_islands(|| {
             let shared = IslandSignal::named("theme", "dark".to_owned());
-            let mut renderer = dioxus_ssr::Renderer::new();
-            renderer.pre_render = false;
-            renderer.render_element(rsx! {
+            dioxus_ssr::render_element(rsx! {
                 div {
                     JsIsland {
                         module: "KeyboardPicker",

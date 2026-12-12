@@ -1,6 +1,6 @@
 # Getting Started
 
-Frosh brings [Deno Fresh 2](https://fresh.deno.dev/)'s server-first islands architecture to Rust. Pages render to HTML on the server using [Poem](https://github.com/poem-web/poem) and [Dioxus 0.7](https://dioxuslabs.com/) RSX, and **no WASM or JavaScript is shipped to the browser** unless a page opts into islands or partials.
+Frosh brings [Deno Fresh 2](https://fresh.deno.dev/)'s server-first islands architecture to Rust. Pages render to HTML on the server using [Poem](https://github.com/poem-web/poem) and [Dioxus 0.8](https://dioxuslabs.com/) RSX, and **no WASM or JavaScript is shipped to the browser** unless a page opts into islands or partials.
 
 ## Prerequisites
 
@@ -92,7 +92,6 @@ name = "my-app"
 path = "src/main.rs"
 
 [dependencies]
-dioxus = { version = "0.7", default-features = false, features = ["macro", "html", "signals", "hooks"] }
 frosh = { git = "https://github.com/necessary-nu/frosh" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -107,6 +106,8 @@ web-sys = { version = "0.3", features = ["Window", "Document"] }
 [build-dependencies]
 frosh-build = { git = "https://github.com/necessary-nu/frosh" }
 ```
+
+Dioxus comes with `frosh`: reach it through `frosh::prelude::*` or `frosh::dioxus`. Frosh builds on a fork of Dioxus, so a direct `dioxus` dependency would link a second, incompatible copy.
 
 ## Build Script (`build.rs`)
 

@@ -268,9 +268,7 @@ impl RenderOptions {
 
 // [spec:frosh:req:ssr.render-html]
 pub fn render_element(element: Element) -> String {
-    let mut renderer = dioxus_ssr::Renderer::new();
-    renderer.pre_render = false;
-    renderer.render_element(element)
+    dioxus_ssr::render_element(element)
 }
 
 // [spec:frosh:req:ssr.shell-and-layouts]

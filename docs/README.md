@@ -1,6 +1,6 @@
 # Frosh Documentation
 
-Welcome to the documentation for **Frosh** — a Fresh 2–equivalent full-stack islands web framework for Rust built on Poem and Dioxus 0.7.
+Welcome to the documentation for **Frosh** — a Fresh 2–equivalent full-stack islands web framework for Rust built on Poem and Dioxus 0.8.
 
 ## Table of Contents
 

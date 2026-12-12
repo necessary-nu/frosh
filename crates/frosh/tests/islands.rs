@@ -75,7 +75,7 @@ async fn island_renders_boundary_wrapper_and_state_payload() {
     let html = res.0.into_body().into_string().await.unwrap();
 
     assert!(html.contains("<main><h1>Page</h1>"));
-    assert!(html.contains("data-node-hydration="));
+    assert!(!html.contains("data-node-hydration="));
     assert!(html.contains("Count: 7"));
     assert!(html.contains("row-1"));
     assert!(html.contains("<script id=\"__FROSH_STATE__\" type=\"application/json\">"));

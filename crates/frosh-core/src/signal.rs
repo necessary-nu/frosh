@@ -201,7 +201,7 @@ impl<T: Clone + Serialize + DeserializeOwned + 'static> IslandSignal<T> {
         let effect_id = self.id.clone();
         let init_json = serde_json::to_value(&self.initial).unwrap_or(Value::Null);
         use_hook(move || {
-            let runtime = dioxus::dioxus_core::Runtime::try_current();
+            let runtime = dioxus::dioxus_vdom::Runtime::try_current();
             subscribe_hub_signal(&id, init_json, move |val| {
                 if let Ok(parsed) = serde_json::from_value::<T>(val.clone()) {
                     let apply = || {
@@ -212,7 +212,7 @@ impl<T: Clone + Serialize + DeserializeOwned + 'static> IslandSignal<T> {
                         }
                     };
                     if let Some(rt) = &runtime {
-                        let _guard = dioxus::dioxus_core::RuntimeGuard::new(rt.clone());
+                        let _guard = dioxus::dioxus_vdom::RuntimeGuard::new(rt.clone());
                         apply();
                     } else {
                         apply();

@@ -994,6 +994,13 @@ children (
                 kind @decision
                 text "Moved to the fork at 3260c3b9 and dropped the \"gA==\" dioxus-hydration-data seed from frosh-client's island mounts. On that revision dioxus-web's `hydrate` feature only adopts the server-rendered DOM (rebuild_in_place + rehydrate); dioxus-fullstack-core, its CBOR decode and the hydration-data read sit behind the separate `fullstack` feature, which nothing in frosh enables. Islands still launch with `.hydrate(true)` and frosh-client's wasm32 dioxus-web keeps the `hydrate` feature (islands.real-hydration). markdawn moves to 6fe419d, which is on the same dioxus revision, and ntreesitter-catalog is pinned to 4cb2eaff, the revision markdawn pins: Cargo treats a git dependency with and without a rev as two sources, and two tree-sitter copies conflict on `links`. Verified on Linux: fmt, clippy and `cargo test --workspace`, including the kitchen-sink headless-Chrome e2e (island hydration, cross-island signals, slot revival, partial swap), run with CHROME_BIN=/usr/bin/chromium, wasm-bindgen 0.2.130 and Deno standing in for node."
             }
+
+            {
+                at 2026-12-16T20:34:32.872513123Z
+                author "brendan@necessary.nu"
+                kind @note
+                text "Moved to dioxus f62ebf0a and markdawn 152c827. At 3260c3b9 dioxus-web's hydration walk bound an element to the id of the last anchor under it, which for an element whose dynamic children sit before a static sibling is the sibling's id; the element's listeners were registered under its own anchor id, so events on it found no handler. cicada-ui's GateApprovalIsland form posted natively instead of being intercepted. f62ebf0a skips those insertion anchors when binding the element. Verified on Linux: fmt, clippy and `cargo test --workspace` with the kitchen-sink headless-Chrome e2e."
+            }
         )
     }
 )

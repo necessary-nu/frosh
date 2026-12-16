@@ -13,25 +13,8 @@ type IslandMounter = Box<dyn Fn(Value, web_sys::Element) -> Result<(), String>>;
 #[cfg(not(target_arch = "wasm32"))]
 type IslandMounter = Box<dyn Fn(Value) -> Result<String, String>>;
 
-// Frosh carries island state as JSON in `__FROSH_STATE__`, never as CBOR. The
-// `dioxus-web` `hydrate` feature base64-decodes `data-dx-data` from
-// `<template id="dioxus-hydration-data">` and unwraps it through
-// `dioxus-fullstack-core`'s `ciborium::from_reader`, so a page without that
-// element panics on hydration. Seeding `gA==` (CBOR `0x80`, an empty array)
-// keeps in-place DOM hydration working without Dioxus Fullstack, at the cost
-// of linking `dioxus-fullstack-core` and `ciborium` into the WASM bundle.
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
-export function ensure_dioxus_hydration_seed() {
-    if (typeof document === "undefined" || document.getElementById("dioxus-hydration-data")) {
-        return;
-    }
-    const seed = document.createElement("template");
-    seed.id = "dioxus-hydration-data";
-    seed.setAttribute("data-dx-data", "gA==");
-    (document.head || document.documentElement).appendChild(seed);
-}
-
 export function sync_ssr_form_values(root) {
     if (!root || typeof root.querySelectorAll !== "function") return;
     for (const ta of root.querySelectorAll("textarea[value]")) {
@@ -63,7 +46,6 @@ export function install_wasm_signal_writer(fn_val) {
 }
 "#)]
 extern "C" {
-    fn ensure_dioxus_hydration_seed();
     fn sync_ssr_form_values(root: &web_sys::Element);
     fn notify_js_signal_hub(id: &str, value_json: &str);
     fn install_wasm_signal_writer(fn_val: &wasm_bindgen::JsValue);
@@ -91,7 +73,6 @@ impl IslandRegistry {
         self.mounters.insert(
             name.into(),
             Box::new(move |props_json, root_el| {
-                ensure_dioxus_hydration_seed();
                 sync_ssr_form_values(&root_el);
                 let props = decode(props_json).map_err(|e| e.to_string())?;
                 let vdom = VirtualDom::new_with_props(component, props);

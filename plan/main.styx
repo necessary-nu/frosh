@@ -987,6 +987,13 @@ children (
                 kind @status
                 text "Todo → Doing (nplan start)"
             }
+
+            {
+                at 2026-12-16T19:16:08.191603984Z
+                author "brendan@necessary.nu"
+                kind @decision
+                text "Moved to the fork at 3260c3b9 and dropped the \"gA==\" dioxus-hydration-data seed from frosh-client's island mounts. On that revision dioxus-web's `hydrate` feature only adopts the server-rendered DOM (rebuild_in_place + rehydrate); dioxus-fullstack-core, its CBOR decode and the hydration-data read sit behind the separate `fullstack` feature, which nothing in frosh enables. Islands still launch with `.hydrate(true)` and frosh-client's wasm32 dioxus-web keeps the `hydrate` feature (islands.real-hydration). markdawn moves to 6fe419d, which is on the same dioxus revision, and ntreesitter-catalog is pinned to 4cb2eaff, the revision markdawn pins: Cargo treats a git dependency with and without a rev as two sources, and two tree-sitter copies conflict on `links`. Verified on Linux: fmt, clippy and `cargo test --workspace`, including the kitchen-sink headless-Chrome e2e (island hydration, cross-island signals, slot revival, partial swap), run with CHROME_BIN=/usr/bin/chromium, wasm-bindgen 0.2.130 and Deno standing in for node."
+            }
         )
     }
 )

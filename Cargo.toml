@@ -34,15 +34,15 @@ opt-level = 2
 
 [workspace.dependencies]
 brotli = "8"
-dioxus = { git = "https://github.com/necessary-nu/dioxus", rev = "ce09655c2afba4a892d9374201448d9219869065", default-features = false, features = ["macro", "html", "signals", "hooks"] }
-dioxus-ssr = { git = "https://github.com/necessary-nu/dioxus", rev = "ce09655c2afba4a892d9374201448d9219869065" }
-dioxus-web = { git = "https://github.com/necessary-nu/dioxus", rev = "ce09655c2afba4a892d9374201448d9219869065", default-features = false, features = ["hydrate"] }
+dioxus = { git = "https://github.com/necessary-nu/dioxus", rev = "3260c3b9dd434a516fcd08f453fa235ace1739bb", default-features = false, features = ["macro", "html", "signals", "hooks"] }
+dioxus-ssr = { git = "https://github.com/necessary-nu/dioxus", rev = "3260c3b9dd434a516fcd08f453fa235ace1739bb" }
+dioxus-web = { git = "https://github.com/necessary-nu/dioxus", rev = "3260c3b9dd434a516fcd08f453fa235ace1739bb", default-features = false, features = ["hydrate"] }
 flate2 = "1"
 futures-util = "0.3"
 getrandom = "0.3"
 grass = "0.13"
-markdawn = { git = "https://github.com/necessary-nu/markdawn", rev = "717c0f1413c39f12c23caf5b2b7caf86029dbddd", default-features = false, features = ["dioxus", "highlight"] }
-ntreesitter-catalog = { git = "https://github.com/necessary-nu/ntreesitter", default-features = false, features = ["bash", "css", "diff", "html", "javascript", "json", "markdown", "rust", "scss", "toml", "tsx", "typescript", "yaml"] }
+markdawn = { git = "https://github.com/necessary-nu/markdawn", rev = "6fe419da322437d7189f6c39c2f47142d20a7c7d", default-features = false, features = ["dioxus", "highlight"] }
+ntreesitter-catalog = { git = "https://github.com/necessary-nu/ntreesitter", rev = "4cb2eaffb2569b3f881fa95659cf2852c164520c", default-features = false, features = ["bash", "css", "diff", "html", "javascript", "json", "markdown", "rust", "scss", "toml", "tsx", "typescript", "yaml"] }
 poem = { version = "3.1.12", features = ["test", "websocket"] }
 proc-macro2 = "1"
 quote = "1"

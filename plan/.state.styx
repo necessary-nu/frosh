@@ -165,6 +165,8 @@ assertions (
     {id ssr.single-pass-html, kind @complete, author "brendan@necessary.nu", at 2026-12-21T16:59:49.14901Z}
     {id app.no-fallback-body-buffer, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:02:22.344247Z}
     {id routing.fs-router-fast-path, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:02:22.542833Z}
+    {id assets.shared-manifest-boot, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:04:36.674852Z}
+    {id app.lazy-error-fallback, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:04:48.624423Z}
 )
 
 impl_evidence (

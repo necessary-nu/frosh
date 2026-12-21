@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::Path;
+use std::sync::Arc;
 
 use dioxus::prelude::Element;
 use frosh_core::head::{
@@ -229,6 +230,7 @@ pub struct RenderOptions {
     pub current_path: Option<String>,
     pub csp_nonce: Option<String>,
     pub client_boot: Option<ClientBootConfig>,
+    pub(crate) shared_client_boot: Option<Arc<ClientBootConfig>>,
     pub ensure_doctype: bool,
 }
 
@@ -241,6 +243,7 @@ impl Default for RenderOptions {
             current_path: None,
             csp_nonce: None,
             client_boot: None,
+            shared_client_boot: None,
             ensure_doctype: false,
         }
     }
@@ -384,11 +387,15 @@ pub fn render_page_with_assets(
     };
     let with_head = inject_head_into_document(with_active);
     let has_client_nav = with_head.contains("f-client-nav");
-    let effective_boot = options
-        .client_boot
-        .as_ref()
-        .cloned()
-        .or_else(|| ClientBootConfig::from_manifest(assets));
+    let fallback_boot;
+    let effective_boot = if let Some(ref cfg) = options.client_boot {
+        Some(cfg)
+    } else if let Some(ref cfg) = options.shared_client_boot {
+        Some(cfg.as_ref())
+    } else {
+        fallback_boot = ClientBootConfig::from_manifest(assets);
+        fallback_boot.as_ref()
+    };
     let state_script = format_state_script(&collected.state);
     let boot_script = effective_boot.and_then(|cfg| {
         cfg.render_boot_script_for_state(

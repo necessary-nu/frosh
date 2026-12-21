@@ -3,7 +3,7 @@ use std::future::Future;
 use std::sync::Arc;
 
 use poem::endpoint::BoxEndpoint;
-use poem::http::{Method, StatusCode, header};
+use poem::http::{HeaderMap, Method, StatusCode, Uri, Version, header};
 use poem::listener::TcpListener;
 use poem::test::TestClient;
 use poem::{Body, Endpoint, EndpointExt, Request, Response, Route, Server};
@@ -11,12 +11,92 @@ use poem::{Body, Endpoint, EndpointExt, Request, Response, Route, Server};
 use crate::compression::CompressionEndpoint;
 use crate::context::{
     Context, ErrorHandler, ErrorStateSlot, FnErrorHandler, FnHandler, FnMiddleware, Handler,
-    IntoRouteResult, Middleware, Next, RequestEnvelope, copy_render_extensions,
+    IntoRouteResult, Middleware, Next, RequestEnvelope,
 };
 use crate::fingerprint::AssetManifest;
-use crate::fs_routes::{FsRouter, FsRouterEndpoint};
+use crate::fs_routes::{FsRouter, FsRouterEndpoint, MatchedParams};
 use crate::info::ConnectionInfo;
 use crate::layout::{LayoutChain, RsxLayoutChain};
+use crate::security::{CspNonce, CsrfToken};
+use crate::ssr::ClientBootConfig;
+
+pub(crate) struct RequestHeadSnap {
+    method: Method,
+    uri: Uri,
+    version: Version,
+    headers: HeaderMap,
+}
+
+impl RequestHeadSnap {
+    pub(crate) fn capture(req: &Request) -> Self {
+        Self {
+            method: req.method().clone(),
+            uri: req.uri().clone(),
+            version: req.version(),
+            headers: req.headers().clone(),
+        }
+    }
+
+    pub(crate) fn into_request(self) -> Request {
+        let mut req = Request::builder()
+            .method(self.method)
+            .uri(self.uri)
+            .version(self.version)
+            .finish();
+        *req.headers_mut() = self.headers;
+        req
+    }
+}
+
+pub(crate) struct RenderExtensionsSnap {
+    assets: Option<AssetManifest>,
+    shared_boot: Option<Arc<ClientBootConfig>>,
+    boot: Option<ClientBootConfig>,
+    csp_nonce: Option<CspNonce>,
+    csrf_token: Option<CsrfToken>,
+    matched_params: Option<MatchedParams>,
+    trace: Option<crate::otel::TraceContext>,
+}
+
+impl RenderExtensionsSnap {
+    pub(crate) fn capture(req: &Request) -> Self {
+        let ext = req.extensions();
+        Self {
+            assets: ext.get::<AssetManifest>().cloned(),
+            shared_boot: ext.get::<Arc<ClientBootConfig>>().cloned(),
+            boot: ext.get::<ClientBootConfig>().cloned(),
+            csp_nonce: ext.get::<CspNonce>().cloned(),
+            csrf_token: ext.get::<CsrfToken>().cloned(),
+            matched_params: ext.get::<MatchedParams>().cloned(),
+            trace: ext.get::<crate::otel::TraceContext>().cloned(),
+        }
+    }
+
+    pub(crate) fn apply_to(self, dst: &mut Request) {
+        let ext = dst.extensions_mut();
+        if let Some(m) = self.assets {
+            ext.insert(m);
+        }
+        if let Some(b) = self.shared_boot {
+            ext.insert(b);
+        }
+        if let Some(b) = self.boot {
+            ext.insert(b);
+        }
+        if let Some(n) = self.csp_nonce {
+            ext.insert(n);
+        }
+        if let Some(t) = self.csrf_token {
+            ext.insert(t);
+        }
+        if let Some(p) = self.matched_params {
+            ext.insert(p);
+        }
+        if let Some(tr) = self.trace {
+            ext.insert(tr);
+        }
+    }
+}
 
 struct MethodMap<S> {
     methods: HashMap<Method, Arc<dyn Handler<S>>>,
@@ -121,7 +201,7 @@ struct AppEndpoint<S> {
     layouts: LayoutChain,
     rsx_layouts: RsxLayoutChain<S>,
     assets: AssetManifest,
-    client_boot: Option<crate::ssr::ClientBootConfig>,
+    client_boot: Option<Arc<ClientBootConfig>>,
     on_error: Option<Arc<dyn ErrorHandler<S>>>,
     not_found: Option<Arc<dyn Handler<S>>>,
 }
@@ -189,18 +269,23 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for FallbackEndpoint<S> {
             return self.primary.call(req).await;
         };
 
-        let head = clone_request_head(&req);
+        let head = RequestHeadSnap::capture(&req);
         let body_bytes = req.take_body().into_bytes().await?;
         let extensions = req.extensions().clone();
 
-        let mut primary_req = clone_request_head(&head);
+        let mut primary_req = Request::builder()
+            .method(req.method().clone())
+            .uri(req.uri().clone())
+            .version(req.version())
+            .finish();
+        *primary_req.headers_mut() = req.headers().clone();
         primary_req.set_body(body_bytes.clone());
         *primary_req.extensions_mut() = extensions.clone();
 
         match self.primary.call(primary_req).await {
             Ok(resp) => Ok(resp),
             Err(err) if err.is::<poem::error::NotFoundError>() => {
-                let mut fb_req = head;
+                let mut fb_req = head.into_request();
                 fb_req.set_body(body_bytes);
                 *fb_req.extensions_mut() = extensions;
                 self.fs_routers[fs_idx].call(fb_req).await
@@ -210,15 +295,17 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for FallbackEndpoint<S> {
     }
 }
 
-pub(crate) fn clone_request_head(req: &Request) -> Request {
-    let mut builder = Request::builder()
-        .method(req.method().clone())
-        .uri(req.uri().clone())
-        .version(req.version());
-    for (name, value) in req.headers() {
-        builder = builder.header(name, value);
+impl<S: Clone + Send + Sync + 'static> AppEndpoint<S> {
+    fn build_error_request(&self, snap: RequestHeadSnap) -> Request {
+        let mut req = snap.into_request();
+        if !self.assets.is_empty() {
+            req.extensions_mut().insert(self.assets.clone());
+        }
+        if let Some(ref boot) = self.client_boot {
+            req.extensions_mut().insert(Arc::clone(boot));
+        }
+        req
     }
-    builder.finish()
 }
 
 impl<S: Clone + Send + Sync + 'static> Endpoint for AppEndpoint<S> {
@@ -230,19 +317,16 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for AppEndpoint<S> {
             req.extensions_mut().insert(self.assets.clone());
         }
         if let Some(ref boot) = self.client_boot {
-            req.extensions_mut().insert(boot.clone());
+            req.extensions_mut().insert(Arc::clone(boot));
         }
         let info = ConnectionInfo::from_request(&req, self.trust_proxy);
-        let state_slot = ErrorStateSlot(Arc::new(std::sync::Mutex::new(Some(
-            self.initial_state.clone(),
-        ))));
-        req.extensions_mut().insert(state_slot.clone());
-        let fallback_req = if self.on_error.is_some() || self.not_found.is_some() {
-            let mut fb = clone_request_head(&req);
-            copy_render_extensions::<S>(&req, &mut fb);
-            Some(fb)
+        let needs_fallback = self.on_error.is_some() || self.not_found.is_some();
+        let (state_slot, head_snap) = if needs_fallback {
+            let slot = ErrorStateSlot(Arc::new(std::sync::Mutex::new(None)));
+            req.extensions_mut().insert(slot.clone());
+            (Some(slot), Some(RequestHeadSnap::capture(&req)))
         } else {
-            None
+            (None, None)
         };
 
         let next = Next::new(Arc::clone(&self.middlewares), Arc::clone(&self.terminal));
@@ -258,13 +342,18 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for AppEndpoint<S> {
         {
             Ok(resp) => Ok(resp),
             Err(err) => {
+                if !needs_fallback {
+                    return Err(err);
+                }
                 let latest_state = state_slot
-                    .latest()
+                    .as_ref()
+                    .and_then(ErrorStateSlot::latest)
                     .unwrap_or_else(|| self.initial_state.clone());
+                let snap = head_snap.expect("captured when fallback is configured");
                 if err.is::<poem::error::NotFoundError>()
                     && let Some(nf) = &self.not_found
                 {
-                    let nf_req = fallback_req.expect("captured when not_found is set");
+                    let nf_req = self.build_error_request(snap);
                     let ctx = Context::new_with_rsx(
                         nf_req,
                         latest_state.clone(),
@@ -292,7 +381,7 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for AppEndpoint<S> {
                 }
 
                 if let Some(eh) = &self.on_error {
-                    let err_req = fallback_req.expect("captured when on_error is set");
+                    let err_req = self.build_error_request(snap);
                     let ctx = Context::new_with_rsx(
                         err_req,
                         latest_state,
@@ -688,6 +777,11 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
             Route::new().nest(self.base_path, terminal).boxed()
         };
 
+        let client_boot = self
+            .client_boot
+            .or_else(|| ClientBootConfig::from_manifest(&self.assets))
+            .map(Arc::new);
+
         AppEndpoint {
             middlewares: Arc::from(self.middlewares),
             terminal: Arc::new(terminal),
@@ -696,7 +790,7 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
             layouts: self.layouts,
             rsx_layouts: self.rsx_layouts,
             assets: self.assets,
-            client_boot: self.client_boot,
+            client_boot,
             on_error: self.on_error,
             not_found: self.not_found,
         }

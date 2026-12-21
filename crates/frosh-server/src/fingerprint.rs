@@ -1,14 +1,16 @@
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::Path;
+use std::sync::Arc;
 
 use crate::assets::{EmbeddedAssets, content_hash};
 
 #[derive(Clone, Debug, Default)]
 pub struct AssetManifest {
-    hashes: HashMap<String, String>,
+    hashes: Arc<HashMap<String, String>>,
 }
 
 impl AssetManifest {
@@ -17,7 +19,9 @@ impl AssetManifest {
         if root.is_dir() {
             collect_hashes(root, root, &mut hashes)?;
         }
-        Ok(Self { hashes })
+        Ok(Self {
+            hashes: Arc::new(hashes),
+        })
     }
 
     pub fn from_embedded(embedded: &EmbeddedAssets) -> Self {
@@ -28,7 +32,9 @@ impl AssetManifest {
                 entry.hash.clone(),
             );
         }
-        Self { hashes }
+        Self {
+            hashes: Arc::new(hashes),
+        }
     }
 
     pub fn insert(&mut self, url_path: impl Into<String>, hash: impl Into<String>) {
@@ -38,7 +44,7 @@ impl AssetManifest {
         } else {
             format!("/{raw}")
         };
-        self.hashes.insert(norm, hash.into());
+        Arc::make_mut(&mut self.hashes).insert(norm, hash.into());
     }
 
     pub fn is_empty(&self) -> bool {
@@ -69,12 +75,12 @@ impl AssetManifest {
         if query.is_some_and(|q| q.split('&').any(|kv| kv.starts_with("__frosh="))) {
             return path.to_owned();
         }
-        let key = if pathname.starts_with('/') {
-            pathname.to_owned()
+        let key: Cow<'_, str> = if pathname.starts_with('/') {
+            Cow::Borrowed(pathname)
         } else {
-            format!("/{pathname}")
+            Cow::Owned(format!("/{pathname}"))
         };
-        let Some(hash) = self.hashes.get(&key) else {
+        let Some(hash) = self.hashes.get(key.as_ref()) else {
             return path.to_owned();
         };
 

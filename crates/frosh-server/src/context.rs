@@ -7,13 +7,14 @@ use poem::endpoint::BoxEndpoint;
 use poem::http::{StatusCode, Uri, header};
 use poem::{Endpoint, IntoResponse, Request, Response};
 
+use crate::app::{RenderExtensionsSnap, RequestHeadSnap};
 use crate::error::HttpError;
 use crate::fingerprint::AssetManifest;
 use crate::fs_routes::{FromParams, MatchedParams};
 use crate::info::ConnectionInfo;
 use crate::layout::{LayoutChain, RouteConfig, RsxLayoutChain};
 use crate::security::{CspNonce, CsrfToken};
-use crate::ssr::{RenderOptions, render_page_with_assets};
+use crate::ssr::{ClientBootConfig, RenderOptions, render_page_with_assets};
 use crate::streaming::{SuspenseCollector, render_async_page, render_streaming_response};
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -188,9 +189,6 @@ impl<S: Clone + Send + Sync + 'static> Next<S> {
         layouts: LayoutChain,
         rsx_layouts: RsxLayoutChain<S>,
     ) -> RouteResult {
-        if let Some(slot) = req.extensions().get::<ErrorStateSlot<S>>() {
-            slot.update(state.clone());
-        }
         if let Some(mw) = self.middlewares.get(self.index).cloned() {
             let next = Next {
                 middlewares: Arc::clone(&self.middlewares),
@@ -214,6 +212,7 @@ impl<S: Clone + Send + Sync + 'static> Next<S> {
 pub struct Context<S = ()> {
     req: Request,
     state: S,
+    state_dirty: bool,
     info: ConnectionInfo,
     layouts: LayoutChain,
     rsx_layouts: RsxLayoutChain<S>,
@@ -232,6 +231,7 @@ impl<S: Clone + Send + Sync + 'static> Context<S> {
         Self {
             req,
             state,
+            state_dirty: false,
             info,
             layouts,
             rsx_layouts,
@@ -251,6 +251,7 @@ impl<S: Clone + Send + Sync + 'static> Context<S> {
         Self {
             req,
             state,
+            state_dirty: false,
             info,
             layouts,
             rsx_layouts,
@@ -265,11 +266,15 @@ impl<S: Clone + Send + Sync + 'static> Context<S> {
     }
 
     pub(crate) fn clone_for_render(&self) -> Self {
-        let mut req = crate::app::clone_request_head(&self.req);
-        copy_render_extensions::<S>(&self.req, &mut req);
+        let mut req = RequestHeadSnap::capture(&self.req).into_request();
+        RenderExtensionsSnap::capture(&self.req).apply_to(&mut req);
+        if let Some(slot) = self.req.extensions().get::<ErrorStateSlot<S>>() {
+            req.extensions_mut().insert(slot.clone());
+        }
         Self {
             req,
             state: self.state.clone(),
+            state_dirty: false,
             info: self.info.clone(),
             layouts: self.layouts.clone(),
             rsx_layouts: self.rsx_layouts.clone(),
@@ -323,7 +328,7 @@ impl<S: Clone + Send + Sync + 'static> Context<S> {
             .req
             .extensions()
             .get::<MatchedParams>()
-            .map(|m| &m.0)
+            .map(|m| m.0.as_ref())
             .unwrap_or(&empty);
         T::from_params(map)
     }
@@ -333,6 +338,7 @@ impl<S: Clone + Send + Sync + 'static> Context<S> {
     }
 
     pub fn state_mut(&mut self) -> &mut S {
+        self.state_dirty = true;
         &mut self.state
     }
 
@@ -424,12 +430,12 @@ impl<S: Clone + Send + Sync + 'static> Context<S> {
         if options.csp_nonce.is_none() {
             options.csp_nonce = self.csp_nonce().map(ToOwned::to_owned);
         }
-        if options.client_boot.is_none() {
-            options.client_boot = self
-                .req
-                .extensions()
-                .get::<crate::ssr::ClientBootConfig>()
-                .cloned();
+        if options.client_boot.is_none() && options.shared_client_boot.is_none() {
+            if let Some(shared) = self.req.extensions().get::<Arc<ClientBootConfig>>() {
+                options.shared_client_boot = Some(Arc::clone(shared));
+            } else if let Some(boot) = self.req.extensions().get::<ClientBootConfig>() {
+                options.client_boot = Some(boot.clone());
+            }
         }
         let empty = AssetManifest::default();
         let manifest = self
@@ -523,6 +529,11 @@ impl<S: Clone + Send + Sync + 'static> Context<S> {
 
     // [spec:frosh:req:app.middleware-chain]
     pub async fn next(self) -> RouteResult {
+        if self.state_dirty
+            && let Some(slot) = self.req.extensions().get::<ErrorStateSlot<S>>()
+        {
+            slot.update(self.state.clone());
+        }
         match self.next {
             Some(next) => {
                 next.run(
@@ -545,33 +556,6 @@ impl<S: Clone + Send + Sync + 'static> Context<S> {
             .status(status)
             .header(header::LOCATION, location)
             .finish()
-    }
-}
-
-pub(crate) fn copy_render_extensions<S: Clone + Send + Sync + 'static>(
-    src: &Request,
-    dst: &mut Request,
-) {
-    if let Some(m) = src.extensions().get::<AssetManifest>() {
-        dst.extensions_mut().insert(m.clone());
-    }
-    if let Some(b) = src.extensions().get::<crate::ssr::ClientBootConfig>() {
-        dst.extensions_mut().insert(b.clone());
-    }
-    if let Some(n) = src.extensions().get::<CspNonce>() {
-        dst.extensions_mut().insert(n.clone());
-    }
-    if let Some(t) = src.extensions().get::<CsrfToken>() {
-        dst.extensions_mut().insert(t.clone());
-    }
-    if let Some(p) = src.extensions().get::<MatchedParams>() {
-        dst.extensions_mut().insert(p.clone());
-    }
-    if let Some(tr) = src.extensions().get::<crate::otel::TraceContext>() {
-        dst.extensions_mut().insert(tr.clone());
-    }
-    if let Some(slot) = src.extensions().get::<ErrorStateSlot<S>>() {
-        dst.extensions_mut().insert(slot.clone());
     }
 }
 

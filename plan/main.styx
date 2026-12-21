@@ -154,12 +154,27 @@ children (
                 title "Avoid eager request-head cloning and per-middleware state cloning on the happy path"
                 kind @perf
                 deps (app.composition assets.shared-manifest-boot)
+                sealed true
                 log (
                     {
                         at 2026-12-21T16:05:20.601957Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "crates/frosh-server/src/app.rs, context.rs, fs_routes.rs: avoid eagerly cloning request headers and extensions into fallback_req and updating ErrorStateSlot (Arc<Mutex<Option<S>>> + state.clone()) on every middleware hop when no error occurs."
+                    }
+
+                    {
+                        at 2026-12-21T17:04:42.127285Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-21T17:04:48.624423Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }
@@ -951,12 +966,27 @@ children (
                 title "Arc-share AssetManifest and precompute ClientBootConfig once at App build time"
                 kind @perf
                 deps (assets.fingerprint islands.client-boot)
+                sealed true
                 log (
                     {
                         at 2026-12-21T16:05:13.775195Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "crates/frosh-server/src/fingerprint.rs, app.rs, ssr.rs: wrap AssetManifest's HashMap in Arc to avoid deep clones into req.extensions, fallback_req, and ACTIVE_MANIFEST thread-local on every request; precompute Option<Arc<ClientBootConfig>> once in App::into_endpoint() instead of running ClientBootConfig::from_manifest per render."
+                    }
+
+                    {
+                        at 2026-12-21T17:02:58.773005Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-21T17:04:36.674852Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

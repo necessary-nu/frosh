@@ -8,9 +8,10 @@ use poem::endpoint::BoxEndpoint;
 use poem::http::{Method, StatusCode};
 use poem::{Body, Endpoint, EndpointExt, Request, Response};
 
+use crate::app::{RenderExtensionsSnap, RequestHeadSnap};
 use crate::context::{
     Context, ErrorHandler, ErrorStateSlot, FnErrorHandler, FnHandler, Handler, IntoRouteResult,
-    Next, PageRenderer, RequestEnvelope, copy_render_extensions,
+    Next, PageRenderer, RequestEnvelope,
 };
 use crate::error::{HttpError, MethodNotAllowedError};
 use crate::info::ConnectionInfo;
@@ -18,7 +19,7 @@ use crate::layout::{LayoutChain, RsxLayoutChain};
 use crate::middleware_list::{IntoMiddlewareStack, SharedMiddleware};
 
 #[derive(Clone, Debug, Default)]
-pub(crate) struct MatchedParams(pub(crate) HashMap<String, String>);
+pub(crate) struct MatchedParams(pub(crate) Arc<HashMap<String, String>>);
 
 // [spec:frosh:req:routing.typed-params]
 pub trait FromParams: Sized {
@@ -708,23 +709,23 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for FsRouterEndpoint<S> {
 
         let merged_layouts = inherited_layouts.extend(&route.layouts);
         let merged_rsx_layouts = inherited_rsx_layouts.extend(&route.rsx_layouts);
-        req.extensions_mut().insert(MatchedParams(params));
+        req.extensions_mut().insert(MatchedParams(Arc::new(params)));
 
-        let state_slot = req
-            .extensions()
-            .get::<ErrorStateSlot<S>>()
-            .cloned()
-            .unwrap_or_else(|| {
-                let slot = ErrorStateSlot(Arc::new(std::sync::Mutex::new(Some(state.clone()))));
-                req.extensions_mut().insert(slot.clone());
-                slot
-            });
-        state_slot.update(state.clone());
-
-        let fallback_req = if route.error_handler.is_some() {
-            let mut fb = crate::app::clone_request_head(&req);
-            copy_render_extensions::<S>(&req, &mut fb);
-            Some(fb)
+        let error_snap = if route.error_handler.is_some() {
+            let slot = req
+                .extensions()
+                .get::<ErrorStateSlot<S>>()
+                .cloned()
+                .unwrap_or_else(|| {
+                    let slot = ErrorStateSlot(Arc::new(std::sync::Mutex::new(None)));
+                    req.extensions_mut().insert(slot.clone());
+                    slot
+                });
+            Some((
+                slot,
+                RequestHeadSnap::capture(&req),
+                RenderExtensionsSnap::capture(&req),
+            ))
         } else {
             None
         };
@@ -746,7 +747,10 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for FsRouterEndpoint<S> {
             Ok(resp) => Ok(resp),
             Err(err) => {
                 if let Some(eh) = &route.error_handler {
-                    let err_req = fallback_req.expect("captured when error_handler is set");
+                    let (state_slot, head_snap, ext_snap) =
+                        error_snap.expect("captured when error_handler is set");
+                    let mut err_req = head_snap.into_request();
+                    ext_snap.apply_to(&mut err_req);
                     let latest_state = state_slot.latest().unwrap_or(state);
                     let ctx = Context::new_with_rsx(
                         err_req,

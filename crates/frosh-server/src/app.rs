@@ -17,7 +17,7 @@ use crate::fingerprint::AssetManifest;
 use crate::fs_routes::{FsRouter, FsRouterEndpoint, MatchedParams};
 use crate::info::ConnectionInfo;
 use crate::layout::{LayoutChain, RsxLayoutChain};
-use crate::security::{CspNonce, CsrfToken};
+use crate::security::{CspNonce, CsrfToken, LazyCspNonce};
 use crate::ssr::ClientBootConfig;
 
 pub(crate) struct RequestHeadSnap {
@@ -53,6 +53,7 @@ pub(crate) struct RenderExtensionsSnap {
     shared_boot: Option<Arc<ClientBootConfig>>,
     boot: Option<ClientBootConfig>,
     csp_nonce: Option<CspNonce>,
+    lazy_csp_nonce: Option<LazyCspNonce>,
     csrf_token: Option<CsrfToken>,
     matched_params: Option<MatchedParams>,
     trace: Option<crate::otel::TraceContext>,
@@ -66,6 +67,7 @@ impl RenderExtensionsSnap {
             shared_boot: ext.get::<Arc<ClientBootConfig>>().cloned(),
             boot: ext.get::<ClientBootConfig>().cloned(),
             csp_nonce: ext.get::<CspNonce>().cloned(),
+            lazy_csp_nonce: ext.get::<LazyCspNonce>().cloned(),
             csrf_token: ext.get::<CsrfToken>().cloned(),
             matched_params: ext.get::<MatchedParams>().cloned(),
             trace: ext.get::<crate::otel::TraceContext>().cloned(),
@@ -84,6 +86,9 @@ impl RenderExtensionsSnap {
             ext.insert(b);
         }
         if let Some(n) = self.csp_nonce {
+            ext.insert(n);
+        }
+        if let Some(n) = self.lazy_csp_nonce {
             ext.insert(n);
         }
         if let Some(t) = self.csrf_token {

@@ -8,7 +8,9 @@ use poem::http::{HeaderValue, Method, StatusCode, header};
 use poem::{Body, Response};
 use tokio::io::AsyncReadExt;
 
-use crate::compression::{ContentEncoding, accepted_encodings, vary_on_accept_encoding};
+use crate::compression::{
+    ContentEncoding, accepted_encodings, is_compressible_content_type, vary_on_accept_encoding,
+};
 use crate::context::{BoxFuture, Context, Middleware, RouteResult};
 
 const MAX_DISK_HASH_CACHE_ENTRIES: usize = 4096;
@@ -260,9 +262,68 @@ impl DiskStaticState {
     }
 }
 
+struct PreparedSibling {
+    encoding: ContentEncoding,
+    bytes: &'static [u8],
+    content_length: HeaderValue,
+    etag: HeaderValue,
+}
+
+struct PreparedEmbeddedAsset {
+    bytes: &'static [u8],
+    content_type: HeaderValue,
+    content_length: HeaderValue,
+    hash: String,
+    etag: HeaderValue,
+    siblings: Vec<PreparedSibling>,
+}
+
+struct PreparedEmbeddedAssets {
+    entries: HashMap<String, PreparedEmbeddedAsset>,
+}
+
+impl PreparedEmbeddedAssets {
+    fn from_embedded(assets: EmbeddedAssets) -> Self {
+        let mut entries = HashMap::with_capacity(assets.entries.len());
+        for (key, asset) in &assets.entries {
+            let mut siblings = Vec::new();
+            for enc in PRECOMPRESSED {
+                let sibling_key = format!("{key}{}", enc.file_suffix());
+                if let Some(sibling) = assets.entries.get(&sibling_key) {
+                    let etag_str = encoded_etag(&asset.hash, Some(enc));
+                    siblings.push(PreparedSibling {
+                        encoding: enc,
+                        bytes: sibling.bytes,
+                        content_length: HeaderValue::from(sibling.bytes.len()),
+                        etag: HeaderValue::from_str(&etag_str)
+                            .expect("encoded etag is valid ASCII"),
+                    });
+                }
+            }
+            let etag_str = encoded_etag(&asset.hash, None);
+            entries.insert(
+                key.clone(),
+                PreparedEmbeddedAsset {
+                    bytes: asset.bytes,
+                    content_type: HeaderValue::from_static(asset.content_type),
+                    content_length: HeaderValue::from(asset.bytes.len()),
+                    hash: asset.hash.clone(),
+                    etag: HeaderValue::from_str(&etag_str).expect("etag is valid ASCII"),
+                    siblings,
+                },
+            );
+        }
+        Self { entries }
+    }
+
+    fn get(&self, rel_path: &str) -> Option<&PreparedEmbeddedAsset> {
+        self.entries.get(rel_path.trim_start_matches('/'))
+    }
+}
+
 enum StaticSource {
     Disk(Arc<DiskStaticState>),
-    Embedded(Arc<EmbeddedAssets>),
+    Embedded(Arc<PreparedEmbeddedAssets>),
 }
 
 pub struct StaticFilesMiddleware {
@@ -270,19 +331,15 @@ pub struct StaticFilesMiddleware {
 }
 
 fn build_asset_headers(
-    content_type: &str,
+    content_type: &'static str,
     len: u64,
     etag: &str,
     query_hash: Option<&str>,
     actual_hash: &str,
 ) -> poem::http::HeaderMap {
     let mut headers = poem::http::HeaderMap::new();
-    if let Ok(v) = HeaderValue::from_str(content_type) {
-        headers.insert(header::CONTENT_TYPE, v);
-    }
-    if let Ok(v) = HeaderValue::from_str(&len.to_string()) {
-        headers.insert(header::CONTENT_LENGTH, v);
-    }
+    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
+    headers.insert(header::CONTENT_LENGTH, HeaderValue::from(len));
     if let Ok(v) = HeaderValue::from_str(etag) {
         headers.insert(header::ETAG, v);
     }
@@ -333,47 +390,54 @@ impl<S: Clone + Send + Sync + 'static> Middleware<S> for StaticFilesMiddleware {
 
             match source {
                 StaticSource::Embedded(assets) => {
-                    let key = rel.to_string_lossy().replace('\\', "/");
-                    let index_key = format!("{key}/index.html");
-                    let resolved = if assets.get(&key).is_some() {
+                    let key = rel.to_string_lossy();
+                    let normalized = if key.contains('\\') {
+                        std::borrow::Cow::Owned(key.replace('\\', "/"))
+                    } else {
                         key
-                    } else if directory_index && assets.get(&index_key).is_some() {
-                        index_key
+                    };
+                    let entry = if let Some(found) = assets.get(&normalized) {
+                        found
+                    } else if directory_index {
+                        let index_key = format!("{normalized}/index.html");
+                        match assets.get(&index_key) {
+                            Some(found) => found,
+                            None => return ctx.next().await,
+                        }
                     } else {
                         return ctx.next().await;
                     };
-                    let Some(entry) = assets.get(&resolved) else {
-                        return ctx.next().await;
-                    };
-                    let siblings: Vec<(ContentEncoding, &EmbeddedAsset)> = PRECOMPRESSED
-                        .into_iter()
-                        .filter_map(|enc| {
-                            assets
-                                .get(&format!("{resolved}{}", enc.file_suffix()))
-                                .map(|sibling| (enc, sibling))
-                        })
-                        .collect();
+
                     let chosen = accepted
                         .iter()
-                        .find_map(|enc| siblings.iter().find(|(e, _)| e == enc).copied());
-                    let (encoding, bytes) = match chosen {
-                        Some((enc, sibling)) => (Some(enc), sibling.bytes),
-                        None => (None, entry.bytes),
+                        .find_map(|enc| entry.siblings.iter().find(|s| s.encoding == *enc));
+                    let (encoding, bytes, content_length, etag) = match chosen {
+                        Some(sibling) => (
+                            Some(sibling.encoding),
+                            sibling.bytes,
+                            &sibling.content_length,
+                            &sibling.etag,
+                        ),
+                        None => (None, entry.bytes, &entry.content_length, &entry.etag),
                     };
-                    let etag = encoded_etag(&entry.hash, encoding);
-                    let mut headers = build_asset_headers(
-                        entry.content_type,
-                        bytes.len() as u64,
-                        &etag,
-                        query_hash.as_deref(),
-                        &entry.hash,
-                    );
-                    if !siblings.is_empty() {
+
+                    let mut headers = poem::http::HeaderMap::new();
+                    headers.insert(header::CONTENT_TYPE, entry.content_type.clone());
+                    headers.insert(header::CONTENT_LENGTH, content_length.clone());
+                    headers.insert(header::ETAG, etag.clone());
+                    if query_hash.as_deref().is_some_and(|h| h == entry.hash) {
+                        headers.insert(
+                            header::CACHE_CONTROL,
+                            HeaderValue::from_static("public, max-age=31536000, immutable"),
+                        );
+                    }
+                    if !entry.siblings.is_empty() {
                         mark_representation(&mut headers, encoding);
                     }
-                    if if_none_match
-                        .as_deref()
-                        .is_some_and(|inm| etag_matches(inm, &etag))
+                    if let Ok(etag_str) = etag.to_str()
+                        && if_none_match
+                            .as_deref()
+                            .is_some_and(|inm| etag_matches(inm, etag_str))
                     {
                         return Ok(not_modified_response(&headers));
                     }
@@ -428,15 +492,17 @@ impl<S: Clone + Send + Sync + 'static> Middleware<S> for StaticFilesMiddleware {
                     let content_type = mime_from_path(&canon_file.to_string_lossy());
 
                     let mut siblings = Vec::new();
-                    for enc in PRECOMPRESSED {
-                        let mut path = canon_file.clone().into_os_string();
-                        path.push(enc.file_suffix());
-                        if let Ok(sibling_meta) = tokio::fs::metadata(&path).await
-                            && sibling_meta.is_file()
-                            && let Ok(sibling) = tokio::fs::canonicalize(&path).await
-                            && sibling.starts_with(&canon_root)
-                        {
-                            siblings.push((enc, sibling, sibling_meta.len()));
+                    if is_compressible_content_type(content_type) {
+                        for enc in PRECOMPRESSED {
+                            let mut path = canon_file.clone().into_os_string();
+                            path.push(enc.file_suffix());
+                            if let Ok(sibling_meta) = tokio::fs::metadata(&path).await
+                                && sibling_meta.is_file()
+                                && let Ok(sibling) = tokio::fs::canonicalize(&path).await
+                                && sibling.starts_with(&canon_root)
+                            {
+                                siblings.push((enc, sibling, sibling_meta.len()));
+                            }
                         }
                     }
                     let chosen = accepted
@@ -518,7 +584,7 @@ pub fn static_files(dir: impl Into<PathBuf>) -> StaticFilesMiddleware {
 // [spec:frosh:req:assets.single-binary-embed]
 pub fn static_files_embedded(assets: EmbeddedAssets) -> StaticFilesMiddleware {
     StaticFilesMiddleware {
-        source: StaticSource::Embedded(Arc::new(assets)),
+        source: StaticSource::Embedded(Arc::new(PreparedEmbeddedAssets::from_embedded(assets))),
     }
 }
 

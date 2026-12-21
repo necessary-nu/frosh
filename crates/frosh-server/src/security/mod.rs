@@ -5,6 +5,7 @@ mod ip_filter;
 mod trailing_slashes;
 
 pub use cors::{CorsConfig, CorsMiddleware, cors};
+pub(crate) use csp::LazyCspNonce;
 pub use csp::{CspConfig, CspMiddleware, CspNonce, csp};
 pub use csrf::{CsrfConfig, CsrfMiddleware, CsrfToken, csrf};
 pub use ip_filter::{IpFilterConfig, IpFilterMiddleware, IpNet, ip_filter};

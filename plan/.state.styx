@@ -181,6 +181,9 @@ assertions (
     {id runtime-net.middleware-allocs, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:21:03.984634Z}
     {id cli.parallel-build-and-bundles, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:23:11.002763Z}
     {id cli.dev-os-watcher, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:23:11.109263Z}
+    {id assets.static-serving-perf, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:09:43.835482Z}
+    {id security.csp-static-fast-path, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:09:43.967046Z}
+    {id ssr.streaming-fast-path-and-cancel, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:09:44.071967Z}
 )
 
 impl_evidence (

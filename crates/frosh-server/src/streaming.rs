@@ -109,34 +109,53 @@ where
     let wrapped = layouts.apply(locked, &options.route_config);
     let with_head = inject_head_into_document(wrapped);
     let full_shell = inject_state_script(with_head, &collected.state);
-    let (head_chunk, tail_chunk) = split_before_body_close(full_shell);
     let pending = collector.take_pending();
 
+    let mut builder = Response::builder()
+        .status(options.status)
+        .content_type("text/html; charset=utf-8");
+    for (name, value) in &options.headers {
+        builder = builder.header(name, value);
+    }
+
+    if pending.is_empty() {
+        return builder.body(Body::from(full_shell));
+    }
+
+    let (head_chunk, tail_chunk) = split_before_body_close(full_shell);
     let (tx, rx) = mpsc::channel::<Result<Vec<u8>, std::io::Error>>(16);
     tokio::spawn(async move {
         if tx.send(Ok(head_chunk.into_bytes())).await.is_err() {
             return;
         }
 
-        if !pending.is_empty() {
-            let (done_tx, mut done_rx) = mpsc::channel::<(usize, String)>(pending.len());
-            let total = pending.len();
-            for boundary in pending {
-                let done_tx = done_tx.clone();
-                tokio::spawn(async move {
-                    let html = boundary.future.await;
-                    let _ = done_tx.send((boundary.id, html)).await;
-                });
-            }
-            drop(done_tx);
+        let mut join_set = tokio::task::JoinSet::new();
+        for boundary in pending {
+            join_set.spawn(async move {
+                let html = boundary.future.await;
+                (boundary.id, html)
+            });
+        }
 
-            for _ in 0..total {
-                let Some((id, resolved)) = done_rx.recv().await else {
-                    break;
-                };
-                let chunk = format_boundary_chunk(id, &resolved);
-                if tx.send(Ok(chunk.into_bytes())).await.is_err() {
+        loop {
+            tokio::select! {
+                biased;
+                _ = tx.closed() => {
+                    join_set.abort_all();
                     return;
+                }
+                next = join_set.join_next() => {
+                    let Some(joined) = next else {
+                        break;
+                    };
+                    let Ok((id, resolved)) = joined else {
+                        continue;
+                    };
+                    let chunk = format_boundary_chunk(id, &resolved);
+                    if tx.send(Ok(chunk.into_bytes())).await.is_err() {
+                        join_set.abort_all();
+                        return;
+                    }
                 }
             }
         }
@@ -147,12 +166,6 @@ where
     });
 
     let stream = ReceiverStream::new(rx);
-    let mut builder = Response::builder()
-        .status(options.status)
-        .content_type("text/html; charset=utf-8");
-    for (name, value) in &options.headers {
-        builder = builder.header(name, value);
-    }
     builder.body(Body::from_bytes_stream(stream))
 }
 
@@ -225,5 +238,73 @@ mod tests {
         assert!(shell_pos < fast_pos);
         assert!(fast_pos < slow_pos);
         assert!(slow_pos < close_pos);
+    }
+
+    #[tokio::test]
+    async fn streaming_fast_paths_empty_and_aborts_on_drop() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use tokio::sync::Notify;
+
+        let direct = App::<()>::new()
+            .app_wrapper(|inner| format!("<html><body>{inner}</body></html>"))
+            .get("/plain", |ctx| async move {
+                ctx.render_stream(|_suspense| rsx! { p { "NoBoundaries" } })
+            })
+            .test_client();
+        direct
+            .get("/plain")
+            .send()
+            .await
+            .assert_text("<html><body><p>NoBoundaries</p></body></html>")
+            .await;
+
+        struct DropSignal(Arc<AtomicBool>, Arc<Notify>);
+        impl Drop for DropSignal {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::SeqCst);
+                self.1.notify_one();
+            }
+        }
+
+        let started = Arc::new(Notify::new());
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let notified = Arc::new(Notify::new());
+        let started_clone = Arc::clone(&started);
+        let cancelled_clone = Arc::clone(&cancelled);
+        let notified_clone = Arc::clone(&notified);
+
+        let app = App::<()>::new()
+            .compression(false)
+            .app_wrapper(|inner| format!("<html><body>{inner}</body></html>"))
+            .get("/abort", move |ctx| {
+                let s = Arc::clone(&started_clone);
+                let c = Arc::clone(&cancelled_clone);
+                let n = Arc::clone(&notified_clone);
+                async move {
+                    ctx.render_stream(|suspense| {
+                        let slow = suspense.boundary(rsx! { span { "wait" } }, async move {
+                            let _guard = DropSignal(c, n);
+                            s.notify_one();
+                            tokio::time::sleep(Duration::from_secs(30)).await;
+                            rsx! { p { "never" } }
+                        });
+                        rsx! { main { {slow} } }
+                    })
+                }
+            })
+            .test_client();
+
+        let res = app.get("/abort").send().await;
+        res.assert_status_is_ok();
+        tokio::time::timeout(Duration::from_secs(2), started.notified())
+            .await
+            .expect("boundary future should start");
+        drop(res);
+
+        tokio::time::timeout(Duration::from_secs(2), notified.notified())
+            .await
+            .expect("boundary future should abort promptly when response drops");
+        assert!(cancelled.load(Ordering::SeqCst));
     }
 }

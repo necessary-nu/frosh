@@ -364,12 +364,27 @@ children (
                 title "Skip streaming channel when no Suspense boundaries and abort tasks on disconnect"
                 kind @perf
                 deps (ssr.streaming)
+                sealed true
                 log (
                     {
                         at 2026-12-21T18:04:07.983766Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "crates/frosh-server/src/streaming.rs: return a direct Body::from(full_shell) response when pending.is_empty() instead of allocating an mpsc::channel and spawning a task; track spawned Suspense boundary futures in a JoinSet so client disconnects abort in-flight work."
+                    }
+
+                    {
+                        at 2026-12-21T18:07:18.349468Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-21T18:09:44.071967Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }
@@ -1116,12 +1131,27 @@ children (
                 title "Pre-link embedded asset headers/siblings and skip incompressible disk probes"
                 kind @perf
                 deps (assets.disk-hash-cache assets.precompressed)
+                sealed true
                 log (
                     {
                         at 2026-12-21T18:04:07.893104Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "crates/frosh-server/src/assets.rs: pre-link .br/.gz siblings and precompute ETag/Content-Length HeaderValues on EmbeddedAsset at insert() time for zero-alloc embedded serving, and gate disk .br/.gz metadata probes on is_compressible_content_type to skip 2 stat syscalls per binary asset request."
+                    }
+
+                    {
+                        at 2026-12-21T18:07:18.119415Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-21T18:09:43.835482Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }
@@ -1161,12 +1191,27 @@ children (
                 title "Precompute static CSP HeaderValue when policy has no nonce placeholder"
                 kind @perf
                 deps (security.middleware)
+                sealed true
                 log (
                     {
                         at 2026-12-21T18:04:07.939246Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "crates/frosh-server/src/security/csp.rs: when CspConfig policy has no {nonce} placeholder, precompute a static HeaderValue at middleware construction and skip getrandom (random_hex) and policy.replace per request; share Arc<str> for nonce policies."
+                    }
+
+                    {
+                        at 2026-12-21T18:07:18.232239Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-21T18:09:43.967046Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

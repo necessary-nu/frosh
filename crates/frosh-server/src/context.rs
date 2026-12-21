@@ -13,7 +13,7 @@ use crate::fingerprint::AssetManifest;
 use crate::fs_routes::{FromParams, MatchedParams};
 use crate::info::ConnectionInfo;
 use crate::layout::{LayoutChain, RouteConfig, RsxLayoutChain};
-use crate::security::{CspNonce, CsrfToken};
+use crate::security::{CspNonce, CsrfToken, LazyCspNonce};
 use crate::ssr::{ClientBootConfig, RenderOptions, render_page_with_assets};
 use crate::streaming::{SuspenseCollector, render_async_page, render_streaming_response};
 
@@ -371,10 +371,10 @@ impl<S: Clone + Send + Sync + 'static> Context<S> {
     }
 
     pub fn csp_nonce(&self) -> Option<&str> {
-        self.req
-            .extensions()
-            .get::<CspNonce>()
+        let ext = self.req.extensions();
+        ext.get::<CspNonce>()
             .map(|n| n.0.as_str())
+            .or_else(|| ext.get::<LazyCspNonce>().map(LazyCspNonce::get))
     }
 
     pub fn trace_context(&self) -> Option<&crate::otel::TraceContext> {

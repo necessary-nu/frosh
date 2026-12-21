@@ -1,3 +1,5 @@
+use std::sync::{Arc, OnceLock};
+
 use poem::http::header::{HeaderName, HeaderValue};
 
 use crate::context::{BoxFuture, Context, Middleware, RouteResult};
@@ -5,6 +7,15 @@ use crate::security::random_hex;
 
 #[derive(Clone, Debug)]
 pub struct CspNonce(pub String);
+
+#[derive(Clone, Default)]
+pub(crate) struct LazyCspNonce(Arc<OnceLock<String>>);
+
+impl LazyCspNonce {
+    pub(crate) fn get(&self) -> &str {
+        self.0.get_or_init(|| random_hex(16)).as_str()
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct CspConfig {
@@ -26,8 +37,14 @@ impl CspConfig {
     }
 }
 
+#[derive(Clone)]
+enum CspPolicy {
+    Static(Option<HeaderValue>),
+    Nonce(Arc<str>),
+}
+
 pub struct CspMiddleware {
-    policy: String,
+    policy: CspPolicy,
     header_name: HeaderName,
 }
 
@@ -37,16 +54,30 @@ impl<S: Clone + Send + Sync + 'static> Middleware<S> for CspMiddleware {
         let policy = self.policy.clone();
         let header_name = self.header_name.clone();
         Box::pin(async move {
-            let nonce = random_hex(16);
-            ctx.req_mut()
-                .extensions_mut()
-                .insert(CspNonce(nonce.clone()));
-            let mut resp = ctx.next().await?;
-            let rendered = policy.replace("{nonce}", &nonce);
-            if let Ok(val) = HeaderValue::from_str(&rendered) {
-                resp.headers_mut().insert(header_name, val);
+            match policy {
+                CspPolicy::Static(header_val) => {
+                    ctx.req_mut()
+                        .extensions_mut()
+                        .insert(LazyCspNonce::default());
+                    let mut resp = ctx.next().await?;
+                    if let Some(val) = header_val {
+                        resp.headers_mut().insert(header_name, val);
+                    }
+                    Ok(resp)
+                }
+                CspPolicy::Nonce(template) => {
+                    let nonce = random_hex(16);
+                    ctx.req_mut()
+                        .extensions_mut()
+                        .insert(CspNonce(nonce.clone()));
+                    let mut resp = ctx.next().await?;
+                    let rendered = template.replace("{nonce}", &nonce);
+                    if let Ok(val) = HeaderValue::from_str(&rendered) {
+                        resp.headers_mut().insert(header_name, val);
+                    }
+                    Ok(resp)
+                }
             }
-            Ok(resp)
         })
     }
 }
@@ -57,8 +88,13 @@ pub fn csp(config: CspConfig) -> CspMiddleware {
     } else {
         HeaderName::from_static("content-security-policy")
     };
+    let policy = if config.policy.contains("{nonce}") {
+        CspPolicy::Nonce(Arc::from(config.policy))
+    } else {
+        CspPolicy::Static(HeaderValue::from_str(&config.policy).ok())
+    };
     CspMiddleware {
-        policy: config.policy,
+        policy,
         header_name,
     }
 }

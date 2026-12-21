@@ -45,15 +45,18 @@ pub fn plan_head_mutations(existing_head_html: &str, incoming_html: &str) -> Vec
 
 pub fn apply_head_mutations_html(existing_head_html: &str, incoming_html: &str) -> String {
     let mut elements: Vec<HeadElement> = split_head_elements(existing_head_html);
+    let mut key_to_idx: HashMap<String, usize> = HashMap::with_capacity(elements.len());
+    for (idx, elem) in elements.iter().enumerate() {
+        if let Some(key) = &elem.dedup_key {
+            key_to_idx.entry(key.clone()).or_insert(idx);
+        }
+    }
     let mutations = plan_head_mutations(existing_head_html, incoming_html);
     for mutation in mutations {
         match mutation {
             HeadMutation::Replace { key, html } => {
-                if let Some(slot) = elements
-                    .iter_mut()
-                    .find(|e| e.dedup_key.as_deref() == Some(key.as_str()))
-                {
-                    *slot = HeadElement {
+                if let Some(&idx) = key_to_idx.get(&key) {
+                    elements[idx] = HeadElement {
                         dedup_key: Some(key),
                         raw: html,
                     };
@@ -61,6 +64,9 @@ pub fn apply_head_mutations_html(existing_head_html: &str, incoming_html: &str) 
             }
             HeadMutation::Append { html } => {
                 let dedup_key = compute_head_dedup_key(&html);
+                if let Some(key) = &dedup_key {
+                    key_to_idx.entry(key.clone()).or_insert(elements.len());
+                }
                 elements.push(HeadElement {
                     raw: html,
                     dedup_key,
@@ -86,6 +92,22 @@ pub fn sync_document_head(incoming_html: &str) {
     };
 
     let incoming = deduplicate_head_elements(split_head_elements(incoming_html));
+    if incoming.is_empty() {
+        return;
+    }
+
+    let children = head.children();
+    let mut existing_by_key: HashMap<String, web_sys::Element> =
+        HashMap::with_capacity(children.length() as usize);
+    for idx in 0..children.length() {
+        if let Some(child) = children.item(idx) {
+            let outer = child.outer_html();
+            if let Some(key) = compute_head_dedup_key(&outer) {
+                existing_by_key.entry(key).or_insert(child);
+            }
+        }
+    }
+
     for elem in incoming {
         let Ok(tpl) = document.create_element("template") else {
             continue;
@@ -98,21 +120,13 @@ pub fn sync_document_head(incoming_html: &str) {
             continue;
         };
 
-        if let Some(key) = &elem.dedup_key {
-            let children = head.children();
-            let mut replaced = false;
-            for idx in 0..children.length() {
-                if let Some(child) = children.item(idx) {
-                    let outer = child.outer_html();
-                    if compute_head_dedup_key(&outer).as_deref() == Some(key.as_str()) {
-                        let _ = head.replace_child(&new_node, &child);
-                        replaced = true;
-                        break;
-                    }
+        if let Some(key) = elem.dedup_key {
+            if let Some(existing) = existing_by_key.get(&key) {
+                if head.replace_child(&new_node, existing).is_ok() {
+                    existing_by_key.insert(key, new_node);
                 }
-            }
-            if !replaced {
-                let _ = head.append_child(&new_node);
+            } else if head.append_child(&new_node).is_ok() {
+                existing_by_key.insert(key, new_node);
             }
         } else {
             let _ = head.append_child(&new_node);

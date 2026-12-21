@@ -733,12 +733,27 @@ children (
                 title "Reduce redundant JSON serialization round-trips in IslandSignal hub synchronization"
                 kind @perf
                 deps (islands.signals partials.wasm-island-unmount)
+                sealed true
                 log (
                     {
                         at 2026-12-21T16:05:20.729264Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "crates/frosh-core/src/signal.rs (IslandSignal::bind_signal, write_hub_signal): avoid 3-5 redundant serde_json::Value round-trips per signal update (including re-serializing *sig.peek() for equality checks) by tracking origin/version or avoiding echo writes."
+                    }
+
+                    {
+                        at 2026-12-21T17:17:17.600156Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-21T17:19:24.914202Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }
@@ -859,12 +874,27 @@ children (
                 title "Parallelize JS island imports, parse partial state once per swap, and optimize DOM and head scans"
                 kind @perf
                 deps (partials.client islands.js-island islands.slot-cleanup)
+                sealed true
                 log (
                     {
                         at 2026-12-21T16:05:20.661911Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "js/runtime.js, crates/frosh-client/src/{registry.rs,client_head.rs}: start dynamic JS island imports concurrently with Promise.all and evict rejected promises from jsModuleCache; parse partial JSON state once per swap instead of once per top-level node in WASM; use TreeWalker(SHOW_COMMENT) in findPartialRanges; eliminate O(H*I) outer_html() loops in sync_document_head."
+                    }
+
+                    {
+                        at 2026-12-21T17:17:17.8914Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-21T17:19:25.058402Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

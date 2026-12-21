@@ -169,6 +169,8 @@ assertions (
     {id app.lazy-error-fallback, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:04:48.624423Z}
     {id partials.wasm-island-unmount, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:08:13.420436Z}
     {id islands.slot-cleanup, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:08:13.610533Z}
+    {id islands.signal-sync-roundtrips, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:19:24.914202Z}
+    {id partials.client-runtime-perf, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:19:25.058402Z}
 )
 
 impl_evidence (

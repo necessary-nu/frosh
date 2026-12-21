@@ -692,3 +692,59 @@ test("partial swaps prune superseded slot templates and run wasm cleanup", () =>
   assert.equal(slotTemplates.length, 1);
   assert.equal(slotTemplates[0].childNodes[0].textContent, "new-slot");
 });
+
+test("hydrateJsIslands fetches unique modules concurrently and batches wasm boot", async () => {
+  const aEl = el("frosh-js-island", { "data-frosh-js-island": "A", "data-frosh-js-id": "0" });
+  const bEl = el("frosh-js-island", { "data-frosh-js-island": "B", "data-frosh-js-id": "1" });
+  const root = el("div", {}, [aEl, bEl]);
+
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const resolvers = [];
+  const state = {
+    islands: [],
+    js_islands: [
+      { id: 0, module: "A", props: {} },
+      { id: 1, module: "B", props: {} },
+    ],
+  };
+  const manifest = { A: "/_frosh/js/A.js", B: "/_frosh/js/B.js" };
+
+  const promise = hydrateJsIslands(root, state, manifest, {
+    env: {},
+    importer: () => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      return new Promise((resolve) => {
+        resolvers.push(() => {
+          inFlight -= 1;
+          resolve({ mount: () => {} });
+        });
+      });
+    },
+  });
+
+  await Promise.resolve();
+  assert.equal(maxInFlight, 2);
+  for (const done of resolvers) done();
+  assert.equal(await promise, 2);
+
+  const doc = createMockDoc();
+  doc.body.appendChild(comment("frosh-partial:main:replace"));
+  doc.body.appendChild(comment("/frosh-partial"));
+
+  const calls = [];
+  const prevHydrate = globalThis.__froshHydrateRoot;
+  globalThis.__froshHydrateRoot = (node, json) => calls.push({ node, json });
+  try {
+    const payload =
+      '<!--frosh-partial:main:replace--><p>plain</p><frosh-island data-frosh-island="A" data-frosh-id="0"></frosh-island><frosh-island data-frosh-island="B" data-frosh-id="1"></frosh-island><!--/frosh-partial-->' +
+      '<script id="__FROSH_STATE__" type="application/json">{"islands":[{"id":0,"name":"A","props":{}},{"id":1,"name":"B","props":{}}]}</script>';
+    applyPartialResponse(doc, payload, { parseFragment: parseMiniFragment });
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].node, doc.body);
+  } finally {
+    if (prevHydrate === undefined) delete globalThis.__froshHydrateRoot;
+    else globalThis.__froshHydrateRoot = prevHydrate;
+  }
+});

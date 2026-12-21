@@ -186,19 +186,24 @@ export function parsePartialResponse(html) {
 function applyHeadDelta(doc, headDeltaHtml, parseFragment) {
   if (!headDeltaHtml || !doc.head) return;
   const incoming = parseFragment(doc, headDeltaHtml);
+  const existingByKey = new Map();
+  for (const existing of doc.head.children) {
+    const key = computeHeadKey(existing);
+    if (key && !existingByKey.has(key)) {
+      existingByKey.set(key, existing);
+    }
+  }
   for (const node of incoming) {
     if (node.nodeType !== 1) continue;
     const key = computeHeadKey(node);
     if (key) {
-      let replaced = false;
-      for (const existing of [...doc.head.children]) {
-        if (computeHeadKey(existing) === key) {
-          doc.head.replaceChild(node, existing);
-          replaced = true;
-          break;
-        }
+      const existing = existingByKey.get(key);
+      if (existing) {
+        doc.head.replaceChild(node, existing);
+      } else {
+        doc.head.appendChild(node);
       }
-      if (!replaced) doc.head.appendChild(node);
+      existingByKey.set(key, node);
     } else {
       doc.head.appendChild(node);
     }
@@ -281,27 +286,42 @@ export function reconcileIslands(oldNodes, incomingNodes, hooks = {}) {
 function findPartialRanges(doc) {
   const ranges = new Map();
   const stack = [];
-  const visit = (node) => {
-    if (node.nodeType === 8) {
-      const data = node.data || node.nodeValue || "";
-      if (data.startsWith("frosh-partial:")) {
-        const [name, mode] = data.slice("frosh-partial:".length).split(":");
-        stack.push({ name, mode, start: node });
-      } else if (data === "/frosh-partial" && stack.length > 0) {
-        const entry = stack.pop();
-        ranges.set(entry.name, {
-          name: entry.name,
-          mode: entry.mode,
-          start: entry.start,
-          end: node,
-        });
-      }
-    }
-    if (node.childNodes) {
-      for (const child of [...node.childNodes]) visit(child);
+  const handleComment = (node) => {
+    const data = node.data || node.nodeValue || "";
+    if (data.startsWith("frosh-partial:")) {
+      const [name, mode] = data.slice("frosh-partial:".length).split(":");
+      stack.push({ name, mode, start: node });
+    } else if (data === "/frosh-partial" && stack.length > 0) {
+      const entry = stack.pop();
+      ranges.set(entry.name, {
+        name: entry.name,
+        mode: entry.mode,
+        start: entry.start,
+        end: node,
+      });
     }
   };
-  visit(doc.body || doc);
+
+  const root = doc.body || doc;
+  if (typeof doc.createTreeWalker === "function") {
+    const walker = doc.createTreeWalker(root, 128);
+    let cur;
+    while ((cur = walker.nextNode()) !== null) {
+      handleComment(cur);
+    }
+    return ranges;
+  }
+
+  const visit = (node) => {
+    if (node.nodeType === 8) {
+      handleComment(node);
+    }
+    const children = node.childNodes;
+    if (children) {
+      for (let i = 0; i < children.length; i += 1) visit(children[i]);
+    }
+  };
+  visit(root);
   return ranges;
 }
 
@@ -319,6 +339,45 @@ function defaultParseFragment(doc, html) {
   const tpl = doc.createElement("template");
   tpl.innerHTML = html;
   return [...tpl.content.childNodes];
+}
+
+function containsWasmIsland(node) {
+  if (!node || node.nodeType !== 1) return false;
+  if (typeof node.getAttribute === "function" && node.getAttribute("data-frosh-island") !== null) {
+    return true;
+  }
+  if (typeof node.querySelector === "function") {
+    return node.querySelector("[data-frosh-island]") !== null;
+  }
+  if (typeof node.querySelectorAll === "function") {
+    return node.querySelectorAll("[data-frosh-island]").length > 0;
+  }
+  return false;
+}
+
+function defaultBootWasmIslands(nodes, state) {
+  if (!Array.isArray(state.islands) || state.islands.length === 0) return;
+  const targets = nodes.filter(containsWasmIsland);
+  if (targets.length === 0) return;
+
+  const byParent = new Map();
+  for (const node of targets) {
+    const parent = node.parentNode && node.parentNode.nodeType === 1 ? node.parentNode : null;
+    const group = byParent.get(parent);
+    if (group) group.push(node);
+    else byParent.set(parent, [node]);
+  }
+
+  const json = JSON.stringify(state);
+  for (const [parent, group] of byParent) {
+    if (parent && group.length > 1) {
+      globalThis.__froshHydrateRoot(parent, json);
+    } else {
+      for (const node of group) {
+        globalThis.__froshHydrateRoot(node, json);
+      }
+    }
+  }
 }
 
 // [spec:frosh:req:partials.swap-modes-and-head]
@@ -366,19 +425,23 @@ export function applyPartialResponse(doc, html, options = {}) {
 
   const slotMatches = html.match(/<template data-frosh-slot="\d+">[\s\S]*?<\/template>/g);
   if (slotMatches && doc.body) {
+    const existingSlots = new Map();
+    for (const existing of doc.body.children) {
+      if (existing.tagName?.toLowerCase() === "template") {
+        const id = existing.getAttribute("data-frosh-slot");
+        if (id !== null) existingSlots.set(id, existing);
+      }
+    }
     for (const tplHtml of slotMatches) {
       const nodes = parseFragment(doc, tplHtml);
       for (const n of nodes) {
         const slotId = n.nodeType === 1 ? n.getAttribute("data-frosh-slot") : null;
         if (slotId !== null) {
-          for (const existing of [...doc.body.children]) {
-            if (
-              existing.tagName?.toLowerCase() === "template" &&
-              existing.getAttribute("data-frosh-slot") === slotId
-            ) {
-              doc.body.removeChild(existing);
-            }
+          const prev = existingSlots.get(slotId);
+          if (prev && prev.parentNode === doc.body) {
+            doc.body.removeChild(prev);
           }
+          existingSlots.set(slotId, n);
         }
         doc.body.appendChild(n);
       }
@@ -389,25 +452,14 @@ export function applyPartialResponse(doc, html, options = {}) {
     typeof options.bootIslands === "function"
       ? options.bootIslands
       : typeof globalThis.__froshHydrateRoot === "function"
-        ? (nodes, state) => {
-            const json = JSON.stringify(state);
-            for (const node of nodes) {
-              if (node && node.nodeType === 1) {
-                globalThis.__froshHydrateRoot(node, json);
-              }
-            }
-          }
+        ? defaultBootWasmIslands
         : null;
 
   if (bootIslands && parsed.state) {
     bootIslands(bootedContainers, parsed.state);
   }
   if (parsed.state && Array.isArray(parsed.state.js_islands) && parsed.state.js_islands.length > 0) {
-    for (const node of bootedContainers) {
-      if (node && node.nodeType === 1) {
-        void hydrateJsIslands(node, parsed.state, options.jsManifest || null, options);
-      }
-    }
+    void hydrateJsIslands(bootedContainers, parsed.state, options.jsManifest || null, options);
   }
   return parsed;
 }
@@ -716,21 +768,42 @@ function resolveJsIslandUrl(moduleName, manifest, env) {
 }
 
 function collectJsIslandElements(root) {
+  const roots = Array.isArray(root) ? root : [root];
   const found = [];
-  if (
-    root &&
-    root.nodeType === 1 &&
-    root.getAttribute("data-frosh-js-island") &&
-    root.getAttribute("data-frosh-js-id") !== null
-  ) {
-    found.push(root);
-  }
-  if (root && typeof root.querySelectorAll === "function") {
-    for (const el of root.querySelectorAll("[data-frosh-js-island][data-frosh-js-id]")) {
-      found.push(el);
+  for (const item of roots) {
+    if (!item) continue;
+    if (
+      item.nodeType === 1 &&
+      item.getAttribute("data-frosh-js-island") &&
+      item.getAttribute("data-frosh-js-id") !== null
+    ) {
+      found.push(item);
+    }
+    if (typeof item.querySelectorAll === "function") {
+      for (const el of item.querySelectorAll("[data-frosh-js-island][data-frosh-js-id]")) {
+        found.push(el);
+      }
     }
   }
   return found;
+}
+
+function loadJsIslandModule(url, importer, useCache, inflight) {
+  if (inflight.has(url)) return inflight.get(url);
+  let modPromise = useCache ? jsModuleCache.get(url) : null;
+  if (!modPromise) {
+    modPromise = Promise.resolve().then(() => importer(url));
+    if (useCache) {
+      jsModuleCache.set(url, modPromise);
+      modPromise.catch(() => {
+        if (jsModuleCache.get(url) === modPromise) {
+          jsModuleCache.delete(url);
+        }
+      });
+    }
+  }
+  inflight.set(url, modPromise);
+  return modPromise;
 }
 
 // [spec:frosh:req:islands.js-island]
@@ -750,7 +823,8 @@ export async function hydrateJsIslands(root, state = null, manifest = null, opti
   const importer = options.importer || ((url) => import(url));
   const useCache = !options.importer;
 
-  let mountedCount = 0;
+  const pending = [];
+  const inflight = new Map();
   for (const el of elements) {
     const hydrateState = el.getAttribute("data-frosh-js-hydrated");
     if (hydrateState === "1" || hydrateState === "pending") continue;
@@ -762,12 +836,25 @@ export async function hydrateJsIslands(root, state = null, manifest = null, opti
     if (!url) continue;
 
     el.setAttribute("data-frosh-js-hydrated", "pending");
-    let modPromise = useCache ? jsModuleCache.get(url) : null;
-    if (!modPromise) {
-      modPromise = Promise.resolve().then(() => importer(url));
-      if (useCache) jsModuleCache.set(url, modPromise);
-    }
-    const mod = await modPromise;
+    const modPromise = loadJsIslandModule(url, importer, useCache, inflight);
+    pending.push({ el, instance, modPromise });
+  }
+
+  if (pending.length === 0) return 0;
+
+  const modules = await Promise.all(
+    pending.map(({ el, modPromise }) =>
+      modPromise.catch((err) => {
+        el.removeAttribute("data-frosh-js-hydrated");
+        throw err;
+      }),
+    ),
+  );
+
+  let mountedCount = 0;
+  for (let i = 0; i < pending.length; i += 1) {
+    const { el, instance } = pending[i];
+    const mod = modules[i];
     const exportName = instance.export || el.getAttribute("data-frosh-js-export") || "default";
     const entryFn =
       typeof mod.mount === "function"

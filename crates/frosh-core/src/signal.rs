@@ -1,5 +1,6 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::rc::Rc;
 
 use dioxus::prelude::*;
@@ -116,33 +117,33 @@ pub fn read_hub_signal<T: DeserializeOwned>(id: &str) -> Option<T> {
     })
 }
 
-fn read_hub_raw(id: &str) -> Option<Value> {
-    SIGNAL_HUB.with(|cell| cell.borrow().entries.get(id).map(|e| e.value.clone()))
-}
-
-// [spec:frosh:req:islands.signal-sync]
-pub fn write_hub_signal<T: Serialize>(id: &str, value: &T) {
-    let Ok(json_val) = serde_json::to_value(value) else {
-        return;
-    };
+fn write_hub_signal_value(id: &str, json_val: Value) {
     let (listeners, notifier): (Vec<SubscriberFn>, Option<ExternalNotifierFn>) =
         SIGNAL_HUB.with(|cell| {
             let mut hub = cell.borrow_mut();
             let notifier = hub.external_notifier.clone();
-            let entry = hub
-                .entries
-                .entry(id.to_owned())
-                .or_insert_with(|| SignalEntry {
-                    value: json_val.clone(),
-                    subscribers: Vec::new(),
-                });
-            entry.value = json_val.clone();
-            let subs = entry
-                .subscribers
-                .iter()
-                .map(|(_, sub)| Rc::clone(sub))
-                .collect();
-            (subs, notifier)
+            match hub.entries.entry(id.to_owned()) {
+                Entry::Occupied(mut occ) => {
+                    if occ.get().value == json_val {
+                        return (Vec::new(), None);
+                    }
+                    occ.get_mut().value = json_val.clone();
+                    let subs = occ
+                        .get()
+                        .subscribers
+                        .iter()
+                        .map(|(_, sub)| Rc::clone(sub))
+                        .collect();
+                    (subs, notifier)
+                }
+                Entry::Vacant(vac) => {
+                    vac.insert(SignalEntry {
+                        value: json_val.clone(),
+                        subscribers: Vec::new(),
+                    });
+                    (Vec::new(), notifier)
+                }
+            }
         });
     for sub in listeners {
         sub(&json_val);
@@ -150,6 +151,14 @@ pub fn write_hub_signal<T: Serialize>(id: &str, value: &T) {
     if let Some(notify) = notifier {
         notify(id, &json_val);
     }
+}
+
+// [spec:frosh:req:islands.signal-sync]
+pub fn write_hub_signal<T: Serialize>(id: &str, value: &T) {
+    let Ok(json_val) = serde_json::to_value(value) else {
+        return;
+    };
+    write_hub_signal_value(id, json_val);
 }
 
 pub fn subscribe_hub_signal<F>(id: &str, initial: Value, listener: F)
@@ -245,20 +254,25 @@ impl<T: Clone + Serialize + DeserializeOwned + 'static> IslandSignal<T> {
     pub fn bind_signal(&self) -> Signal<T> {
         let initial = self.get();
         let sig = use_signal(move || initial);
+        let from_hub = use_hook(|| Rc::new(Cell::new(false)));
+        let writing_from_effect = use_hook(|| Rc::new(Cell::new(false)));
         let id = self.id.clone();
         let drop_id = self.id.clone();
         let effect_id = self.id.clone();
         let init_json = serde_json::to_value(&self.initial).unwrap_or(Value::Null);
+        let sub_from_hub = Rc::clone(&from_hub);
+        let sub_writing = Rc::clone(&writing_from_effect);
         let sub_id = use_hook(move || {
             let runtime = dioxus::dioxus_vdom::Runtime::try_current();
             let sub_id = subscribe_hub_signal_with_id(&id, init_json, move |val| {
+                if sub_writing.get() {
+                    return;
+                }
                 if let Ok(parsed) = serde_json::from_value::<T>(val.clone()) {
                     let apply = || {
-                        let current_json = serde_json::to_value(&*sig.peek()).ok();
-                        if current_json.as_ref() != Some(val) {
-                            let mut handle = sig;
-                            handle.set(parsed);
-                        }
+                        sub_from_hub.set(true);
+                        let mut handle = sig;
+                        handle.set(parsed);
                     };
                     if let Some(rt) = &runtime {
                         let _guard = dioxus::dioxus_vdom::RuntimeGuard::new(rt.clone());
@@ -278,11 +292,17 @@ impl<T: Clone + Serialize + DeserializeOwned + 'static> IslandSignal<T> {
             unsubscribe_hub_signal(&drop_id, sub_id);
         });
         use_effect(move || {
-            let current = sig.read().clone();
-            if let Ok(json_val) = serde_json::to_value(&current)
-                && read_hub_raw(&effect_id).as_ref() != Some(&json_val)
-            {
-                write_hub_signal(&effect_id, &current);
+            let current_json = {
+                let current = sig.read();
+                if from_hub.replace(false) {
+                    return;
+                }
+                serde_json::to_value(&*current).ok()
+            };
+            if let Some(json_val) = current_json {
+                writing_from_effect.set(true);
+                write_hub_signal_value(&effect_id, json_val);
+                writing_from_effect.set(false);
             }
         });
         sig
@@ -367,8 +387,9 @@ mod tests {
 
     use super::{
         Each, If, IslandLifecycle, IslandSignal, SIGNAL_HUB, clear_signal_hub,
-        seed_signals_from_state, subscribe_hub_signal, subscribe_hub_signal_with_id,
-        unsubscribe_hub_signal, write_hub_signal, write_hub_signal_from_external,
+        seed_signals_from_state, set_external_signal_notifier, subscribe_hub_signal,
+        subscribe_hub_signal_with_id, unsubscribe_hub_signal, write_hub_signal,
+        write_hub_signal_from_external,
     };
     use crate::island::collect_islands;
 
@@ -538,5 +559,30 @@ mod tests {
         }
 
         assert_report(produce())
+    }
+
+    #[test]
+    fn write_hub_signal_skips_unchanged_notifications() {
+        clear_signal_hub();
+        let sub_hits = Arc::new(Mutex::new(0usize));
+        let sub_ref = Arc::clone(&sub_hits);
+        let ext_hits = Arc::new(Mutex::new(0usize));
+        let ext_ref = Arc::clone(&ext_hits);
+
+        set_external_signal_notifier(move |_, _| {
+            *ext_ref.lock().unwrap() += 1;
+        });
+        subscribe_hub_signal("dedup_sig", serde_json::json!(10), move |_| {
+            *sub_ref.lock().unwrap() += 1;
+        });
+
+        write_hub_signal("dedup_sig", &10i32);
+        assert_eq!(*sub_hits.lock().unwrap(), 0);
+        assert_eq!(*ext_hits.lock().unwrap(), 0);
+
+        write_hub_signal("dedup_sig", &11i32);
+        write_hub_signal("dedup_sig", &11i32);
+        assert_eq!(*sub_hits.lock().unwrap(), 1);
+        assert_eq!(*ext_hits.lock().unwrap(), 1);
     }
 }

@@ -7,9 +7,13 @@ use poem::{Body, Endpoint, Request, Response};
 
 /// Bodies this short gain nothing from compression; Deno skips them too.
 const MIN_COMPRESSIBLE_LENGTH: u64 = 64;
-const RUNTIME_BROTLI_QUALITY: u32 = 6;
+const RUNTIME_BROTLI_QUALITY: u32 = 4;
 const RUNTIME_GZIP_LEVEL: u32 = 6;
-const BROTLI_WINDOW: u32 = 22;
+const RUNTIME_BROTLI_MIN_WINDOW: u32 = 10;
+const RUNTIME_BROTLI_MAX_WINDOW: u32 = 19;
+/// Chunks at or above this size are compressed on Tokio's blocking pool so
+/// large responses do not stall async worker threads.
+const BLOCKING_OFFLOAD_THRESHOLD: usize = 16 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ContentEncoding {
@@ -33,9 +37,7 @@ impl ContentEncoding {
     }
 }
 
-/// The encodings a request accepts, most preferred first. Brotli wins a tie
-/// in `q`, and `*` stands for any encoding the header does not name.
-pub fn accepted_encodings(headers: &HeaderMap) -> Vec<ContentEncoding> {
+fn parse_encoding_q(headers: &HeaderMap) -> (Option<f32>, Option<f32>) {
     let mut brotli = None;
     let mut gzip = None;
     let mut wildcard = None;
@@ -62,16 +64,51 @@ pub fn accepted_encodings(headers: &HeaderMap) -> Vec<ContentEncoding> {
             *slot = Some(q);
         }
     }
+    (
+        brotli.or(wildcard).filter(|q| *q > 0.0),
+        gzip.or(wildcard).filter(|q| *q > 0.0),
+    )
+}
 
-    let mut ranked: Vec<(ContentEncoding, f32)> = [
-        (ContentEncoding::Brotli, brotli.or(wildcard)),
-        (ContentEncoding::Gzip, gzip.or(wildcard)),
-    ]
-    .into_iter()
-    .filter_map(|(encoding, q)| q.filter(|q| *q > 0.0).map(|q| (encoding, q)))
-    .collect();
-    ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
-    ranked.into_iter().map(|(encoding, _)| encoding).collect()
+/// The encodings a request accepts, most preferred first. Brotli wins a tie
+/// in `q`, and `*` stands for any encoding the header does not name.
+pub fn accepted_encodings(headers: &HeaderMap) -> Vec<ContentEncoding> {
+    let (br_q, gz_q) = parse_encoding_q(headers);
+    match (br_q, gz_q) {
+        (Some(bq), Some(gq)) => {
+            if gq > bq {
+                vec![ContentEncoding::Gzip, ContentEncoding::Brotli]
+            } else {
+                vec![ContentEncoding::Brotli, ContentEncoding::Gzip]
+            }
+        }
+        (Some(_), None) => vec![ContentEncoding::Brotli],
+        (None, Some(_)) => vec![ContentEncoding::Gzip],
+        (None, None) => Vec::new(),
+    }
+}
+
+fn preferred_encoding(headers: &HeaderMap) -> Option<ContentEncoding> {
+    let (br_q, gz_q) = parse_encoding_q(headers);
+    match (br_q, gz_q) {
+        (Some(bq), Some(gq)) => Some(if gq > bq {
+            ContentEncoding::Gzip
+        } else {
+            ContentEncoding::Brotli
+        }),
+        (Some(_), None) => Some(ContentEncoding::Brotli),
+        (None, Some(_)) => Some(ContentEncoding::Gzip),
+        (None, None) => None,
+    }
+}
+
+fn brotli_window_for_len(declared_len: Option<u64>) -> u32 {
+    let Some(len) = declared_len else {
+        return RUNTIME_BROTLI_MAX_WINDOW;
+    };
+    let clamped = len.max(1u64 << RUNTIME_BROTLI_MIN_WINDOW);
+    let bits = u64::BITS - (clamped - 1).leading_zeros();
+    bits.clamp(RUNTIME_BROTLI_MIN_WINDOW, RUNTIME_BROTLI_MAX_WINDOW)
 }
 
 pub fn is_compressible_content_type(content_type: &str) -> bool {
@@ -164,9 +201,10 @@ pub(crate) fn compress_response(
     };
 
     let headers = response.headers_mut();
+    let declared_len = declared_length(headers);
     // A body without a declared length may be streamed SSR, whose chunks
     // must still reach the browser as they are produced.
-    let flush_each_chunk = declared_length(headers).is_none();
+    let flush_each_chunk = declared_len.is_none();
     headers.remove(header::CONTENT_LENGTH);
     headers.insert(
         header::CONTENT_ENCODING,
@@ -180,7 +218,12 @@ pub(crate) fn compress_response(
     }
 
     let body = response.take_body();
-    response.set_body(compress_body(body, encoding, flush_each_chunk));
+    response.set_body(compress_body(
+        body,
+        encoding,
+        flush_each_chunk,
+        declared_len,
+    ));
     response
 }
 
@@ -190,13 +233,13 @@ enum Encoder {
 }
 
 impl Encoder {
-    fn new(encoding: ContentEncoding) -> Self {
+    fn new(encoding: ContentEncoding, declared_len: Option<u64>) -> Self {
         match encoding {
             ContentEncoding::Brotli => Encoder::Brotli(Box::new(brotli::CompressorWriter::new(
                 Vec::new(),
                 4096,
                 RUNTIME_BROTLI_QUALITY,
-                BROTLI_WINDOW,
+                brotli_window_for_len(declared_len),
             ))),
             ContentEncoding::Gzip => Encoder::Gzip(flate2::write::GzEncoder::new(
                 Vec::new(),
@@ -232,19 +275,57 @@ impl Encoder {
     }
 }
 
-fn compress_body(body: Body, encoding: ContentEncoding, flush_each_chunk: bool) -> Body {
-    let state = Some((body.into_bytes_stream(), Encoder::new(encoding)));
+fn compress_body(
+    body: Body,
+    encoding: ContentEncoding,
+    flush_each_chunk: bool,
+    declared_len: Option<u64>,
+) -> Body {
+    let state = Some((
+        body.into_bytes_stream(),
+        Encoder::new(encoding, declared_len),
+        0usize,
+    ));
     let compressed = futures_util::stream::unfold(state, move |state| async move {
-        let (mut chunks, mut encoder) = state?;
+        let (mut chunks, mut encoder, mut total_in) = state?;
         loop {
             match chunks.next().await {
-                Some(Ok(chunk)) => match encoder.write(&chunk, flush_each_chunk) {
-                    Ok(out) if out.is_empty() => continue,
-                    Ok(out) => return Some((Ok(out), Some((chunks, encoder)))),
-                    Err(err) => return Some((Err(err), None)),
-                },
+                Some(Ok(chunk)) => {
+                    total_in = total_in.saturating_add(chunk.len());
+                    let res = if chunk.len() >= BLOCKING_OFFLOAD_THRESHOLD {
+                        match tokio::task::spawn_blocking(move || {
+                            let out = encoder.write(&chunk, flush_each_chunk);
+                            (encoder, out)
+                        })
+                        .await
+                        {
+                            Ok((enc, out)) => {
+                                encoder = enc;
+                                out
+                            }
+                            Err(err) => return Some((Err(io::Error::other(err)), None)),
+                        }
+                    } else {
+                        encoder.write(&chunk, flush_each_chunk)
+                    };
+                    match res {
+                        Ok(out) if out.is_empty() => continue,
+                        Ok(out) => return Some((Ok(out), Some((chunks, encoder, total_in)))),
+                        Err(err) => return Some((Err(err), None)),
+                    }
+                }
                 Some(Err(err)) => return Some((Err(err), None)),
-                None => return Some((encoder.finish(), None)),
+                None => {
+                    let res = if total_in >= BLOCKING_OFFLOAD_THRESHOLD {
+                        match tokio::task::spawn_blocking(move || encoder.finish()).await {
+                            Ok(out) => out,
+                            Err(err) => Err(io::Error::other(err)),
+                        }
+                    } else {
+                        encoder.finish()
+                    };
+                    return Some((res, None));
+                }
             }
         }
     });
@@ -262,7 +343,7 @@ impl Endpoint for CompressionEndpoint {
         let encoding = if req.method() == Method::HEAD {
             None
         } else {
-            accepted_encodings(req.headers()).first().copied()
+            preferred_encoding(req.headers())
         };
         let response = self.inner.call(req).await?;
         Ok(compress_response(response, encoding))
@@ -277,7 +358,10 @@ mod tests {
     use poem::http::{HeaderMap, HeaderValue, StatusCode, header};
     use poem::{Body, Response};
 
-    use super::{ContentEncoding, accepted_encodings, compress_body, is_compressible_content_type};
+    use super::{
+        ContentEncoding, RUNTIME_BROTLI_MAX_WINDOW, RUNTIME_BROTLI_MIN_WINDOW, accepted_encodings,
+        brotli_window_for_len, compress_body, is_compressible_content_type, preferred_encoding,
+    };
     use crate::App;
 
     const PAGE: &str = "<!DOCTYPE html><html><body><p>The same paragraph, repeated so the body is worth compressing.</p></body></html>";
@@ -441,7 +525,7 @@ mod tests {
         let chunks: Vec<Result<&'static str, std::io::Error>> =
             vec![Ok("<p>shell</p>"), Ok("<p>resolved later</p>")];
         let body = Body::from_bytes_stream(futures_util::stream::iter(chunks));
-        let mut out = compress_body(body, ContentEncoding::Brotli, true).into_bytes_stream();
+        let mut out = compress_body(body, ContentEncoding::Brotli, true, None).into_bytes_stream();
 
         let first = out.next().await.unwrap().unwrap();
         let mut prefix = Vec::new();
@@ -455,5 +539,63 @@ mod tests {
             all.extend_from_slice(&chunk.unwrap());
         }
         assert_eq!(unbrotli(&all), "<p>shell</p><p>resolved later</p>");
+    }
+
+    #[tokio::test]
+    async fn large_bodies_compress_with_capped_window_and_offloading() {
+        assert_eq!(brotli_window_for_len(Some(100)), RUNTIME_BROTLI_MIN_WINDOW);
+        assert_eq!(brotli_window_for_len(Some(10_000)), 14);
+        assert_eq!(
+            brotli_window_for_len(Some(10 * 1024 * 1024)),
+            RUNTIME_BROTLI_MAX_WINDOW
+        );
+        assert_eq!(brotli_window_for_len(None), RUNTIME_BROTLI_MAX_WINDOW);
+        assert_eq!(
+            preferred_encoding(&accept("gzip;q=1, br;q=0.5")),
+            Some(ContentEncoding::Gzip)
+        );
+        assert_eq!(
+            preferred_encoding(&accept("gzip, br")),
+            Some(ContentEncoding::Brotli)
+        );
+
+        let large =
+            "<section>Repeated HTML payload for blocking-pool offload.</section>\n".repeat(600);
+        let len_hdr = large.len().to_string();
+        let expected = large.clone();
+        let client = App::<()>::new()
+            .get("/large", move |_ctx| {
+                let body = large.clone();
+                let len_hdr = len_hdr.clone();
+                async move {
+                    Response::builder()
+                        .content_type("text/html; charset=utf-8")
+                        .header(header::CONTENT_LENGTH, len_hdr)
+                        .body(body)
+                }
+            })
+            .test_client();
+
+        let br_res = client
+            .get("/large")
+            .header(header::ACCEPT_ENCODING, "br")
+            .send()
+            .await;
+        br_res.assert_status_is_ok();
+        br_res.assert_header(header::CONTENT_ENCODING, "br");
+        let br_bytes = br_res.0.into_body().into_vec().await.unwrap();
+        assert!(br_bytes.len() < expected.len());
+        assert_eq!(unbrotli(&br_bytes), expected);
+
+        let gz_res = client
+            .get("/large")
+            .header(header::ACCEPT_ENCODING, "gzip")
+            .send()
+            .await;
+        gz_res.assert_status_is_ok();
+        gz_res.assert_header(header::CONTENT_ENCODING, "gzip");
+        let gz_bytes = gz_res.0.into_body().into_vec().await.unwrap();
+        assert!(gz_bytes.len() < expected.len());
+        assert_eq!(ungzip(&gz_bytes), expected);
     }
 }

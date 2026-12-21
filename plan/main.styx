@@ -109,12 +109,27 @@ children (
                 title "Tune runtime Brotli window and quality and offload large compression off Tokio worker threads"
                 kind @perf
                 deps (app.response-compression)
+                sealed true
                 log (
                     {
                         at 2026-12-21T16:05:13.738161Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "crates/frosh-server/src/compression.rs: BROTLI_WINDOW=22 and RUNTIME_BROTLI_QUALITY=6 allocate multi-MB compressor state per in-flight response and block Tokio async worker threads inside stream::unfold. Lower defaults or cap lgwin to Content-Length when known, and offload large synchronous compression via spawn_blocking."
+                    }
+
+                    {
+                        at 2026-12-21T16:49:32.094082Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-21T16:54:20.828635Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

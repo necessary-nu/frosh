@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-21T18:04:17.039519Z
+last_sync_at 2026-12-21T18:48:03.993628Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -113,6 +113,7 @@ derived_priorities (
     {id cli.parallel-build-and-bundles, priority 8, derived_at 2026-12-21T16:05:56.056638Z}
     {id deps-alignment, priority 0, derived_at 2026-12-08T11:30:32.723058161Z}
     {id dioxus-fork, priority 1, derived_at 2026-12-12T02:33:55.74686Z}
+    {id islands.boot-manifest-and-preload, priority 9, derived_at 2026-12-21T18:48:03.993628Z}
     {id islands.client-boot, priority 5, derived_at 2026-12-06T18:40:22.968512Z}
     {id islands.empty-registry, priority 0, derived_at 2026-12-10T11:39:55.557996Z}
     {id islands.hydrate, priority 3, derived_at 2026-12-06T16:43:30.950911Z}
@@ -121,6 +122,7 @@ derived_priorities (
     {id islands.js-island, priority 6, derived_at 2026-12-06T20:41:49.683163Z}
     {id islands.js-server-bridge, priority 7, derived_at 2026-12-06T20:41:49.683163Z}
     {id islands.js-shared-chunks, priority 9, derived_at 2026-12-21T18:04:17.039519Z}
+    {id islands.lazy-wasm-client-nav, priority 8, derived_at 2026-12-21T18:48:03.993628Z}
     {id islands.macro-ssr, priority 2, derived_at 2026-12-06T16:43:30.950911Z}
     {id islands.signal-sync-roundtrips, priority 6, derived_at 2026-12-21T16:05:56.056638Z}
     {id islands.signals, priority 4, derived_at 2026-12-06T16:43:30.950911Z}
@@ -153,9 +155,11 @@ derived_priorities (
     {id ssr.markdown-highlighter-cache, priority 3, derived_at 2026-12-21T16:05:56.056638Z}
     {id ssr.markdown-optional, priority 0, derived_at 2026-12-10T11:21:16.645232Z}
     {id ssr.render, priority 1, derived_at 2026-12-06T16:43:30.950911Z}
+    {id ssr.shared-layout-chains, priority 6, derived_at 2026-12-21T18:48:03.993628Z}
     {id ssr.single-pass-html, priority 4, derived_at 2026-12-21T16:05:56.056638Z}
     {id ssr.streaming, priority 2, derived_at 2026-12-06T16:43:30.950911Z}
     {id ssr.streaming-fast-path-and-cancel, priority 3, derived_at 2026-12-21T18:04:17.039519Z}
+    {id ssr.zero-alloc-active-links, priority 5, derived_at 2026-12-21T18:48:03.993628Z}
 )
 
 assertions (
@@ -187,6 +191,7 @@ assertions (
     {id islands.js-shared-chunks, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:12:21.645301Z}
     {id cli.module-size-hygiene, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:15:18.242578Z}
     {id partials.vdom-disposal, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:27:07.628316Z}
+    {id cli-relative-project-dir, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:47:58.671863Z}
 )
 
 impl_evidence (

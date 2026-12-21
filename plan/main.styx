@@ -388,6 +388,36 @@ children (
                     }
                 )
             }
+
+            {
+                id ssr.shared-layout-chains
+                title "Arc-share LayoutChain and RsxLayoutChain internals to avoid per-request Vec clones"
+                kind @perf
+                deps (ssr.context-layouts)
+                log (
+                    {
+                        at 2026-12-21T18:47:58.466105Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "crates/frosh-server/src/layout.rs: store LayoutChain and RsxLayoutChain internals behind Arc so cloning them into Context per request is a single refcount bump with zero heap allocations."
+                    }
+                )
+            }
+
+            {
+                id ssr.zero-alloc-active-links
+                title "Return Cow<str> from active_links::normalize_pathname to eliminate per-link allocations"
+                kind @perf
+                deps (ssr.single-pass-html)
+                log (
+                    {
+                        at 2026-12-21T18:47:58.553946Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "crates/frosh-server/src/active_links.rs: return Cow<'_, str> from normalize_pathname so already-normalized local hrefs avoid allocating a String for every <a> tag during SSR."
+                    }
+                )
+            }
         )
     }
 
@@ -829,6 +859,36 @@ children (
                         author "brendan@necessary.nu"
                         kind @status
                         text "Doing → Done (nplan complete)"
+                    }
+                )
+            }
+
+            {
+                id islands.lazy-wasm-client-nav
+                title "Lazy-load WASM bundle on f-client-nav pages without initial Rust islands"
+                kind @perf
+                deps (islands.client-boot partials.client-runtime-perf)
+                log (
+                    {
+                        at 2026-12-21T18:47:58.208239Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "crates/frosh-server/src/ssr.rs (ClientBootConfig::render_boot_script_parts): when has_client_nav && !has_rust_islands, install a lazy async window.__froshHydrateRoot loader that dynamically imports wasm_js and initializes WASM once on the first partial swap containing a Rust island instead of eagerly loading WASM on initial page load."
+                    }
+                )
+            }
+
+            {
+                id islands.boot-manifest-and-preload
+                title "Precompute escaped JS boot manifest JSON and emit preload hints for active islands"
+                kind @perf
+                deps (islands.lazy-wasm-client-nav assets.shared-manifest-boot)
+                log (
+                    {
+                        at 2026-12-21T18:47:58.365904Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "crates/frosh-server/src/ssr.rs: cache the pre-escaped full js_islands manifest JSON on ClientBootConfig instead of serializing and escaping per request, and emit <link rel=\"modulepreload\"> / WASM <link rel=\"preload\"> hints into <head> for active island assets."
                     }
                 )
             }
@@ -1652,6 +1712,15 @@ children (
         id cli-relative-project-dir
         title "Canonicalize project_dir when resolving workspace target dir in frosh build"
         kind @fix
+        sealed true
+        log (
+            {
+                at 2026-12-21T18:47:58.671863Z
+                author "brendan@necessary.nu"
+                kind @status
+                text "Todo → Done (nplan complete)"
+            }
+        )
     }
 
     {

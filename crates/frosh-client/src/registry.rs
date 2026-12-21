@@ -44,11 +44,59 @@ export function install_wasm_signal_writer(fn_val) {
         window.__froshWasmWriteSignal = fn_val;
     }
 }
+
+export function install_wasm_island_unmounter(fn_val) {
+    if (typeof window !== "undefined") {
+        window.__froshUnmountWasmIsland = fn_val;
+    }
+}
+
+export function attach_wasm_island_cleanup(el, mount_id) {
+    if (!el) return;
+    el.__froshCleanup = () => {
+        if (typeof window !== "undefined" && typeof window.__froshUnmountWasmIsland === "function") {
+            window.__froshUnmountWasmIsland(mount_id);
+        }
+    };
+}
 "#)]
 extern "C" {
     fn sync_ssr_form_values(root: &web_sys::Element);
     fn notify_js_signal_hub(id: &str, value_json: &str);
     fn install_wasm_signal_writer(fn_val: &wasm_bindgen::JsValue);
+    fn install_wasm_island_unmounter(fn_val: &wasm_bindgen::JsValue);
+    fn attach_wasm_island_cleanup(el: &web_sys::Element, mount_id: u32);
+}
+
+thread_local! {
+    static NEXT_MOUNT_ID: std::cell::Cell<u32> = const { std::cell::Cell::new(1) };
+    static ISLAND_LIFECYCLES: std::cell::RefCell<HashMap<u32, frosh_core::IslandLifecycle>> =
+        std::cell::RefCell::new(HashMap::new());
+}
+
+fn store_island_lifecycle(lifecycle: frosh_core::IslandLifecycle) -> u32 {
+    let mount_id = NEXT_MOUNT_ID.with(|cell| {
+        let id = cell.get();
+        cell.set(id.wrapping_add(1).max(1));
+        id
+    });
+    ISLAND_LIFECYCLES.with(|cell| {
+        cell.borrow_mut().insert(mount_id, lifecycle);
+    });
+    mount_id
+}
+
+#[cfg(target_arch = "wasm32")]
+fn register_island_lifecycle(el: &web_sys::Element, lifecycle: frosh_core::IslandLifecycle) {
+    let mount_id = store_island_lifecycle(lifecycle);
+    attach_wasm_island_cleanup(el, mount_id);
+}
+
+pub fn unmount_island_by_id(mount_id: u32) {
+    let lifecycle = ISLAND_LIFECYCLES.with(|cell| cell.borrow_mut().remove(&mount_id));
+    if let Some(lc) = lifecycle {
+        lc.teardown();
+    }
 }
 
 #[derive(Default)]
@@ -75,7 +123,10 @@ impl IslandRegistry {
             Box::new(move |props_json, root_el| {
                 sync_ssr_form_values(&root_el);
                 let props = decode(props_json).map_err(|e| e.to_string())?;
-                let vdom = VirtualDom::new_with_props(component, props);
+                let lifecycle = frosh_core::IslandLifecycle::default();
+                register_island_lifecycle(&root_el, lifecycle.clone());
+                let mut vdom = VirtualDom::new_with_props(component, props);
+                vdom.insert_any_root_context(Box::new(lifecycle));
                 let cfg = dioxus_web::Config::new().rootelement(root_el).hydrate(true);
                 dioxus_web::launch::launch_virtual_dom(vdom, cfg);
                 Ok(())
@@ -98,8 +149,12 @@ impl IslandRegistry {
             label,
             Box::new(move |props_json| {
                 let props = decode(props_json).map_err(|e| e.to_string())?;
+                let lifecycle = frosh_core::IslandLifecycle::default();
+                let mount_id = store_island_lifecycle(lifecycle.clone());
                 let mut vdom = VirtualDom::new_with_props(component, props);
+                vdom.insert_any_root_context(Box::new(lifecycle));
                 vdom.rebuild_in_place();
+                unmount_island_by_id(mount_id);
                 Ok(component_name.clone())
             }),
         );
@@ -257,6 +312,9 @@ pub fn install_global_registry(registry: IslandRegistry) {
     });
     install_wasm_signal_writer(writer.as_ref());
     writer.forget();
+    let unmounter = Closure::<dyn FnMut(u32)>::new(unmount_island_by_id);
+    install_wasm_island_unmounter(unmounter.as_ref());
+    unmounter.forget();
     GLOBAL_REGISTRY.with(|cell| {
         *cell.borrow_mut() = Some(registry);
     });
@@ -304,12 +362,16 @@ fn read_document_state(document: &web_sys::Document) -> Result<FroshPageState, S
     parse_frosh_state(&text).map_err(|e| format!("invalid __FROSH_STATE__: {e}"))
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
 mod tests {
     use dioxus::prelude::*;
     use serde_json::json;
 
-    use super::{IslandRegistry, parse_frosh_state};
+    use super::{
+        ISLAND_LIFECYCLES, IslandRegistry, parse_frosh_state, store_island_lifecycle,
+        unmount_island_by_id,
+    };
 
     #[derive(Clone, PartialEq)]
     struct CounterProps {
@@ -361,5 +423,130 @@ mod tests {
         .unwrap();
         let err = reg.hydrate_from_state(&state).unwrap_err();
         assert!(err.contains("Missing"));
+    }
+
+    #[test]
+    fn unmount_island_runs_lifecycle_teardown() -> Result<(), String> {
+        use std::sync::{Arc, Mutex};
+
+        struct UnmountReport {
+            active_before: usize,
+            active_after: usize,
+            teardown_count: usize,
+            hydrated_count: usize,
+        }
+
+        fn produce() -> UnmountReport {
+            let mut registry = IslandRegistry::default();
+            registry.register(
+                "Counter",
+                |val| {
+                    let initial = val["initial"].as_i64().ok_or_else(|| {
+                        serde_json::Error::io(std::io::Error::other("missing initial"))
+                    })? as i32;
+                    Ok(CounterProps { initial })
+                },
+                counter_island,
+            );
+            let state = parse_frosh_state(
+                &json!({ "islands": [{ "id": 0, "name": "Counter", "props": { "initial": 1 } }] })
+                    .to_string(),
+            )
+            .unwrap();
+            let hydrated_count = registry.hydrate_from_state(&state).unwrap().len();
+
+            let hits = Arc::new(Mutex::new(0usize));
+            let hits_ref = Arc::clone(&hits);
+            let lifecycle = frosh_core::IslandLifecycle::default();
+            lifecycle.on_unmount(move || {
+                *hits_ref.lock().unwrap() += 1;
+            });
+            let mount_id = store_island_lifecycle(lifecycle);
+            let active_before = ISLAND_LIFECYCLES.with(|cell| cell.borrow().len());
+            unmount_island_by_id(mount_id);
+            let active_after = ISLAND_LIFECYCLES.with(|cell| cell.borrow().len());
+            let teardown_count = *hits.lock().unwrap();
+
+            UnmountReport {
+                active_before,
+                active_after,
+                teardown_count,
+                hydrated_count,
+            }
+        }
+
+        fn assert_report(
+            UnmountReport {
+                active_before,
+                active_after,
+                teardown_count,
+                hydrated_count,
+            }: UnmountReport,
+        ) -> Result<(), String> {
+            if hydrated_count != 1 {
+                return Err(format!("expected 1 hydrated island, got {hydrated_count}"));
+            }
+            if active_before < 1 {
+                return Err(format!(
+                    "expected active lifecycle entry, got {active_before}"
+                ));
+            }
+            if active_after != active_before - 1 {
+                return Err(format!(
+                    "expected active count to drop by 1 ({active_before} -> {active_after})"
+                ));
+            }
+            if teardown_count != 1 {
+                return Err(format!("expected teardown once, got {teardown_count}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+}
+
+#[cfg(test)]
+#[cfg(target_arch = "wasm32")]
+mod wasm_tests {
+    use dioxus::prelude::*;
+
+    use super::{IslandRegistry, install_global_registry, register_island_lifecycle};
+
+    #[derive(Clone, PartialEq)]
+    struct DummyProps;
+
+    fn dummy_island(_props: DummyProps) -> Element {
+        rsx! {}
+    }
+
+    #[test]
+    fn wasm_registry_wires_lifecycle_and_unmounter() -> Result<(), String> {
+        struct WasmWireReport {
+            registered: bool,
+        }
+
+        fn produce() -> WasmWireReport {
+            let mut reg = IslandRegistry::default();
+            reg.register("Dummy", |_| Ok(DummyProps), dummy_island);
+            let registered = reg.contains("Dummy");
+            install_global_registry(reg);
+            if let Some(el) = web_sys::window()
+                .and_then(|w| w.document())
+                .and_then(|d| d.create_element("div").ok())
+            {
+                register_island_lifecycle(&el, frosh_core::IslandLifecycle::default());
+            }
+            WasmWireReport { registered }
+        }
+
+        fn assert_report(WasmWireReport { registered }: WasmWireReport) -> Result<(), String> {
+            if !registered {
+                return Err("expected Dummy island to be registered".to_owned());
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 }

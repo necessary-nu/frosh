@@ -368,7 +368,20 @@ export function applyPartialResponse(doc, html, options = {}) {
   if (slotMatches && doc.body) {
     for (const tplHtml of slotMatches) {
       const nodes = parseFragment(doc, tplHtml);
-      for (const n of nodes) doc.body.appendChild(n);
+      for (const n of nodes) {
+        const slotId = n.nodeType === 1 ? n.getAttribute("data-frosh-slot") : null;
+        if (slotId !== null) {
+          for (const existing of [...doc.body.children]) {
+            if (
+              existing.tagName?.toLowerCase() === "template" &&
+              existing.getAttribute("data-frosh-slot") === slotId
+            ) {
+              doc.body.removeChild(existing);
+            }
+          }
+        }
+        doc.body.appendChild(n);
+      }
     }
   }
 

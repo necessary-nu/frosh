@@ -167,6 +167,8 @@ assertions (
     {id routing.fs-router-fast-path, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:02:22.542833Z}
     {id assets.shared-manifest-boot, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:04:36.674852Z}
     {id app.lazy-error-fallback, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:04:48.624423Z}
+    {id partials.wasm-island-unmount, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:08:13.420436Z}
+    {id islands.slot-cleanup, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:08:13.610533Z}
 )
 
 impl_evidence (

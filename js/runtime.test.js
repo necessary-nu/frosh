@@ -662,3 +662,33 @@ test("hydrateJsIslands lazily imports, cleans up on swap, and syncs signals", as
   assert.equal(preserved.has(kbdEl), true);
   assert.deepEqual(cleanups, ["Chart"]);
 });
+
+test("partial swaps prune superseded slot templates and run wasm cleanup", () => {
+  const doc = createMockDoc();
+  const oldIsland = el("frosh-island", {
+    "data-frosh-island": "Widget",
+    "data-frosh-id": "0",
+  });
+  let cleaned = 0;
+  oldIsland.__froshCleanup = () => {
+    cleaned += 1;
+  };
+  const open = comment("frosh-partial:main:replace");
+  const close = comment("/frosh-partial");
+  doc.body.appendChild(open);
+  doc.body.appendChild(oldIsland);
+  doc.body.appendChild(close);
+  doc.body.appendChild(el("template", { "data-frosh-slot": "0" }, [text("old-slot")]));
+
+  const payload =
+    "<!--frosh-partial:main:replace--><p>fresh</p><!--/frosh-partial-->" +
+    '<template data-frosh-slot="0">new-slot</template>';
+  applyPartialResponse(doc, payload, { parseFragment: parseMiniFragment });
+
+  assert.equal(cleaned, 1);
+  const slotTemplates = doc.body.children.filter(
+    (n) => n.tagName === "TEMPLATE" && n.getAttribute("data-frosh-slot") === "0",
+  );
+  assert.equal(slotTemplates.length, 1);
+  assert.equal(slotTemplates[0].childNodes[0].textContent, "new-slot");
+});

@@ -688,12 +688,27 @@ children (
                 title "Stop leaking wasm_bindgen closures in slot_reviver and prune stale slot templates on partial swaps"
                 kind @fix
                 deps (islands.slots partials.client)
+                sealed true
                 log (
                     {
                         at 2026-12-21T16:05:13.976124Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "crates/frosh-client/src/slot_reviver.rs, js/runtime.js: replace per-slot Closure::forget() (4 leaked listeners per revived slot) with a shared JS/WASM handler, and replace or prune superseded <template data-frosh-slot> elements in document.body on partial swaps."
+                    }
+
+                    {
+                        at 2026-12-21T17:06:07.606026Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-21T17:08:13.610533Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }
@@ -814,12 +829,27 @@ children (
                 title "Unmount replaced Rust islands and unsubscribe SIGNAL_HUB listeners on partial swaps"
                 kind @fix
                 deps (partials.client islands.signals)
+                sealed true
                 log (
                     {
                         at 2026-12-21T16:05:13.931682Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "crates/frosh-client/src/registry.rs, crates/frosh-core/src/signal.rs, js/runtime.js: attach __froshCleanup teardown hooks for hydrated Dioxus/WASM islands so reconcileIslands unmounts replaced VirtualDoms, and unsubscribe SIGNAL_HUB listeners on island drop so removed islands stop leaking WASM memory and receiving broadcasts."
+                    }
+
+                    {
+                        at 2026-12-21T17:06:07.414097Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-21T17:08:13.420436Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

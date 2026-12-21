@@ -11,14 +11,34 @@ use crate::island::FroshPageState;
 
 type SubscriberFn = Rc<dyn Fn(&Value)>;
 type ExternalNotifierFn = Rc<dyn Fn(&str, &Value)>;
+type CleanupFn = Box<dyn FnOnce()>;
+
+#[derive(Clone, Default)]
+pub struct IslandLifecycle {
+    cleanups: Rc<RefCell<Vec<CleanupFn>>>,
+}
+
+impl IslandLifecycle {
+    pub fn on_unmount(&self, f: impl FnOnce() + 'static) {
+        self.cleanups.borrow_mut().push(Box::new(f));
+    }
+
+    pub fn teardown(&self) {
+        let callbacks = std::mem::take(&mut *self.cleanups.borrow_mut());
+        for cb in callbacks {
+            cb();
+        }
+    }
+}
 
 struct SignalEntry {
     value: Value,
-    subscribers: Vec<SubscriberFn>,
+    subscribers: Vec<(u64, SubscriberFn)>,
 }
 
 #[derive(Default)]
 struct SignalHub {
+    next_sub_id: u64,
     entries: HashMap<String, SignalEntry>,
     external_notifier: Option<ExternalNotifierFn>,
 }
@@ -76,7 +96,11 @@ pub fn write_hub_signal_from_external(id: &str, json_val: Value) {
             return Vec::new();
         }
         entry.value = json_val.clone();
-        entry.subscribers.clone()
+        entry
+            .subscribers
+            .iter()
+            .map(|(_, sub)| Rc::clone(sub))
+            .collect()
     });
     for sub in listeners {
         sub(&json_val);
@@ -113,7 +137,12 @@ pub fn write_hub_signal<T: Serialize>(id: &str, value: &T) {
                     subscribers: Vec::new(),
                 });
             entry.value = json_val.clone();
-            (entry.subscribers.clone(), notifier)
+            let subs = entry
+                .subscribers
+                .iter()
+                .map(|(_, sub)| Rc::clone(sub))
+                .collect();
+            (subs, notifier)
         });
     for sub in listeners {
         sub(&json_val);
@@ -127,8 +156,17 @@ pub fn subscribe_hub_signal<F>(id: &str, initial: Value, listener: F)
 where
     F: Fn(&Value) + 'static,
 {
+    let _ = subscribe_hub_signal_with_id(id, initial, listener);
+}
+
+pub fn subscribe_hub_signal_with_id<F>(id: &str, initial: Value, listener: F) -> u64
+where
+    F: Fn(&Value) + 'static,
+{
     SIGNAL_HUB.with(|cell| {
         let mut hub = cell.borrow_mut();
+        hub.next_sub_id = hub.next_sub_id.wrapping_add(1);
+        let sub_id = hub.next_sub_id;
         let entry = hub
             .entries
             .entry(id.to_owned())
@@ -136,7 +174,17 @@ where
                 value: initial,
                 subscribers: Vec::new(),
             });
-        entry.subscribers.push(Rc::new(listener));
+        entry.subscribers.push((sub_id, Rc::new(listener)));
+        sub_id
+    })
+}
+
+pub fn unsubscribe_hub_signal(id: &str, sub_id: u64) {
+    SIGNAL_HUB.with(|cell| {
+        let mut hub = cell.borrow_mut();
+        if let Some(entry) = hub.entries.get_mut(id) {
+            entry.subscribers.retain(|(sid, _)| *sid != sub_id);
+        }
     });
 }
 
@@ -198,11 +246,12 @@ impl<T: Clone + Serialize + DeserializeOwned + 'static> IslandSignal<T> {
         let initial = self.get();
         let sig = use_signal(move || initial);
         let id = self.id.clone();
+        let drop_id = self.id.clone();
         let effect_id = self.id.clone();
         let init_json = serde_json::to_value(&self.initial).unwrap_or(Value::Null);
-        use_hook(move || {
+        let sub_id = use_hook(move || {
             let runtime = dioxus::dioxus_vdom::Runtime::try_current();
-            subscribe_hub_signal(&id, init_json, move |val| {
+            let sub_id = subscribe_hub_signal_with_id(&id, init_json, move |val| {
                 if let Ok(parsed) = serde_json::from_value::<T>(val.clone()) {
                     let apply = || {
                         let current_json = serde_json::to_value(&*sig.peek()).ok();
@@ -219,6 +268,14 @@ impl<T: Clone + Serialize + DeserializeOwned + 'static> IslandSignal<T> {
                     }
                 }
             });
+            if let Some(lifecycle) = try_consume_context::<IslandLifecycle>() {
+                let teardown_id = id.clone();
+                lifecycle.on_unmount(move || unsubscribe_hub_signal(&teardown_id, sub_id));
+            }
+            sub_id
+        });
+        use_drop(move || {
+            unsubscribe_hub_signal(&drop_id, sub_id);
         });
         use_effect(move || {
             let current = sig.read().clone();
@@ -301,14 +358,17 @@ pub fn Each<T: Clone + PartialEq + Serialize + DeserializeOwned + 'static>(
     }
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
 mod tests {
     use std::sync::{Arc, Mutex};
 
     use dioxus::prelude::*;
 
     use super::{
-        Each, If, IslandSignal, clear_signal_hub, seed_signals_from_state, subscribe_hub_signal,
+        Each, If, IslandLifecycle, IslandSignal, SIGNAL_HUB, clear_signal_hub,
+        seed_signals_from_state, subscribe_hub_signal, subscribe_hub_signal_with_id,
+        unsubscribe_hub_signal, write_hub_signal, write_hub_signal_from_external,
     };
     use crate::island::collect_islands;
 
@@ -383,5 +443,100 @@ mod tests {
         assert!(!html.contains("hidden"));
         assert!(html.contains("<li>rust</li>"));
         assert!(html.contains("<li>poem</li>"));
+    }
+
+    #[test]
+    fn lifecycle_teardown_unsubscribes_signal_hub() -> Result<(), String> {
+        struct SignalLifecycleReport {
+            before_teardown: usize,
+            after_teardown: usize,
+            local_events: usize,
+            external_events: usize,
+        }
+
+        fn produce() -> SignalLifecycleReport {
+            clear_signal_hub();
+
+            fn bound_island() -> Element {
+                let sig = IslandSignal::named("teardown_sig", 1i32);
+                let val = sig.bind_signal();
+                rsx! { span { "{val}" } }
+            }
+
+            let lifecycle = IslandLifecycle::default();
+            let mut vdom = VirtualDom::new(bound_island);
+            vdom.insert_any_root_context(Box::new(lifecycle.clone()));
+            vdom.rebuild_in_place();
+
+            let local_hits = Arc::new(Mutex::new(0usize));
+            let local_ref = Arc::clone(&local_hits);
+            subscribe_hub_signal("manual_sig", serde_json::json!(0), move |_| {
+                *local_ref.lock().unwrap() += 1;
+            });
+            let ext_hits = Arc::new(Mutex::new(0usize));
+            let ext_ref = Arc::clone(&ext_hits);
+            let ext_id =
+                subscribe_hub_signal_with_id("manual_sig", serde_json::json!(0), move |_| {
+                    *ext_ref.lock().unwrap() += 1;
+                });
+
+            write_hub_signal("manual_sig", &2i32);
+            unsubscribe_hub_signal("manual_sig", ext_id);
+            write_hub_signal_from_external("manual_sig", serde_json::json!(3));
+
+            let before_teardown = SIGNAL_HUB.with(|cell| {
+                cell.borrow()
+                    .entries
+                    .get("teardown_sig")
+                    .map_or(0, |e| e.subscribers.len())
+            });
+            lifecycle.teardown();
+            let after_teardown = SIGNAL_HUB.with(|cell| {
+                cell.borrow()
+                    .entries
+                    .get("teardown_sig")
+                    .map_or(0, |e| e.subscribers.len())
+            });
+
+            SignalLifecycleReport {
+                before_teardown,
+                after_teardown,
+                local_events: *local_hits.lock().unwrap(),
+                external_events: *ext_hits.lock().unwrap(),
+            }
+        }
+
+        fn assert_report(
+            SignalLifecycleReport {
+                before_teardown,
+                after_teardown,
+                local_events,
+                external_events,
+            }: SignalLifecycleReport,
+        ) -> Result<(), String> {
+            if before_teardown != 1 {
+                return Err(format!(
+                    "expected 1 subscriber before teardown, got {before_teardown}"
+                ));
+            }
+            if after_teardown != 0 {
+                return Err(format!(
+                    "expected 0 subscribers after teardown, got {after_teardown}"
+                ));
+            }
+            if local_events != 2 {
+                return Err(format!(
+                    "expected 2 local/external events, got {local_events}"
+                ));
+            }
+            if external_events != 1 {
+                return Err(format!(
+                    "expected 1 event before unsubscribe, got {external_events}"
+                ));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 }

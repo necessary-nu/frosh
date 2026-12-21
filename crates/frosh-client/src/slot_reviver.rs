@@ -46,18 +46,21 @@ pub fn detach_slot_targets(root: &web_sys::Element) -> bool {
 }
 
 #[cfg(target_arch = "wasm32")]
-fn isolate_slot_events(target: &web_sys::Element) {
-    use wasm_bindgen::JsCast;
-    use wasm_bindgen::closure::Closure;
+#[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
+function stop_slot_event(ev) {
+    ev.stopPropagation();
+}
 
-    for event_name in ["click", "input", "change", "submit"] {
-        let handler = Closure::<dyn Fn(web_sys::Event)>::new(|ev: web_sys::Event| {
-            ev.stop_propagation();
-        });
-        let _ =
-            target.add_event_listener_with_callback(event_name, handler.as_ref().unchecked_ref());
-        handler.forget();
+export function isolate_slot_events(target) {
+    if (!target || target.__froshSlotIsolated) return;
+    target.__froshSlotIsolated = true;
+    for (const event_name of ["click", "input", "change", "submit"]) {
+        target.addEventListener(event_name, stop_slot_event);
     }
+}
+"#)]
+extern "C" {
+    fn isolate_slot_events(target: &web_sys::Element);
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -110,7 +113,8 @@ pub fn revive_slots_in_element(
     Ok(hydrated_nested)
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
 mod tests {
     use super::extract_slot_templates;
 

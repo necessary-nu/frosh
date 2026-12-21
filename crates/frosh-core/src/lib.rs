@@ -20,8 +20,9 @@ pub use partial::{
 pub use serde;
 pub use serde_json;
 pub use signal::{
-    Each, If, IslandSignal, clear_signal_hub, read_hub_signal, seed_signals_from_state,
-    set_external_signal_notifier, subscribe_hub_signal, write_hub_signal,
+    Each, If, IslandLifecycle, IslandSignal, clear_signal_hub, read_hub_signal,
+    seed_signals_from_state, set_external_signal_notifier, subscribe_hub_signal,
+    subscribe_hub_signal_with_id, unsubscribe_hub_signal, write_hub_signal,
     write_hub_signal_from_external,
 };
 pub use slot::{Slot, SlotView};

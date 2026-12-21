@@ -14,5 +14,6 @@ brotli = { workspace = true }
 flate2 = { workspace = true }
 frosh-build = { workspace = true }
 frosh-server = { workspace = true }
+notify = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

@@ -1318,12 +1318,27 @@ children (
                 title "Parallelize release asset precompression and multi-entry JS island bundling"
                 kind @perf
                 deps (assets.precompressed islands.js-bundle)
+                sealed true
                 log (
                     {
                         at 2026-12-21T16:05:14.127446Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "crates/frosh-cli/src/build.rs (precompress_assets), crates/frosh-cli/src/js_bundle.rs (bundle_js_islands): parallelize release Brotli-11 and Gzip-9 precompression across CPU cores with std::thread::scope, and bundle JS islands concurrently with shared chunk splitting where supported to avoid duplicating framework runtimes per island."
+                    }
+
+                    {
+                        at 2026-12-21T17:21:28.275132Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-21T17:23:11.002763Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }
@@ -1333,12 +1348,27 @@ children (
                 title "Replace 200 ms full-tree polling in frosh dev with OS file-watcher notifications"
                 kind @perf
                 deps (cli.dev)
+                sealed true
                 log (
                     {
                         at 2026-12-21T16:05:14.165465Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "crates/frosh-cli/src/dev.rs (run_dev_loop): replace the 200 ms DirSnapshot::capture full-tree polling loop with OS file-watcher notifications (notify) to avoid constant metadata scans on larger projects."
+                    }
+
+                    {
+                        at 2026-12-21T17:21:28.37567Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-21T17:23:11.109263Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

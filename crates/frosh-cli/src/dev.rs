@@ -1,12 +1,14 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Child, Command};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
+
+use notify::{Event, RecursiveMode, Watcher};
 
 use crate::build::{BuildConfig, CommandRunner, CommandSpec, detect_package_name};
 
@@ -416,6 +418,62 @@ impl<'a, P: ServerProcess, B: ReloadBroadcaster> DevSession<'a, P, B> {
     }
 }
 
+fn collect_event_paths(watch_root: &Path, event: Event, out: &mut BTreeSet<PathBuf>) {
+    for path in event.paths {
+        if classify_path(watch_root, &path) != ChangeKind::Ignored {
+            let rel = path.strip_prefix(watch_root).unwrap_or(&path).to_path_buf();
+            out.insert(rel);
+        }
+    }
+}
+
+fn collect_debounced_changes(
+    watch_root: &Path,
+    rx: &mpsc::Receiver<notify::Result<Event>>,
+    debounce: Duration,
+) -> Option<Vec<PathBuf>> {
+    let mut changed = BTreeSet::new();
+    while changed.is_empty() {
+        let Ok(res) = rx.recv() else {
+            return None;
+        };
+        if let Ok(event) = res {
+            collect_event_paths(watch_root, event, &mut changed);
+        }
+    }
+
+    let deadline = Instant::now() + debounce;
+    while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
+        match rx.recv_timeout(remaining) {
+            Ok(Ok(event)) => collect_event_paths(watch_root, event, &mut changed),
+            Ok(Err(_)) => {}
+            Err(mpsc::RecvTimeoutError::Timeout) => break,
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+
+    Some(changed.into_iter().collect())
+}
+
+fn run_polling_loop<P: ServerProcess, B: ReloadBroadcaster>(
+    session: &mut DevSession<'_, P, B>,
+    project_dir: &Path,
+    poll_interval: Duration,
+) -> io::Result<()> {
+    let mut prev = DirSnapshot::capture(project_dir)?;
+    loop {
+        thread::sleep(poll_interval);
+        let next = DirSnapshot::capture(project_dir)?;
+        let changed = prev.diff(&next);
+        if !changed.is_empty() {
+            let _ = session.handle_changes(&changed);
+            prev = DirSnapshot::capture(project_dir)?;
+        } else {
+            prev = next;
+        }
+    }
+}
+
 pub fn run_dev_loop(config: DevConfig, runner: &dyn CommandRunner) -> io::Result<()> {
     let broadcaster = SseReloadBroadcaster::bind(config.reload_port)?;
     let poll_interval = config.poll_interval;
@@ -423,17 +481,21 @@ pub fn run_dev_loop(config: DevConfig, runner: &dyn CommandRunner) -> io::Result
     let mut session = DevSession::new(config, runner, ChildServerProcess::default(), broadcaster)?;
     session.initial_start()?;
 
-    let mut prev = DirSnapshot::capture(&project_dir)?;
-    loop {
-        thread::sleep(poll_interval);
-        let next = DirSnapshot::capture(&project_dir)?;
-        let changed = prev.diff(&next);
-        if !changed.is_empty() {
-            let _ = session.handle_changes(&changed);
-            prev = DirSnapshot::capture(&project_dir)?;
-        } else {
-            prev = next;
+    let watch_root = fs::canonicalize(&project_dir).unwrap_or_else(|_| project_dir.clone());
+    let (tx, rx) = mpsc::channel::<notify::Result<Event>>();
+    let watcher_setup = notify::recommended_watcher(tx).and_then(|mut watcher| {
+        watcher.watch(&watch_root, RecursiveMode::Recursive)?;
+        Ok(watcher)
+    });
+
+    match watcher_setup {
+        Ok(_watcher) => {
+            while let Some(changed) = collect_debounced_changes(&watch_root, &rx, poll_interval) {
+                let _ = session.handle_changes(&changed);
+            }
+            Ok(())
         }
+        Err(_) => run_polling_loop(&mut session, &project_dir, poll_interval),
     }
 }
 
@@ -444,10 +506,14 @@ mod tests {
     use std::io;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    use notify::{Event, EventKind};
 
     use super::{
         ChangeKind, DevConfig, DevReaction, DevSession, DirSnapshot, ReloadBroadcaster,
-        ReloadEvent, ServerProcess, classify_batch, classify_path,
+        ReloadEvent, ServerProcess, classify_batch, classify_path, collect_debounced_changes,
     };
     use crate::build::{CommandRunner, CommandSpec};
 
@@ -595,6 +661,34 @@ mod tests {
                 ReloadEvent::FullReload,
             ]
         );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn debounced_watcher_filters_ignored_and_coalesces_bursts() {
+        let root = temp_dev_project();
+        let (tx, rx) = mpsc::channel();
+
+        let ignored = Event::new(EventKind::Any).add_path(root.join("target/debug/live-demo"));
+        let css = Event::new(EventKind::Any).add_path(root.join("static/app.css"));
+        let island_a = Event::new(EventKind::Any).add_path(root.join("islands/counter.rs"));
+        let island_dup = Event::new(EventKind::Any).add_path(root.join("islands/counter.rs"));
+        tx.send(Ok(ignored)).unwrap();
+        tx.send(Ok(css)).unwrap();
+        tx.send(Ok(island_a)).unwrap();
+        tx.send(Ok(island_dup)).unwrap();
+        drop(tx);
+
+        let batch = collect_debounced_changes(&root, &rx, Duration::from_millis(20)).unwrap();
+        assert_eq!(
+            batch,
+            vec![
+                PathBuf::from("islands/counter.rs"),
+                PathBuf::from("static/app.css"),
+            ]
+        );
+        assert!(collect_debounced_changes(&root, &rx, Duration::from_millis(20)).is_none());
 
         let _ = fs::remove_dir_all(&root);
     }

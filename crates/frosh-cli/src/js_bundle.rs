@@ -167,6 +167,7 @@ pub fn bundle_js_islands(
     fs::create_dir_all(&js_out_dir)?;
 
     let mut bundled = Vec::with_capacity(islands.len());
+    let mut batch_specs = Vec::with_capacity(islands.len());
     for island in &islands {
         let out_file = js_out_dir.join(format!("{}.js", island.name));
         if let Some(parent) = out_file.parent() {
@@ -194,10 +195,14 @@ pub fn bundle_js_islands(
             if let Some(spec) =
                 plan_js_bundle_command(project_dir, &entry_path, &out_file, bundler, release)
             {
-                runner.run(&spec)?;
+                batch_specs.push(spec);
             }
         }
         bundled.push((url_path, out_file));
+    }
+
+    if !batch_specs.is_empty() {
+        runner.run_batch(&batch_specs)?;
     }
 
     Ok(bundled)
@@ -218,6 +223,7 @@ mod tests {
 
     struct RecordingBundler {
         recorded: RefCell<Vec<CommandSpec>>,
+        batches: RefCell<Vec<usize>>,
     }
 
     impl CommandRunner for RecordingBundler {
@@ -227,6 +233,14 @@ mod tests {
                 && let Some(out_path) = spec.args.get(out_idx + 1)
             {
                 fs::write(out_path, "export function mount() {}\n")?;
+            }
+            Ok(())
+        }
+
+        fn run_batch(&self, specs: &[CommandSpec]) -> io::Result<()> {
+            self.batches.borrow_mut().push(specs.len());
+            for spec in specs {
+                self.run(spec)?;
             }
             Ok(())
         }
@@ -248,9 +262,15 @@ mod tests {
             "export default function Widget() { return null; }\n",
         )
         .unwrap();
+        fs::write(
+            dir.join("js_islands/Chart.tsx"),
+            "export default function Chart() { return null; }\n",
+        )
+        .unwrap();
 
         let runner = RecordingBundler {
             recorded: RefCell::new(Vec::new()),
+            batches: RefCell::new(Vec::new()),
         };
         let outputs = bundle_js_islands(
             &dir,
@@ -262,18 +282,21 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(outputs.len(), 1);
-        assert_eq!(outputs[0].0, "/_frosh/js/Widget.js");
+        assert_eq!(outputs.len(), 2);
+        assert_eq!(outputs[0].0, "/_frosh/js/Chart.js");
+        assert_eq!(outputs[1].0, "/_frosh/js/Widget.js");
         assert!(outputs[0].1.is_file());
+        assert!(outputs[1].1.is_file());
+        assert_eq!(*runner.batches.borrow(), vec![2]);
 
         let cmds = runner.recorded.borrow();
-        assert_eq!(cmds.len(), 1);
-        assert_eq!(cmds[0].program, "deno");
-        assert!(cmds[0].args.contains(&"bundle".to_owned()));
-        assert!(cmds[0].args.contains(&"--platform=browser".to_owned()));
-        assert!(cmds[0].args.contains(&"--minify".to_owned()));
-        assert!(cmds[0].args.iter().any(|a| a.ends_with("deno.json")));
-        assert!(cmds[0].args.iter().any(|a| a.ends_with("Widget.entry.tsx")));
+        assert_eq!(cmds.len(), 2);
+        assert_eq!(cmds[1].program, "deno");
+        assert!(cmds[1].args.contains(&"bundle".to_owned()));
+        assert!(cmds[1].args.contains(&"--platform=browser".to_owned()));
+        assert!(cmds[1].args.contains(&"--minify".to_owned()));
+        assert!(cmds[1].args.iter().any(|a| a.ends_with("deno.json")));
+        assert!(cmds[1].args.iter().any(|a| a.ends_with("Widget.entry.tsx")));
 
         let bun_cmd = plan_js_bundle_command(
             &dir,

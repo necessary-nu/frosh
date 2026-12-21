@@ -3,6 +3,9 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
 
 use frosh_build::{FROSH_EMBEDDED_ASSETS_ENV, JsFrameworkAdapter};
 use frosh_server::{ContentEncoding, content_hash, is_compressible_content_type, mime_from_path};
@@ -22,6 +25,13 @@ pub struct CommandSpec {
 
 pub trait CommandRunner {
     fn run(&self, spec: &CommandSpec) -> io::Result<()>;
+
+    fn run_batch(&self, specs: &[CommandSpec]) -> io::Result<()> {
+        for spec in specs {
+            self.run(spec)?;
+        }
+        Ok(())
+    }
 }
 
 pub struct SystemRunner;
@@ -39,6 +49,48 @@ impl CommandRunner for SystemRunner {
                 spec.program
             )))
         }
+    }
+
+    fn run_batch(&self, specs: &[CommandSpec]) -> io::Result<()> {
+        if specs.len() <= 1 {
+            return specs.first().map_or(Ok(()), |spec| self.run(spec));
+        }
+        let workers = thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1)
+            .min(specs.len());
+        let next_idx = AtomicUsize::new(0);
+        let first_err: Mutex<Option<io::Error>> = Mutex::new(None);
+        thread::scope(|scope| {
+            for _ in 0..workers {
+                scope.spawn(|| {
+                    loop {
+                        if first_err
+                            .lock()
+                            .expect("batch error lock poisoned")
+                            .is_some()
+                        {
+                            break;
+                        }
+                        let idx = next_idx.fetch_add(1, Ordering::Relaxed);
+                        let Some(spec) = specs.get(idx) else {
+                            break;
+                        };
+                        if let Err(err) = self.run(spec) {
+                            let mut slot = first_err.lock().expect("batch error lock poisoned");
+                            if slot.is_none() {
+                                *slot = Some(err);
+                            }
+                            break;
+                        }
+                    }
+                });
+            }
+        });
+        if let Some(err) = first_err.into_inner().expect("batch error lock poisoned") {
+            return Err(err);
+        }
+        Ok(())
     }
 }
 
@@ -386,23 +438,108 @@ fn encoding_suffix(encoding: &str) -> Option<&'static str> {
 // takes about a second on a 500 KB bundle), so release builds pay it once.
 // [spec:frosh:req:assets.precompressed]
 fn precompress_assets(assets_dir: &Path, manifest: &mut BuildManifest) -> io::Result<()> {
-    for (url_path, entry) in &mut manifest.entries {
+    struct TargetAsset {
+        url_path: String,
+        path: PathBuf,
+        bytes: Arc<[u8]>,
+    }
+
+    let mut targets = Vec::new();
+    for (url_path, entry) in &manifest.entries {
         if entry.size < PRECOMPRESS_MIN_SIZE
             || !is_compressible_content_type(mime_from_path(url_path))
         {
             continue;
         }
         let path = assets_dir.join(entry.hashed_path.trim_start_matches('/'));
-        let bytes = fs::read(&path)?;
-        for encoding in [ContentEncoding::Brotli, ContentEncoding::Gzip] {
-            let compressed = compress_at_best(&bytes, encoding)?;
-            if compressed.len() >= bytes.len() {
-                continue;
-            }
-            let mut sibling = path.clone().into_os_string();
-            sibling.push(encoding.file_suffix());
-            fs::write(sibling, compressed)?;
-            entry.encodings.push(encoding.as_str().to_owned());
+        let bytes: Arc<[u8]> = fs::read(&path)?.into();
+        targets.push(TargetAsset {
+            url_path: url_path.clone(),
+            path,
+            bytes,
+        });
+    }
+    if targets.is_empty() {
+        return Ok(());
+    }
+
+    let mut jobs: Vec<(usize, ContentEncoding)> = Vec::with_capacity(targets.len() * 2);
+    for idx in 0..targets.len() {
+        jobs.push((idx, ContentEncoding::Brotli));
+        jobs.push((idx, ContentEncoding::Gzip));
+    }
+
+    let workers = thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .min(jobs.len());
+    let next_job = AtomicUsize::new(0);
+    let results: Vec<Mutex<Option<&'static str>>> =
+        (0..jobs.len()).map(|_| Mutex::new(None)).collect();
+    let first_err: Mutex<Option<io::Error>> = Mutex::new(None);
+
+    thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                loop {
+                    if first_err
+                        .lock()
+                        .expect("precompress error lock poisoned")
+                        .is_some()
+                    {
+                        break;
+                    }
+                    let job_idx = next_job.fetch_add(1, Ordering::Relaxed);
+                    let Some(&(target_idx, encoding)) = jobs.get(job_idx) else {
+                        break;
+                    };
+                    let target = &targets[target_idx];
+                    let outcome =
+                        compress_at_best(&target.bytes, encoding).and_then(|compressed| {
+                            if compressed.len() >= target.bytes.len() {
+                                return Ok(None);
+                            }
+                            let mut sibling = target.path.clone().into_os_string();
+                            sibling.push(encoding.file_suffix());
+                            fs::write(sibling, compressed)?;
+                            Ok(Some(encoding.as_str()))
+                        });
+                    match outcome {
+                        Ok(Some(enc)) => {
+                            *results[job_idx]
+                                .lock()
+                                .expect("precompress result lock poisoned") = Some(enc);
+                        }
+                        Ok(None) => {}
+                        Err(err) => {
+                            let mut slot =
+                                first_err.lock().expect("precompress error lock poisoned");
+                            if slot.is_none() {
+                                *slot = Some(err);
+                            }
+                            break;
+                        }
+                    }
+                }
+            });
+        }
+    });
+
+    if let Some(err) = first_err
+        .into_inner()
+        .expect("precompress error lock poisoned")
+    {
+        return Err(err);
+    }
+
+    for (job_idx, (target_idx, _)) in jobs.iter().enumerate() {
+        if let Some(enc) = results[job_idx]
+            .lock()
+            .expect("precompress result lock poisoned")
+            .take()
+            && let Some(entry) = manifest.entries.get_mut(&targets[*target_idx].url_path)
+        {
+            entry.encodings.push(enc.to_owned());
         }
     }
     Ok(())

@@ -352,6 +352,180 @@ fn build_asset_headers(
     headers
 }
 
+struct StaticRequestMeta {
+    method: Method,
+    rel: PathBuf,
+    if_none_match: Option<String>,
+    query_hash: Option<String>,
+    accepted: Vec<ContentEncoding>,
+    directory_index: bool,
+}
+
+fn serve_embedded(
+    assets: &PreparedEmbeddedAssets,
+    meta: &StaticRequestMeta,
+) -> Option<RouteResult> {
+    let key = meta.rel.to_string_lossy();
+    let normalized = if key.contains('\\') {
+        std::borrow::Cow::Owned(key.replace('\\', "/"))
+    } else {
+        key
+    };
+    let entry = if let Some(found) = assets.get(&normalized) {
+        found
+    } else if meta.directory_index {
+        let index_key = format!("{normalized}/index.html");
+        assets.get(&index_key)?
+    } else {
+        return None;
+    };
+
+    let chosen = meta
+        .accepted
+        .iter()
+        .find_map(|enc| entry.siblings.iter().find(|s| s.encoding == *enc));
+    let (encoding, bytes, content_length, etag) = match chosen {
+        Some(sibling) => (
+            Some(sibling.encoding),
+            sibling.bytes,
+            &sibling.content_length,
+            &sibling.etag,
+        ),
+        None => (None, entry.bytes, &entry.content_length, &entry.etag),
+    };
+
+    let mut headers = poem::http::HeaderMap::new();
+    headers.insert(header::CONTENT_TYPE, entry.content_type.clone());
+    headers.insert(header::CONTENT_LENGTH, content_length.clone());
+    headers.insert(header::ETAG, etag.clone());
+    if meta.query_hash.as_deref().is_some_and(|h| h == entry.hash) {
+        headers.insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("public, max-age=31536000, immutable"),
+        );
+    }
+    if !entry.siblings.is_empty() {
+        mark_representation(&mut headers, encoding);
+    }
+    if let Ok(etag_str) = etag.to_str()
+        && meta
+            .if_none_match
+            .as_deref()
+            .is_some_and(|inm| etag_matches(inm, etag_str))
+    {
+        return Some(Ok(not_modified_response(&headers)));
+    }
+    let mut resp = Response::builder().status(StatusCode::OK).finish();
+    *resp.headers_mut() = headers;
+    if meta.method == Method::GET {
+        resp.set_body(Body::from(bytes));
+    }
+    Some(Ok(resp))
+}
+
+async fn resolve_disk_target(
+    disk: &DiskStaticState,
+    rel: &Path,
+    directory_index: bool,
+) -> Result<Option<(PathBuf, PathBuf, std::fs::Metadata)>, StatusCode> {
+    let Ok(canon_root) = disk.canonical_root().await else {
+        return Ok(None);
+    };
+    let candidate = canon_root.join(rel);
+    let Ok(mut canon_file) = tokio::fs::canonicalize(&candidate).await else {
+        return Ok(None);
+    };
+    if !canon_file.starts_with(&canon_root) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let Ok(mut file_meta) = tokio::fs::metadata(&canon_file).await else {
+        return Ok(None);
+    };
+    if file_meta.is_dir() && directory_index {
+        let Ok(index) = tokio::fs::canonicalize(canon_file.join("index.html")).await else {
+            return Ok(None);
+        };
+        if !index.starts_with(&canon_root) {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        let Ok(index_meta) = tokio::fs::metadata(&index).await else {
+            return Ok(None);
+        };
+        canon_file = index;
+        file_meta = index_meta;
+    }
+    if !file_meta.is_file() {
+        return Ok(None);
+    }
+    Ok(Some((canon_root, canon_file, file_meta)))
+}
+
+async fn serve_disk(disk: &DiskStaticState, meta: &StaticRequestMeta) -> Option<RouteResult> {
+    let (canon_root, canon_file, file_meta) =
+        match resolve_disk_target(disk, &meta.rel, meta.directory_index).await {
+            Ok(Some(target)) => target,
+            Ok(None) => return None,
+            Err(status) => {
+                return Some(Ok(Response::builder().status(status).body("Forbidden")));
+            }
+        };
+
+    let hash = match disk
+        .file_hash(&canon_file, file_meta.len(), file_meta.modified().ok())
+        .await
+    {
+        Ok(hash) => hash,
+        Err(err) => return Some(Err(poem::error::InternalServerError(err))),
+    };
+    let content_type = mime_from_path(&canon_file.to_string_lossy());
+
+    let mut siblings = Vec::new();
+    if is_compressible_content_type(content_type) {
+        for enc in PRECOMPRESSED {
+            let mut path = canon_file.clone().into_os_string();
+            path.push(enc.file_suffix());
+            if let Ok(sibling_meta) = tokio::fs::metadata(&path).await
+                && sibling_meta.is_file()
+                && let Ok(sibling) = tokio::fs::canonicalize(&path).await
+                && sibling.starts_with(&canon_root)
+            {
+                siblings.push((enc, sibling, sibling_meta.len()));
+            }
+        }
+    }
+    let chosen = meta
+        .accepted
+        .iter()
+        .find_map(|enc| siblings.iter().find(|(e, _, _)| e == enc));
+    let (encoding, serve_path, len) = match chosen {
+        Some((enc, sibling, len)) => (Some(*enc), sibling.clone(), *len),
+        None => (None, canon_file.clone(), file_meta.len()),
+    };
+    let etag = encoded_etag(&hash, encoding);
+    let mut headers =
+        build_asset_headers(content_type, len, &etag, meta.query_hash.as_deref(), &hash);
+    if !siblings.is_empty() {
+        mark_representation(&mut headers, encoding);
+    }
+    if meta
+        .if_none_match
+        .as_deref()
+        .is_some_and(|inm| etag_matches(inm, &etag))
+    {
+        return Some(Ok(not_modified_response(&headers)));
+    }
+
+    let mut resp = Response::builder().status(StatusCode::OK).finish();
+    *resp.headers_mut() = headers;
+    if meta.method == Method::GET {
+        match tokio::fs::File::open(&serve_path).await {
+            Ok(file) => resp.set_body(Body::from_async_read(file)),
+            Err(err) => return Some(Err(poem::error::InternalServerError(err))),
+        }
+    }
+    Some(Ok(resp))
+}
+
 // [spec:frosh:req:assets.static-serving]
 // [spec:frosh:req:assets.single-binary-embed]
 // [spec:frosh:req:assets.directory-index]
@@ -377,164 +551,28 @@ impl<S: Clone + Send + Sync + 'static> Middleware<S> for StaticFilesMiddleware {
                 }
             };
 
-            let if_none_match = ctx
-                .req()
-                .headers()
-                .get(header::IF_NONE_MATCH)
-                .and_then(|v| v.to_str().ok())
-                .map(ToOwned::to_owned);
-            let query_hash = extract_frosh_query_hash(ctx.url().query()).map(ToOwned::to_owned);
-            let accepted = accepted_encodings(ctx.req().headers());
-            // As in Fresh, `/dir` (never `/dir/`) serves `dir/index.html`.
-            let directory_index = !ctx.url().path().ends_with('/');
+            let req_meta = StaticRequestMeta {
+                method,
+                rel,
+                if_none_match: ctx
+                    .req()
+                    .headers()
+                    .get(header::IF_NONE_MATCH)
+                    .and_then(|v| v.to_str().ok())
+                    .map(ToOwned::to_owned),
+                query_hash: extract_frosh_query_hash(ctx.url().query()).map(ToOwned::to_owned),
+                accepted: accepted_encodings(ctx.req().headers()),
+                // As in Fresh, `/dir` (never `/dir/`) serves `dir/index.html`.
+                directory_index: !ctx.url().path().ends_with('/'),
+            };
 
-            match source {
-                StaticSource::Embedded(assets) => {
-                    let key = rel.to_string_lossy();
-                    let normalized = if key.contains('\\') {
-                        std::borrow::Cow::Owned(key.replace('\\', "/"))
-                    } else {
-                        key
-                    };
-                    let entry = if let Some(found) = assets.get(&normalized) {
-                        found
-                    } else if directory_index {
-                        let index_key = format!("{normalized}/index.html");
-                        match assets.get(&index_key) {
-                            Some(found) => found,
-                            None => return ctx.next().await,
-                        }
-                    } else {
-                        return ctx.next().await;
-                    };
-
-                    let chosen = accepted
-                        .iter()
-                        .find_map(|enc| entry.siblings.iter().find(|s| s.encoding == *enc));
-                    let (encoding, bytes, content_length, etag) = match chosen {
-                        Some(sibling) => (
-                            Some(sibling.encoding),
-                            sibling.bytes,
-                            &sibling.content_length,
-                            &sibling.etag,
-                        ),
-                        None => (None, entry.bytes, &entry.content_length, &entry.etag),
-                    };
-
-                    let mut headers = poem::http::HeaderMap::new();
-                    headers.insert(header::CONTENT_TYPE, entry.content_type.clone());
-                    headers.insert(header::CONTENT_LENGTH, content_length.clone());
-                    headers.insert(header::ETAG, etag.clone());
-                    if query_hash.as_deref().is_some_and(|h| h == entry.hash) {
-                        headers.insert(
-                            header::CACHE_CONTROL,
-                            HeaderValue::from_static("public, max-age=31536000, immutable"),
-                        );
-                    }
-                    if !entry.siblings.is_empty() {
-                        mark_representation(&mut headers, encoding);
-                    }
-                    if let Ok(etag_str) = etag.to_str()
-                        && if_none_match
-                            .as_deref()
-                            .is_some_and(|inm| etag_matches(inm, etag_str))
-                    {
-                        return Ok(not_modified_response(&headers));
-                    }
-                    let mut resp = Response::builder().status(StatusCode::OK).finish();
-                    *resp.headers_mut() = headers;
-                    if method == Method::GET {
-                        resp.set_body(Body::from(bytes));
-                    }
-                    Ok(resp)
-                }
-                StaticSource::Disk(disk) => {
-                    let Ok(canon_root) = disk.canonical_root().await else {
-                        return ctx.next().await;
-                    };
-                    let candidate = canon_root.join(&rel);
-                    let Ok(mut canon_file) = tokio::fs::canonicalize(&candidate).await else {
-                        return ctx.next().await;
-                    };
-                    if !canon_file.starts_with(&canon_root) {
-                        return Ok(Response::builder()
-                            .status(StatusCode::FORBIDDEN)
-                            .body("Forbidden"));
-                    }
-                    let Ok(mut meta) = tokio::fs::metadata(&canon_file).await else {
-                        return ctx.next().await;
-                    };
-                    if meta.is_dir() && directory_index {
-                        let Ok(index) =
-                            tokio::fs::canonicalize(canon_file.join("index.html")).await
-                        else {
-                            return ctx.next().await;
-                        };
-                        if !index.starts_with(&canon_root) {
-                            return Ok(Response::builder()
-                                .status(StatusCode::FORBIDDEN)
-                                .body("Forbidden"));
-                        }
-                        let Ok(index_meta) = tokio::fs::metadata(&index).await else {
-                            return ctx.next().await;
-                        };
-                        canon_file = index;
-                        meta = index_meta;
-                    }
-                    if !meta.is_file() {
-                        return ctx.next().await;
-                    }
-
-                    let hash = disk
-                        .file_hash(&canon_file, meta.len(), meta.modified().ok())
-                        .await
-                        .map_err(poem::error::InternalServerError)?;
-                    let content_type = mime_from_path(&canon_file.to_string_lossy());
-
-                    let mut siblings = Vec::new();
-                    if is_compressible_content_type(content_type) {
-                        for enc in PRECOMPRESSED {
-                            let mut path = canon_file.clone().into_os_string();
-                            path.push(enc.file_suffix());
-                            if let Ok(sibling_meta) = tokio::fs::metadata(&path).await
-                                && sibling_meta.is_file()
-                                && let Ok(sibling) = tokio::fs::canonicalize(&path).await
-                                && sibling.starts_with(&canon_root)
-                            {
-                                siblings.push((enc, sibling, sibling_meta.len()));
-                            }
-                        }
-                    }
-                    let chosen = accepted
-                        .iter()
-                        .find_map(|enc| siblings.iter().find(|(e, _, _)| e == enc));
-                    let (encoding, serve_path, len) = match chosen {
-                        Some((enc, sibling, len)) => (Some(*enc), sibling.clone(), *len),
-                        None => (None, canon_file.clone(), meta.len()),
-                    };
-                    let etag = encoded_etag(&hash, encoding);
-                    let mut headers =
-                        build_asset_headers(content_type, len, &etag, query_hash.as_deref(), &hash);
-                    if !siblings.is_empty() {
-                        mark_representation(&mut headers, encoding);
-                    }
-                    if if_none_match
-                        .as_deref()
-                        .is_some_and(|inm| etag_matches(inm, &etag))
-                    {
-                        return Ok(not_modified_response(&headers));
-                    }
-
-                    let mut resp = Response::builder().status(StatusCode::OK).finish();
-                    *resp.headers_mut() = headers;
-                    if method == Method::GET {
-                        let file = tokio::fs::File::open(&serve_path)
-                            .await
-                            .map_err(poem::error::InternalServerError)?;
-                        resp.set_body(Body::from_async_read(file));
-                    }
-                    Ok(resp)
-                }
+            let served = match source {
+                StaticSource::Embedded(assets) => serve_embedded(&assets, &req_meta),
+                StaticSource::Disk(disk) => serve_disk(&disk, &req_meta).await,
+            };
+            match served {
+                Some(res) => res,
+                None => ctx.next().await,
             }
         })
     }

@@ -24,33 +24,18 @@ function createIndicator() {
 // [spec:frosh:req:partials.indicator-and-active-links]
 export const _froshIndicator = createIndicator();
 
-export function isClientNavEnabled(el) {
-  let cur = el;
-  while (cur) {
+function closestBoolAttr(el, attr) {
+  for (let cur = el; cur; cur = cur.parentElement || null) {
     if (typeof cur.getAttribute === "function") {
-      const val = cur.getAttribute("f-client-nav");
-      if (val !== null && val !== undefined) {
-        return val !== "false";
-      }
+      const val = cur.getAttribute(attr);
+      if (val !== null && val !== undefined) return val !== "false";
     }
-    cur = cur.parentElement || null;
   }
   return false;
 }
 
-export function isViewTransitionEnabled(el) {
-  let cur = el;
-  while (cur) {
-    if (typeof cur.getAttribute === "function") {
-      const val = cur.getAttribute("f-view-transition");
-      if (val !== null && val !== undefined) {
-        return val !== "false";
-      }
-    }
-    cur = cur.parentElement || null;
-  }
-  return false;
-}
+export const isClientNavEnabled = (el) => closestBoolAttr(el, "f-client-nav");
+export const isViewTransitionEnabled = (el) => closestBoolAttr(el, "f-view-transition");
 
 export function normalizePathname(raw) {
   let input = String(raw || "");
@@ -61,25 +46,14 @@ export function normalizePathname(raw) {
       // fall through to manual parsing
     }
   }
-  const withoutFrag = input.split("#")[0];
-  const withoutQuery = withoutFrag.split("?")[0];
+  const withoutQuery = input.split("#")[0].split("?")[0];
   if (!withoutQuery || withoutQuery === "/") return "/";
   const trimmed = withoutQuery.replace(/\/+$/, "");
   return trimmed ? (trimmed.startsWith("/") ? trimmed : `/${trimmed}`) : "/";
 }
 
-function isLocalHref(href) {
-  if (!href) return false;
-  return !(
-    href.startsWith("#") ||
-    href.startsWith("http://") ||
-    href.startsWith("https://") ||
-    href.startsWith("//") ||
-    href.startsWith("mailto:") ||
-    href.startsWith("tel:") ||
-    href.startsWith("javascript:")
-  );
-}
+const NON_LOCAL_HREF_RE = /^(?:#|\/\/|(?:https?|mailto|tel|javascript):)/;
+const isLocalHref = (href) => Boolean(href) && !NON_LOCAL_HREF_RE.test(href);
 
 // [spec:frosh:req:partials.indicator-and-active-links]
 // [spec:frosh:req:partials.ancestor-aria-current]
@@ -747,24 +721,15 @@ function readDocumentFroshState(root) {
   }
 }
 
+const DIRECT_MODULE_URL_RE = /^(?:\/|\.\.?\/|https?:\/\/)/;
+
 function resolveJsIslandUrl(moduleName, manifest, env) {
-  if (manifest && typeof manifest[moduleName] === "string") {
-    return manifest[moduleName];
-  }
-  const globalManifest = env && env.__froshJsManifest;
+  if (manifest && typeof manifest[moduleName] === "string") return manifest[moduleName];
+  const globalManifest = env?.__froshJsManifest;
   if (globalManifest && typeof globalManifest[moduleName] === "string") {
     return globalManifest[moduleName];
   }
-  if (
-    moduleName.startsWith("/") ||
-    moduleName.startsWith("./") ||
-    moduleName.startsWith("../") ||
-    moduleName.startsWith("http://") ||
-    moduleName.startsWith("https://")
-  ) {
-    return moduleName;
-  }
-  return null;
+  return DIRECT_MODULE_URL_RE.test(moduleName) ? moduleName : null;
 }
 
 function collectJsIslandElements(root) {
@@ -780,9 +745,7 @@ function collectJsIslandElements(root) {
       found.push(item);
     }
     if (typeof item.querySelectorAll === "function") {
-      for (const el of item.querySelectorAll("[data-frosh-js-island][data-frosh-js-id]")) {
-        found.push(el);
-      }
+      found.push(...item.querySelectorAll("[data-frosh-js-island][data-frosh-js-id]"));
     }
   }
   return found;
@@ -796,9 +759,7 @@ function loadJsIslandModule(url, importer, useCache, inflight) {
     if (useCache) {
       jsModuleCache.set(url, modPromise);
       modPromise.catch(() => {
-        if (jsModuleCache.get(url) === modPromise) {
-          jsModuleCache.delete(url);
-        }
+        if (jsModuleCache.get(url) === modPromise) jsModuleCache.delete(url);
       });
     }
   }
@@ -811,35 +772,27 @@ export async function hydrateJsIslands(root, state = null, manifest = null, opti
   const env = options.env || globalThis;
   const effectiveState = state || readDocumentFroshState(root) || {};
   const hub = ensureSignalHub(env);
-  if (effectiveState.signals) {
-    hub.seed(effectiveState.signals);
-  }
+  if (effectiveState.signals) hub.seed(effectiveState.signals);
 
   const instances = Array.isArray(effectiveState.js_islands) ? effectiveState.js_islands : [];
   if (instances.length === 0) return 0;
 
   const byId = new Map(instances.map((item) => [Number(item.id), item]));
-  const elements = collectJsIslandElements(root);
   const importer = options.importer || ((url) => import(url));
   const useCache = !options.importer;
-
   const pending = [];
   const inflight = new Map();
-  for (const el of elements) {
+
+  for (const el of collectJsIslandElements(root)) {
     const hydrateState = el.getAttribute("data-frosh-js-hydrated");
     if (hydrateState === "1" || hydrateState === "pending") continue;
-    const id = Number(el.getAttribute("data-frosh-js-id"));
-    const instance = byId.get(id);
+    const instance = byId.get(Number(el.getAttribute("data-frosh-js-id")));
     if (!instance) continue;
-
     const url = resolveJsIslandUrl(instance.module, manifest, env);
     if (!url) continue;
-
     el.setAttribute("data-frosh-js-hydrated", "pending");
-    const modPromise = loadJsIslandModule(url, importer, useCache, inflight);
-    pending.push({ el, instance, modPromise });
+    pending.push({ el, instance, modPromise: loadJsIslandModule(url, importer, useCache, inflight) });
   }
-
   if (pending.length === 0) return 0;
 
   const modules = await Promise.all(
@@ -857,18 +810,11 @@ export async function hydrateJsIslands(root, state = null, manifest = null, opti
     const mod = modules[i];
     const exportName = instance.export || el.getAttribute("data-frosh-js-export") || "default";
     const entryFn =
-      typeof mod.mount === "function"
-        ? mod.mount
-        : typeof mod[exportName] === "function"
-          ? mod[exportName]
-          : typeof mod.default === "function"
-            ? mod.default
-            : null;
+      [mod.mount, mod[exportName], mod.default].find((fn) => typeof fn === "function") || null;
     if (!entryFn) {
       el.removeAttribute("data-frosh-js-hydrated");
       continue;
     }
-
     const ctx = {
       id: instance.id,
       module: instance.module,
@@ -879,9 +825,7 @@ export async function hydrateJsIslands(root, state = null, manifest = null, opti
       resolveSignals: (props) => hub.resolveProps(props),
     };
     const cleanup = await entryFn(el, instance.props || {}, ctx);
-    if (typeof cleanup === "function") {
-      el.__froshCleanup = cleanup;
-    }
+    if (typeof cleanup === "function") el.__froshCleanup = cleanup;
     el.setAttribute("data-frosh-js-hydrated", "1");
     mountedCount += 1;
   }

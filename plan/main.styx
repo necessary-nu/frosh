@@ -1513,12 +1513,27 @@ children (
                 title "Split oversized js/runtime.js and frosh-cli/src/build.rs modules below warn thresholds"
                 kind @refactor
                 deps (cli.parallel-build-and-bundles partials.client-runtime-perf)
+                sealed true
                 log (
                     {
                         at 2026-12-21T18:04:08.02966Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "js/runtime.js (801 LOC > 800 warn) and crates/frosh-cli/src/build.rs (1005 LOC > 1000 warn): extract logical submodules or trim boilerplate so both files stay cleanly below nplan's per-language file-size warn threshold."
+                    }
+
+                    {
+                        at 2026-12-21T18:13:12.241562Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-21T18:15:18.242578Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

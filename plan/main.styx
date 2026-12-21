@@ -88,6 +88,51 @@ children (
                     }
                 )
             }
+
+            {
+                id app.no-fallback-body-buffer
+                title "Avoid buffering and cloning request bodies in FallbackEndpoint when fs_routes are mounted"
+                kind @perf
+                deps (app.composition routing.dispatch)
+                log (
+                    {
+                        at 2026-12-21T16:05:13.648214Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "crates/frosh-server/src/app.rs (FallbackEndpoint::call, App::into_uncompressed_endpoint): skip FallbackEndpoint when manual routes and mounts are empty; when both exist, match routes before consuming the request body stream so POST/upload bodies are not buffered and cloned per request."
+                    }
+                )
+            }
+
+            {
+                id app.compression-tuning
+                title "Tune runtime Brotli window and quality and offload large compression off Tokio worker threads"
+                kind @perf
+                deps (app.response-compression)
+                log (
+                    {
+                        at 2026-12-21T16:05:13.738161Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "crates/frosh-server/src/compression.rs: BROTLI_WINDOW=22 and RUNTIME_BROTLI_QUALITY=6 allocate multi-MB compressor state per in-flight response and block Tokio async worker threads inside stream::unfold. Lower defaults or cap lgwin to Content-Length when known, and offload large synchronous compression via spawn_blocking."
+                    }
+                )
+            }
+
+            {
+                id app.lazy-error-fallback
+                title "Avoid eager request-head cloning and per-middleware state cloning on the happy path"
+                kind @perf
+                deps (app.composition assets.shared-manifest-boot)
+                log (
+                    {
+                        at 2026-12-21T16:05:20.601957Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "crates/frosh-server/src/app.rs, context.rs, fs_routes.rs: avoid eagerly cloning request headers and extensions into fallback_req and updating ErrorStateSlot (Arc<Mutex<Option<S>>> + state.clone()) on every middleware hop when no error occurs."
+                    }
+                )
+            }
         )
     }
 
@@ -196,6 +241,41 @@ children (
                     }
                 )
             }
+
+            {
+                id ssr.markdown-highlighter-cache
+                title "Reuse markdawn Highlighter across Markdown renders instead of rebuilding grammars per call"
+                kind @perf
+                deps (ssr.markdown)
+                log (
+                    {
+                        at 2026-12-21T16:05:13.855216Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "crates/frosh-server/src/markdown.rs (render_html_and_toc, render_markdown_element): cache or pool markdawn::Highlighter (OnceLock or thread_local!) so tree-sitter grammars and queries are not rebuilt on every Markdown render."
+                    }
+                )
+            }
+
+            {
+                id ssr.single-pass-html
+                title "Eliminate redundant full-document HTML scans and copies in the SSR pipeline"
+                kind @perf
+                deps (
+                    ssr.head
+                    islands.macro-ssr
+                    partials.server
+                    assets.fingerprint
+                )
+                log (
+                    {
+                        at 2026-12-21T16:05:13.89375Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "crates/frosh-server/src/ssr.rs, crates/frosh-core/src/{head.rs,island.rs,partial.rs,document.rs}, crates/frosh-server/src/{fingerprint.rs,active_links.rs}: remove full-HTML body_stripped.to_ascii_lowercase() copy in inject_head_into_document; replace looped replacen in collect_islands and rebase_slot_islands with single linear scans; coalesce tail insertions (slots, state script, boot script, doctype); write directly to output buffers in rewrite_img_locks and mark_active_links."
+                    }
+                )
+            }
         )
     }
 
@@ -286,6 +366,21 @@ children (
                         author "brendan@necessary.nu"
                         kind @status
                         text "Todo → Doing (nplan start)"
+                    }
+                )
+            }
+
+            {
+                id routing.fs-router-fast-path
+                title "Parse request path once, index static routes in O(1), and pre-box FsRoute middleware and leaves"
+                kind @perf
+                deps (routing.optional-segments)
+                log (
+                    {
+                        at 2026-12-21T16:05:13.8131Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "crates/frosh-server/src/fs_routes.rs (match_pattern, FsRouter::into_endpoint, FsRouterEndpoint::call): split and percent-decode path once per request (Cow<&str>), index static routes in a HashMap for O(1) lookup, avoid allocating HashMap and Vec<u8> per candidate route, and pre-box per-route middleware slices and leaf endpoints once at router build time."
                     }
                 )
             }
@@ -490,6 +585,66 @@ children (
                     }
                 )
             }
+
+            {
+                id islands.slot-cleanup
+                title "Stop leaking wasm_bindgen closures in slot_reviver and prune stale slot templates on partial swaps"
+                kind @fix
+                deps (islands.slots partials.client)
+                log (
+                    {
+                        at 2026-12-21T16:05:13.976124Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "crates/frosh-client/src/slot_reviver.rs, js/runtime.js: replace per-slot Closure::forget() (4 leaked listeners per revived slot) with a shared JS/WASM handler, and replace or prune superseded <template data-frosh-slot> elements in document.body on partial swaps."
+                    }
+                )
+            }
+
+            {
+                id islands.hydrate-no-cbor
+                title "Drop dioxus-fullstack-core and ciborium from dioxus-web WASM hydration"
+                kind @perf
+                deps (dioxus-fork islands.hydrate)
+                log (
+                    {
+                        at 2026-12-21T16:05:14.012686Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "crates/frosh-client/src/registry.rs: use the necessary-nu/dioxus fork to decouple dioxus-web DOM hydration from dioxus-fullstack-core and ciborium CBOR decoding, removing the gA== <template id=\"dioxus-hydration-data\"> shim and shrinking the WASM bundle and startup memory."
+                    }
+                )
+            }
+
+            {
+                id islands.js-bridge-perf
+                title "Avoid blocking runtime probes and props cloning in JsBridge"
+                kind @perf
+                deps (islands.js-server-bridge)
+                log (
+                    {
+                        at 2026-12-21T16:05:14.051767Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "crates/frosh-server/src/js_bridge.rs: avoid running blocking std::process::Command probes inside async ensure_worker while holding the worker mutex, and borrow &Value in BridgeRequest<'a> instead of cloning props in render_island."
+                    }
+                )
+            }
+
+            {
+                id islands.signal-sync-roundtrips
+                title "Reduce redundant JSON serialization round-trips in IslandSignal hub synchronization"
+                kind @perf
+                deps (islands.signals partials.wasm-island-unmount)
+                log (
+                    {
+                        at 2026-12-21T16:05:20.729264Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "crates/frosh-core/src/signal.rs (IslandSignal::bind_signal, write_hub_signal): avoid 3-5 redundant serde_json::Value round-trips per signal update (including re-serializing *sig.peek() for equality checks) by tracking origin/version or avoiding echo writes."
+                    }
+                )
+            }
         )
     }
 
@@ -568,6 +723,36 @@ children (
                         author "brendan@necessary.nu"
                         kind @status
                         text "Todo → Doing (nplan start)"
+                    }
+                )
+            }
+
+            {
+                id partials.wasm-island-unmount
+                title "Unmount replaced Rust islands and unsubscribe SIGNAL_HUB listeners on partial swaps"
+                kind @fix
+                deps (partials.client islands.signals)
+                log (
+                    {
+                        at 2026-12-21T16:05:13.931682Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "crates/frosh-client/src/registry.rs, crates/frosh-core/src/signal.rs, js/runtime.js: attach __froshCleanup teardown hooks for hydrated Dioxus/WASM islands so reconcileIslands unmounts replaced VirtualDoms, and unsubscribe SIGNAL_HUB listeners on island drop so removed islands stop leaking WASM memory and receiving broadcasts."
+                    }
+                )
+            }
+
+            {
+                id partials.client-runtime-perf
+                title "Parallelize JS island imports, parse partial state once per swap, and optimize DOM and head scans"
+                kind @perf
+                deps (partials.client islands.js-island islands.slot-cleanup)
+                log (
+                    {
+                        at 2026-12-21T16:05:20.661911Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "js/runtime.js, crates/frosh-client/src/{registry.rs,client_head.rs}: start dynamic JS island imports concurrently with Promise.all and evict rejected promises from jsModuleCache; parse partial JSON state once per swap instead of once per top-level node in WASM; use TreeWalker(SHOW_COMMENT) in findPartialRanges; eliminate O(H*I) outer_html() loops in sync_document_head."
                     }
                 )
             }
@@ -663,6 +848,36 @@ children (
                     }
                 )
             }
+
+            {
+                id assets.disk-hash-cache
+                title "Cache canonical root and file content hashes in StaticFilesMiddleware instead of reading full files per request"
+                kind @perf
+                deps (assets.static-files assets.precompressed)
+                log (
+                    {
+                        at 2026-12-21T16:05:13.701423Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "crates/frosh-server/src/assets.rs (StaticFilesMiddleware::call): canonicalize root once at construction, cache (mtime, len) -> hash or reuse AssetManifest hashes instead of calling tokio::fs::read on the entire file for every request (including HEAD and 304), and avoid opening the file twice."
+                    }
+                )
+            }
+
+            {
+                id assets.shared-manifest-boot
+                title "Arc-share AssetManifest and precompute ClientBootConfig once at App build time"
+                kind @perf
+                deps (assets.fingerprint islands.client-boot)
+                log (
+                    {
+                        at 2026-12-21T16:05:13.775195Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "crates/frosh-server/src/fingerprint.rs, app.rs, ssr.rs: wrap AssetManifest's HashMap in Arc to avoid deep clones into req.extensions, fallback_req, and ACTIVE_MANIFEST thread-local on every request; precompute Option<Arc<ClientBootConfig>> once in App::into_endpoint() instead of running ClientBootConfig::from_manifest per render."
+                    }
+                )
+            }
         )
     }
 
@@ -731,6 +946,21 @@ children (
                         author "brendan@necessary.nu"
                         kind @status
                         text "Todo → Doing (nplan start)"
+                    }
+                )
+            }
+
+            {
+                id runtime-net.middleware-allocs
+                title "Eliminate per-request format! allocations in otel random_hex and trailing_slashes prefix matching"
+                kind @perf
+                deps (runtime-net.otel app.trailing-slashes)
+                log (
+                    {
+                        at 2026-12-21T16:05:14.089202Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "crates/frosh-server/src/otel.rs (random_hex), crates/frosh-server/src/security/mod.rs (random_hex), crates/frosh-server/src/security/trailing_slashes.rs (matches_excluded_prefix): replace per-byte format! loops with stack hex buffers/lookup table and replace format!(\"{norm}/\") with strip_prefix."
                     }
                 )
             }
@@ -877,6 +1107,36 @@ children (
                         author "brendan@necessary.nu"
                         kind @status
                         text "Todo → Doing (nplan start)"
+                    }
+                )
+            }
+
+            {
+                id cli.parallel-build-and-bundles
+                title "Parallelize release asset precompression and multi-entry JS island bundling"
+                kind @perf
+                deps (assets.precompressed islands.js-bundle)
+                log (
+                    {
+                        at 2026-12-21T16:05:14.127446Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "crates/frosh-cli/src/build.rs (precompress_assets), crates/frosh-cli/src/js_bundle.rs (bundle_js_islands): parallelize release Brotli-11 and Gzip-9 precompression across CPU cores with std::thread::scope, and bundle JS islands concurrently with shared chunk splitting where supported to avoid duplicating framework runtimes per island."
+                    }
+                )
+            }
+
+            {
+                id cli.dev-os-watcher
+                title "Replace 200 ms full-tree polling in frosh dev with OS file-watcher notifications"
+                kind @perf
+                deps (cli.dev)
+                log (
+                    {
+                        at 2026-12-21T16:05:14.165465Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "crates/frosh-cli/src/dev.rs (run_dev_loop): replace the 200 ms DirSnapshot::capture full-tree polling loop with OS file-watcher notifications (notify) to avoid constant metadata scans on larger projects."
                     }
                 )
             }

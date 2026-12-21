@@ -124,11 +124,14 @@ impl IslandRegistry {
                 sync_ssr_form_values(&root_el);
                 let props = decode(props_json).map_err(|e| e.to_string())?;
                 let lifecycle = frosh_core::IslandLifecycle::default();
-                register_island_lifecycle(&root_el, lifecycle.clone());
                 let mut vdom = VirtualDom::new_with_props(component, props);
-                vdom.insert_any_root_context(Box::new(lifecycle));
-                let cfg = dioxus_web::Config::new().rootelement(root_el).hydrate(true);
-                dioxus_web::launch::launch_virtual_dom(vdom, cfg);
+                vdom.insert_any_root_context(Box::new(lifecycle.clone()));
+                let cfg = dioxus_web::Config::new()
+                    .rootelement(root_el.clone())
+                    .hydrate(true);
+                let mount_handle = dioxus_web::launch::launch_virtual_dom_mounted(vdom, cfg);
+                lifecycle.on_unmount(move || mount_handle.unmount());
+                register_island_lifecycle(&root_el, lifecycle);
                 Ok(())
             }),
         );
@@ -509,9 +512,15 @@ mod tests {
 #[cfg(test)]
 #[cfg(target_arch = "wasm32")]
 mod wasm_tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
     use dioxus::prelude::*;
 
-    use super::{IslandRegistry, install_global_registry, register_island_lifecycle};
+    use super::{
+        IslandRegistry, install_global_registry, register_island_lifecycle, store_island_lifecycle,
+        unmount_island_by_id,
+    };
 
     #[derive(Clone, PartialEq)]
     struct DummyProps;
@@ -524,6 +533,7 @@ mod wasm_tests {
     fn wasm_registry_wires_lifecycle_and_unmounter() -> Result<(), String> {
         struct WasmWireReport {
             registered: bool,
+            disposed: bool,
         }
 
         fn produce() -> WasmWireReport {
@@ -531,18 +541,35 @@ mod wasm_tests {
             reg.register("Dummy", |_| Ok(DummyProps), dummy_island);
             let registered = reg.contains("Dummy");
             install_global_registry(reg);
+            let flag = Rc::new(Cell::new(false));
+            let flag_clone = Rc::clone(&flag);
+            let lifecycle = frosh_core::IslandLifecycle::default();
+            lifecycle.on_unmount(move || flag_clone.set(true));
+            let mount_id = store_island_lifecycle(lifecycle);
+            unmount_island_by_id(mount_id);
             if let Some(el) = web_sys::window()
                 .and_then(|w| w.document())
                 .and_then(|d| d.create_element("div").ok())
             {
                 register_island_lifecycle(&el, frosh_core::IslandLifecycle::default());
             }
-            WasmWireReport { registered }
+            WasmWireReport {
+                registered,
+                disposed: flag.get(),
+            }
         }
 
-        fn assert_report(WasmWireReport { registered }: WasmWireReport) -> Result<(), String> {
+        fn assert_report(
+            WasmWireReport {
+                registered,
+                disposed,
+            }: WasmWireReport,
+        ) -> Result<(), String> {
             if !registered {
                 return Err("expected Dummy island to be registered".to_owned());
+            }
+            if !disposed {
+                return Err("expected mount teardown callback to run on unmount".to_owned());
             }
             Ok(())
         }

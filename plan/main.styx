@@ -978,13 +978,35 @@ children (
                 id partials.vdom-disposal
                 title "Dispose dioxus-web VirtualDom and event loop on WASM island unmount"
                 kind @fix
-                deps (partials.wasm-island-unmount dioxus-fork)
+                deps (partials.wasm-island-unmount)
+                sealed true
                 log (
                     {
                         at 2026-12-21T18:04:07.768711Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "crates/frosh-client/src/registry.rs + necessary-nu/dioxus: expose an unmount/cancel handle from dioxus_web::launch::launch_virtual_dom so unmount_island_by_id drops the VirtualDom, its hooks, and DOM event closures on partial swaps instead of leaking them via Box::leak."
+                    }
+
+                    {
+                        at 2026-12-21T18:24:24.036711Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-21T18:25:46.760583Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Added WebMountHandle + launch_virtual_dom_mounted + BaseInterpreter.teardown() in necessary-nu/dioxus (aa9ade73f) and bumped necessary-nu/markdawn main (5e88660) to stay on a single dioxus rev; wired mount_handle.unmount() into IslandLifecycle in frosh-client."
+                    }
+
+                    {
+                        at 2026-12-21T18:27:07.628316Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }
@@ -1657,6 +1679,13 @@ children (
                 author "brendan@necessary.nu"
                 kind @note
                 text "Moved to dioxus f62ebf0a and markdawn 152c827. At 3260c3b9 dioxus-web's hydration walk bound an element to the id of the last anchor under it, which for an element whose dynamic children sit before a static sibling is the sibling's id; the element's listeners were registered under its own anchor id, so events on it found no handler. cicada-ui's GateApprovalIsland form posted natively instead of being intercepted. f62ebf0a skips those insertion anchors when binding the element. Verified on Linux: fmt, clippy and `cargo test --workspace` with the kitchen-sink headless-Chrome e2e."
+            }
+
+            {
+                at 2026-12-21T18:25:57.313245Z
+                author "brendan@necessary.nu"
+                kind @note
+                text "Moved to necessary-nu/dioxus aa9ade73f (WebMountHandle + launch_virtual_dom_mounted + BaseInterpreter.teardown()) and necessary-nu/markdawn 5e88660 so frosh-client can dispose VirtualDom and event listeners on WASM island unmount."
             }
         )
     }

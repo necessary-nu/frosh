@@ -34,14 +34,14 @@ opt-level = 2
 
 [workspace.dependencies]
 brotli = "8"
-dioxus = { git = "https://github.com/necessary-nu/dioxus", rev = "f62ebf0a80c0f958a4827e4e6938f5333e8bcf7b", default-features = false, features = ["macro", "html", "signals", "hooks"] }
-dioxus-ssr = { git = "https://github.com/necessary-nu/dioxus", rev = "f62ebf0a80c0f958a4827e4e6938f5333e8bcf7b" }
-dioxus-web = { git = "https://github.com/necessary-nu/dioxus", rev = "f62ebf0a80c0f958a4827e4e6938f5333e8bcf7b", default-features = false, features = ["hydrate"] }
+dioxus = { git = "https://github.com/necessary-nu/dioxus", rev = "aa9ade73f28e038a0c1d2b768aaf3224f3235e6c", default-features = false, features = ["macro", "html", "signals", "hooks"] }
+dioxus-ssr = { git = "https://github.com/necessary-nu/dioxus", rev = "aa9ade73f28e038a0c1d2b768aaf3224f3235e6c" }
+dioxus-web = { git = "https://github.com/necessary-nu/dioxus", rev = "aa9ade73f28e038a0c1d2b768aaf3224f3235e6c", default-features = false, features = ["hydrate"] }
 flate2 = "1"
 futures-util = "0.3"
 getrandom = "0.3"
 grass = "0.13"
-markdawn = { git = "https://github.com/necessary-nu/markdawn", rev = "152c82735ea4aed4f15c90b3ddf0ddcc731080ef", default-features = false, features = ["dioxus", "highlight"] }
+markdawn = { git = "https://github.com/necessary-nu/markdawn", rev = "5e88660610adf11995429d01a05cbeae3b88da7d", default-features = false, features = ["dioxus", "highlight"] }
 notify = "8"
 ntreesitter-catalog = { git = "https://github.com/necessary-nu/ntreesitter", rev = "4cb2eaffb2569b3f881fa95659cf2852c164520c", default-features = false, features = ["bash", "css", "diff", "html", "javascript", "json", "markdown", "rust", "scss", "toml", "tsx", "typescript", "yaml"] }
 poem = { version = "3.1.12", features = ["test", "websocket"] }

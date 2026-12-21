@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::Arc;
 
@@ -14,7 +14,7 @@ use crate::context::{
     IntoRouteResult, Middleware, Next, RequestEnvelope, copy_render_extensions,
 };
 use crate::fingerprint::AssetManifest;
-use crate::fs_routes::FsRouter;
+use crate::fs_routes::{FsRouter, FsRouterEndpoint};
 use crate::info::ConnectionInfo;
 use crate::layout::{LayoutChain, RsxLayoutChain};
 
@@ -126,18 +126,69 @@ struct AppEndpoint<S> {
     not_found: Option<Arc<dyn Handler<S>>>,
 }
 
-struct FallbackEndpoint {
-    primary: BoxEndpoint<'static>,
-    fallback: BoxEndpoint<'static>,
+struct PrimaryMatcher {
+    static_paths: HashSet<String>,
+    mount_prefixes: Vec<String>,
+    has_dynamic_routes: bool,
 }
 
-impl Endpoint for FallbackEndpoint {
+impl PrimaryMatcher {
+    fn could_match(&self, path: &str) -> bool {
+        self.has_dynamic_routes
+            || self.static_paths.contains(path)
+            || self.mount_prefixes.iter().any(|prefix| {
+                prefix == "/"
+                    || path == prefix
+                    || path
+                        .strip_prefix(prefix.as_str())
+                        .is_some_and(|rest| rest.starts_with('/'))
+            })
+    }
+}
+
+struct MultiFsRouterEndpoint<S> {
+    routers: Vec<FsRouterEndpoint<S>>,
+}
+
+impl<S: Clone + Send + Sync + 'static> Endpoint for MultiFsRouterEndpoint<S> {
+    type Output = Response;
+
+    async fn call(&self, req: Request) -> poem::Result<Self::Output> {
+        let path = req.uri().path();
+        for router in &self.routers {
+            if router.matches_path(path) {
+                return router.call(req).await;
+            }
+        }
+        Err(poem::error::NotFoundError.into())
+    }
+}
+
+struct FallbackEndpoint<S> {
+    primary: BoxEndpoint<'static>,
+    primary_matcher: PrimaryMatcher,
+    fs_routers: Vec<FsRouterEndpoint<S>>,
+}
+
+impl<S: Clone + Send + Sync + 'static> Endpoint for FallbackEndpoint<S> {
     type Output = Response;
 
     async fn call(&self, mut req: Request) -> poem::Result<Self::Output> {
         if req.headers().contains_key(header::UPGRADE) {
             return self.primary.call(req).await;
         }
+        let path = req.uri().path();
+        let matching_fs = self.fs_routers.iter().position(|r| r.matches_path(path));
+        if !self.primary_matcher.could_match(path) {
+            return match matching_fs {
+                Some(idx) => self.fs_routers[idx].call(req).await,
+                None => Err(poem::error::NotFoundError.into()),
+            };
+        }
+        let Some(fs_idx) = matching_fs else {
+            return self.primary.call(req).await;
+        };
+
         let head = clone_request_head(&req);
         let body_bytes = req.take_body().into_bytes().await?;
         let extensions = req.extensions().clone();
@@ -152,7 +203,7 @@ impl Endpoint for FallbackEndpoint {
                 let mut fb_req = head;
                 fb_req.set_body(body_bytes);
                 *fb_req.extensions_mut() = extensions;
-                self.fallback.call(fb_req).await
+                self.fs_routers[fs_idx].call(fb_req).await
             }
             Err(err) => Err(err),
         }
@@ -568,8 +619,18 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
     // A mounted sub-app is never compressed on its own: the outer app's
     // middlewares may still read or rewrite its response bodies.
     fn into_uncompressed_endpoint(self) -> BoxEndpoint<'static> {
+        let has_primary = !self.routes.is_empty() || !self.mounts.is_empty();
+        let mut static_paths = HashSet::new();
+        let mut has_dynamic_routes = false;
+        let mut mount_prefixes = Vec::with_capacity(self.mounts.len());
+
         let mut inner = Route::new();
         for (path, map) in self.routes {
+            if path.contains(':') || path.contains('*') {
+                has_dynamic_routes = true;
+            } else {
+                static_paths.insert(path.clone());
+            }
             let ep = PathEndpoint {
                 map: Arc::new(map),
                 initial_state: self.state.clone(),
@@ -580,23 +641,46 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
             inner = inner.at(path, ep);
         }
         for (prefix, sub_ep) in self.mounts {
+            mount_prefixes.push(prefix.clone());
             inner = inner.nest(prefix, sub_ep);
         }
 
-        let mut terminal = inner.boxed();
-        for fs_router in self.fs_routers {
-            let fs_ep = fs_router.into_endpoint(
-                self.state.clone(),
-                self.trust_proxy,
-                self.layouts.clone(),
-                self.rsx_layouts.clone(),
-            );
-            terminal = FallbackEndpoint {
-                primary: terminal,
-                fallback: fs_ep,
+        let mut fs_endpoints: Vec<FsRouterEndpoint<S>> = self
+            .fs_routers
+            .into_iter()
+            .map(|fs_router| {
+                fs_router.into_router_endpoint(
+                    self.state.clone(),
+                    self.trust_proxy,
+                    self.layouts.clone(),
+                    self.rsx_layouts.clone(),
+                )
+            })
+            .collect();
+
+        let terminal = if fs_endpoints.is_empty() {
+            inner.boxed()
+        } else if !has_primary {
+            if fs_endpoints.len() == 1 {
+                fs_endpoints.pop().expect("len checked").boxed()
+            } else {
+                MultiFsRouterEndpoint {
+                    routers: fs_endpoints,
+                }
+                .boxed()
             }
-            .boxed();
-        }
+        } else {
+            FallbackEndpoint {
+                primary: inner.boxed(),
+                primary_matcher: PrimaryMatcher {
+                    static_paths,
+                    mount_prefixes,
+                    has_dynamic_routes,
+                },
+                fs_routers: fs_endpoints,
+            }
+            .boxed()
+        };
 
         let terminal = if self.base_path.is_empty() {
             terminal

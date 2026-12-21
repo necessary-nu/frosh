@@ -1,8 +1,10 @@
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::Arc;
 
 use dioxus::prelude::Element;
+use poem::endpoint::BoxEndpoint;
 use poem::http::{Method, StatusCode};
 use poem::{Body, Endpoint, EndpointExt, Request, Response};
 
@@ -106,9 +108,9 @@ fn hex_val(b: u8) -> Option<u8> {
     }
 }
 
-fn percent_decode_segment(raw: &str) -> String {
+fn percent_decode_segment(raw: &str) -> Cow<'_, str> {
     if !raw.contains('%') {
-        return raw.to_owned();
+        return Cow::Borrowed(raw);
     }
     let bytes = raw.as_bytes();
     let mut decoded = Vec::with_capacity(bytes.len());
@@ -125,31 +127,74 @@ fn percent_decode_segment(raw: &str) -> String {
         decoded.push(bytes[i]);
         i += 1;
     }
-    String::from_utf8(decoded).unwrap_or_else(|_| raw.to_owned())
+    match String::from_utf8(decoded) {
+        Ok(s) => Cow::Owned(s),
+        Err(_) => Cow::Borrowed(raw),
+    }
 }
 
-// [spec:frosh:req:routing.optional-segments]
-fn match_pattern(
-    pattern: &[PatternSegment],
-    path: &str,
-) -> Option<(HashMap<String, String>, MatchScore)> {
+fn decode_path_segments(path: &str) -> Vec<Cow<'_, str>> {
     let trimmed = path.trim_matches('/');
-    let decoded_parts: Vec<String> = if trimmed.is_empty() {
+    if trimmed.is_empty() {
         Vec::new()
     } else {
         trimmed.split('/').map(percent_decode_segment).collect()
-    };
-    let req_parts: Vec<&str> = decoded_parts.iter().map(String::as_str).collect();
+    }
+}
 
-    fn recurse(
-        pattern: &[PatternSegment],
-        req_parts: &[&str],
+fn segment_bounds(pattern: &[PatternSegment]) -> (usize, Option<usize>) {
+    let mut min = 0usize;
+    let mut max = Some(0usize);
+    for seg in pattern {
+        match seg {
+            PatternSegment::Static(_) | PatternSegment::Dynamic(_) => {
+                min += 1;
+                max = max.map(|m| m + 1);
+            }
+            PatternSegment::Optional(_) => {
+                max = max.map(|m| m + 1);
+            }
+            PatternSegment::CatchAll(_) => {
+                min += 1;
+                max = None;
+            }
+        }
+    }
+    (min, max)
+}
+
+fn static_key_for_pattern(pattern: &[PatternSegment]) -> Option<String> {
+    let mut key = String::new();
+    for (idx, seg) in pattern.iter().enumerate() {
+        match seg {
+            PatternSegment::Static(lit) => {
+                if idx > 0 {
+                    key.push('/');
+                }
+                key.push_str(lit);
+            }
+            _ => return None,
+        }
+    }
+    Some(key)
+}
+
+type RawParams<'a> = Vec<(&'a str, Cow<'a, str>)>;
+
+// [spec:frosh:req:routing.optional-segments]
+fn match_pattern_parts<'a>(
+    pattern: &'a [PatternSegment],
+    req_parts: &[&'a str],
+) -> Option<(RawParams<'a>, MatchScore)> {
+    fn recurse<'a>(
+        pattern: &'a [PatternSegment],
+        req_parts: &[&'a str],
         p_idx: usize,
         r_idx: usize,
-        params: &mut HashMap<String, String>,
+        params: &mut RawParams<'a>,
         trace: &mut Vec<u8>,
         omitted: usize,
-    ) -> Option<(HashMap<String, String>, MatchScore)> {
+    ) -> Option<(RawParams<'a>, MatchScore)> {
         if p_idx == pattern.len() {
             return if r_idx == req_parts.len() {
                 Some((
@@ -185,7 +230,7 @@ fn match_pattern(
             }
             PatternSegment::Dynamic(name) => {
                 let val = *req_parts.get(r_idx)?;
-                let prev = params.insert(name.clone(), val.to_owned());
+                params.push((name.as_str(), Cow::Borrowed(val)));
                 trace.push(1);
                 let res = recurse(
                     pattern,
@@ -197,18 +242,11 @@ fn match_pattern(
                     omitted,
                 );
                 trace.pop();
-                match prev {
-                    Some(v) => {
-                        params.insert(name.clone(), v);
-                    }
-                    None => {
-                        params.remove(name);
-                    }
-                }
+                params.pop();
                 res
             }
             PatternSegment::Optional(name) => {
-                let mut best: Option<(HashMap<String, String>, MatchScore)> = None;
+                let mut best: Option<(RawParams<'a>, MatchScore)> = None;
 
                 if let Some(cand) = recurse(
                     pattern,
@@ -223,7 +261,7 @@ fn match_pattern(
                 }
 
                 if let Some(&val) = req_parts.get(r_idx) {
-                    let prev = params.insert(name.clone(), val.to_owned());
+                    params.push((name.as_str(), Cow::Borrowed(val)));
                     trace.push(2);
                     if let Some(cand) = recurse(
                         pattern,
@@ -243,14 +281,7 @@ fn match_pattern(
                         }
                     }
                     trace.pop();
-                    match prev {
-                        Some(v) => {
-                            params.insert(name.clone(), v);
-                        }
-                        None => {
-                            params.remove(name);
-                        }
-                    }
+                    params.pop();
                 }
 
                 best
@@ -259,7 +290,7 @@ fn match_pattern(
                 if r_idx >= req_parts.len() {
                     return None;
                 }
-                let prev = params.insert(name.clone(), req_parts[r_idx..].join("/"));
+                params.push((name.as_str(), Cow::Owned(req_parts[r_idx..].join("/"))));
                 let added = req_parts.len() - r_idx;
                 for _ in 0..added {
                     trace.push(3);
@@ -274,22 +305,15 @@ fn match_pattern(
                 for _ in 0..added {
                     trace.pop();
                 }
-                match prev {
-                    Some(v) => {
-                        params.insert(name.clone(), v);
-                    }
-                    None => {
-                        params.remove(name);
-                    }
-                }
+                params.pop();
                 res
             }
         }
     }
 
-    let mut params = HashMap::new();
-    let mut trace = Vec::new();
-    recurse(pattern, &req_parts, 0, 0, &mut params, &mut trace, 0)
+    let mut params = Vec::new();
+    let mut trace = Vec::with_capacity(req_parts.len());
+    recurse(pattern, req_parts, 0, 0, &mut params, &mut trace, 0)
 }
 
 pub struct FsRoute<S = ()> {
@@ -486,24 +510,61 @@ impl<S: Clone + Send + Sync + 'static> FsRouter<S> {
         self
     }
 
-    pub(crate) fn into_endpoint(
+    pub(crate) fn into_router_endpoint(
         mut self,
         initial_state: S,
         trust_proxy: bool,
         app_layouts: LayoutChain,
         app_rsx_layouts: RsxLayoutChain<S>,
-    ) -> poem::endpoint::BoxEndpoint<'static> {
+    ) -> FsRouterEndpoint<S> {
         self.routes
             .sort_by(|a, b| compare_patterns(&a.segments, &b.segments));
+        let mut static_routes = HashMap::new();
+        let mut dynamic_routes = Vec::new();
+        let mut compiled = Vec::with_capacity(self.routes.len());
+
+        for route in self.routes {
+            let idx = compiled.len();
+            if let Some(key) = static_key_for_pattern(&route.segments) {
+                static_routes.entry(key).or_insert(idx);
+            } else {
+                dynamic_routes.push(idx);
+            }
+            let (min_segments, max_segments) = segment_bounds(&route.segments);
+            let middlewares = Arc::from(route.middlewares.clone());
+            let leaf = Arc::new(
+                FsRouteLeaf {
+                    route: Arc::clone(&route),
+                }
+                .boxed(),
+            );
+            compiled.push(CompiledFsRoute {
+                route,
+                middlewares,
+                leaf,
+                min_segments,
+                max_segments,
+            });
+        }
+
         FsRouterEndpoint {
-            routes: Arc::from(self.routes),
+            routes: Arc::from(compiled),
+            static_routes,
+            dynamic_routes,
             initial_state,
             trust_proxy,
             app_layouts,
             app_rsx_layouts,
         }
-        .boxed()
     }
+}
+
+struct CompiledFsRoute<S> {
+    route: Arc<FsRoute<S>>,
+    middlewares: Arc<[SharedMiddleware<S>]>,
+    leaf: Arc<BoxEndpoint<'static>>,
+    min_segments: usize,
+    max_segments: Option<usize>,
 }
 
 struct FsRouteLeaf<S> {
@@ -555,12 +616,69 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for FsRouteLeaf<S> {
     }
 }
 
-struct FsRouterEndpoint<S> {
-    routes: Arc<[Arc<FsRoute<S>>]>,
+pub(crate) struct FsRouterEndpoint<S> {
+    routes: Arc<[CompiledFsRoute<S>]>,
+    static_routes: HashMap<String, usize>,
+    dynamic_routes: Vec<usize>,
     initial_state: S,
     trust_proxy: bool,
     app_layouts: LayoutChain,
     app_rsx_layouts: RsxLayoutChain<S>,
+}
+
+impl<S> FsRouterEndpoint<S> {
+    fn match_route(&self, path: &str) -> Option<(usize, HashMap<String, String>)> {
+        let decoded = decode_path_segments(path);
+        let req_parts: Vec<&str> = decoded.iter().map(AsRef::as_ref).collect();
+
+        if !self.static_routes.is_empty() {
+            let lookup: Cow<'_, str> = if req_parts.is_empty() {
+                Cow::Borrowed("")
+            } else if !path.contains('%') {
+                Cow::Borrowed(path.trim_matches('/'))
+            } else {
+                Cow::Owned(req_parts.join("/"))
+            };
+            if let Some(&idx) = self.static_routes.get(lookup.as_ref()) {
+                return Some((idx, HashMap::new()));
+            }
+        }
+
+        let seg_count = req_parts.len();
+        let mut best: Option<(usize, RawParams<'_>, MatchScore)> = None;
+        for &idx in &self.dynamic_routes {
+            let compiled = &self.routes[idx];
+            if seg_count < compiled.min_segments {
+                continue;
+            }
+            if compiled.max_segments.is_some_and(|max| seg_count > max) {
+                continue;
+            }
+            if let Some((raw_params, score)) =
+                match_pattern_parts(&compiled.route.segments, &req_parts)
+            {
+                let replace = match &best {
+                    None => true,
+                    Some((_, _, best_score)) => score < *best_score,
+                };
+                if replace {
+                    best = Some((idx, raw_params, score));
+                }
+            }
+        }
+
+        best.map(|(idx, raw_params, _)| {
+            let mut params = HashMap::with_capacity(raw_params.len());
+            for (k, v) in raw_params {
+                params.insert(k.to_owned(), v.into_owned());
+            }
+            (idx, params)
+        })
+    }
+
+    pub(crate) fn matches_path(&self, path: &str) -> bool {
+        self.match_route(path).is_some()
+    }
 }
 
 impl<S: Clone + Send + Sync + 'static> Endpoint for FsRouterEndpoint<S> {
@@ -569,20 +687,11 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for FsRouterEndpoint<S> {
     // [spec:frosh:sem:routing.specificity]
     // [spec:frosh:req:ssr.context-layouts]
     async fn call(&self, mut req: Request) -> poem::Result<Self::Output> {
-        let path = req.uri().path().to_owned();
-        let matched = self
-            .routes
-            .iter()
-            .filter_map(|route| {
-                match_pattern(&route.segments, &path)
-                    .map(|(params, score)| (Arc::clone(route), params, score))
-            })
-            .min_by(|a, b| a.2.cmp(&b.2))
-            .map(|(route, params, _)| (route, params));
-
-        let Some((route, params)) = matched else {
+        let Some((route_idx, params)) = self.match_route(req.uri().path()) else {
             return Err(poem::error::NotFoundError.into());
         };
+        let compiled = &self.routes[route_idx];
+        let route = &compiled.route;
 
         let (state, info, inherited_layouts, inherited_rsx_layouts) =
             if let Some(env) = req.extensions_mut().remove::<RequestEnvelope<S>>() {
@@ -620,10 +729,10 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for FsRouterEndpoint<S> {
             None
         };
 
-        let leaf = FsRouteLeaf {
-            route: Arc::clone(&route),
-        };
-        let next = Next::new(Arc::from(route.middlewares.clone()), Arc::new(leaf.boxed()));
+        let next = Next::new(
+            Arc::clone(&compiled.middlewares),
+            Arc::clone(&compiled.leaf),
+        );
         match next
             .run(
                 req,
@@ -888,5 +997,44 @@ mod tests {
             .await
             .assert_text("resource:nb:sámi-kbd")
             .await;
+    }
+
+    #[tokio::test]
+    async fn fallback_preserves_streaming_bodies_for_disjoint_routes() {
+        let router = FsRouter::<()>::default().route(FsRoute::new("/fs-upload").post(
+            |mut ctx| async move {
+                let bytes = ctx.req_mut().take_body().into_string().await.unwrap();
+                format!("fs:{bytes}")
+            },
+        ));
+
+        let client = App::<()>::new()
+            .post("/manual-upload", |mut ctx| async move {
+                let bytes = ctx.req_mut().take_body().into_string().await.unwrap();
+                format!("manual:{bytes}")
+            })
+            .fs_routes(router)
+            .test_client();
+
+        client
+            .post("/fs-upload")
+            .body("chunk-a")
+            .send()
+            .await
+            .assert_text("fs:chunk-a")
+            .await;
+        client
+            .post("/manual-upload")
+            .body("chunk-b")
+            .send()
+            .await
+            .assert_text("manual:chunk-b")
+            .await;
+        client
+            .post("/missing")
+            .body("ignored")
+            .send()
+            .await
+            .assert_status(StatusCode::NOT_FOUND);
     }
 }

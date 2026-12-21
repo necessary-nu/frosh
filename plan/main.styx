@@ -94,12 +94,27 @@ children (
                 title "Avoid buffering and cloning request bodies in FallbackEndpoint when fs_routes are mounted"
                 kind @perf
                 deps (app.composition routing.dispatch)
+                sealed true
                 log (
                     {
                         at 2026-12-21T16:05:13.648214Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "crates/frosh-server/src/app.rs (FallbackEndpoint::call, App::into_uncompressed_endpoint): skip FallbackEndpoint when manual routes and mounts are empty; when both exist, match routes before consuming the request body stream so POST/upload bodies are not buffered and cloned per request."
+                    }
+
+                    {
+                        at 2026-12-21T17:00:20.285976Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-21T17:02:22.344247Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }
@@ -427,12 +442,27 @@ children (
                 title "Parse request path once, index static routes in O(1), and pre-box FsRoute middleware and leaves"
                 kind @perf
                 deps (routing.optional-segments)
+                sealed true
                 log (
                     {
                         at 2026-12-21T16:05:13.8131Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "crates/frosh-server/src/fs_routes.rs (match_pattern, FsRouter::into_endpoint, FsRouterEndpoint::call): split and percent-decode path once per request (Cow<&str>), index static routes in a HashMap for O(1) lookup, avoid allocating HashMap and Vec<u8> per candidate route, and pre-box per-route middleware slices and leaf endpoints once at router build time."
+                    }
+
+                    {
+                        at 2026-12-21T17:00:20.470941Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-21T17:02:22.542833Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

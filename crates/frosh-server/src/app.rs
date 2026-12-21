@@ -736,7 +736,7 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
             inner = inner.nest(prefix, sub_ep);
         }
 
-        let mut fs_endpoints: Vec<FsRouterEndpoint<S>> = self
+        let fs_endpoints: Vec<FsRouterEndpoint<S>> = self
             .fs_routers
             .into_iter()
             .map(|fs_router| {
@@ -752,13 +752,9 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
         let terminal = if fs_endpoints.is_empty() {
             inner.boxed()
         } else if !has_primary {
-            if fs_endpoints.len() == 1 {
-                fs_endpoints.pop().expect("len checked").boxed()
-            } else {
-                MultiFsRouterEndpoint {
-                    routers: fs_endpoints,
-                }
-                .boxed()
+            match <[FsRouterEndpoint<S>; 1]>::try_from(fs_endpoints) {
+                Ok([single]) => single.boxed(),
+                Err(routers) => MultiFsRouterEndpoint { routers }.boxed(),
             }
         } else {
             FallbackEndpoint {
@@ -808,5 +804,48 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
         Server::new(TcpListener::bind(addr))
             .run(self.into_endpoint())
             .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use poem::http::StatusCode;
+
+    use crate::{App, FsRoute, FsRouter};
+
+    #[test]
+    fn single_fs_router_builds_without_expect() -> Result<(), String> {
+        struct Report {
+            status: u16,
+            body: String,
+        }
+
+        fn produce() -> Report {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            rt.block_on(async {
+                let router = FsRouter::<()>::default()
+                    .route(FsRoute::new("/hello").get(|_ctx| async { "fs-ok" }));
+                let client = App::<()>::new().fs_routes(router).test_client();
+                let res = client.get("/hello").send().await;
+                let status = res.0.status().as_u16();
+                let body = res.0.into_body().into_string().await.unwrap_or_default();
+                Report { status, body }
+            })
+        }
+
+        fn assert_report(Report { status, body }: Report) -> Result<(), String> {
+            if status != StatusCode::OK.as_u16() {
+                return Err(format!("expected 200 status, got {status}"));
+            }
+            if body != "fs-ok" {
+                return Err(format!("expected fs-ok body, got {body}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 }

@@ -148,11 +148,23 @@ thread_local! {
     static ACTIVE_MANIFEST: RefCell<Option<AssetManifest>> = const { RefCell::new(None) };
 }
 
+struct AssetManifestGuard {
+    prev: Option<AssetManifest>,
+}
+
+impl Drop for AssetManifestGuard {
+    fn drop(&mut self) {
+        let prev = self.prev.take();
+        let _ = ACTIVE_MANIFEST.try_with(|cell| {
+            *cell.borrow_mut() = prev;
+        });
+    }
+}
+
 pub fn with_asset_manifest<R>(manifest: &AssetManifest, f: impl FnOnce() -> R) -> R {
     let prev = ACTIVE_MANIFEST.with(|cell| cell.borrow_mut().replace(manifest.clone()));
-    let result = f();
-    ACTIVE_MANIFEST.with(|cell| *cell.borrow_mut() = prev);
-    result
+    let _guard = AssetManifestGuard { prev };
+    f()
 }
 
 // [spec:frosh:req:assets.url-helpers]
@@ -330,5 +342,58 @@ mod tests {
         cached.assert_header(header::CACHE_CONTROL, "public, max-age=31536000, immutable");
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn asset_manifest_guard_restores_tls_on_panic() -> Result<(), String> {
+        struct Report {
+            outer_restored: String,
+            cleared_after_outer_panic: String,
+        }
+
+        fn produce() -> Report {
+            let mut outer = AssetManifest::default();
+            outer.insert("/app.js", "outer1");
+            let mut inner = AssetManifest::default();
+            inner.insert("/app.js", "inner2");
+
+            let outer_restored = crate::with_asset_manifest(&outer, || {
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    crate::with_asset_manifest(&inner, || panic!("inner manifest panic"));
+                }));
+                asset("/app.js")
+            });
+
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                crate::with_asset_manifest(&outer, || panic!("outer manifest panic"));
+            }));
+            let cleared_after_outer_panic = asset("/app.js");
+
+            Report {
+                outer_restored,
+                cleared_after_outer_panic,
+            }
+        }
+
+        fn assert_report(
+            Report {
+                outer_restored,
+                cleared_after_outer_panic,
+            }: Report,
+        ) -> Result<(), String> {
+            if outer_restored != "/app.js?__frosh=outer1" {
+                return Err(format!(
+                    "expected outer manifest restored, got {outer_restored}"
+                ));
+            }
+            if cleared_after_outer_panic != "/app.js" {
+                return Err(format!(
+                    "expected cleared manifest after panic, got {cleared_after_outer_panic}"
+                ));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 }

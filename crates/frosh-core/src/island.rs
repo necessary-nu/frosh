@@ -255,6 +255,18 @@ mod ssr_support {
         }
     }
 
+    struct IslandDepthGuard;
+
+    impl Drop for IslandDepthGuard {
+        fn drop(&mut self) {
+            let _ = COLLECTOR.try_with(|cell| {
+                if let Some(collector) = cell.borrow_mut().as_mut() {
+                    collector.depth = collector.depth.saturating_sub(1);
+                }
+            });
+        }
+    }
+
     // [spec:frosh:req:islands.ssr-boundary+1]
     pub fn render_island_boundary<P, M>(
         name: &str,
@@ -273,15 +285,16 @@ mod ssr_support {
                 collector.depth += 1;
             }
         });
+        let depth_guard = IslandDepthGuard;
 
         let mut vdom = VirtualDom::new_with_props(component, props);
         vdom.rebuild_in_place();
         let inner_html = dioxus_ssr::render(&vdom);
+        drop(depth_guard);
 
         let outcome: Result<usize, String> = COLLECTOR.with(|cell| {
             let mut borrow = cell.borrow_mut();
             if let Some(collector) = borrow.as_mut() {
-                collector.depth = collector.depth.saturating_sub(1);
                 let id = collector.state.islands.len();
                 collector.state.islands.push(IslandInstance {
                     id,
@@ -446,14 +459,40 @@ mod ssr_support {
         out
     }
 
+    struct CollectorGuard {
+        prev: Option<Option<IslandCollector>>,
+    }
+
+    impl CollectorGuard {
+        fn enter() -> Self {
+            let prev = COLLECTOR.with(|cell| cell.borrow_mut().replace(IslandCollector::default()));
+            Self { prev: Some(prev) }
+        }
+
+        fn finish(mut self) -> IslandCollector {
+            let prev = self.prev.take().unwrap_or(None);
+            COLLECTOR
+                .with(|cell| std::mem::replace(&mut *cell.borrow_mut(), prev))
+                .unwrap_or_default()
+        }
+    }
+
+    impl Drop for CollectorGuard {
+        fn drop(&mut self) {
+            if let Some(prev) = self.prev.take() {
+                let _ = COLLECTOR.try_with(|cell| {
+                    *cell.borrow_mut() = prev;
+                });
+            }
+        }
+    }
+
     // [spec:frosh:req:islands.ssr-boundary+1]
     pub fn collect_islands<F: FnOnce() -> String>(render_fn: F) -> CollectedRender {
         use std::fmt::Write;
-        let prev = COLLECTOR.with(|cell| cell.borrow_mut().replace(IslandCollector::default()));
+        let guard = CollectorGuard::enter();
         let html = render_fn();
-        let collector = COLLECTOR
-            .with(|cell| std::mem::replace(&mut *cell.borrow_mut(), prev))
-            .unwrap_or_default();
+        let collector = guard.finish();
 
         let mut html =
             expand_island_placeholders(html, &collector.rendered, &collector.rendered_js);
@@ -574,5 +613,72 @@ mod tests {
             inject_state_script("<p>plain</p>".to_owned(), &FroshPageState::default()),
             "<p>plain</p>"
         );
+    }
+
+    #[test]
+    fn island_tls_guards_restore_state_on_panic() -> Result<(), String> {
+        struct Report {
+            collector_after_panic: bool,
+            inside_after_boundary_panic: bool,
+            outer_collector_intact: bool,
+        }
+
+        fn panicking_island(_props: BoxProps) -> Element {
+            panic!("boom inside island");
+        }
+
+        fn produce() -> Report {
+            let _ = std::panic::catch_unwind(|| {
+                let _ = collect_islands(|| panic!("boom in collect_islands"));
+            });
+            let collector_after_panic = super::has_active_collector();
+
+            let mut inside_after_boundary_panic = true;
+            let mut outer_collector_intact = false;
+            let _ = collect_islands(|| {
+                let _ = std::panic::catch_unwind(|| {
+                    let _ = render_island_boundary(
+                        "Boom",
+                        None,
+                        None,
+                        json!({}),
+                        BoxProps {
+                            label: "x".to_owned(),
+                        },
+                        panicking_island,
+                    );
+                });
+                inside_after_boundary_panic = is_inside_island();
+                outer_collector_intact = super::has_active_collector();
+                String::new()
+            });
+
+            Report {
+                collector_after_panic,
+                inside_after_boundary_panic,
+                outer_collector_intact,
+            }
+        }
+
+        fn assert_report(
+            Report {
+                collector_after_panic,
+                inside_after_boundary_panic,
+                outer_collector_intact,
+            }: Report,
+        ) -> Result<(), String> {
+            if collector_after_panic {
+                return Err("COLLECTOR leaked after collect_islands panic".to_owned());
+            }
+            if inside_after_boundary_panic {
+                return Err("island depth leaked after render_island_boundary panic".to_owned());
+            }
+            if !outer_collector_intact {
+                return Err("outer collector should remain active after inner panic".to_owned());
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 }

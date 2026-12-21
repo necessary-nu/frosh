@@ -351,9 +351,9 @@ pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result
         .transpose()?;
 
     let mut commands = plan_build_commands(config, &package_name, embedded_module_path.as_deref());
-    let native_cmd = commands
-        .pop()
-        .expect("plan_build_commands always includes native build");
+    let Some(native_cmd) = commands.pop() else {
+        return Err(io::Error::other("build plan missing native command"));
+    };
 
     for spec in &commands {
         runner.run(spec)?;
@@ -771,5 +771,41 @@ mod tests {
         assert!(!cmds[0].args.contains(&"--config".to_owned()));
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn run_build_succeeds_without_expect() -> Result<(), String> {
+        struct Report {
+            ok: bool,
+            has_runtime: bool,
+        }
+
+        fn produce() -> Report {
+            let root = temp_project("unwind-build-test");
+            let cfg = BuildConfig::for_project(&root);
+            let runner = StubRunner::new();
+            let outcome = run_build(&cfg, &runner);
+            let (ok, has_runtime) = match outcome {
+                Ok(out) => (
+                    true,
+                    out.manifest.entries.contains_key("/_frosh/runtime.js"),
+                ),
+                Err(_) => (false, false),
+            };
+            let _ = fs::remove_dir_all(&root);
+            Report { ok, has_runtime }
+        }
+
+        fn assert_report(Report { ok, has_runtime }: Report) -> Result<(), String> {
+            if !ok {
+                return Err("run_build failed with stub runner".to_owned());
+            }
+            if !has_runtime {
+                return Err("manifest should contain /_frosh/runtime.js".to_owned());
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 }

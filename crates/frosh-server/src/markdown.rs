@@ -267,16 +267,14 @@ fn nest_toc(flat: Vec<(u8, String, String)>) -> Vec<TocEntry> {
             text,
             children: Vec::new(),
         };
-        while let Some(top) = stack.last() {
-            if top.level >= level {
-                let finished = stack.pop().expect("checked non-empty");
-                if let Some(parent) = stack.last_mut() {
-                    parent.children.push(finished);
-                } else {
-                    roots.push(finished);
-                }
-            } else {
+        while stack.last().is_some_and(|top| top.level >= level) {
+            let Some(finished) = stack.pop() else {
                 break;
+            };
+            if let Some(parent) = stack.last_mut() {
+                parent.children.push(finished);
+            } else {
+                roots.push(finished);
             }
         }
         stack.push(entry);
@@ -605,5 +603,51 @@ fn main() {
             rendered.contains("<a-"),
             "expected ntreesitter highlight custom elements in Dioxus SSR, got: {rendered}"
         );
+    }
+
+    #[test]
+    fn nest_toc_handles_decreasing_heading_levels() -> Result<(), String> {
+        struct Report {
+            root_count: usize,
+            first_children: usize,
+            second_root_id: String,
+        }
+
+        fn produce() -> Report {
+            let nested = super::nest_toc(vec![
+                (1, "a".to_owned(), "A".to_owned()),
+                (3, "b".to_owned(), "B".to_owned()),
+                (2, "c".to_owned(), "C".to_owned()),
+                (1, "d".to_owned(), "D".to_owned()),
+            ]);
+            Report {
+                root_count: nested.len(),
+                first_children: nested.first().map(|r| r.children.len()).unwrap_or(0),
+                second_root_id: nested.get(1).map(|r| r.id.clone()).unwrap_or_default(),
+            }
+        }
+
+        fn assert_report(
+            Report {
+                root_count,
+                first_children,
+                second_root_id,
+            }: Report,
+        ) -> Result<(), String> {
+            if root_count != 2 {
+                return Err(format!("expected 2 top-level headings, got {root_count}"));
+            }
+            if first_children != 2 {
+                return Err(format!(
+                    "expected 2 children under first h1, got {first_children}"
+                ));
+            }
+            if second_root_id != "d" {
+                return Err(format!("expected second root id d, got {second_root_id}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 }

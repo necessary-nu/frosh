@@ -1,6 +1,5 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::collections::hash_map::Entry;
 use std::rc::Rc;
 
 use dioxus::prelude::*;
@@ -53,13 +52,17 @@ pub fn seed_signals_from_state(state: &FroshPageState) {
     SIGNAL_HUB.with(|cell| {
         let mut hub = cell.borrow_mut();
         for (id, val) in &state.signals {
-            hub.entries
-                .entry(id.clone())
-                .and_modify(|e| e.value = val.clone())
-                .or_insert_with(|| SignalEntry {
-                    value: val.clone(),
-                    subscribers: Vec::new(),
-                });
+            if let Some(entry) = hub.entries.get_mut(id) {
+                entry.value = val.clone();
+            } else {
+                hub.entries.insert(
+                    id.clone(),
+                    SignalEntry {
+                        value: val.clone(),
+                        subscribers: Vec::new(),
+                    },
+                );
+            }
         }
     });
 }
@@ -84,27 +87,38 @@ where
 
 // [spec:frosh:req:islands.js-island]
 pub fn write_hub_signal_from_external(id: &str, json_val: Value) {
-    let listeners: Vec<SubscriberFn> = SIGNAL_HUB.with(|cell| {
+    let dispatch: Option<(Vec<SubscriberFn>, Value)> = SIGNAL_HUB.with(|cell| {
         let mut hub = cell.borrow_mut();
-        let entry = hub
-            .entries
-            .entry(id.to_owned())
-            .or_insert_with(|| SignalEntry {
-                value: json_val.clone(),
-                subscribers: Vec::new(),
-            });
-        if entry.value == json_val {
-            return Vec::new();
+        if let Some(entry) = hub.entries.get_mut(id) {
+            if entry.value == json_val {
+                return None;
+            }
+            if entry.subscribers.is_empty() {
+                entry.value = json_val;
+                return None;
+            }
+            entry.value = json_val.clone();
+            let subs = entry
+                .subscribers
+                .iter()
+                .map(|(_, sub)| Rc::clone(sub))
+                .collect();
+            Some((subs, json_val))
+        } else {
+            hub.entries.insert(
+                id.to_owned(),
+                SignalEntry {
+                    value: json_val,
+                    subscribers: Vec::new(),
+                },
+            );
+            None
         }
-        entry.value = json_val.clone();
-        entry
-            .subscribers
-            .iter()
-            .map(|(_, sub)| Rc::clone(sub))
-            .collect()
     });
-    for sub in listeners {
-        sub(&json_val);
+    if let Some((listeners, val)) = dispatch {
+        for sub in listeners {
+            sub(&val);
+        }
     }
 }
 
@@ -113,43 +127,57 @@ pub fn read_hub_signal<T: DeserializeOwned>(id: &str) -> Option<T> {
         cell.borrow()
             .entries
             .get(id)
-            .and_then(|entry| serde_json::from_value(entry.value.clone()).ok())
+            .and_then(|entry| T::deserialize(&entry.value).ok())
     })
 }
 
 fn write_hub_signal_value(id: &str, json_val: Value) {
-    let (listeners, notifier): (Vec<SubscriberFn>, Option<ExternalNotifierFn>) =
+    let dispatch: Option<(Vec<SubscriberFn>, Option<ExternalNotifierFn>, Value)> =
         SIGNAL_HUB.with(|cell| {
             let mut hub = cell.borrow_mut();
             let notifier = hub.external_notifier.clone();
-            match hub.entries.entry(id.to_owned()) {
-                Entry::Occupied(mut occ) => {
-                    if occ.get().value == json_val {
-                        return (Vec::new(), None);
-                    }
-                    occ.get_mut().value = json_val.clone();
-                    let subs = occ
-                        .get()
-                        .subscribers
-                        .iter()
-                        .map(|(_, sub)| Rc::clone(sub))
-                        .collect();
-                    (subs, notifier)
+            if let Some(entry) = hub.entries.get_mut(id) {
+                if entry.value == json_val {
+                    return None;
                 }
-                Entry::Vacant(vac) => {
-                    vac.insert(SignalEntry {
+                if entry.subscribers.is_empty() && notifier.is_none() {
+                    entry.value = json_val;
+                    return None;
+                }
+                entry.value = json_val.clone();
+                let subs = entry
+                    .subscribers
+                    .iter()
+                    .map(|(_, sub)| Rc::clone(sub))
+                    .collect();
+                Some((subs, notifier, json_val))
+            } else if notifier.is_none() {
+                hub.entries.insert(
+                    id.to_owned(),
+                    SignalEntry {
+                        value: json_val,
+                        subscribers: Vec::new(),
+                    },
+                );
+                None
+            } else {
+                hub.entries.insert(
+                    id.to_owned(),
+                    SignalEntry {
                         value: json_val.clone(),
                         subscribers: Vec::new(),
-                    });
-                    (Vec::new(), notifier)
-                }
+                    },
+                );
+                Some((Vec::new(), notifier, json_val))
             }
         });
-    for sub in listeners {
-        sub(&json_val);
-    }
-    if let Some(notify) = notifier {
-        notify(id, &json_val);
+    if let Some((listeners, notifier, val)) = dispatch {
+        for sub in listeners {
+            sub(&val);
+        }
+        if let Some(notify) = notifier {
+            notify(id, &val);
+        }
     }
 }
 
@@ -176,14 +204,17 @@ where
         let mut hub = cell.borrow_mut();
         hub.next_sub_id = hub.next_sub_id.wrapping_add(1);
         let sub_id = hub.next_sub_id;
-        let entry = hub
-            .entries
-            .entry(id.to_owned())
-            .or_insert_with(|| SignalEntry {
-                value: initial,
-                subscribers: Vec::new(),
-            });
-        entry.subscribers.push((sub_id, Rc::new(listener)));
+        if let Some(entry) = hub.entries.get_mut(id) {
+            entry.subscribers.push((sub_id, Rc::new(listener)));
+        } else {
+            hub.entries.insert(
+                id.to_owned(),
+                SignalEntry {
+                    value: initial,
+                    subscribers: vec![(sub_id, Rc::new(listener))],
+                },
+            );
+        }
         sub_id
     })
 }
@@ -268,7 +299,7 @@ impl<T: Clone + Serialize + DeserializeOwned + 'static> IslandSignal<T> {
                 if sub_writing.get() {
                     return;
                 }
-                if let Ok(parsed) = serde_json::from_value::<T>(val.clone()) {
+                if let Ok(parsed) = T::deserialize(val) {
                     let apply = || {
                         sub_from_hub.set(true);
                         let mut handle = sig;

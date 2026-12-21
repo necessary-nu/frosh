@@ -54,6 +54,17 @@ pub fn materialize_partial_markers(html: &str) -> String {
     if !html.contains(PARTIAL_TPL_COMMON) {
         return html.to_owned();
     }
+    materialize_partial_markers_inner(html)
+}
+
+pub fn materialize_partial_markers_owned(html: String) -> String {
+    if !html.contains(PARTIAL_TPL_COMMON) {
+        return html;
+    }
+    materialize_partial_markers_inner(&html)
+}
+
+fn materialize_partial_markers_inner(html: &str) -> String {
     let mut out = String::with_capacity(html.len());
     let mut pos = 0;
     while let Some(rel) = html[pos..].find(PARTIAL_TPL_COMMON) {

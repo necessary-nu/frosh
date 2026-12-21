@@ -9,7 +9,7 @@ use poem::{Body, Response};
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 
-use crate::fingerprint::{AssetManifest, rewrite_img_locks, with_asset_manifest};
+use crate::fingerprint::{AssetManifest, rewrite_img_locks_owned, with_asset_manifest};
 use crate::layout::LayoutChain;
 use crate::ssr::{RenderOptions, render_element, render_page_with_assets};
 
@@ -105,7 +105,7 @@ where
             render_element(el)
         })
     });
-    let locked = rewrite_img_locks(&collected.html, assets);
+    let locked = rewrite_img_locks_owned(collected.html, assets);
     let wrapped = layouts.apply(locked, &options.route_config);
     let with_head = inject_head_into_document(wrapped);
     let full_shell = inject_state_script(with_head, &collected.state);

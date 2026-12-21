@@ -8,14 +8,14 @@ use frosh_core::head::{
 use frosh_core::island::{
     FroshPageState, collect_islands, format_state_script, inject_state_script,
 };
-use frosh_core::partial::{materialize_partial_markers, parse_partial_regions};
+use frosh_core::partial::{materialize_partial_markers_owned, parse_partial_regions};
 use poem::Response;
 use poem::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 
-use crate::active_links::mark_active_links;
+use crate::active_links::mark_active_links_owned;
 pub use crate::boot::ClientBootConfig;
 pub(crate) use crate::boot::PreparedClientBoot;
-use crate::fingerprint::{AssetManifest, rewrite_img_locks, with_asset_manifest};
+use crate::fingerprint::{AssetManifest, rewrite_img_locks_owned, with_asset_manifest};
 use crate::layout::{LayoutChain, RouteConfig};
 
 #[derive(Clone, Debug)]
@@ -173,12 +173,12 @@ pub fn render_page_with_assets(
     mut options: RenderOptions,
 ) -> Response {
     let collected = with_asset_manifest(assets, || collect_islands(|| render_element(element)));
-    let locked = rewrite_img_locks(&collected.html, assets);
+    let locked = rewrite_img_locks_owned(collected.html, assets);
     let with_doc = frosh_core::unwrap_document_element(locked);
-    let with_partials = materialize_partial_markers(&with_doc);
+    let with_partials = materialize_partial_markers_owned(with_doc);
     let wrapped = layouts.apply(with_partials, &options.route_config);
     let with_active = match &options.current_path {
-        Some(path) => mark_active_links(&wrapped, path),
+        Some(path) => mark_active_links_owned(wrapped, path),
         None => wrapped,
     };
     let with_head = inject_head_into_document(with_active);
@@ -239,8 +239,8 @@ pub fn render_partial_response(
     mut options: RenderOptions,
 ) -> Response {
     let collected = with_asset_manifest(assets, || collect_islands(|| render_element(element)));
-    let locked = rewrite_img_locks(&collected.html, assets);
-    let materialized = materialize_partial_markers(&locked);
+    let locked = rewrite_img_locks_owned(collected.html, assets);
+    let materialized = materialize_partial_markers_owned(locked);
     let (stripped, head_elements) = extract_head_templates(&materialized);
     let deduped_head = deduplicate_head_elements(head_elements);
 
@@ -752,5 +752,21 @@ mod tests {
         }
 
         assert_report(produce())
+    }
+
+    #[test]
+    fn noop_ssr_passes_reuse_input_buffer() {
+        let html = String::from("<html><body><p>plain page</p></body></html>");
+        let ptr = html.as_ptr();
+
+        let manifest = crate::AssetManifest::default();
+        let after_img = crate::fingerprint::rewrite_img_locks_owned(html, &manifest);
+        assert_eq!(after_img.as_ptr(), ptr);
+
+        let after_partials = frosh_core::materialize_partial_markers_owned(after_img);
+        assert_eq!(after_partials.as_ptr(), ptr);
+
+        let after_links = crate::active_links::mark_active_links_owned(after_partials, "/");
+        assert_eq!(after_links.as_ptr(), ptr);
     }
 }

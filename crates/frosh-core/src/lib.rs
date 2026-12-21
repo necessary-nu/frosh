@@ -15,7 +15,8 @@ pub use head::{
 pub use island::JsIslandInstance;
 pub use js_island::JsIsland;
 pub use partial::{
-    Partial, PartialMode, PartialRegion, materialize_partial_markers, parse_partial_regions,
+    Partial, PartialMode, PartialRegion, materialize_partial_markers,
+    materialize_partial_markers_owned, parse_partial_regions,
 };
 pub use serde;
 pub use serde_json;

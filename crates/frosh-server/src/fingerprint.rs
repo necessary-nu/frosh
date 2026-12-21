@@ -213,6 +213,17 @@ pub fn rewrite_img_locks(html: &str, manifest: &AssetManifest) -> String {
     if manifest.is_empty() || !html.contains("<img") {
         return html.to_owned();
     }
+    rewrite_img_locks_inner(html, manifest)
+}
+
+pub fn rewrite_img_locks_owned(html: String, manifest: &AssetManifest) -> String {
+    if manifest.is_empty() || !html.contains("<img") {
+        return html;
+    }
+    rewrite_img_locks_inner(&html, manifest)
+}
+
+fn rewrite_img_locks_inner(html: &str, manifest: &AssetManifest) -> String {
     let mut out = String::with_capacity(html.len() + 64);
     let mut pos = 0;
     while let Some(rel_start) = html[pos..].find("<img") {

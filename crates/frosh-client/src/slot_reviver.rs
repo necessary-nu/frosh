@@ -1,4 +1,6 @@
 use std::collections::HashMap;
+#[cfg(target_arch = "wasm32")]
+use std::rc::Rc;
 
 // [spec:frosh:req:islands.slot-reviver]
 pub fn extract_slot_templates(html: &str) -> HashMap<usize, String> {
@@ -69,6 +71,15 @@ pub fn revive_slots_in_element(
     registry: &crate::registry::IslandRegistry,
     state: &frosh_core::island::FroshPageState,
 ) -> Result<usize, String> {
+    revive_slots_in_element_rc(root, registry, &Rc::new(state.clone()))
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn revive_slots_in_element_rc(
+    root: &web_sys::Element,
+    registry: &crate::registry::IslandRegistry,
+    state: &Rc<frosh_core::island::FroshPageState>,
+) -> Result<usize, String> {
     use wasm_bindgen::JsCast;
 
     let Some(window) = web_sys::window() else {
@@ -99,15 +110,14 @@ pub fn revive_slots_in_element(
         if target.child_element_count() == 0
             && let Ok(Some(tpl_el)) = document.query_selector(&selector)
             && let Ok(tpl) = tpl_el.dyn_into::<web_sys::HtmlTemplateElement>()
+            && let Ok(cloned) = tpl.content().clone_node_with_deep(true)
         {
-            if let Ok(cloned) = tpl.content().clone_node_with_deep(true) {
-                let _ = target.append_child(&cloned);
-            }
+            let _ = target.append_child(&cloned);
         }
         let _ = target.set_attribute("data-frosh-slot-revived", "1");
         isolate_slot_events(&target);
         let target_node: web_sys::Node = target.into();
-        hydrated_nested += registry.hydrate_in_root(&target_node, state)?;
+        hydrated_nested += registry.hydrate_in_root_rc(&target_node, state)?;
     }
 
     Ok(hydrated_nested)

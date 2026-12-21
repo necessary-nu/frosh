@@ -204,6 +204,8 @@ assertions (
     {id islands.zero-clone-wire-props, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:57:58.272559Z}
     {id ssr.safe-utf8-slicing-and-locks, kind @complete, author "brendan@necessary.nu", at 2026-12-21T19:52:21.880099Z}
     {id app.middleware-and-request-clones, kind @complete, author "brendan@necessary.nu", at 2026-12-21T19:54:29.057458Z}
+    {id ssr.zero-copy-noop-passes, kind @complete, author "brendan@necessary.nu", at 2026-12-21T19:56:26.685611Z}
+    {id islands.signal-and-slot-clones, kind @complete, author "brendan@necessary.nu", at 2026-12-21T19:56:26.795276Z}
 )
 
 impl_evidence (

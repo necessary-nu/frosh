@@ -1,4 +1,6 @@
 use std::collections::HashMap;
+#[cfg(target_arch = "wasm32")]
+use std::rc::Rc;
 
 use dioxus::dioxus_vdom::ComponentFunction;
 use dioxus::prelude::*;
@@ -186,8 +188,8 @@ impl IslandRegistry {
     pub fn hydrate_document(&self) -> Result<usize, String> {
         let window = web_sys::window().ok_or("missing window")?;
         let document = window.document().ok_or("missing document")?;
-        let state = read_document_state(&document)?;
-        self.hydrate_in_root(&document.into(), &state)
+        let state = Rc::new(read_document_state(&document)?);
+        self.hydrate_in_root_rc(&document.into(), &state)
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -195,6 +197,15 @@ impl IslandRegistry {
         &self,
         root: &web_sys::Node,
         state: &FroshPageState,
+    ) -> Result<usize, String> {
+        self.hydrate_in_root_rc(root, &Rc::new(state.clone()))
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn hydrate_in_root_rc(
+        &self,
+        root: &web_sys::Node,
+        state: &Rc<FroshPageState>,
     ) -> Result<usize, String> {
         use wasm_bindgen::JsCast;
 
@@ -258,14 +269,12 @@ impl IslandRegistry {
             mounter(instance.props.clone(), el)?;
             count += 1;
             if has_slots {
-                let state_clone = state.clone();
+                let state_rc = Rc::clone(state);
                 wasm_bindgen_futures::spawn_local(async move {
                     GLOBAL_REGISTRY.with(|cell| {
                         if let Some(reg) = cell.borrow().as_ref() {
-                            let _ = crate::slot_reviver::revive_slots_in_element(
-                                &slot_root,
-                                reg,
-                                &state_clone,
+                            let _ = crate::slot_reviver::revive_slots_in_element_rc(
+                                &slot_root, reg, &state_rc,
                             );
                         }
                     });
@@ -338,13 +347,14 @@ pub fn hydrate_document_global() -> Result<usize, String> {
 // [spec:frosh:req:islands.client-boot]
 #[cfg(target_arch = "wasm32")]
 pub fn hydrate_root_with_json(root: &web_sys::Node, state_json: &str) -> Result<usize, String> {
-    let state = parse_frosh_state(state_json).map_err(|e| format!("invalid state JSON: {e}"))?;
+    let state =
+        Rc::new(parse_frosh_state(state_json).map_err(|e| format!("invalid state JSON: {e}"))?);
     GLOBAL_REGISTRY.with(|cell| {
         let borrow = cell.borrow();
         let reg = borrow
             .as_ref()
             .ok_or_else(|| "global IslandRegistry not installed".to_owned())?;
-        reg.hydrate_in_root(root, &state)
+        reg.hydrate_in_root_rc(root, &state)
     })
 }
 

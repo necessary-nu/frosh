@@ -81,6 +81,17 @@ pub fn mark_active_links(html: &str, current_path: &str) -> String {
     if !html.contains("<a") {
         return html.to_owned();
     }
+    mark_active_links_inner(html, current_path)
+}
+
+pub fn mark_active_links_owned(html: String, current_path: &str) -> String {
+    if !html.contains("<a") {
+        return html;
+    }
+    mark_active_links_inner(&html, current_path)
+}
+
+fn mark_active_links_inner(html: &str, current_path: &str) -> String {
     let current = normalize_pathname(current_path);
     let mut out = String::with_capacity(html.len() + 64);
     let mut pos = 0;

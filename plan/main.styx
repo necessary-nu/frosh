@@ -514,12 +514,27 @@ children (
                 title "Avoid whole-document clones on no-op SSR passes (img lock, partials, active links)"
                 kind @perf
                 deps (ssr.single-pass-html ssr.zero-alloc-active-links)
+                sealed true
                 log (
                     {
                         at 2026-12-21T19:49:28.208399Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "crates/frosh-server/src/{ssr.rs,streaming.rs,fingerprint.rs,active_links.rs}, crates/frosh-core/src/partial.rs: add owned no-op fast paths (rewrite_img_locks_owned, materialize_partial_markers_owned, mark_active_links_owned) so SSR passes return the input String unchanged without allocating when no target tags exist."
+                    }
+
+                    {
+                        at 2026-12-21T19:54:44.609761Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-21T19:56:26.685611Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }
@@ -1063,12 +1078,27 @@ children (
                 title "Avoid Value/id clones in SIGNAL_HUB and Rc-share FroshPageState for slotted WASM islands"
                 kind @perf
                 deps (islands.signal-sync-roundtrips partials.vdom-disposal)
+                sealed true
                 log (
                     {
                         at 2026-12-21T19:49:28.276472Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "crates/frosh-core/src/signal.rs, crates/frosh-client/src/registry.rs: deserialize directly from &Value in read_hub_signal/bind_signal, avoid id.to_owned() on existing SIGNAL_HUB writes via get_mut, and share Rc<FroshPageState> for slotted WASM island revival."
+                    }
+
+                    {
+                        at 2026-12-21T19:54:44.717593Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-21T19:56:26.795276Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

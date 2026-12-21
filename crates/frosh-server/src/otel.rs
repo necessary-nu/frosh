@@ -127,11 +127,14 @@ pub struct TraceContext {
 impl TraceContext {
     // [spec:frosh:req:runtime-net.opentelemetry]
     pub fn parse_traceparent(header_val: &str) -> Option<(String, String, bool)> {
-        let parts: Vec<&str> = header_val.trim().split('-').collect();
-        if parts.len() != 4 {
+        let mut parts = header_val.trim().split('-');
+        let version = parts.next()?;
+        let trace_id = parts.next()?;
+        let parent_id = parts.next()?;
+        let flags = parts.next()?;
+        if parts.next().is_some() {
             return None;
         }
-        let (version, trace_id, parent_id, flags) = (parts[0], parts[1], parts[2], parts[3]);
         if version.len() != 2 || !is_lower_hex(version) || version == "ff" {
             return None;
         }
@@ -163,6 +166,8 @@ fn is_lower_hex(s: &str) -> bool {
     s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
+const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
+
 fn random_hex<const N: usize>() -> String {
     let mut buf = [0u8; N];
     let _ = getrandom::fill(&mut buf);
@@ -171,7 +176,8 @@ fn random_hex<const N: usize>() -> String {
     }
     let mut out = String::with_capacity(N * 2);
     for byte in buf {
-        out.push_str(&format!("{byte:02x}"));
+        out.push(HEX_DIGITS[(byte >> 4) as usize] as char);
+        out.push(HEX_DIGITS[(byte & 0x0f) as usize] as char);
     }
     out
 }

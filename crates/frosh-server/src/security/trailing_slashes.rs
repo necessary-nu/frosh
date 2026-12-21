@@ -53,7 +53,10 @@ fn matches_excluded_prefix(path: &str, prefixes: &[String]) -> bool {
         if norm.is_empty() {
             return false;
         }
-        path == norm || path.starts_with(&format!("{norm}/"))
+        path == norm
+            || path
+                .strip_prefix(norm)
+                .is_some_and(|rest| rest.starts_with('/'))
     })
 }
 

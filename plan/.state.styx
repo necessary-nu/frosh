@@ -171,6 +171,8 @@ assertions (
     {id islands.slot-cleanup, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:08:13.610533Z}
     {id islands.signal-sync-roundtrips, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:19:24.914202Z}
     {id partials.client-runtime-perf, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:19:25.058402Z}
+    {id islands.js-bridge-perf, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:21:03.863122Z}
+    {id runtime-net.middleware-allocs, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:21:03.984634Z}
 )
 
 impl_evidence (

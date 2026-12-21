@@ -5,12 +5,12 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{Mutex as AsyncMutex, oneshot};
@@ -138,16 +138,16 @@ impl fmt::Display for JsBridgeError {
 impl std::error::Error for JsBridgeError {}
 
 #[derive(Serialize)]
-struct BridgeRequest {
+struct BridgeRequest<'a> {
     id: u64,
     op: &'static str,
-    module: String,
+    module: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    export: Option<String>,
+    export: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    args: Option<Value>,
+    args: Option<&'a Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    props: Option<Value>,
+    props: Option<&'a Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     framework: Option<&'static str>,
 }
@@ -185,6 +185,8 @@ pub struct JsBridge {
     inner: Arc<JsBridgeInner>,
 }
 
+static AUTO_JS_RUNTIME: OnceLock<Option<JsRuntime>> = OnceLock::new();
+
 fn runtime_binary_exists(bin: &str) -> bool {
     std::process::Command::new(bin)
         .arg("--version")
@@ -194,20 +196,44 @@ fn runtime_binary_exists(bin: &str) -> bool {
         .is_ok_and(|s| s.success())
 }
 
+fn probe_auto_runtime() -> Option<JsRuntime> {
+    if runtime_binary_exists("deno") {
+        Some(JsRuntime::Deno)
+    } else if runtime_binary_exists("bun") {
+        Some(JsRuntime::Bun)
+    } else if runtime_binary_exists("node") {
+        Some(JsRuntime::Node)
+    } else {
+        None
+    }
+}
+
 pub fn resolve_js_runtime(preferred: JsRuntime) -> Result<JsRuntime, JsBridgeError> {
     match preferred {
-        JsRuntime::Auto => {
-            if runtime_binary_exists("deno") {
-                Ok(JsRuntime::Deno)
-            } else if runtime_binary_exists("bun") {
-                Ok(JsRuntime::Bun)
-            } else if runtime_binary_exists("node") {
-                Ok(JsRuntime::Node)
-            } else {
-                Err(JsBridgeError::RuntimeUnavailable(
+        JsRuntime::Auto => AUTO_JS_RUNTIME
+            .get_or_init(probe_auto_runtime)
+            .ok_or_else(|| {
+                JsBridgeError::RuntimeUnavailable(
                     "none of `deno`, `bun`, or `node` found on PATH".to_owned(),
-                ))
+                )
+            }),
+        other => Ok(other),
+    }
+}
+
+async fn resolve_js_runtime_async(preferred: JsRuntime) -> Result<JsRuntime, JsBridgeError> {
+    match preferred {
+        JsRuntime::Auto => {
+            if let Some(cached) = AUTO_JS_RUNTIME.get() {
+                return cached.ok_or_else(|| {
+                    JsBridgeError::RuntimeUnavailable(
+                        "none of `deno`, `bun`, or `node` found on PATH".to_owned(),
+                    )
+                });
             }
+            tokio::task::spawn_blocking(|| resolve_js_runtime(JsRuntime::Auto))
+                .await
+                .map_err(|err| JsBridgeError::Io(io::Error::other(err)))?
         }
         other => Ok(other),
     }
@@ -315,6 +341,21 @@ impl JsBridge {
             return Ok(Arc::clone(active));
         }
 
+        let runtime =
+            if self.inner.config.runtime == JsRuntime::Auto && AUTO_JS_RUNTIME.get().is_none() {
+                drop(guard);
+                let resolved = resolve_js_runtime_async(JsRuntime::Auto).await?;
+                guard = self.inner.worker.lock().await;
+                if let Some(ref active) = *guard
+                    && active.alive.load(Ordering::Acquire)
+                {
+                    return Ok(Arc::clone(active));
+                }
+                resolved
+            } else {
+                resolve_js_runtime_async(self.inner.config.runtime).await?
+            };
+
         if guard.is_some() {
             let prev_restarts = self.inner.restarts.fetch_add(1, Ordering::AcqRel);
             if prev_restarts >= self.inner.config.max_restarts {
@@ -322,7 +363,6 @@ impl JsBridge {
             }
         }
 
-        let runtime = resolve_js_runtime(self.inner.config.runtime)?;
         let script = self.ensure_worker_script()?;
         let mut cmd = build_worker_command(&self.inner.config, runtime, &script);
         cmd.current_dir(&self.inner.config.cwd)
@@ -401,7 +441,7 @@ impl JsBridge {
         Ok(active)
     }
 
-    async fn send_request(&self, mut req: BridgeRequest) -> Result<Value, JsBridgeError> {
+    async fn send_request(&self, mut req: BridgeRequest<'_>) -> Result<Value, JsBridgeError> {
         let worker = self.ensure_worker().await?;
         let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
         req.id = id;
@@ -464,9 +504,9 @@ impl JsBridge {
             .send_request(BridgeRequest {
                 id: 0,
                 op: "call",
-                module: module.to_owned(),
-                export: Some(export.to_owned()),
-                args: Some(args),
+                module,
+                export: Some(export),
+                args: Some(&args),
                 props: None,
                 framework: None,
             })
@@ -484,8 +524,8 @@ impl JsBridge {
             .send_request(BridgeRequest {
                 id: 0,
                 op: "get",
-                module: module.to_owned(),
-                export: Some(export.to_owned()),
+                module,
+                export: Some(export),
                 args: None,
                 props: None,
                 framework: None,
@@ -506,10 +546,10 @@ impl JsBridge {
             .send_request(BridgeRequest {
                 id: 0,
                 op: "render",
-                module: module.to_owned(),
-                export: export.map(ToOwned::to_owned),
+                module,
+                export,
                 args: None,
-                props: Some(props.clone()),
+                props: Some(props),
                 framework: Some(framework.as_str()),
             })
             .await?;
@@ -517,13 +557,14 @@ impl JsBridge {
     }
 
     pub async fn ping(&self) -> Result<bool, JsBridgeError> {
+        let empty_args = Value::Array(Vec::new());
         let _: Value = self
             .send_request(BridgeRequest {
                 id: 0,
                 op: "call",
-                module: "data:text/javascript,export function ok(){return true;}".to_owned(),
-                export: Some("ok".to_owned()),
-                args: Some(json!([])),
+                module: "data:text/javascript,export function ok(){return true;}",
+                export: Some("ok"),
+                args: Some(&empty_args),
                 props: None,
                 framework: None,
             })

@@ -10,15 +10,28 @@ pub use csrf::{CsrfConfig, CsrfMiddleware, CsrfToken, csrf};
 pub use ip_filter::{IpFilterConfig, IpFilterMiddleware, IpNet, ip_filter};
 pub use trailing_slashes::{TrailingSlash, TrailingSlashesMiddleware, trailing_slashes};
 
-pub(crate) fn random_hex(bytes: usize) -> String {
-    let mut buf = vec![0u8; bytes];
-    getrandom::fill(&mut buf).expect("OS CSPRNG unavailable");
-    let mut out = String::with_capacity(bytes * 2);
-    for b in buf {
-        use std::fmt::Write;
-        let _ = write!(&mut out, "{b:02x}");
+const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
+
+fn encode_hex(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(HEX_DIGITS[(b >> 4) as usize] as char);
+        out.push(HEX_DIGITS[(b & 0x0f) as usize] as char);
     }
     out
+}
+
+pub(crate) fn random_hex(bytes: usize) -> String {
+    if bytes <= 64 {
+        let mut buf = [0u8; 64];
+        let slice = &mut buf[..bytes];
+        getrandom::fill(slice).expect("OS CSPRNG unavailable");
+        encode_hex(slice)
+    } else {
+        let mut buf = vec![0u8; bytes];
+        getrandom::fill(&mut buf).expect("OS CSPRNG unavailable");
+        encode_hex(&buf)
+    }
 }
 
 pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {

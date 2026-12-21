@@ -718,12 +718,27 @@ children (
                 title "Avoid blocking runtime probes and props cloning in JsBridge"
                 kind @perf
                 deps (islands.js-server-bridge)
+                sealed true
                 log (
                     {
                         at 2026-12-21T16:05:14.051767Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "crates/frosh-server/src/js_bridge.rs: avoid running blocking std::process::Command probes inside async ensure_worker while holding the worker mutex, and borrow &Value in BridgeRequest<'a> instead of cloning props in render_island."
+                    }
+
+                    {
+                        at 2026-12-21T17:19:58.204757Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-21T17:21:03.863122Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }
@@ -1127,12 +1142,27 @@ children (
                 title "Eliminate per-request format! allocations in otel random_hex and trailing_slashes prefix matching"
                 kind @perf
                 deps (runtime-net.otel app.trailing-slashes)
+                sealed true
                 log (
                     {
                         at 2026-12-21T16:05:14.089202Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "crates/frosh-server/src/otel.rs (random_hex), crates/frosh-server/src/security/mod.rs (random_hex), crates/frosh-server/src/security/trailing_slashes.rs (matches_excluded_prefix): replace per-byte format! loops with stack hex buffers/lookup table and replace format!(\"{norm}/\") with strip_prefix."
+                    }
+
+                    {
+                        at 2026-12-21T17:19:58.315796Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-21T17:21:03.984634Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

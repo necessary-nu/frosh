@@ -192,6 +192,9 @@ assertions (
     {id cli.module-size-hygiene, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:15:18.242578Z}
     {id partials.vdom-disposal, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:27:07.628316Z}
     {id cli-relative-project-dir, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:47:58.671863Z}
+    {id ssr.shared-layout-chains, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:49:46.857927Z}
+    {id ssr.zero-alloc-active-links, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:49:47.012044Z}
+    {id islands.lazy-wasm-client-nav, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:49:47.164243Z}
 )
 
 impl_evidence (

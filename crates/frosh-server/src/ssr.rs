@@ -195,9 +195,7 @@ impl ClientBootConfig {
             body.push_str("installClientNav(window);");
         }
 
-        if (has_rust_islands || has_client_nav)
-            && let Some(ref wasm_js) = self.wasm_js
-        {
+        if has_rust_islands && let Some(ref wasm_js) = self.wasm_js {
             body.push_str(&format!(
                 "import init,{{frosh_hydrate_document,frosh_hydrate_root}}from\"{wasm_js}\";"
             ));
@@ -207,9 +205,15 @@ impl ClientBootConfig {
                 body.push_str("await init();");
             }
             body.push_str("window.__froshHydrateRoot=(r,s)=>frosh_hydrate_root(r,s);");
-            if has_rust_islands {
-                body.push_str("frosh_hydrate_document();");
-            }
+            body.push_str("frosh_hydrate_document();");
+        } else if has_client_nav && let Some(ref wasm_js) = self.wasm_js {
+            let init_arg = match self.wasm_bg {
+                Some(ref wasm_bg) => format!("{{module_or_path:\"{wasm_bg}\"}}"),
+                None => String::new(),
+            };
+            body.push_str(&format!(
+                "let __w;window.__froshHydrateRoot=async(r,s)=>{{if(!__w)__w=import(\"{wasm_js}\").then(async m=>{{await m.default({init_arg});m.frosh_hydrate_document();return m;}});return(await __w).frosh_hydrate_root(r,s);}};"
+            ));
         }
 
         if has_js_islands {
@@ -698,6 +702,8 @@ mod tests {
         assert!(nav_html.contains("/_frosh/app_bg.wasm?__frosh=ws789"));
         assert!(nav_html.contains("window.__froshHydrateRoot="));
         assert!(nav_html.contains("installClientNav(window)"));
+        assert!(nav_html.contains("import(\"/_frosh/app.js?__frosh=js456\")"));
+        assert!(!nav_html.contains("import init,"));
     }
 
     // [spec:frosh:req:ssr.context-layouts/test]

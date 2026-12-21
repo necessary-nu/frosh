@@ -1,16 +1,18 @@
-fn normalize_pathname(path: &str) -> String {
+use std::borrow::Cow;
+
+fn normalize_pathname(path: &str) -> Cow<'_, str> {
     let without_frag = path.split('#').next().unwrap_or("");
     let without_query = without_frag.split('?').next().unwrap_or("");
     if without_query.is_empty() || without_query == "/" {
-        return "/".to_owned();
+        return Cow::Borrowed("/");
     }
     let trimmed = without_query.trim_end_matches('/');
     if trimmed.is_empty() {
-        "/".to_owned()
+        Cow::Borrowed("/")
     } else if trimmed.starts_with('/') {
-        trimmed.to_owned()
+        Cow::Borrowed(trimmed)
     } else {
-        format!("/{trimmed}")
+        Cow::Owned(format!("/{trimmed}"))
     }
 }
 

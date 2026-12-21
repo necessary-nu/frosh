@@ -325,13 +325,12 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for AppEndpoint<S> {
             req.extensions_mut().insert(Arc::clone(boot));
         }
         let info = ConnectionInfo::from_request(&req, self.trust_proxy);
-        let needs_fallback = self.on_error.is_some() || self.not_found.is_some();
-        let (state_slot, head_snap) = if needs_fallback {
+        let fallback_snap = if self.on_error.is_some() || self.not_found.is_some() {
             let slot = ErrorStateSlot(Arc::new(std::sync::Mutex::new(None)));
             req.extensions_mut().insert(slot.clone());
-            (Some(slot), Some(RequestHeadSnap::capture(&req)))
+            Some((slot, RequestHeadSnap::capture(&req), info.clone()))
         } else {
-            (None, None)
+            None
         };
 
         let next = Next::new(Arc::clone(&self.middlewares), Arc::clone(&self.terminal));
@@ -339,7 +338,7 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for AppEndpoint<S> {
             .run(
                 req,
                 self.initial_state.clone(),
-                info.clone(),
+                info,
                 self.layouts.clone(),
                 self.rsx_layouts.clone(),
             )
@@ -347,14 +346,12 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for AppEndpoint<S> {
         {
             Ok(resp) => Ok(resp),
             Err(err) => {
-                if !needs_fallback {
+                let Some((state_slot, snap, fallback_info)) = fallback_snap else {
                     return Err(err);
-                }
+                };
                 let latest_state = state_slot
-                    .as_ref()
-                    .and_then(ErrorStateSlot::latest)
+                    .latest()
                     .unwrap_or_else(|| self.initial_state.clone());
-                let snap = head_snap.expect("captured when fallback is configured");
                 if err.is::<poem::error::NotFoundError>()
                     && let Some(nf) = &self.not_found
                 {
@@ -362,7 +359,7 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for AppEndpoint<S> {
                     let ctx = Context::new_with_rsx(
                         nf_req,
                         latest_state.clone(),
-                        info.clone(),
+                        fallback_info.clone(),
                         self.layouts.clone(),
                         self.rsx_layouts.clone(),
                     );
@@ -374,7 +371,7 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for AppEndpoint<S> {
                                 let ctx = Context::new_with_rsx(
                                     err_req,
                                     latest_state,
-                                    info,
+                                    fallback_info,
                                     self.layouts.clone(),
                                     self.rsx_layouts.clone(),
                                 );
@@ -390,7 +387,7 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for AppEndpoint<S> {
                     let ctx = Context::new_with_rsx(
                         err_req,
                         latest_state,
-                        info,
+                        fallback_info,
                         self.layouts.clone(),
                         self.rsx_layouts.clone(),
                     );

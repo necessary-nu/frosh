@@ -254,8 +254,12 @@ impl<S: Clone + Send + Sync + 'static> Middleware<S> for OtelMiddleware {
                 return ctx.next().await;
             }
 
-            let method = ctx.req().method().as_str().to_owned();
-            let route = ctx.url().path().to_owned();
+            let sink_meta = sink.is_some().then(|| {
+                (
+                    ctx.req().method().as_str().to_owned(),
+                    ctx.url().path().to_owned(),
+                )
+            });
             let incoming_tp = ctx
                 .req()
                 .headers()
@@ -276,26 +280,46 @@ impl<S: Clone + Send + Sync + 'static> Middleware<S> for OtelMiddleware {
             let span_id = random_hex::<8>();
             let sampled = config.should_sample(parent_sampled, &trace_id);
 
-            let trace_ctx = TraceContext {
-                trace_id: trace_id.clone(),
-                span_id: span_id.clone(),
-                parent_span_id: parent_span_id.clone(),
-                sampled,
-                tracestate: tracestate.clone(),
+            let span = {
+                let method_str = ctx.req().method().as_str();
+                let route_str = ctx.url().path();
+                tracing::info_span!(
+                    "http.request",
+                    otel.name = %format_args!("{method_str} {route_str}"),
+                    service.name = %config.service_name,
+                    http.request.method = method_str,
+                    http.route = route_str,
+                    http.response.status_code = tracing::field::Empty,
+                    trace_id = %trace_id,
+                    span_id = %span_id,
+                    parent_span_id = parent_span_id.as_deref().unwrap_or(""),
+                )
             };
-            ctx.req_mut().extensions_mut().insert(trace_ctx.clone());
 
-            let span = tracing::info_span!(
-                "http.request",
-                otel.name = %format!("{method} {route}"),
-                service.name = %config.service_name,
-                http.request.method = %method,
-                http.route = %route,
-                http.response.status_code = tracing::field::Empty,
-                trace_id = %trace_id,
-                span_id = %span_id,
-                parent_span_id = parent_span_id.as_deref().unwrap_or(""),
-            );
+            let trace_ctx = TraceContext {
+                trace_id,
+                span_id,
+                parent_span_id,
+                sampled,
+                tracestate,
+            };
+            let out_traceparent = HeaderValue::from_str(&trace_ctx.to_traceparent()).ok();
+            let out_tracestate = trace_ctx
+                .tracestate
+                .as_deref()
+                .and_then(|ts| HeaderValue::from_str(ts).ok());
+
+            let sink_ids = if sink.is_some() {
+                ctx.req_mut().extensions_mut().insert(trace_ctx.clone());
+                Some((
+                    trace_ctx.trace_id,
+                    trace_ctx.span_id,
+                    trace_ctx.parent_span_id,
+                ))
+            } else {
+                ctx.req_mut().extensions_mut().insert(trace_ctx);
+                None
+            };
 
             let started = Instant::now();
             let result = SpanFuture {
@@ -311,7 +335,12 @@ impl<S: Clone + Send + Sync + 'static> Middleware<S> for OtelMiddleware {
             };
             span.record("http.response.status_code", status_code);
 
-            if let Some(sink_fn) = sink {
+            if let (
+                Some(sink_fn),
+                Some((method, route)),
+                Some((trace_id, span_id, parent_span_id)),
+            ) = (sink, sink_meta, sink_ids)
+            {
                 sink_fn(SpanRecord {
                     service_name: config.service_name.clone(),
                     method,
@@ -326,12 +355,10 @@ impl<S: Clone + Send + Sync + 'static> Middleware<S> for OtelMiddleware {
             }
 
             let mut response = result?;
-            if let Ok(val) = HeaderValue::from_str(&trace_ctx.to_traceparent()) {
+            if let Some(val) = out_traceparent {
                 response.headers_mut().insert("traceparent", val);
             }
-            if let Some(ts) = tracestate
-                && let Ok(val) = HeaderValue::from_str(&ts)
-            {
+            if let Some(val) = out_tracestate {
                 response.headers_mut().insert("tracestate", val);
             }
             Ok(response)

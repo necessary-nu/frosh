@@ -725,6 +725,10 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for FsRouterEndpoint<S> {
                 slot,
                 RequestHeadSnap::capture(&req),
                 RenderExtensionsSnap::capture(&req),
+                state.clone(),
+                info.clone(),
+                merged_layouts.clone(),
+                merged_rsx_layouts.clone(),
             ))
         } else {
             None
@@ -735,29 +739,33 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for FsRouterEndpoint<S> {
             Arc::clone(&compiled.leaf),
         );
         match next
-            .run(
-                req,
-                state.clone(),
-                info.clone(),
-                merged_layouts.clone(),
-                merged_rsx_layouts.clone(),
-            )
+            .run(req, state, info, merged_layouts, merged_rsx_layouts)
             .await
         {
             Ok(resp) => Ok(resp),
             Err(err) => {
-                if let Some(eh) = &route.error_handler {
-                    let (state_slot, head_snap, ext_snap) =
-                        error_snap.expect("captured when error_handler is set");
+                if let (
+                    Some(eh),
+                    Some((
+                        state_slot,
+                        head_snap,
+                        ext_snap,
+                        fallback_state,
+                        fallback_info,
+                        fallback_layouts,
+                        fallback_rsx_layouts,
+                    )),
+                ) = (&route.error_handler, error_snap)
+                {
                     let mut err_req = head_snap.into_request();
                     ext_snap.apply_to(&mut err_req);
-                    let latest_state = state_slot.latest().unwrap_or(state);
+                    let latest_state = state_slot.latest().unwrap_or(fallback_state);
                     let ctx = Context::new_with_rsx(
                         err_req,
                         latest_state,
-                        info,
-                        merged_layouts,
-                        merged_rsx_layouts,
+                        fallback_info,
+                        fallback_layouts,
+                        fallback_rsx_layouts,
                     );
                     eh.call(ctx, err).await
                 } else {

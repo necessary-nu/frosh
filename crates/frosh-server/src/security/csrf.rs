@@ -82,13 +82,10 @@ impl<S: Clone + Send + Sync + 'static> Middleware<S> for CsrfMiddleware {
                 .and_then(|v| v.to_str().ok())
                 .and_then(|raw| read_cookie(raw, &config.cookie_name));
 
-            let (token, created) = match existing_cookie.clone() {
-                Some(tok) if !tok.is_empty() => (tok, false),
-                _ => (random_hex(16), true),
+            let (token, created, had_existing) = match existing_cookie {
+                Some(tok) if !tok.is_empty() => (tok, false, true),
+                _ => (random_hex(16), true, false),
             };
-            ctx.req_mut()
-                .extensions_mut()
-                .insert(CsrfToken(token.clone()));
 
             if is_state_changing(ctx.req().method()) {
                 let origin = ctx
@@ -133,10 +130,9 @@ impl<S: Clone + Send + Sync + 'static> Middleware<S> for CsrfMiddleware {
                         .headers()
                         .get(&config.header_name)
                         .and_then(|v| v.to_str().ok());
-                    let valid = matches!(
-                        (existing_cookie.as_deref(), submitted),
-                        (Some(c), Some(s)) if constant_time_eq(c.as_bytes(), s.as_bytes())
-                    );
+                    let valid = had_existing
+                        && submitted
+                            .is_some_and(|s| constant_time_eq(token.as_bytes(), s.as_bytes()));
                     if !valid {
                         return Ok(Response::builder()
                             .status(StatusCode::FORBIDDEN)
@@ -145,15 +141,20 @@ impl<S: Clone + Send + Sync + 'static> Middleware<S> for CsrfMiddleware {
                 }
             }
 
-            let mut resp = ctx.next().await?;
-            if created {
+            let set_cookie_header = if created {
                 let cookie = format!(
                     "{name}={token}; Path=/; HttpOnly; SameSite=Lax",
                     name = config.cookie_name
                 );
-                if let Ok(val) = HeaderValue::from_str(&cookie) {
-                    resp.headers_mut().append(header::SET_COOKIE, val);
-                }
+                HeaderValue::from_str(&cookie).ok()
+            } else {
+                None
+            };
+            ctx.req_mut().extensions_mut().insert(CsrfToken(token));
+
+            let mut resp = ctx.next().await?;
+            if let Some(val) = set_cookie_header {
+                resp.headers_mut().append(header::SET_COOKIE, val);
             }
             Ok(resp)
         })

@@ -45,59 +45,44 @@ impl<S: Send + Sync + 'static, const N: usize> IntoMiddlewareStack<S> for [Share
 }
 
 pub struct MiddlewareGroup<S> {
-    layers: Vec<SharedMiddleware<S>>,
+    layers: Arc<[SharedMiddleware<S>]>,
 }
 
 impl<S: Clone + Send + Sync + 'static> MiddlewareGroup<S> {
     // [spec:frosh:req:routing.middleware-forms]
     pub fn new(layers: impl IntoMiddlewareStack<S>) -> Self {
         Self {
-            layers: layers.into_middleware_stack(),
+            layers: layers.into_middleware_stack().into(),
         }
     }
 
     pub fn into_layers(self) -> Vec<SharedMiddleware<S>> {
-        self.layers
+        self.layers.to_vec()
     }
 }
 
 impl<S: Clone + Send + Sync + 'static> Middleware<S> for MiddlewareGroup<S> {
     fn call(&self, ctx: Context<S>) -> BoxFuture<'static, RouteResult> {
-        let layers = self.layers.clone();
-        Box::pin(async move { run_group(layers, 0, ctx).await })
+        if self.layers.is_empty() {
+            return Box::pin(ctx.next());
+        }
+        let layers = Arc::clone(&self.layers);
+        Box::pin(async move {
+            let (req, state, info, layouts, rsx_layouts, outer_next) = ctx.into_parts();
+            let tail = GroupOuterTail {
+                outer_next: std::sync::Mutex::new(outer_next),
+            };
+            let next = crate::context::Next::new(layers, Arc::new(poem::EndpointExt::boxed(tail)));
+            next.run(req, state, info, layouts, rsx_layouts).await
+        })
     }
 }
 
-fn run_group<S: Clone + Send + Sync + 'static>(
-    layers: Vec<SharedMiddleware<S>>,
-    idx: usize,
-    ctx: Context<S>,
-) -> BoxFuture<'static, RouteResult> {
-    Box::pin(async move {
-        if idx >= layers.len() {
-            return ctx.next().await;
-        }
-        let current = Arc::clone(&layers[idx]);
-        let (req, state, info, layouts, rsx_layouts, outer_next) = ctx.into_parts();
-        let tail = GroupTail {
-            layers,
-            next_idx: idx + 1,
-            outer_next: std::sync::Mutex::new(outer_next),
-        };
-        let next =
-            crate::context::Next::new(Arc::from([]), Arc::new(poem::EndpointExt::boxed(tail)));
-        let child_ctx = Context::with_next_rsx(req, state, info, layouts, rsx_layouts, next);
-        current.call(child_ctx).await
-    })
-}
-
-struct GroupTail<S> {
-    layers: Vec<SharedMiddleware<S>>,
-    next_idx: usize,
+struct GroupOuterTail<S> {
     outer_next: std::sync::Mutex<Option<crate::context::Next<S>>>,
 }
 
-impl<S: Clone + Send + Sync + 'static> poem::Endpoint for GroupTail<S> {
+impl<S: Clone + Send + Sync + 'static> poem::Endpoint for GroupOuterTail<S> {
     type Output = poem::Response;
 
     async fn call(&self, mut req: poem::Request) -> poem::Result<Self::Output> {
@@ -112,13 +97,17 @@ impl<S: Clone + Send + Sync + 'static> poem::Endpoint for GroupTail<S> {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .take();
-        let ctx = match outer {
+        match outer {
             Some(n) => {
-                Context::with_next_rsx(req, env.state, env.info, env.layouts, env.rsx_layouts, n)
+                n.run(req, env.state, env.info, env.layouts, env.rsx_layouts)
+                    .await
             }
-            None => Context::new_with_rsx(req, env.state, env.info, env.layouts, env.rsx_layouts),
-        };
-        run_group(self.layers.clone(), self.next_idx, ctx).await
+            None => {
+                Context::new_with_rsx(req, env.state, env.info, env.layouts, env.rsx_layouts)
+                    .next()
+                    .await
+            }
+        }
     }
 }
 

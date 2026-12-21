@@ -184,12 +184,27 @@ children (
                 title "Eliminate hot-path clones in MiddlewareGroup, OtelMiddleware, CSRF, App, and FsRouter"
                 kind @perf
                 deps (app.lazy-error-fallback runtime-net.middleware-allocs)
+                sealed true
                 log (
                     {
                         at 2026-12-21T19:49:28.121595Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "crates/frosh-server/src/{middleware_list.rs,otel.rs,security/csrf.rs,app.rs,fs_routes.rs}: Arc-share MiddlewareGroup layers into a flat Next chain, cut OtelMiddleware per-request String clones, eliminate double CSRF cookie clones, and skip happy-path info/state/layout clones when error hooks are unset."
+                    }
+
+                    {
+                        at 2026-12-21T19:52:46.412932Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-21T19:54:29.057458Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

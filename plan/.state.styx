@@ -203,6 +203,7 @@ assertions (
     {id islands.boot-manifest-and-preload, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:53:44.824098Z}
     {id islands.zero-clone-wire-props, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:57:58.272559Z}
     {id ssr.safe-utf8-slicing-and-locks, kind @complete, author "brendan@necessary.nu", at 2026-12-21T19:52:21.880099Z}
+    {id app.middleware-and-request-clones, kind @complete, author "brendan@necessary.nu", at 2026-12-21T19:54:29.057458Z}
 )
 
 impl_evidence (

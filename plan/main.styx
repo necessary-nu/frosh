@@ -602,21 +602,6 @@ children (
             }
 
             {
-                id islands.hydrate-no-cbor
-                title "Drop dioxus-fullstack-core and ciborium from dioxus-web WASM hydration"
-                kind @perf
-                deps (dioxus-fork islands.hydrate)
-                log (
-                    {
-                        at 2026-12-21T16:05:14.012686Z
-                        author "brendan@necessary.nu"
-                        kind @note
-                        text "crates/frosh-client/src/registry.rs: use the necessary-nu/dioxus fork to decouple dioxus-web DOM hydration from dioxus-fullstack-core and ciborium CBOR decoding, removing the gA== <template id=\"dioxus-hydration-data\"> shim and shrinking the WASM bundle and startup memory."
-                    }
-                )
-            }
-
-            {
                 id islands.js-bridge-perf
                 title "Avoid blocking runtime probes and props cloning in JsBridge"
                 kind @perf

@@ -31,3 +31,7 @@ unicode-normalization = { workspace = true, optional = true }
 
 [dev-dependencies]
 tokio.workspace = true
+
+[lints.rust]
+dead_code = "deny"
+unused_variables = "deny"

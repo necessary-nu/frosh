@@ -178,6 +178,21 @@ children (
                     }
                 )
             }
+
+            {
+                id app.middleware-and-request-clones
+                title "Eliminate hot-path clones in MiddlewareGroup, OtelMiddleware, CSRF, App, and FsRouter"
+                kind @perf
+                deps (app.lazy-error-fallback runtime-net.middleware-allocs)
+                log (
+                    {
+                        at 2026-12-21T19:49:28.121595Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "crates/frosh-server/src/{middleware_list.rs,otel.rs,security/csrf.rs,app.rs,fs_routes.rs}: Arc-share MiddlewareGroup layers into a flat Next chain, cut OtelMiddleware per-request String clones, eliminate double CSRF cookie clones, and skip happy-path info/state/layout clones when error hooks are unset."
+                    }
+                )
+            }
         )
     }
 
@@ -445,6 +460,51 @@ children (
                         author "brendan@necessary.nu"
                         kind @status
                         text "Doing → Done (nplan complete)"
+                    }
+                )
+            }
+
+            {
+                id ssr.safe-utf8-slicing-and-locks
+                title "Fix UTF-8 slice panic in needs_doctype and harden mutex poison recovery"
+                kind @fix
+                deps (ssr.render islands.js-bridge-perf)
+                sealed true
+                log (
+                    {
+                        at 2026-12-21T19:49:28.025865Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "crates/frosh-server/src/{ssr.rs,otel.rs,js_bridge.rs,app.rs,fs_routes.rs}, crates/frosh-cli/src/{precompress.rs,runner.rs}: fix UTF-8 byte-slice panic in needs_doctype, use safe slice in OtelConfig::should_sample, recover poisoned mutexes with unwrap_or_else(|e| e.into_inner()), and replace snap.expect(...) with if let Some(...)."
+                    }
+
+                    {
+                        at 2026-12-21T19:49:28.346228Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-21T19:52:21.880099Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
+                    }
+                )
+            }
+
+            {
+                id ssr.zero-copy-noop-passes
+                title "Avoid whole-document clones on no-op SSR passes (img lock, partials, active links)"
+                kind @perf
+                deps (ssr.single-pass-html ssr.zero-alloc-active-links)
+                log (
+                    {
+                        at 2026-12-21T19:49:28.208399Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "crates/frosh-server/src/{ssr.rs,streaming.rs,fingerprint.rs,active_links.rs}, crates/frosh-core/src/partial.rs: add owned no-op fast paths (rewrite_img_locks_owned, materialize_partial_markers_owned, mark_active_links_owned) so SSR passes return the input String unchanged without allocating when no target tags exist."
                     }
                 )
             }
@@ -979,6 +1039,21 @@ children (
                         author "brendan@necessary.nu"
                         kind @status
                         text "Doing → Done (nplan complete)"
+                    }
+                )
+            }
+
+            {
+                id islands.signal-and-slot-clones
+                title "Avoid Value/id clones in SIGNAL_HUB and Rc-share FroshPageState for slotted WASM islands"
+                kind @perf
+                deps (islands.signal-sync-roundtrips partials.vdom-disposal)
+                log (
+                    {
+                        at 2026-12-21T19:49:28.276472Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "crates/frosh-core/src/signal.rs, crates/frosh-client/src/registry.rs: deserialize directly from &Value in read_hub_signal/bind_signal, avoid id.to_owned() on existing SIGNAL_HUB writes via get_mut, and share Rc<FroshPageState> for slotted WASM island revival."
                     }
                 )
             }

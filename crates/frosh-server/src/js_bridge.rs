@@ -316,11 +316,7 @@ impl JsBridge {
     }
 
     fn ensure_worker_script(&self) -> Result<PathBuf, JsBridgeError> {
-        let mut slot = self
-            .inner
-            .worker_script
-            .lock()
-            .expect("worker_script lock poisoned");
+        let mut slot = lock_unpoisoned(&self.inner.worker_script);
         if let Some(ref existing) = *slot
             && existing.is_file()
         {
@@ -395,10 +391,7 @@ impl JsBridge {
                 }
                 match serde_json::from_str::<BridgeResponse>(&line) {
                     Ok(resp) => {
-                        let tx = reader_pending
-                            .lock()
-                            .expect("pending lock poisoned")
-                            .remove(&resp.id);
+                        let tx = lock_unpoisoned(&reader_pending).remove(&resp.id);
                         if let Some(tx) = tx {
                             let payload = if resp.ok {
                                 Ok(resp.result)
@@ -416,7 +409,7 @@ impl JsBridge {
                 }
             }
             reader_alive.store(false, Ordering::Release);
-            let mut map = reader_pending.lock().expect("pending lock poisoned");
+            let mut map = lock_unpoisoned(&reader_pending);
             for (_, tx) in map.drain() {
                 let _ = tx.send(Err(JsBridgeError::WorkerExited));
             }
@@ -450,29 +443,17 @@ impl JsBridge {
         frame.push('\n');
 
         let (tx, rx) = oneshot::channel();
-        worker
-            .pending
-            .lock()
-            .expect("pending lock poisoned")
-            .insert(id, tx);
+        lock_unpoisoned(&worker.pending).insert(id, tx);
 
         {
             let mut stdin = worker.stdin.lock().await;
             if let Err(err) = stdin.write_all(frame.as_bytes()).await {
-                worker
-                    .pending
-                    .lock()
-                    .expect("pending lock poisoned")
-                    .remove(&id);
+                lock_unpoisoned(&worker.pending).remove(&id);
                 worker.alive.store(false, Ordering::Release);
                 return Err(JsBridgeError::Io(err));
             }
             if let Err(err) = stdin.flush().await {
-                worker
-                    .pending
-                    .lock()
-                    .expect("pending lock poisoned")
-                    .remove(&id);
+                lock_unpoisoned(&worker.pending).remove(&id);
                 worker.alive.store(false, Ordering::Release);
                 return Err(JsBridgeError::Io(err));
             }
@@ -483,11 +464,7 @@ impl JsBridge {
             Ok(Ok(result)) => result,
             Ok(Err(_)) => Err(JsBridgeError::WorkerExited),
             Err(_) => {
-                worker
-                    .pending
-                    .lock()
-                    .expect("pending lock poisoned")
-                    .remove(&id);
+                lock_unpoisoned(&worker.pending).remove(&id);
                 Err(JsBridgeError::Timeout(timeout))
             }
         }
@@ -571,6 +548,10 @@ impl JsBridge {
             .await?;
         Ok(true)
     }
+}
+
+fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 #[cfg(test)]
@@ -658,5 +639,38 @@ export function crash() {
         assert_eq!(recovered, 15);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn js_bridge_recovers_poisoned_mutex() -> Result<(), String> {
+        struct Report {
+            ping_ok: bool,
+        }
+
+        fn produce() -> Report {
+            let bridge = JsBridge::new(
+                JsBridgeConfig::for_project(std::env::temp_dir())
+                    .call_timeout(Duration::from_secs(5)),
+            );
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let _guard = bridge.inner.worker_script.lock().unwrap();
+                panic!("poison worker_script mutex");
+            }));
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let ping_ok = rt.block_on(async { bridge.ping().await.unwrap_or(false) });
+            Report { ping_ok }
+        }
+
+        fn assert_report(Report { ping_ok }: Report) -> Result<(), String> {
+            if !ping_ok {
+                return Err("js bridge ping should succeed after mutex poison".to_owned());
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 }

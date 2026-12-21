@@ -58,7 +58,7 @@ impl CommandRunner for SystemRunner {
                     loop {
                         if first_err
                             .lock()
-                            .expect("batch error lock poisoned")
+                            .unwrap_or_else(|e| e.into_inner())
                             .is_some()
                         {
                             break;
@@ -68,7 +68,7 @@ impl CommandRunner for SystemRunner {
                             break;
                         };
                         if let Err(err) = self.run(spec) {
-                            let mut slot = first_err.lock().expect("batch error lock poisoned");
+                            let mut slot = first_err.lock().unwrap_or_else(|e| e.into_inner());
                             if slot.is_none() {
                                 *slot = Some(err);
                             }
@@ -78,9 +78,57 @@ impl CommandRunner for SystemRunner {
                 });
             }
         });
-        if let Some(err) = first_err.into_inner().expect("batch error lock poisoned") {
+        if let Some(err) = first_err.into_inner().unwrap_or_else(|e| e.into_inner()) {
             return Err(err);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use super::{CommandRunner, CommandSpec, SystemRunner};
+
+    #[test]
+    fn system_runner_executes_batch_commands() -> Result<(), String> {
+        struct Report {
+            ok_batch: bool,
+            err_batch: bool,
+        }
+
+        fn produce() -> Report {
+            let cwd = std::env::temp_dir();
+            let make = |args: &[&str]| CommandSpec {
+                program: "sh".to_owned(),
+                args: args.iter().map(|s| (*s).to_owned()).collect(),
+                cwd: cwd.clone(),
+                env: BTreeMap::new(),
+            };
+            let ok_specs = vec![make(&["-c", "exit 0"]), make(&["-c", "exit 0"])];
+            let err_specs = vec![make(&["-c", "exit 1"]), make(&["-c", "exit 0"])];
+            Report {
+                ok_batch: SystemRunner.run_batch(&ok_specs).is_ok(),
+                err_batch: SystemRunner.run_batch(&err_specs).is_err(),
+            }
+        }
+
+        fn assert_report(
+            Report {
+                ok_batch,
+                err_batch,
+            }: Report,
+        ) -> Result<(), String> {
+            if !ok_batch {
+                return Err("passing command batch should succeed".to_owned());
+            }
+            if !err_batch {
+                return Err("failing command batch should return error".to_owned());
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 }

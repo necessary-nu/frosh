@@ -277,7 +277,10 @@ pub fn render_partial_response(
 
 fn needs_doctype(html: &str) -> bool {
     let trimmed = html.trim_start();
-    trimmed.len() >= 5 && trimmed[..5].eq_ignore_ascii_case("<html") && !trimmed.starts_with("<!")
+    trimmed
+        .as_bytes()
+        .get(..5)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"<html"))
 }
 
 fn finalize_page_html(
@@ -705,5 +708,49 @@ mod tests {
         assert!(partial_html.contains("\"KeyboardPicker\""));
         assert!(!partial_html.contains("\"UnusedChart\""));
         assert!(partial_html.contains("\"kbd_layer\""));
+    }
+
+    #[test]
+    fn needs_doctype_handles_multibyte_utf8_prefixes() -> Result<(), String> {
+        struct Report {
+            emoji: bool,
+            bom: bool,
+            html: bool,
+            doctype: bool,
+        }
+
+        fn produce() -> Report {
+            Report {
+                emoji: super::needs_doctype("🎉🦀"),
+                bom: super::needs_doctype("\u{feff}<html></html>"),
+                html: super::needs_doctype("  <HTML><body>hi</body></HTML>"),
+                doctype: super::needs_doctype("<!DOCTYPE html><html></html>"),
+            }
+        }
+
+        fn assert_report(
+            Report {
+                emoji,
+                bom,
+                html,
+                doctype,
+            }: Report,
+        ) -> Result<(), String> {
+            if emoji {
+                return Err("emoji prefix should not request doctype".to_owned());
+            }
+            if bom {
+                return Err("bom prefix should not request doctype".to_owned());
+            }
+            if !html {
+                return Err("ascii html prefix should request doctype".to_owned());
+            }
+            if doctype {
+                return Err("existing doctype should not request another".to_owned());
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 }

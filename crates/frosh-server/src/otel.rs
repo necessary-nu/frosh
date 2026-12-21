@@ -107,7 +107,7 @@ impl OtelConfig {
                 if ratio >= 1.0 {
                     return true;
                 }
-                let prefix = &trace_id[..16.min(trace_id.len())];
+                let prefix = trace_id.get(..16).unwrap_or(trace_id);
                 let bucket = u64::from_str_radix(prefix, 16).unwrap_or(0);
                 (bucket as f64 / u64::MAX as f64) < ratio
             }
@@ -446,5 +446,47 @@ mod tests {
         r2.assert_status_is_ok();
         r2.assert_header_is_not_exist("traceparent");
         assert!(disabled_spans.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn otel_sampler_handles_non_ascii_trace_ids() -> Result<(), String> {
+        struct Report {
+            non_ascii_sampled: bool,
+            zero_sampled: bool,
+            max_sampled: bool,
+        }
+
+        fn produce() -> Report {
+            let cfg = OtelConfig {
+                sampler: TraceSampler::TraceIdRatio(0.5),
+                ..OtelConfig::default()
+            };
+            Report {
+                non_ascii_sampled: cfg.should_sample(None, "a🎉🎉🎉🎉🎉"),
+                zero_sampled: cfg.should_sample(None, "0000000000000000"),
+                max_sampled: cfg.should_sample(None, "ffffffffffffffff"),
+            }
+        }
+
+        fn assert_report(
+            Report {
+                non_ascii_sampled,
+                zero_sampled,
+                max_sampled,
+            }: Report,
+        ) -> Result<(), String> {
+            if !non_ascii_sampled {
+                return Err("non-ascii trace id fallback bucket 0 should sample at 0.5".to_owned());
+            }
+            if !zero_sampled {
+                return Err("zero trace id bucket should sample at 0.5".to_owned());
+            }
+            if max_sampled {
+                return Err("max trace id bucket should not sample at 0.5".to_owned());
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 }

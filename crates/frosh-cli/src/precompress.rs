@@ -103,7 +103,7 @@ pub(crate) fn precompress_assets(
                 loop {
                     if first_err
                         .lock()
-                        .expect("precompress error lock poisoned")
+                        .unwrap_or_else(|e| e.into_inner())
                         .is_some()
                     {
                         break;
@@ -125,14 +125,11 @@ pub(crate) fn precompress_assets(
                         });
                     match outcome {
                         Ok(Some(enc)) => {
-                            *results[job_idx]
-                                .lock()
-                                .expect("precompress result lock poisoned") = Some(enc);
+                            *results[job_idx].lock().unwrap_or_else(|e| e.into_inner()) = Some(enc);
                         }
                         Ok(None) => {}
                         Err(err) => {
-                            let mut slot =
-                                first_err.lock().expect("precompress error lock poisoned");
+                            let mut slot = first_err.lock().unwrap_or_else(|e| e.into_inner());
                             if slot.is_none() {
                                 *slot = Some(err);
                             }
@@ -144,17 +141,14 @@ pub(crate) fn precompress_assets(
         }
     });
 
-    if let Some(err) = first_err
-        .into_inner()
-        .expect("precompress error lock poisoned")
-    {
+    if let Some(err) = first_err.into_inner().unwrap_or_else(|e| e.into_inner()) {
         return Err(err);
     }
 
     for (job_idx, (target_idx, _)) in jobs.iter().enumerate() {
         if let Some(enc) = results[job_idx]
             .lock()
-            .expect("precompress result lock poisoned")
+            .unwrap_or_else(|e| e.into_inner())
             .take()
             && let Some(entry) = manifest.entries.get_mut(&targets[*target_idx].url_path)
         {
@@ -182,4 +176,92 @@ fn compress_at_best(bytes: &[u8], encoding: ContentEncoding) -> io::Result<Vec<u
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use crate::build::{BuildManifest, ManifestEntry};
+
+    use super::precompress_assets;
+
+    #[test]
+    fn precompress_assets_writes_compressed_siblings() -> Result<(), String> {
+        struct Report {
+            ok: bool,
+            has_br: bool,
+            has_gz: bool,
+            br_exists: bool,
+            gz_exists: bool,
+        }
+
+        fn produce() -> Report {
+            let unique = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let dir = std::env::temp_dir().join(format!("frosh-precompress-test-{unique}"));
+            let _ = fs::create_dir_all(&dir);
+            let body = "console.log('frosh precompress test payload');\n".repeat(80);
+            let hashed_rel = "app.abc123.js";
+            let asset_path = dir.join(hashed_rel);
+            fs::write(&asset_path, body.as_bytes()).unwrap();
+
+            let mut entries = BTreeMap::new();
+            entries.insert(
+                "/app.js".to_owned(),
+                ManifestEntry {
+                    hashed_path: format!("/{hashed_rel}"),
+                    hash: "abc123".to_owned(),
+                    size: body.len(),
+                    encodings: Vec::new(),
+                },
+            );
+            let mut manifest = BuildManifest { entries };
+
+            let ok = precompress_assets(&dir, &mut manifest).is_ok();
+            let encodings = manifest
+                .entries
+                .get("/app.js")
+                .map(|e| e.encodings.clone())
+                .unwrap_or_default();
+            let br_exists = dir.join(format!("{hashed_rel}.br")).is_file();
+            let gz_exists = dir.join(format!("{hashed_rel}.gz")).is_file();
+            let _ = fs::remove_dir_all(&dir);
+
+            Report {
+                ok,
+                has_br: encodings.iter().any(|e| e == "br"),
+                has_gz: encodings.iter().any(|e| e == "gzip"),
+                br_exists,
+                gz_exists,
+            }
+        }
+
+        fn assert_report(
+            Report {
+                ok,
+                has_br,
+                has_gz,
+                br_exists,
+                gz_exists,
+            }: Report,
+        ) -> Result<(), String> {
+            if !ok {
+                return Err("precompress_assets returned an error".to_owned());
+            }
+            if !has_br || !br_exists {
+                return Err("expected brotli encoding and .br sibling".to_owned());
+            }
+            if !has_gz || !gz_exists {
+                return Err("expected gzip encoding and .gz sibling".to_owned());
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
 }

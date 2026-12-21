@@ -17,3 +17,7 @@ frosh-server = { workspace = true }
 notify = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+
+[lints.rust]
+dead_code = "deny"
+unused_variables = "deny"

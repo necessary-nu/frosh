@@ -19,9 +19,21 @@ pub fn Document(
 }
 
 pub fn unwrap_document_element(html: String) -> String {
-    if !html.contains("<frosh-html") {
+    let Some(open_pos) = html.find("<frosh-html") else {
         return html;
+    };
+    const OPEN: &str = "<frosh-html";
+    const CLOSE: &str = "</frosh-html>";
+    let mut out = String::with_capacity(html.len() + 16);
+    out.push_str(&html[..open_pos]);
+    out.push_str("<!DOCTYPE html><html");
+    let mut pos = open_pos + OPEN.len();
+    while let Some(rel_close) = html[pos..].find(CLOSE) {
+        let close_pos = pos + rel_close;
+        out.push_str(&html[pos..close_pos]);
+        out.push_str("</html>");
+        pos = close_pos + CLOSE.len();
     }
-    html.replacen("<frosh-html", "<!DOCTYPE html><html", 1)
-        .replace("</frosh-html>", "</html>")
+    out.push_str(&html[pos..]);
+    out
 }

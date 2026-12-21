@@ -262,12 +262,34 @@ children (
                 title "Reuse markdawn Highlighter across Markdown renders instead of rebuilding grammars per call"
                 kind @perf
                 deps (ssr.markdown)
+                sealed true
                 log (
                     {
                         at 2026-12-21T16:05:13.855216Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "crates/frosh-server/src/markdown.rs (render_html_and_toc, render_markdown_element): cache or pool markdawn::Highlighter (OnceLock or thread_local!) so tree-sitter grammars and queries are not rebuilt on every Markdown render."
+                    }
+
+                    {
+                        at 2026-12-21T16:57:03.350186Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-21T16:58:23.363716Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Verified markdawn 152c827 already shares compiled tree-sitter grammars via OnceLock<Registry> inside Highlighter::new(). Added AST/source checks in markdown.rs so documents without language-tagged code blocks skip Highlighter::new() entirely and pre-size html_out."
+                    }
+
+                    {
+                        at 2026-12-21T16:59:48.939239Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }
@@ -282,12 +304,27 @@ children (
                     partials.server
                     assets.fingerprint
                 )
+                sealed true
                 log (
                     {
                         at 2026-12-21T16:05:13.89375Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "crates/frosh-server/src/ssr.rs, crates/frosh-core/src/{head.rs,island.rs,partial.rs,document.rs}, crates/frosh-server/src/{fingerprint.rs,active_links.rs}: remove full-HTML body_stripped.to_ascii_lowercase() copy in inject_head_into_document; replace looped replacen in collect_islands and rebase_slot_islands with single linear scans; coalesce tail insertions (slots, state script, boot script, doctype); write directly to output buffers in rewrite_img_locks and mark_active_links."
+                    }
+
+                    {
+                        at 2026-12-21T16:57:03.491363Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-21T16:59:49.14901Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

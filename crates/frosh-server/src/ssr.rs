@@ -7,7 +7,9 @@ use dioxus::prelude::Element;
 use frosh_core::head::{
     deduplicate_head_elements, extract_head_templates, inject_head_into_document,
 };
-use frosh_core::island::{FroshPageState, collect_islands, inject_state_script};
+use frosh_core::island::{
+    FroshPageState, collect_islands, format_state_script, inject_state_script,
+};
 use frosh_core::partial::{materialize_partial_markers, parse_partial_regions};
 use poem::Response;
 use poem::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
@@ -381,28 +383,26 @@ pub fn render_page_with_assets(
         None => wrapped,
     };
     let with_head = inject_head_into_document(with_active);
-    let with_state = inject_state_script(with_head, &collected.state);
-    let has_client_nav = with_state.contains("f-client-nav");
+    let has_client_nav = with_head.contains("f-client-nav");
     let effective_boot = options
         .client_boot
         .as_ref()
         .cloned()
         .or_else(|| ClientBootConfig::from_manifest(assets));
-    let full_html = match effective_boot.and_then(|cfg| {
+    let state_script = format_state_script(&collected.state);
+    let boot_script = effective_boot.and_then(|cfg| {
         cfg.render_boot_script_for_state(
             &collected.state,
             has_client_nav,
             options.csp_nonce.as_deref(),
         )
-    }) {
-        Some(script) => inject_before_body_end(with_state, &script),
-        None => with_state,
-    };
-    let full_html = if options.ensure_doctype {
-        ensure_doctype(full_html)
-    } else {
-        full_html
-    };
+    });
+    let full_html = finalize_page_html(
+        with_head,
+        state_script.as_deref(),
+        boot_script.as_deref(),
+        options.ensure_doctype,
+    );
     append_vary_partial(&mut options.headers);
     let mut builder = Response::builder()
         .status(options.status)
@@ -457,28 +457,42 @@ pub fn render_partial_response(
     builder.body(final_html)
 }
 
-fn ensure_doctype(html: String) -> String {
+fn needs_doctype(html: &str) -> bool {
     let trimmed = html.trim_start();
-    if trimmed.len() >= 5
-        && trimmed[..5].eq_ignore_ascii_case("<html")
-        && !trimmed.starts_with("<!")
-    {
-        format!("<!DOCTYPE html>{html}")
-    } else {
-        html
-    }
+    trimmed.len() >= 5 && trimmed[..5].eq_ignore_ascii_case("<html") && !trimmed.starts_with("<!")
 }
 
-fn inject_before_body_end(html: String, snippet: &str) -> String {
-    if let Some(pos) = html.rfind("</body>") {
-        let mut out = String::with_capacity(html.len() + snippet.len());
-        out.push_str(&html[..pos]);
-        out.push_str(snippet);
-        out.push_str(&html[pos..]);
-        out
-    } else {
-        format!("{html}{snippet}")
+fn finalize_page_html(
+    html: String,
+    state_script: Option<&str>,
+    boot_script: Option<&str>,
+    ensure_doctype: bool,
+) -> String {
+    let add_doctype = ensure_doctype && needs_doctype(&html);
+    let state_str = state_script.unwrap_or("");
+    let boot_str = boot_script.unwrap_or("");
+    if !add_doctype && state_str.is_empty() && boot_str.is_empty() {
+        return html;
     }
+
+    let doctype = if add_doctype { "<!DOCTYPE html>" } else { "" };
+    let mut out =
+        String::with_capacity(doctype.len() + html.len() + state_str.len() + boot_str.len());
+    out.push_str(doctype);
+
+    if (!state_str.is_empty() || !boot_str.is_empty())
+        && let Some(pos) = html.rfind("</body>")
+    {
+        out.push_str(&html[..pos]);
+        out.push_str(state_str);
+        out.push_str(boot_str);
+        out.push_str(&html[pos..]);
+    } else {
+        out.push_str(&html);
+        out.push_str(state_str);
+        out.push_str(boot_str);
+    }
+    out
 }
 
 #[cfg(test)]

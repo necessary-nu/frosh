@@ -44,33 +44,39 @@ pub fn Partial(name: String, #[props(default)] mode: PartialMode, children: Elem
     }
 }
 
+const PARTIAL_TPL_COMMON: &str = "<template data-frosh-partial-";
 const OPEN_TPL_PREFIX: &str = "<template data-frosh-partial-open=\"";
 const OPEN_TPL_SUFFIX: &str = "\"></template>";
 const CLOSE_TPL: &str = "<template data-frosh-partial-close=\"1\"></template>";
 
 // [spec:frosh:syn:partials.marker-format]
 pub fn materialize_partial_markers(html: &str) -> String {
-    if !html.contains(OPEN_TPL_PREFIX) && !html.contains(CLOSE_TPL) {
+    if !html.contains(PARTIAL_TPL_COMMON) {
         return html.to_owned();
     }
     let mut out = String::with_capacity(html.len());
     let mut pos = 0;
-    while let Some(rel) = html[pos..].find(OPEN_TPL_PREFIX) {
+    while let Some(rel) = html[pos..].find(PARTIAL_TPL_COMMON) {
         let start = pos + rel;
         out.push_str(&html[pos..start]);
-        let val_start = start + OPEN_TPL_PREFIX.len();
-        let Some(rel_end) = html[val_start..].find(OPEN_TPL_SUFFIX) else {
-            out.push_str(&html[start..]);
-            return out.replace(CLOSE_TPL, "<!--/frosh-partial-->");
-        };
-        let spec = &html[val_start..val_start + rel_end];
-        out.push_str("<!--frosh-partial:");
-        out.push_str(spec);
-        out.push_str("-->");
-        pos = val_start + rel_end + OPEN_TPL_SUFFIX.len();
+        let rest = &html[start..];
+        if let Some(after_open) = rest.strip_prefix(OPEN_TPL_PREFIX)
+            && let Some(rel_end) = after_open.find(OPEN_TPL_SUFFIX)
+        {
+            out.push_str("<!--frosh-partial:");
+            out.push_str(&after_open[..rel_end]);
+            out.push_str("-->");
+            pos = start + OPEN_TPL_PREFIX.len() + rel_end + OPEN_TPL_SUFFIX.len();
+        } else if rest.starts_with(CLOSE_TPL) {
+            out.push_str("<!--/frosh-partial-->");
+            pos = start + CLOSE_TPL.len();
+        } else {
+            out.push_str(PARTIAL_TPL_COMMON);
+            pos = start + PARTIAL_TPL_COMMON.len();
+        }
     }
     out.push_str(&html[pos..]);
-    out.replace(CLOSE_TPL, "<!--/frosh-partial-->")
+    out
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -327,6 +327,42 @@ pub fn render_markdown_html(
     Ok(html)
 }
 
+fn node_has_highlighted_code_block<Ext>(node: &Node<Ext>) -> bool {
+    if let Node::CodeBlock {
+        info: Some(info), ..
+    } = node
+        && !info.trim().is_empty()
+    {
+        return true;
+    }
+    let mut found = false;
+    node.for_each_child(|child| {
+        if !found && node_has_highlighted_code_block(child) {
+            found = true;
+        }
+    });
+    found
+}
+
+fn source_has_fenced_code_with_lang(source: &str) -> bool {
+    for line in source.lines() {
+        let trimmed = line.trim_start();
+        let fence_rest = if let Some(rest) = trimmed.strip_prefix("```") {
+            Some(rest.trim_start_matches('`'))
+        } else {
+            trimmed
+                .strip_prefix("~~~")
+                .map(|rest| rest.trim_start_matches('~'))
+        };
+        if let Some(info) = fence_rest
+            && !info.trim().is_empty()
+        {
+            return true;
+        }
+    }
+    false
+}
+
 fn render_html_and_toc(
     source: &str,
     options: &MarkdownOptions,
@@ -339,7 +375,11 @@ fn render_html_and_toc(
         HtmlFilter::safe()
     };
     let mut adapter = HtmlAdapter::new().with_html_filter(filter);
-    if options.highlight {
+    if options.highlight
+        && blocks
+            .iter()
+            .any(|e| node_has_highlighted_code_block(&e.node))
+    {
         let highlighter =
             Highlighter::new().map_err(|err| MarkdownError::Highlight(err.to_string()))?;
         adapter = adapter.with_highlighter(highlighter);
@@ -347,7 +387,7 @@ fn render_html_and_toc(
 
     let mut seen = HashMap::new();
     let mut flat_headings = Vec::new();
-    let mut html_out = String::new();
+    let mut html_out = String::with_capacity(source.len());
 
     for emission in blocks {
         let heading_meta = if let Node::Heading {
@@ -402,7 +442,7 @@ pub fn render_markdown_element(
     let mut renderer = Renderer::default()
         .with_options(options.dioxus)
         .with_html_filter(filter);
-    if options.highlight {
+    if options.highlight && source_has_fenced_code_with_lang(source) {
         let highlighter =
             Highlighter::new().map_err(|err| MarkdownError::Highlight(err.to_string()))?;
         renderer = renderer.with_highlighter(highlighter);

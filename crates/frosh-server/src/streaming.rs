@@ -73,11 +73,12 @@ where
     render_page_with_assets(element, layouts, assets, options)
 }
 
-fn split_before_body_close(html: &str) -> (String, String) {
+fn split_before_body_close(mut html: String) -> (String, String) {
     if let Some(pos) = html.rfind("</body>") {
-        (html[..pos].to_owned(), html[pos..].to_owned())
+        let tail = html.split_off(pos);
+        (html, tail)
     } else {
-        (html.to_owned(), String::new())
+        (html, String::new())
     }
 }
 
@@ -108,7 +109,7 @@ where
     let wrapped = layouts.apply(locked, &options.route_config);
     let with_head = inject_head_into_document(wrapped);
     let full_shell = inject_state_script(with_head, &collected.state);
-    let (head_chunk, tail_chunk) = split_before_body_close(&full_shell);
+    let (head_chunk, tail_chunk) = split_before_body_close(full_shell);
     let pending = collector.take_pending();
 
     let (tx, rx) = mpsc::channel::<Result<Vec<u8>, std::io::Error>>(16);

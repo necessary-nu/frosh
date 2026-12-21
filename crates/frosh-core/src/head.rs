@@ -223,6 +223,15 @@ pub fn extract_head_templates(html: &str) -> (String, Vec<HeadElement>) {
     (stripped, collected)
 }
 
+fn find_ascii_case_insensitive(haystack: &str, needle_lower: &str) -> Option<usize> {
+    let h = haystack.as_bytes();
+    let n = needle_lower.as_bytes();
+    if n.is_empty() || n.len() > h.len() {
+        return None;
+    }
+    h.windows(n.len()).position(|w| w.eq_ignore_ascii_case(n))
+}
+
 // [spec:frosh:req:ssr.head-dedup]
 pub fn inject_head_into_document(html: String) -> String {
     let (body_stripped, collected) = extract_head_templates(&html);
@@ -230,35 +239,38 @@ pub fn inject_head_into_document(html: String) -> String {
         return body_stripped;
     }
 
-    let lower = body_stripped.to_ascii_lowercase();
-    if let (Some(head_open_start), Some(head_close_start)) =
-        (lower.find("<head"), lower.find("</head>"))
+    if let Some(head_open_start) = find_ascii_case_insensitive(&body_stripped, "<head")
         && let Some(rel_gt) = body_stripped[head_open_start..].find('>')
     {
         let head_inner_start = head_open_start + rel_gt + 1;
-        if head_inner_start <= head_close_start {
+        if let Some(rel_close) =
+            find_ascii_case_insensitive(&body_stripped[head_inner_start..], "</head>")
+        {
+            let head_close_start = head_inner_start + rel_close;
             let existing_inner = &body_stripped[head_inner_start..head_close_start];
             let mut combined = split_head_elements(existing_inner);
             combined.extend(collected);
             let deduped = deduplicate_head_elements(combined);
-            let mut merged_head = String::new();
-            for elem in deduped {
-                merged_head.push_str(&elem.raw);
-            }
-            let mut out = String::with_capacity(body_stripped.len() + merged_head.len());
+            let merged_len: usize = deduped.iter().map(|e| e.raw.len()).sum();
+            let mut out =
+                String::with_capacity(body_stripped.len() - existing_inner.len() + merged_len);
             out.push_str(&body_stripped[..head_inner_start]);
-            out.push_str(&merged_head);
+            for elem in deduped {
+                out.push_str(&elem.raw);
+            }
             out.push_str(&body_stripped[head_close_start..]);
             return out;
         }
     }
 
     let deduped = deduplicate_head_elements(collected);
-    let mut head_html = String::new();
+    let head_len: usize = deduped.iter().map(|e| e.raw.len()).sum();
+    let mut out = String::with_capacity(head_len + body_stripped.len());
     for elem in deduped {
-        head_html.push_str(&elem.raw);
+        out.push_str(&elem.raw);
     }
-    format!("{head_html}{body_stripped}")
+    out.push_str(&body_stripped);
+    out
 }
 
 #[cfg(test)]

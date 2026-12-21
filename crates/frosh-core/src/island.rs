@@ -168,38 +168,40 @@ mod ssr_support {
         })
     }
 
-    fn rebase_slot_islands(html: &str, islands: &[IslandInstance], offset: usize) -> String {
-        let mut out = html.to_owned();
-        for island in islands {
-            let from = format!("data-frosh-id=\"{}\"", island.id);
-            let tmp = format!("data-frosh-id=\"__rebased_{}__\"", island.id + offset);
-            out = out.replace(&from, &tmp);
+    fn rebase_attr_ids(html: &str, attr_prefix: &str, offset: usize) -> String {
+        use std::fmt::Write;
+        if !html.contains(attr_prefix) {
+            return html.to_owned();
         }
-        for island in islands {
-            let tmp = format!("data-frosh-id=\"__rebased_{}__\"", island.id + offset);
-            let to = format!("data-frosh-id=\"{}\"", island.id + offset);
-            out = out.replace(&tmp, &to);
+        let mut out = String::with_capacity(html.len() + 16);
+        let mut pos = 0;
+        while let Some(rel) = html[pos..].find(attr_prefix) {
+            let start = pos + rel;
+            let val_start = start + attr_prefix.len();
+            out.push_str(&html[pos..val_start]);
+            if let Some(rel_end) = html[val_start..].find('"')
+                && let Ok(id) = html[val_start..val_start + rel_end].parse::<usize>()
+            {
+                let _ = write!(&mut out, "{}", id + offset);
+                pos = val_start + rel_end;
+            } else {
+                pos = val_start;
+            }
         }
+        out.push_str(&html[pos..]);
         out
+    }
+
+    fn rebase_slot_islands(html: &str, _islands: &[IslandInstance], offset: usize) -> String {
+        rebase_attr_ids(html, "data-frosh-id=\"", offset)
     }
 
     fn rebase_slot_js_islands(
         html: &str,
-        js_islands: &[JsIslandInstance],
+        _js_islands: &[JsIslandInstance],
         offset: usize,
     ) -> String {
-        let mut out = html.to_owned();
-        for island in js_islands {
-            let from = format!("data-frosh-js-id=\"{}\"", island.id);
-            let tmp = format!("data-frosh-js-id=\"__rebased_{}__\"", island.id + offset);
-            out = out.replace(&from, &tmp);
-        }
-        for island in js_islands {
-            let tmp = format!("data-frosh-js-id=\"__rebased_{}__\"", island.id + offset);
-            let to = format!("data-frosh-js-id=\"{}\"", island.id + offset);
-            out = out.replace(&tmp, &to);
-        }
-        out
+        rebase_attr_ids(html, "data-frosh-js-id=\"", offset)
     }
 
     // [spec:frosh:req:islands.js-island]
@@ -251,34 +253,6 @@ mod ssr_support {
                 }
             },
         }
-    }
-
-    fn format_js_wrapper_html(island: &RenderedJsIsland) -> String {
-        let tag = island.wrapper.as_deref().unwrap_or("frosh-js-island");
-        let style_attr = if island.wrapper.is_none() {
-            " style=\"display:contents\""
-        } else {
-            ""
-        };
-        let export_attr = match &island.export {
-            Some(e) if !e.is_empty() => format!(" data-frosh-js-export=\"{}\"", escape_attr(e)),
-            _ => String::new(),
-        };
-        let ssr_attr = if island.has_ssr {
-            " data-frosh-js-ssr=\"true\""
-        } else {
-            ""
-        };
-        let key_attr = match &island.key {
-            Some(k) if !k.is_empty() => format!(" data-frosh-key=\"{}\"", escape_attr(k)),
-            _ => String::new(),
-        };
-        format!(
-            "<{tag} data-frosh-js-island=\"{module}\" data-frosh-js-id=\"{id}\"{export_attr}{ssr_attr}{key_attr}{style_attr}>{html}</{tag}>",
-            module = escape_attr(&island.module),
-            id = island.id,
-            html = island.html,
-        )
     }
 
     // [spec:frosh:req:islands.ssr-boundary+1]
@@ -343,65 +317,159 @@ mod ssr_support {
         }
     }
 
-    fn format_wrapper_html(island: &RenderedIsland) -> String {
-        let tag = island.wrapper.as_deref().unwrap_or("frosh-island");
-        let style_attr = if island.wrapper.is_none() {
-            " style=\"display:contents\""
-        } else {
-            ""
-        };
-        let key_attr = match &island.key {
-            Some(k) if !k.is_empty() => format!(" data-frosh-key=\"{}\"", escape_attr(k)),
-            _ => String::new(),
-        };
-        format!(
-            "<{tag} data-frosh-island=\"{name}\" data-frosh-id=\"{id}\"{key_attr}{style_attr}>{html}</{tag}>",
-            name = escape_attr(&island.name),
-            id = island.id,
-            html = island.html,
-        )
+    fn write_escaped_attr(out: &mut String, value: &str) {
+        if !value.contains(['&', '"', '<', '>']) {
+            out.push_str(value);
+            return;
+        }
+        for ch in value.chars() {
+            match ch {
+                '&' => out.push_str("&amp;"),
+                '"' => out.push_str("&quot;"),
+                '<' => out.push_str("&lt;"),
+                '>' => out.push_str("&gt;"),
+                other => out.push(other),
+            }
+        }
     }
 
-    fn escape_attr(value: &str) -> String {
-        value
-            .replace('&', "&amp;")
-            .replace('"', "&quot;")
-            .replace('<', "&lt;")
-            .replace('>', "&gt;")
+    fn write_wrapper_html(out: &mut String, island: &RenderedIsland) {
+        use std::fmt::Write;
+        let tag = island.wrapper.as_deref().unwrap_or("frosh-island");
+        out.push('<');
+        out.push_str(tag);
+        out.push_str(" data-frosh-island=\"");
+        write_escaped_attr(out, &island.name);
+        let _ = write!(out, "\" data-frosh-id=\"{}\"", island.id);
+        if let Some(k) = &island.key
+            && !k.is_empty()
+        {
+            out.push_str(" data-frosh-key=\"");
+            write_escaped_attr(out, k);
+            out.push('"');
+        }
+        if island.wrapper.is_none() {
+            out.push_str(" style=\"display:contents\"");
+        }
+        out.push('>');
+        out.push_str(&island.html);
+        out.push_str("</");
+        out.push_str(tag);
+        out.push('>');
+    }
+
+    fn write_js_wrapper_html(out: &mut String, island: &RenderedJsIsland) {
+        use std::fmt::Write;
+        let tag = island.wrapper.as_deref().unwrap_or("frosh-js-island");
+        out.push('<');
+        out.push_str(tag);
+        out.push_str(" data-frosh-js-island=\"");
+        write_escaped_attr(out, &island.module);
+        let _ = write!(out, "\" data-frosh-js-id=\"{}\"", island.id);
+        if let Some(e) = &island.export
+            && !e.is_empty()
+        {
+            out.push_str(" data-frosh-js-export=\"");
+            write_escaped_attr(out, e);
+            out.push('"');
+        }
+        if island.has_ssr {
+            out.push_str(" data-frosh-js-ssr=\"true\"");
+        }
+        if let Some(k) = &island.key
+            && !k.is_empty()
+        {
+            out.push_str(" data-frosh-key=\"");
+            write_escaped_attr(out, k);
+            out.push('"');
+        }
+        if island.wrapper.is_none() {
+            out.push_str(" style=\"display:contents\"");
+        }
+        out.push('>');
+        out.push_str(&island.html);
+        out.push_str("</");
+        out.push_str(tag);
+        out.push('>');
+    }
+
+    const RAW_ISLAND_PREFIX: &str = "<template data-frosh-raw-island=\"";
+    const RAW_JS_ISLAND_PREFIX: &str = "<template data-frosh-raw-js-island=\"";
+    const RAW_PLACEHOLDER_COMMON: &str = "<template data-frosh-raw-";
+    const RAW_PLACEHOLDER_SUFFIX: &str = "\"></template>";
+
+    fn expand_island_placeholders(
+        html: String,
+        rendered: &[RenderedIsland],
+        rendered_js: &[RenderedJsIsland],
+    ) -> String {
+        if rendered.is_empty() && rendered_js.is_empty() {
+            return html;
+        }
+        let extra: usize = rendered.iter().map(|i| i.html.len() + 96).sum::<usize>()
+            + rendered_js
+                .iter()
+                .map(|i| i.html.len() + 128)
+                .sum::<usize>();
+        let mut out = String::with_capacity(html.len() + extra);
+        let mut pos = 0;
+
+        while let Some(rel) = html[pos..].find(RAW_PLACEHOLDER_COMMON) {
+            let start = pos + rel;
+            out.push_str(&html[pos..start]);
+            let rest = &html[start..];
+
+            if let Some(after) = rest.strip_prefix(RAW_ISLAND_PREFIX)
+                && let Some(end_rel) = after.find(RAW_PLACEHOLDER_SUFFIX)
+                && let Ok(id) = after[..end_rel].parse::<usize>()
+                && let Ok(idx) = rendered.binary_search_by_key(&id, |i| i.id)
+            {
+                write_wrapper_html(&mut out, &rendered[idx]);
+                pos = start + RAW_ISLAND_PREFIX.len() + end_rel + RAW_PLACEHOLDER_SUFFIX.len();
+                continue;
+            }
+
+            if let Some(after) = rest.strip_prefix(RAW_JS_ISLAND_PREFIX)
+                && let Some(end_rel) = after.find(RAW_PLACEHOLDER_SUFFIX)
+                && let Ok(id) = after[..end_rel].parse::<usize>()
+                && let Ok(idx) = rendered_js.binary_search_by_key(&id, |i| i.id)
+            {
+                write_js_wrapper_html(&mut out, &rendered_js[idx]);
+                pos = start + RAW_JS_ISLAND_PREFIX.len() + end_rel + RAW_PLACEHOLDER_SUFFIX.len();
+                continue;
+            }
+
+            out.push_str(RAW_PLACEHOLDER_COMMON);
+            pos = start + RAW_PLACEHOLDER_COMMON.len();
+        }
+        out.push_str(&html[pos..]);
+        out
     }
 
     // [spec:frosh:req:islands.ssr-boundary+1]
     pub fn collect_islands<F: FnOnce() -> String>(render_fn: F) -> CollectedRender {
+        use std::fmt::Write;
         let prev = COLLECTOR.with(|cell| cell.borrow_mut().replace(IslandCollector::default()));
-        let mut html = render_fn();
+        let html = render_fn();
         let collector = COLLECTOR
             .with(|cell| std::mem::replace(&mut *cell.borrow_mut(), prev))
             .unwrap_or_default();
 
-        for island in &collector.rendered {
-            let placeholder = format!(
-                "<template data-frosh-raw-island=\"{}\"></template>",
-                island.id
-            );
-            let replacement = format_wrapper_html(island);
-            html = html.replacen(&placeholder, &replacement, 1);
-        }
-
-        for js_island in &collector.rendered_js {
-            let placeholder = format!(
-                "<template data-frosh-raw-js-island=\"{}\"></template>",
-                js_island.id
-            );
-            let replacement = format_js_wrapper_html(js_island);
-            html = html.replacen(&placeholder, &replacement, 1);
-        }
+        let mut html =
+            expand_island_placeholders(html, &collector.rendered, &collector.rendered_js);
 
         if !collector.slot_templates.is_empty() {
-            let mut templates = String::new();
+            let templates_len: usize = collector
+                .slot_templates
+                .iter()
+                .map(|(_, s)| s.len() + 44)
+                .sum();
+            let mut templates = String::with_capacity(templates_len);
             for (id, slot_html) in &collector.slot_templates {
-                templates.push_str(&format!(
+                let _ = write!(
+                    &mut templates,
                     "<template data-frosh-slot=\"{id}\">{slot_html}</template>"
-                ));
+                );
             }
             if let Some(pos) = html.rfind("</body>") {
                 let mut out = String::with_capacity(html.len() + templates.len());
@@ -420,14 +488,21 @@ mod ssr_support {
         }
     }
 
-    pub fn inject_state_script(html: String, state: &FroshPageState) -> String {
+    pub fn format_state_script(state: &FroshPageState) -> Option<String> {
         if state.is_empty() {
-            return html;
+            return None;
         }
         let json = serde_json::to_string(state).unwrap_or_else(|_| "{}".to_owned());
         let safe = escape_json_for_script(&json);
-        let script =
-            format!("<script id=\"__FROSH_STATE__\" type=\"application/json\">{safe}</script>");
+        Some(format!(
+            "<script id=\"__FROSH_STATE__\" type=\"application/json\">{safe}</script>"
+        ))
+    }
+
+    pub fn inject_state_script(html: String, state: &FroshPageState) -> String {
+        let Some(script) = format_state_script(state) else {
+            return html;
+        };
         if let Some(pos) = html.rfind("</body>") {
             let mut out = String::with_capacity(html.len() + script.len());
             out.push_str(&html[..pos]);
@@ -435,16 +510,18 @@ mod ssr_support {
             out.push_str(&html[pos..]);
             out
         } else {
-            format!("{html}{script}")
+            let mut out = html;
+            out.push_str(&script);
+            out
         }
     }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use ssr_support::{
-    CollectedRender, collect_islands, has_active_collector, inject_state_script, is_inside_island,
-    next_signal_id, register_signal_value, register_slot, render_island_boundary,
-    render_js_island_boundary,
+    CollectedRender, collect_islands, format_state_script, has_active_collector,
+    inject_state_script, is_inside_island, next_signal_id, register_signal_value, register_slot,
+    render_island_boundary, render_js_island_boundary,
 };
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

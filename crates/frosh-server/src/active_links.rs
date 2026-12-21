@@ -55,13 +55,21 @@ fn is_ancestor(link_path: &str, current_path: &str) -> bool {
         .is_some_and(|rest| rest.starts_with('/'))
 }
 
-fn append_attrs_to_tag(tag: &str, extra: &str) -> String {
+fn write_tag_with_attrs(out: &mut String, tag: &str, attrs: &[&str]) {
     if let Some(prefix) = tag.strip_suffix("/>") {
-        format!("{prefix}{extra}/>")
+        out.push_str(prefix);
+        for attr in attrs {
+            out.push_str(attr);
+        }
+        out.push_str("/>");
     } else if let Some(prefix) = tag.strip_suffix('>') {
-        format!("{prefix}{extra}>")
+        out.push_str(prefix);
+        for attr in attrs {
+            out.push_str(attr);
+        }
+        out.push('>');
     } else {
-        tag.to_owned()
+        out.push_str(tag);
     }
 }
 
@@ -72,7 +80,7 @@ pub fn mark_active_links(html: &str, current_path: &str) -> String {
         return html.to_owned();
     }
     let current = normalize_pathname(current_path);
-    let mut out = String::with_capacity(html.len());
+    let mut out = String::with_capacity(html.len() + 64);
     let mut pos = 0;
 
     while let Some(rel_start) = html[pos..].find("<a") {
@@ -99,23 +107,29 @@ pub fn mark_active_links(html: &str, current_path: &str) -> String {
         {
             let target = normalize_pathname(href);
             if target == current {
-                let mut extra = String::new();
+                let mut attrs = ["", ""];
+                let mut n = 0;
                 if !tag.contains("data-current=") {
-                    extra.push_str(" data-current=\"true\"");
+                    attrs[n] = " data-current=\"true\"";
+                    n += 1;
                 }
                 if !tag.contains("aria-current=") {
-                    extra.push_str(" aria-current=\"page\"");
+                    attrs[n] = " aria-current=\"page\"";
+                    n += 1;
                 }
-                out.push_str(&append_attrs_to_tag(tag, &extra));
+                write_tag_with_attrs(&mut out, tag, &attrs[..n]);
             } else if is_ancestor(&target, &current) {
-                let mut extra = String::new();
+                let mut attrs = ["", ""];
+                let mut n = 0;
                 if !tag.contains("data-ancestor=") {
-                    extra.push_str(" data-ancestor=\"true\"");
+                    attrs[n] = " data-ancestor=\"true\"";
+                    n += 1;
                 }
                 if !tag.contains("aria-current=") {
-                    extra.push_str(" aria-current=\"true\"");
+                    attrs[n] = " aria-current=\"true\"";
+                    n += 1;
                 }
-                out.push_str(&append_attrs_to_tag(tag, &extra));
+                write_tag_with_attrs(&mut out, tag, &attrs[..n]);
             } else {
                 out.push_str(tag);
             }

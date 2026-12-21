@@ -165,31 +165,41 @@ pub fn asset_srcset(srcset: &str) -> String {
     })
 }
 
-fn rewrite_attr(tag: &str, attr_name: &str, transform: impl Fn(&str) -> String) -> String {
-    let mut out = String::with_capacity(tag.len());
+fn write_rewritten_img_tag(out: &mut String, tag: &str, manifest: &AssetManifest) {
     let bytes = tag.as_bytes();
-    let needle = format!("{attr_name}=\"");
     let mut pos = 0;
-    while let Some(rel_idx) = tag[pos..].find(&needle) {
-        let abs_idx = pos + rel_idx;
-        let boundary_ok = abs_idx == 0 || bytes[abs_idx - 1].is_ascii_whitespace();
+    while pos < tag.len() {
+        let next_src = tag[pos..].find("src=\"").map(|i| pos + i);
+        let next_srcset = tag[pos..].find("srcset=\"").map(|i| pos + i);
+        let (attr_start, prefix_len, is_srcset) = match (next_src, next_srcset) {
+            (Some(a), Some(b)) if a <= b => (a, 5, false),
+            (Some(_), Some(b)) => (b, 8, true),
+            (Some(a), None) => (a, 5, false),
+            (None, Some(b)) => (b, 8, true),
+            (None, None) => break,
+        };
+        let boundary_ok = attr_start == 0 || bytes[attr_start - 1].is_ascii_whitespace();
+        let val_start = attr_start + prefix_len;
         if !boundary_ok {
-            out.push_str(&tag[pos..abs_idx + needle.len()]);
-            pos = abs_idx + needle.len();
+            out.push_str(&tag[pos..val_start]);
+            pos = val_start;
             continue;
         }
-        let val_start = abs_idx + needle.len();
         let Some(rel_end) = tag[val_start..].find('"') else {
             break;
         };
         let val_end = val_start + rel_end;
         out.push_str(&tag[pos..val_start]);
-        out.push_str(&transform(&tag[val_start..val_end]));
+        let val = &tag[val_start..val_end];
+        if is_srcset {
+            out.push_str(&manifest.asset_srcset(val));
+        } else {
+            out.push_str(&manifest.asset(val));
+        }
         out.push('"');
         pos = val_end + 1;
     }
     out.push_str(&tag[pos..]);
-    out
 }
 
 // [spec:frosh:req:assets.auto-img-lock]
@@ -197,7 +207,7 @@ pub fn rewrite_img_locks(html: &str, manifest: &AssetManifest) -> String {
     if manifest.is_empty() || !html.contains("<img") {
         return html.to_owned();
     }
-    let mut out = String::with_capacity(html.len());
+    let mut out = String::with_capacity(html.len() + 64);
     let mut pos = 0;
     while let Some(rel_start) = html[pos..].find("<img") {
         let start = pos + rel_start;
@@ -220,9 +230,7 @@ pub fn rewrite_img_locks(html: &str, manifest: &AssetManifest) -> String {
         if tag.contains("data-frosh-disable-lock") {
             out.push_str(tag);
         } else {
-            let step1 = rewrite_attr(tag, "src", |v| manifest.asset(v));
-            let step2 = rewrite_attr(&step1, "srcset", |v| manifest.asset_srcset(v));
-            out.push_str(&step2);
+            write_rewritten_img_tag(&mut out, tag, manifest);
         }
         pos = end;
     }

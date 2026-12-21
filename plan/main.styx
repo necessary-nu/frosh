@@ -808,12 +808,27 @@ children (
                 title "Emit shared chunks when bundling multiple JS islands"
                 kind @perf
                 deps (cli.parallel-build-and-bundles)
+                sealed true
                 log (
                     {
                         at 2026-12-21T18:04:07.845488Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "crates/frosh-cli/src/js_bundle.rs, crates/frosh-cli/src/build.rs: use multi-entry code splitting (deno bundle / bun build --splitting / esbuild --splitting) when bundling multiple JS islands so shared framework runtimes (Preact/React) ship once in a shared hashed chunk rather than per-island copies."
+                    }
+
+                    {
+                        at 2026-12-21T18:10:03.245251Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-21T18:12:21.645301Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -132,6 +132,90 @@ pub fn plan_js_bundle_command(
     }
 }
 
+// [spec:frosh:req:islands.js-bundle]
+pub fn plan_js_split_bundle_command(
+    project_dir: &Path,
+    entries: &[PathBuf],
+    out_dir: &Path,
+    bundler: JsBundler,
+    release: bool,
+) -> Option<CommandSpec> {
+    if entries.is_empty() {
+        return None;
+    }
+    let out_str = out_dir.to_string_lossy().into_owned();
+    let entry_strs: Vec<String> = entries
+        .iter()
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect();
+    match bundler {
+        JsBundler::Deno => {
+            let mut args = vec![
+                "bundle".to_owned(),
+                "--platform=browser".to_owned(),
+                "--format=esm".to_owned(),
+                "--code-splitting".to_owned(),
+            ];
+            if release {
+                args.push("--minify".to_owned());
+            }
+            if let Some(cfg) = detect_deno_config(project_dir) {
+                args.push("-c".to_owned());
+                args.push(cfg.to_string_lossy().into_owned());
+            }
+            args.push("--outdir".to_owned());
+            args.push(out_str);
+            args.extend(entry_strs);
+            Some(CommandSpec {
+                program: "deno".to_owned(),
+                args,
+                cwd: project_dir.to_path_buf(),
+                env: BTreeMap::new(),
+            })
+        }
+        JsBundler::Bun => {
+            let mut args = vec!["build".to_owned()];
+            args.extend(entry_strs);
+            args.extend([
+                "--target=browser".to_owned(),
+                "--format=esm".to_owned(),
+                "--splitting".to_owned(),
+                "--outdir".to_owned(),
+                out_str,
+            ]);
+            if release {
+                args.push("--minify".to_owned());
+            }
+            Some(CommandSpec {
+                program: "bun".to_owned(),
+                args,
+                cwd: project_dir.to_path_buf(),
+                env: BTreeMap::new(),
+            })
+        }
+        JsBundler::Esbuild => {
+            let mut args = entry_strs;
+            args.extend([
+                "--bundle".to_owned(),
+                "--format=esm".to_owned(),
+                "--platform=browser".to_owned(),
+                "--splitting".to_owned(),
+                format!("--outdir={out_str}"),
+            ]);
+            if release {
+                args.push("--minify".to_owned());
+            }
+            Some(CommandSpec {
+                program: "esbuild".to_owned(),
+                args,
+                cwd: project_dir.to_path_buf(),
+                env: BTreeMap::new(),
+            })
+        }
+        JsBundler::CopyEsm | JsBundler::Auto => None,
+    }
+}
+
 fn prepare_entry_file(
     island: &DiscoveredJsIsland,
     shim_dir: &Path,
@@ -147,15 +231,105 @@ fn prepare_entry_file(
     Ok(shim_path)
 }
 
+fn path_to_file_url(target: &Path) -> String {
+    let canonical = fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
+    let normalized = canonical.to_string_lossy().replace('\\', "/");
+    if normalized.starts_with('/') {
+        format!("file://{normalized}")
+    } else {
+        format!("file:///{normalized}")
+    }
+}
+
+fn prepare_split_entry_file(
+    island: &DiscoveredJsIsland,
+    shim_dir: &Path,
+    adapter_override: JsFrameworkAdapter,
+) -> io::Result<PathBuf> {
+    let (ext, src) = match generate_js_island_entry_shim(island, adapter_override) {
+        Some(shim_src) => ("tsx", shim_src),
+        None => {
+            let import_url = path_to_file_url(&island.source_file);
+            let has_default = fs::read_to_string(&island.source_file)
+                .is_ok_and(|src| src.contains("export default"));
+            let body = if has_default {
+                format!(
+                    "export * from {import_url:?};\n\
+                     import * as __frosh_ns from {import_url:?};\n\
+                     export default __frosh_ns.default;\n"
+                )
+            } else {
+                format!("export * from {import_url:?};\n")
+            };
+            ("js", body)
+        }
+    };
+    let entry_path = shim_dir.join(format!("{}.{ext}", island.name));
+    if let Some(parent) = entry_path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(&entry_path, src)?;
+    Ok(entry_path)
+}
+
+fn common_subdir_prefix(islands: &[DiscoveredJsIsland]) -> PathBuf {
+    let mut parts: Option<Vec<&str>> = None;
+    for island in islands {
+        let segs: Vec<&str> = island.name.split('/').collect();
+        let dir_segs = &segs[..segs.len().saturating_sub(1)];
+        match &mut parts {
+            None => parts = Some(dir_segs.to_vec()),
+            Some(common) => {
+                let len = common
+                    .iter()
+                    .zip(dir_segs.iter())
+                    .take_while(|(a, b)| a == b)
+                    .count();
+                common.truncate(len);
+            }
+        }
+    }
+    let mut prefix = PathBuf::new();
+    for seg in parts.unwrap_or_default() {
+        prefix.push(seg);
+    }
+    prefix
+}
+
+fn collect_js_outputs(dir: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
+    if !dir.is_dir() {
+        return Ok(());
+    }
+    let mut entries: Vec<PathBuf> = fs::read_dir(dir)?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .collect();
+    entries.sort();
+    for path in entries {
+        if path.is_dir() {
+            collect_js_outputs(&path, out)?;
+        } else if path.is_file() {
+            out.push(path);
+        }
+    }
+    Ok(())
+}
+
+pub(crate) struct BundledJsFile {
+    pub url_path: String,
+    pub path: PathBuf,
+    pub is_chunk: bool,
+}
+
 // [spec:frosh:req:islands.js-bundle]
-pub fn bundle_js_islands(
+pub(crate) fn bundle_js_islands_detailed(
     project_dir: &Path,
     out_dir: &Path,
     preferred_bundler: JsBundler,
     adapter_override: JsFrameworkAdapter,
     release: bool,
     runner: &dyn CommandRunner,
-) -> io::Result<Vec<(String, PathBuf)>> {
+) -> io::Result<Vec<BundledJsFile>> {
     let islands = discover_js_islands(project_dir)?;
     if islands.is_empty() {
         return Ok(Vec::new());
@@ -164,7 +338,63 @@ pub fn bundle_js_islands(
     let bundler = resolve_js_bundler(preferred_bundler);
     let js_out_dir = out_dir.join("js");
     let shim_dir = out_dir.join("js-shims");
+    if js_out_dir.exists() {
+        fs::remove_dir_all(&js_out_dir)?;
+    }
     fs::create_dir_all(&js_out_dir)?;
+
+    if bundler != JsBundler::CopyEsm && islands.len() > 1 {
+        if shim_dir.exists() {
+            fs::remove_dir_all(&shim_dir)?;
+        }
+        let mut entries = Vec::with_capacity(islands.len());
+        let mut entry_urls = BTreeSet::new();
+        let mut bundled = Vec::with_capacity(islands.len());
+        for island in &islands {
+            let entry_path = prepare_split_entry_file(island, &shim_dir, adapter_override)?;
+            entries.push(entry_path);
+            let url_path = format!("/_frosh/js/{}.js", island.name);
+            let out_file = js_out_dir.join(format!("{}.js", island.name));
+            entry_urls.insert(url_path.clone());
+            bundled.push(BundledJsFile {
+                url_path,
+                path: out_file,
+                is_chunk: false,
+            });
+        }
+        let prefix = common_subdir_prefix(&islands);
+        let bundle_out_dir = if prefix.as_os_str().is_empty() {
+            js_out_dir.clone()
+        } else {
+            let nested = js_out_dir.join(&prefix);
+            fs::create_dir_all(&nested)?;
+            nested
+        };
+        if let Some(spec) =
+            plan_js_split_bundle_command(project_dir, &entries, &bundle_out_dir, bundler, release)
+        {
+            runner.run(&spec)?;
+        }
+
+        let mut emitted = Vec::new();
+        collect_js_outputs(&js_out_dir, &mut emitted)?;
+        for path in emitted {
+            let rel = path
+                .strip_prefix(&js_out_dir)
+                .map_err(io::Error::other)?
+                .to_string_lossy()
+                .replace('\\', "/");
+            let url_path = format!("/_frosh/js/{rel}");
+            if !entry_urls.contains(&url_path) {
+                bundled.push(BundledJsFile {
+                    url_path,
+                    path,
+                    is_chunk: true,
+                });
+            }
+        }
+        return Ok(bundled);
+    }
 
     let mut bundled = Vec::with_capacity(islands.len());
     let mut batch_specs = Vec::with_capacity(islands.len());
@@ -198,7 +428,11 @@ pub fn bundle_js_islands(
                 batch_specs.push(spec);
             }
         }
-        bundled.push((url_path, out_file));
+        bundled.push(BundledJsFile {
+            url_path,
+            path: out_file,
+            is_chunk: false,
+        });
     }
 
     if !batch_specs.is_empty() {
@@ -206,6 +440,28 @@ pub fn bundle_js_islands(
     }
 
     Ok(bundled)
+}
+
+// [spec:frosh:req:islands.js-bundle]
+pub fn bundle_js_islands(
+    project_dir: &Path,
+    out_dir: &Path,
+    preferred_bundler: JsBundler,
+    adapter_override: JsFrameworkAdapter,
+    release: bool,
+    runner: &dyn CommandRunner,
+) -> io::Result<Vec<(String, PathBuf)>> {
+    Ok(bundle_js_islands_detailed(
+        project_dir,
+        out_dir,
+        preferred_bundler,
+        adapter_override,
+        release,
+        runner,
+    )?
+    .into_iter()
+    .map(|item| (item.url_path, item.path))
+    .collect())
 }
 
 #[cfg(test)]
@@ -218,12 +474,13 @@ mod tests {
 
     use frosh_build::JsFrameworkAdapter;
 
-    use super::{JsBundler, bundle_js_islands, plan_js_bundle_command};
-    use crate::build::{CommandRunner, CommandSpec};
+    use super::{
+        JsBundler, bundle_js_islands, plan_js_bundle_command, plan_js_split_bundle_command,
+    };
+    use crate::build::{CommandRunner, CommandSpec, SystemRunner};
 
     struct RecordingBundler {
         recorded: RefCell<Vec<CommandSpec>>,
-        batches: RefCell<Vec<usize>>,
     }
 
     impl CommandRunner for RecordingBundler {
@@ -233,14 +490,23 @@ mod tests {
                 && let Some(out_path) = spec.args.get(out_idx + 1)
             {
                 fs::write(out_path, "export function mount() {}\n")?;
-            }
-            Ok(())
-        }
-
-        fn run_batch(&self, specs: &[CommandSpec]) -> io::Result<()> {
-            self.batches.borrow_mut().push(specs.len());
-            for spec in specs {
-                self.run(spec)?;
+            } else if let Some(out_idx) = spec.args.iter().position(|a| a == "--outdir")
+                && let Some(out_dir) = spec.args.get(out_idx + 1)
+            {
+                let out_dir = PathBuf::from(out_dir);
+                fs::create_dir_all(&out_dir)?;
+                fs::write(out_dir.join("chunk-SHARED.js"), "export const s = 1;\n")?;
+                for entry in &spec.args[out_idx + 2..] {
+                    let stem = PathBuf::from(entry)
+                        .file_stem()
+                        .unwrap()
+                        .to_string_lossy()
+                        .into_owned();
+                    fs::write(
+                        out_dir.join(format!("{stem}.js")),
+                        "import { s } from './chunk-SHARED.js'; export function mount() { return s; }\n",
+                    )?;
+                }
             }
             Ok(())
         }
@@ -270,7 +536,6 @@ mod tests {
 
         let runner = RecordingBundler {
             recorded: RefCell::new(Vec::new()),
-            batches: RefCell::new(Vec::new()),
         };
         let outputs = bundle_js_islands(
             &dir,
@@ -282,21 +547,24 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(outputs.len(), 2);
+        assert_eq!(outputs.len(), 3);
         assert_eq!(outputs[0].0, "/_frosh/js/Chart.js");
         assert_eq!(outputs[1].0, "/_frosh/js/Widget.js");
+        assert_eq!(outputs[2].0, "/_frosh/js/chunk-SHARED.js");
         assert!(outputs[0].1.is_file());
         assert!(outputs[1].1.is_file());
-        assert_eq!(*runner.batches.borrow(), vec![2]);
+        assert!(outputs[2].1.is_file());
 
         let cmds = runner.recorded.borrow();
-        assert_eq!(cmds.len(), 2);
-        assert_eq!(cmds[1].program, "deno");
-        assert!(cmds[1].args.contains(&"bundle".to_owned()));
-        assert!(cmds[1].args.contains(&"--platform=browser".to_owned()));
-        assert!(cmds[1].args.contains(&"--minify".to_owned()));
-        assert!(cmds[1].args.iter().any(|a| a.ends_with("deno.json")));
-        assert!(cmds[1].args.iter().any(|a| a.ends_with("Widget.entry.tsx")));
+        assert_eq!(cmds.len(), 1);
+        assert_eq!(cmds[0].program, "deno");
+        assert!(cmds[0].args.contains(&"bundle".to_owned()));
+        assert!(cmds[0].args.contains(&"--platform=browser".to_owned()));
+        assert!(cmds[0].args.contains(&"--code-splitting".to_owned()));
+        assert!(cmds[0].args.contains(&"--minify".to_owned()));
+        assert!(cmds[0].args.iter().any(|a| a.ends_with("deno.json")));
+        assert!(cmds[0].args.iter().any(|a| a.ends_with("Widget.tsx")));
+        assert!(cmds[0].args.iter().any(|a| a.ends_with("Chart.tsx")));
 
         let bun_cmd = plan_js_bundle_command(
             &dir,
@@ -309,6 +577,17 @@ mod tests {
         assert_eq!(bun_cmd.program, "bun");
         assert!(bun_cmd.args.contains(&"--target=browser".to_owned()));
 
+        let bun_split = plan_js_split_bundle_command(
+            &dir,
+            &[PathBuf::from("a.ts"), PathBuf::from("b.ts")],
+            &PathBuf::from("out"),
+            JsBundler::Bun,
+            true,
+        )
+        .unwrap();
+        assert!(bun_split.args.contains(&"--splitting".to_owned()));
+        assert!(bun_split.args.contains(&"--outdir".to_owned()));
+
         let esbuild_cmd = plan_js_bundle_command(
             &dir,
             &PathBuf::from("in.ts"),
@@ -319,6 +598,17 @@ mod tests {
         .unwrap();
         assert_eq!(esbuild_cmd.program, "esbuild");
         assert!(esbuild_cmd.args.contains(&"--minify".to_owned()));
+
+        let esbuild_split = plan_js_split_bundle_command(
+            &dir,
+            &[PathBuf::from("a.ts"), PathBuf::from("b.ts")],
+            &PathBuf::from("out"),
+            JsBundler::Esbuild,
+            true,
+        )
+        .unwrap();
+        assert!(esbuild_split.args.contains(&"--splitting".to_owned()));
+        assert!(esbuild_split.args.contains(&"--outdir=out".to_owned()));
 
         let copy_dir = std::env::temp_dir().join(format!("frosh-js-copy-{unique}"));
         fs::create_dir_all(copy_dir.join("js_islands")).unwrap();
@@ -341,5 +631,61 @@ mod tests {
 
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::remove_dir_all(&copy_dir);
+    }
+
+    #[test]
+    fn deno_splitting_emits_shared_chunk() {
+        if super::resolve_js_bundler(JsBundler::Auto) != JsBundler::Deno {
+            return;
+        }
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("frosh-js-split-live-{unique}"));
+        let out = dir.join("dist");
+        fs::create_dir_all(dir.join("js_islands")).unwrap();
+        fs::write(
+            dir.join("shared.js"),
+            "export function sharedBanner(name) { return `banner:${name}`; }\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("js_islands/Alpha.js"),
+            "import { sharedBanner } from '../shared.js';\nexport function mount(el) { el.textContent = sharedBanner('alpha'); }\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("js_islands/Beta.js"),
+            "import { sharedBanner } from '../shared.js';\nexport function mount(el) { el.textContent = sharedBanner('beta'); }\n",
+        )
+        .unwrap();
+
+        let outputs = bundle_js_islands(
+            &dir,
+            &out,
+            JsBundler::Deno,
+            JsFrameworkAdapter::Auto,
+            false,
+            &SystemRunner,
+        )
+        .unwrap();
+
+        let chunk = outputs
+            .iter()
+            .find(|(url, _)| url.starts_with("/_frosh/js/chunk-"))
+            .expect("expected a shared chunk file");
+        let alpha_src = fs::read_to_string(
+            &outputs
+                .iter()
+                .find(|(url, _)| url == "/_frosh/js/Alpha.js")
+                .unwrap()
+                .1,
+        )
+        .unwrap();
+        let chunk_file = chunk.1.file_name().unwrap().to_str().unwrap();
+        assert!(alpha_src.contains(chunk_file));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -11,7 +11,7 @@ use frosh_build::{FROSH_EMBEDDED_ASSETS_ENV, JsFrameworkAdapter};
 use frosh_server::{ContentEncoding, content_hash, is_compressible_content_type, mime_from_path};
 use serde::{Deserialize, Serialize};
 
-use crate::js_bundle::{JsBundler, bundle_js_islands};
+use crate::js_bundle::{JsBundler, bundle_js_islands_detailed};
 
 pub const BUNDLED_RUNTIME_JS: &str = include_str!("../../../js/runtime.js");
 
@@ -689,7 +689,7 @@ pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result
     }
 
     // [spec:frosh:req:islands.js-bundle]
-    let bundled_js = bundle_js_islands(
+    let bundled_js = bundle_js_islands_detailed(
         &config.project_dir,
         &config.out_dir,
         config.js_bundler,
@@ -697,9 +697,15 @@ pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result
         config.release,
         runner,
     )?;
-    for (url_path, bundled_file) in &bundled_js {
-        let bytes = fs::read(bundled_file)?;
-        write_asset(&assets_dir, url_path, &bytes, false, &mut manifest)?;
+    for item in &bundled_js {
+        let bytes = fs::read(&item.path)?;
+        write_asset(
+            &assets_dir,
+            &item.url_path,
+            &bytes,
+            item.is_chunk,
+            &mut manifest,
+        )?;
     }
 
     if config.release {

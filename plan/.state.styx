@@ -184,6 +184,7 @@ assertions (
     {id assets.static-serving-perf, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:09:43.835482Z}
     {id security.csp-static-fast-path, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:09:43.967046Z}
     {id ssr.streaming-fast-path-and-cancel, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:09:44.071967Z}
+    {id islands.js-shared-chunks, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:12:21.645301Z}
 )
 
 impl_evidence (

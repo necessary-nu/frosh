@@ -31,6 +31,13 @@ pub struct ClientBootConfig {
 
 fn parse_js_island_asset_name(url_path: &str) -> Option<String> {
     let rest = url_path.strip_prefix("/_frosh/js/")?;
+    if rest
+        .rsplit('/')
+        .next()
+        .is_some_and(|file| file.starts_with("chunk-"))
+    {
+        return None;
+    }
     let stem = rest
         .strip_suffix(".js")
         .or_else(|| rest.strip_suffix(".mjs"))?;

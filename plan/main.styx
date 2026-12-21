@@ -952,6 +952,36 @@ children (
                     }
                 )
             }
+
+            {
+                id islands.zero-clone-wire-props
+                title "Serialize #[island] SSR props by reference and omit Serialize from WASM wire structs"
+                kind @perf
+                deps (islands.macro-ssr)
+                sealed true
+                log (
+                    {
+                        at 2026-12-21T18:56:41.166053Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "crates/frosh-macros/src/lib.rs: emit a borrowed #[cfg(not(target_arch = \"wasm32\"))] Serialize wire struct so SSR serializes island props without deep-cloning them, and derive only Deserialize on the owned #wire_name struct to omit unused Serialize codegen from WASM bundles."
+                    }
+
+                    {
+                        at 2026-12-21T18:56:41.270487Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-21T18:57:58.272559Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
+                    }
+                )
+            }
         )
     }
 

@@ -41,6 +41,7 @@ fn expand_island(attr: TokenStream2, item: TokenStream2) -> syn::Result<TokenStr
     let inner_name = format_ident!("__frosh_inner_{fn_name}");
     let inner_props_name = format_ident!("__frosh_inner_{fn_name}Props");
     let wire_name = format_ident!("__frosh_wire_{fn_name}");
+    let wire_ref_name = format_ident!("__frosh_wire_ref_{fn_name}");
     let hydrate_name = format_ident!("__frosh_hydrate_{fn_name}");
     let body = &func.block;
     let ret = &func.sig.output;
@@ -84,9 +85,38 @@ fn expand_island(attr: TokenStream2, item: TokenStream2) -> syn::Result<TokenStr
         ))
         .collect();
 
+    let ssr_serialize_props = if param_idents.is_empty() {
+        quote! {
+            let props_json = ::frosh::serde_json::Value::Object(
+                ::frosh::serde_json::Map::new(),
+            );
+        }
+    } else {
+        quote! {
+            let wire = #wire_ref_name {
+                #(#param_idents: &#param_idents,)*
+            };
+            let props_json = ::frosh::serde_json::to_value(&wire)
+                .expect("island props must serialize to JSON");
+        }
+    };
+
+    let ssr_wire_ref_def = if param_idents.is_empty() {
+        quote! {}
+    } else {
+        quote! {
+            #[allow(non_camel_case_types)]
+            #[derive(::frosh::serde::Serialize)]
+            #[serde(crate = "::frosh::serde")]
+            struct #wire_ref_name<'a> {
+                #(#param_idents: &'a #param_types,)*
+            }
+        }
+    };
+
     Ok(quote! {
         #[allow(non_camel_case_types)]
-        #[derive(::frosh::serde::Serialize, ::frosh::serde::Deserialize)]
+        #[derive(::frosh::serde::Deserialize)]
         #[serde(crate = "::frosh::serde")]
         #vis struct #wire_name {
             #(pub #param_idents: #param_types,)*
@@ -119,6 +149,7 @@ fn expand_island(attr: TokenStream2, item: TokenStream2) -> syn::Result<TokenStr
 
             #[cfg(not(target_arch = "wasm32"))]
             {
+                #ssr_wire_ref_def
                 if ::frosh::island::is_inside_island() {
                     let _ = frosh_key;
                     return #inner_name(#inner_props_name {
@@ -126,11 +157,7 @@ fn expand_island(attr: TokenStream2, item: TokenStream2) -> syn::Result<TokenStr
                     });
                 }
 
-                let wire = #wire_name {
-                    #(#param_idents: ::core::clone::Clone::clone(&#param_idents),)*
-                };
-                let props_json = ::frosh::serde_json::to_value(&wire)
-                    .expect("island props must serialize to JSON");
+                #ssr_serialize_props
                 let props = #inner_props_name {
                     #(#param_idents,)*
                 };
@@ -177,8 +204,23 @@ mod tests {
         .to_string();
         assert!(out.contains("__frosh_inner_Counter"));
         assert!(out.contains("__frosh_wire_Counter"));
+        assert!(out.contains("__frosh_wire_ref_Counter"));
+        assert!(!out.contains("Clone :: clone"));
         assert!(out.contains("render_island_boundary"));
         assert!(out.contains("is_inside_island"));
+
+        let empty = expand_island(
+            quote! {},
+            quote! {
+                pub fn Toggle() -> Element {
+                    rsx! { button { "toggle" } }
+                }
+            },
+        )
+        .unwrap()
+        .to_string();
+        assert!(!empty.contains("__frosh_wire_ref_Toggle"));
+        assert!(empty.contains("Map :: new ()"));
 
         let wrapped = expand_island(
             quote! { wrapper = "tbody" },

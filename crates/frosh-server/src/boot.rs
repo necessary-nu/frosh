@@ -1,0 +1,373 @@
+use std::collections::{BTreeMap, HashSet};
+use std::fs;
+use std::io;
+use std::path::Path;
+
+use frosh_core::island::FroshPageState;
+
+use crate::fingerprint::AssetManifest;
+
+// [spec:frosh:req:islands.client-boot]
+// [spec:frosh:req:islands.js-island]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClientBootConfig {
+    pub runtime_js: String,
+    pub wasm_js: Option<String>,
+    pub wasm_bg: Option<String>,
+    pub js_islands: BTreeMap<String, String>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct PreparedClientBoot {
+    pub(crate) config: ClientBootConfig,
+    full_js_manifest_json: String,
+}
+
+impl PreparedClientBoot {
+    pub(crate) fn new(config: ClientBootConfig) -> Self {
+        let full_js_manifest_json = if config.js_islands.is_empty() {
+            "{}".to_owned()
+        } else {
+            let raw = frosh_core::serde_json::to_string(&config.js_islands)
+                .unwrap_or_else(|_| "{}".to_owned());
+            frosh_core::island::escape_json_for_script(&raw)
+        };
+        Self {
+            config,
+            full_js_manifest_json,
+        }
+    }
+
+    pub(crate) fn render_boot_script_for_state(
+        &self,
+        state: &FroshPageState,
+        has_client_nav: bool,
+        csp_nonce: Option<&str>,
+    ) -> Option<String> {
+        let has_rust_islands = !state.islands.is_empty();
+        let js_modules: Vec<&str> = state.js_islands.iter().map(|i| i.module.as_str()).collect();
+        self.config.render_boot_script_parts(
+            has_rust_islands,
+            &js_modules,
+            has_client_nav,
+            csp_nonce,
+            Some(&self.full_js_manifest_json),
+        )
+    }
+
+    pub(crate) fn render_preload_links(
+        &self,
+        state: &FroshPageState,
+        has_client_nav: bool,
+    ) -> Option<String> {
+        self.config.render_preload_links(state, has_client_nav)
+    }
+}
+
+fn parse_js_island_asset_name(url_path: &str) -> Option<String> {
+    let rest = url_path.strip_prefix("/_frosh/js/")?;
+    if rest
+        .rsplit('/')
+        .next()
+        .is_some_and(|file| file.starts_with("chunk-"))
+    {
+        return None;
+    }
+    let stem = rest
+        .strip_suffix(".js")
+        .or_else(|| rest.strip_suffix(".mjs"))?;
+    if stem.is_empty() {
+        return None;
+    }
+    Some(stem.to_owned())
+}
+
+impl ClientBootConfig {
+    pub fn from_manifest(assets: &AssetManifest) -> Option<Self> {
+        let mut runtime_js = None;
+        let mut wasm_js = None;
+        let mut wasm_bg = None;
+        let mut js_islands = BTreeMap::new();
+        let mut keys: Vec<&String> = assets.iter().map(|(k, _)| k).collect();
+        keys.sort();
+        for key in keys {
+            if key == "/_frosh/runtime.js" {
+                runtime_js = Some(assets.asset(key));
+            } else if let Some(name) = parse_js_island_asset_name(key) {
+                js_islands.insert(name, assets.asset(key));
+            } else if let Some(rest) = key.strip_prefix("/_frosh/")
+                && !rest.contains('/')
+            {
+                if rest.ends_with("_bg.wasm") {
+                    wasm_bg = Some(assets.asset(key));
+                } else if rest.ends_with(".js") {
+                    wasm_js = Some(assets.asset(key));
+                }
+            }
+        }
+        if runtime_js.is_none() && wasm_js.is_none() && js_islands.is_empty() {
+            return None;
+        }
+        Some(Self {
+            runtime_js: runtime_js.unwrap_or_else(|| "/_frosh/runtime.js".to_owned()),
+            wasm_js,
+            wasm_bg,
+            js_islands,
+        })
+    }
+
+    pub fn from_build_manifest(path: &Path) -> io::Result<Self> {
+        let raw = fs::read_to_string(path)?;
+        let json: frosh_core::serde_json::Value =
+            frosh_core::serde_json::from_str(&raw).map_err(io::Error::other)?;
+        let entries = json
+            .get("entries")
+            .and_then(|v| v.as_object())
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing entries object"))?;
+
+        let mut runtime_js = "/_frosh/runtime.js".to_owned();
+        let mut wasm_js = None;
+        let mut wasm_bg = None;
+        let mut js_islands = BTreeMap::new();
+        for (url_path, entry) in entries {
+            let Some(hashed) = entry.get("hashed_path").and_then(|v| v.as_str()) else {
+                continue;
+            };
+            if url_path == "/_frosh/runtime.js" {
+                runtime_js = hashed.to_owned();
+            } else if let Some(name) = parse_js_island_asset_name(url_path) {
+                js_islands.insert(name, hashed.to_owned());
+            } else if let Some(rest) = url_path.strip_prefix("/_frosh/")
+                && !rest.contains('/')
+            {
+                if rest.ends_with("_bg.wasm") {
+                    wasm_bg = Some(hashed.to_owned());
+                } else if rest.ends_with(".js") {
+                    wasm_js = Some(hashed.to_owned());
+                }
+            }
+        }
+        Ok(Self {
+            runtime_js,
+            wasm_js,
+            wasm_bg,
+            js_islands,
+        })
+    }
+
+    pub fn render_boot_script(
+        &self,
+        has_islands: bool,
+        has_client_nav: bool,
+        csp_nonce: Option<&str>,
+    ) -> Option<String> {
+        self.render_boot_script_parts(has_islands, &[], has_client_nav, csp_nonce, None)
+    }
+
+    // [spec:frosh:req:islands.js-island]
+    pub fn render_boot_script_for_state(
+        &self,
+        state: &FroshPageState,
+        has_client_nav: bool,
+        csp_nonce: Option<&str>,
+    ) -> Option<String> {
+        let has_rust_islands = !state.islands.is_empty();
+        let js_modules: Vec<&str> = state.js_islands.iter().map(|i| i.module.as_str()).collect();
+        self.render_boot_script_parts(
+            has_rust_islands,
+            &js_modules,
+            has_client_nav,
+            csp_nonce,
+            None,
+        )
+    }
+
+    pub fn render_preload_links(
+        &self,
+        state: &FroshPageState,
+        has_client_nav: bool,
+    ) -> Option<String> {
+        let has_rust_islands = !state.islands.is_empty();
+        let has_js_islands = !state.js_islands.is_empty();
+        if !has_rust_islands && !has_js_islands && !has_client_nav {
+            return None;
+        }
+        let mut out = String::new();
+        if has_client_nav || has_js_islands {
+            out.push_str(&format!(
+                "<link rel=\"modulepreload\" href=\"{}\">",
+                self.runtime_js
+            ));
+        }
+        if has_rust_islands {
+            if let Some(ref wasm_js) = self.wasm_js {
+                out.push_str(&format!("<link rel=\"modulepreload\" href=\"{wasm_js}\">"));
+            }
+            if let Some(ref wasm_bg) = self.wasm_bg {
+                out.push_str(&format!(
+                    "<link rel=\"preload\" href=\"{wasm_bg}\" as=\"fetch\" crossorigin>"
+                ));
+            }
+        }
+        if has_js_islands {
+            let mut seen = HashSet::new();
+            for item in &state.js_islands {
+                if seen.insert(item.module.as_str())
+                    && let Some(url) = self.js_islands.get(&item.module)
+                {
+                    out.push_str(&format!("<link rel=\"modulepreload\" href=\"{url}\">"));
+                }
+            }
+        }
+        if out.is_empty() { None } else { Some(out) }
+    }
+
+    fn render_boot_script_parts(
+        &self,
+        has_rust_islands: bool,
+        js_modules: &[&str],
+        has_client_nav: bool,
+        csp_nonce: Option<&str>,
+        cached_full_manifest: Option<&str>,
+    ) -> Option<String> {
+        let has_js_islands = !js_modules.is_empty();
+        if !has_rust_islands && !has_js_islands && !has_client_nav {
+            return None;
+        }
+        let mut body = String::new();
+
+        let need_js_runtime = has_js_islands || (has_client_nav && !self.js_islands.is_empty());
+        let mut runtime_imports = Vec::new();
+        if has_client_nav {
+            runtime_imports.push("installClientNav");
+        }
+        if need_js_runtime {
+            runtime_imports.push("hydrateJsIslands");
+        }
+        if !runtime_imports.is_empty() {
+            body.push_str(&format!(
+                "import{{{}}}from\"{}\";",
+                runtime_imports.join(","),
+                self.runtime_js
+            ));
+        }
+
+        if need_js_runtime {
+            let owned_manifest;
+            let safe_manifest: &str = if has_client_nav {
+                if let Some(cached) = cached_full_manifest {
+                    cached
+                } else {
+                    let raw = frosh_core::serde_json::to_string(&self.js_islands)
+                        .unwrap_or_else(|_| "{}".to_owned());
+                    owned_manifest = frosh_core::island::escape_json_for_script(&raw);
+                    &owned_manifest
+                }
+            } else {
+                let mut active_map: BTreeMap<&str, &str> = BTreeMap::new();
+                for module in js_modules {
+                    if let Some(url) = self.js_islands.get(*module) {
+                        active_map.insert(*module, url.as_str());
+                    }
+                }
+                let raw = frosh_core::serde_json::to_string(&active_map)
+                    .unwrap_or_else(|_| "{}".to_owned());
+                owned_manifest = frosh_core::island::escape_json_for_script(&raw);
+                &owned_manifest
+            };
+            body.push_str(&format!(
+                "window.__froshJsManifest=Object.assign(window.__froshJsManifest||{{}},{safe_manifest});"
+            ));
+        }
+
+        if has_client_nav {
+            body.push_str("installClientNav(window);");
+        }
+
+        if has_rust_islands && let Some(ref wasm_js) = self.wasm_js {
+            body.push_str(&format!(
+                "import init,{{frosh_hydrate_document,frosh_hydrate_root}}from\"{wasm_js}\";"
+            ));
+            if let Some(ref wasm_bg) = self.wasm_bg {
+                body.push_str(&format!("await init({{module_or_path:\"{wasm_bg}\"}});"));
+            } else {
+                body.push_str("await init();");
+            }
+            body.push_str("window.__froshHydrateRoot=(r,s)=>frosh_hydrate_root(r,s);");
+            body.push_str("frosh_hydrate_document();");
+        } else if has_client_nav && let Some(ref wasm_js) = self.wasm_js {
+            let init_arg = match self.wasm_bg {
+                Some(ref wasm_bg) => format!("{{module_or_path:\"{wasm_bg}\"}}"),
+                None => String::new(),
+            };
+            body.push_str(&format!(
+                "let __w;window.__froshHydrateRoot=async(r,s)=>{{if(!__w)__w=import(\"{wasm_js}\").then(async m=>{{await m.default({init_arg});m.frosh_hydrate_document();return m;}});return(await __w).frosh_hydrate_root(r,s);}};"
+            ));
+        }
+
+        if has_js_islands {
+            body.push_str("await hydrateJsIslands(document,null,window.__froshJsManifest);");
+        }
+
+        if body.is_empty() {
+            return None;
+        }
+        let nonce_attr = match csp_nonce {
+            Some(n) if !n.is_empty() => format!(" nonce=\"{n}\""),
+            _ => String::new(),
+        };
+        Some(format!(
+            "<script type=\"module\"{nonce_attr}>{body}</script>"
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ClientBootConfig, PreparedClientBoot};
+    use crate::AssetManifest;
+
+    #[test]
+    fn preload_hints_match_eager_island_assets_only() {
+        let mut manifest = AssetManifest::default();
+        manifest.insert("/_frosh/runtime.js", "rt1");
+        manifest.insert("/_frosh/app.js", "js1");
+        manifest.insert("/_frosh/app_bg.wasm", "ws1");
+        manifest.insert("/_frosh/js/Chart.js", "ch1");
+        manifest.insert("/_frosh/js/Unused.js", "un1");
+        let prepared = PreparedClientBoot::new(ClientBootConfig::from_manifest(&manifest).unwrap());
+
+        let empty_state = frosh_core::island::FroshPageState::default();
+        assert!(prepared.render_preload_links(&empty_state, false).is_none());
+
+        let nav_preloads = prepared.render_preload_links(&empty_state, true).unwrap();
+        assert!(nav_preloads.contains("href=\"/_frosh/runtime.js?__frosh=rt1\""));
+        assert!(!nav_preloads.contains("app_bg.wasm"));
+
+        let mut rust_and_js = frosh_core::island::FroshPageState::default();
+        rust_and_js
+            .islands
+            .push(frosh_core::island::IslandInstance {
+                id: 0,
+                name: "Counter".to_owned(),
+                key: None,
+                props: frosh_core::serde_json::json!({}),
+            });
+        rust_and_js
+            .js_islands
+            .push(frosh_core::island::JsIslandInstance {
+                id: 0,
+                module: "Chart".to_owned(),
+                export: Some("default".to_owned()),
+                key: None,
+                props: frosh_core::serde_json::json!({}),
+            });
+        let full_preloads = prepared.render_preload_links(&rust_and_js, false).unwrap();
+        assert!(
+            full_preloads.contains("rel=\"modulepreload\" href=\"/_frosh/app.js?__frosh=js1\"")
+        );
+        assert!(full_preloads.contains("rel=\"preload\" href=\"/_frosh/app_bg.wasm?__frosh=ws1\""));
+        assert!(full_preloads.contains("href=\"/_frosh/js/Chart.js?__frosh=ch1\""));
+        assert!(!full_preloads.contains("Unused.js"));
+    }
+}

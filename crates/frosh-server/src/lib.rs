@@ -1,6 +1,7 @@
 pub mod active_links;
 mod app;
 pub mod assets;
+mod boot;
 mod compression;
 mod context;
 mod error;

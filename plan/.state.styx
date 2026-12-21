@@ -195,6 +195,7 @@ assertions (
     {id ssr.shared-layout-chains, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:49:46.857927Z}
     {id ssr.zero-alloc-active-links, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:49:47.012044Z}
     {id islands.lazy-wasm-client-nav, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:49:47.164243Z}
+    {id islands.boot-manifest-and-preload, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:53:44.824098Z}
 )
 
 impl_evidence (

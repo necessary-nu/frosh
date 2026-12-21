@@ -1,7 +1,4 @@
-use std::collections::{BTreeMap, HashSet};
-use std::fs;
-use std::io;
-use std::path::Path;
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use dioxus::prelude::Element;
@@ -16,222 +13,10 @@ use poem::Response;
 use poem::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 
 use crate::active_links::mark_active_links;
+pub use crate::boot::ClientBootConfig;
+pub(crate) use crate::boot::PreparedClientBoot;
 use crate::fingerprint::{AssetManifest, rewrite_img_locks, with_asset_manifest};
 use crate::layout::{LayoutChain, RouteConfig};
-
-// [spec:frosh:req:islands.client-boot]
-// [spec:frosh:req:islands.js-island]
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ClientBootConfig {
-    pub runtime_js: String,
-    pub wasm_js: Option<String>,
-    pub wasm_bg: Option<String>,
-    pub js_islands: BTreeMap<String, String>,
-}
-
-fn parse_js_island_asset_name(url_path: &str) -> Option<String> {
-    let rest = url_path.strip_prefix("/_frosh/js/")?;
-    if rest
-        .rsplit('/')
-        .next()
-        .is_some_and(|file| file.starts_with("chunk-"))
-    {
-        return None;
-    }
-    let stem = rest
-        .strip_suffix(".js")
-        .or_else(|| rest.strip_suffix(".mjs"))?;
-    if stem.is_empty() {
-        return None;
-    }
-    Some(stem.to_owned())
-}
-
-impl ClientBootConfig {
-    pub fn from_manifest(assets: &AssetManifest) -> Option<Self> {
-        let mut runtime_js = None;
-        let mut wasm_js = None;
-        let mut wasm_bg = None;
-        let mut js_islands = BTreeMap::new();
-        let mut keys: Vec<&String> = assets.iter().map(|(k, _)| k).collect();
-        keys.sort();
-        for key in keys {
-            if key == "/_frosh/runtime.js" {
-                runtime_js = Some(assets.asset(key));
-            } else if let Some(name) = parse_js_island_asset_name(key) {
-                js_islands.insert(name, assets.asset(key));
-            } else if let Some(rest) = key.strip_prefix("/_frosh/")
-                && !rest.contains('/')
-            {
-                if rest.ends_with("_bg.wasm") {
-                    wasm_bg = Some(assets.asset(key));
-                } else if rest.ends_with(".js") {
-                    wasm_js = Some(assets.asset(key));
-                }
-            }
-        }
-        if runtime_js.is_none() && wasm_js.is_none() && js_islands.is_empty() {
-            return None;
-        }
-        Some(Self {
-            runtime_js: runtime_js.unwrap_or_else(|| "/_frosh/runtime.js".to_owned()),
-            wasm_js,
-            wasm_bg,
-            js_islands,
-        })
-    }
-
-    pub fn from_build_manifest(path: &Path) -> io::Result<Self> {
-        let raw = fs::read_to_string(path)?;
-        let json: frosh_core::serde_json::Value =
-            frosh_core::serde_json::from_str(&raw).map_err(io::Error::other)?;
-        let entries = json
-            .get("entries")
-            .and_then(|v| v.as_object())
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing entries object"))?;
-
-        let mut runtime_js = "/_frosh/runtime.js".to_owned();
-        let mut wasm_js = None;
-        let mut wasm_bg = None;
-        let mut js_islands = BTreeMap::new();
-        for (url_path, entry) in entries {
-            let Some(hashed) = entry.get("hashed_path").and_then(|v| v.as_str()) else {
-                continue;
-            };
-            if url_path == "/_frosh/runtime.js" {
-                runtime_js = hashed.to_owned();
-            } else if let Some(name) = parse_js_island_asset_name(url_path) {
-                js_islands.insert(name, hashed.to_owned());
-            } else if let Some(rest) = url_path.strip_prefix("/_frosh/")
-                && !rest.contains('/')
-            {
-                if rest.ends_with("_bg.wasm") {
-                    wasm_bg = Some(hashed.to_owned());
-                } else if rest.ends_with(".js") {
-                    wasm_js = Some(hashed.to_owned());
-                }
-            }
-        }
-        Ok(Self {
-            runtime_js,
-            wasm_js,
-            wasm_bg,
-            js_islands,
-        })
-    }
-
-    pub fn render_boot_script(
-        &self,
-        has_islands: bool,
-        has_client_nav: bool,
-        csp_nonce: Option<&str>,
-    ) -> Option<String> {
-        self.render_boot_script_parts(has_islands, &[], has_client_nav, csp_nonce)
-    }
-
-    // [spec:frosh:req:islands.js-island]
-    pub fn render_boot_script_for_state(
-        &self,
-        state: &FroshPageState,
-        has_client_nav: bool,
-        csp_nonce: Option<&str>,
-    ) -> Option<String> {
-        let has_rust_islands = !state.islands.is_empty();
-        let js_modules: Vec<&str> = state.js_islands.iter().map(|i| i.module.as_str()).collect();
-        self.render_boot_script_parts(has_rust_islands, &js_modules, has_client_nav, csp_nonce)
-    }
-
-    fn render_boot_script_parts(
-        &self,
-        has_rust_islands: bool,
-        js_modules: &[&str],
-        has_client_nav: bool,
-        csp_nonce: Option<&str>,
-    ) -> Option<String> {
-        let has_js_islands = !js_modules.is_empty();
-        if !has_rust_islands && !has_js_islands && !has_client_nav {
-            return None;
-        }
-        let mut body = String::new();
-
-        let need_js_runtime = has_js_islands || (has_client_nav && !self.js_islands.is_empty());
-        let mut runtime_imports = Vec::new();
-        if has_client_nav {
-            runtime_imports.push("installClientNav");
-        }
-        if need_js_runtime {
-            runtime_imports.push("hydrateJsIslands");
-        }
-        if !runtime_imports.is_empty() {
-            body.push_str(&format!(
-                "import{{{}}}from\"{}\";",
-                runtime_imports.join(","),
-                self.runtime_js
-            ));
-        }
-
-        if need_js_runtime {
-            let mut active_map: BTreeMap<&str, &str> = BTreeMap::new();
-            if has_client_nav {
-                for (name, url) in &self.js_islands {
-                    active_map.insert(name.as_str(), url.as_str());
-                }
-            } else {
-                for module in js_modules {
-                    if let Some(url) = self.js_islands.get(*module) {
-                        active_map.insert(*module, url.as_str());
-                    }
-                }
-            }
-            let manifest_json =
-                frosh_core::serde_json::to_string(&active_map).unwrap_or_else(|_| "{}".to_owned());
-            let safe_manifest = frosh_core::island::escape_json_for_script(&manifest_json);
-            body.push_str(&format!(
-                "window.__froshJsManifest=Object.assign(window.__froshJsManifest||{{}},{safe_manifest});"
-            ));
-        }
-
-        if has_client_nav {
-            body.push_str("installClientNav(window);");
-        }
-
-        if has_rust_islands && let Some(ref wasm_js) = self.wasm_js {
-            body.push_str(&format!(
-                "import init,{{frosh_hydrate_document,frosh_hydrate_root}}from\"{wasm_js}\";"
-            ));
-            if let Some(ref wasm_bg) = self.wasm_bg {
-                body.push_str(&format!("await init({{module_or_path:\"{wasm_bg}\"}});"));
-            } else {
-                body.push_str("await init();");
-            }
-            body.push_str("window.__froshHydrateRoot=(r,s)=>frosh_hydrate_root(r,s);");
-            body.push_str("frosh_hydrate_document();");
-        } else if has_client_nav && let Some(ref wasm_js) = self.wasm_js {
-            let init_arg = match self.wasm_bg {
-                Some(ref wasm_bg) => format!("{{module_or_path:\"{wasm_bg}\"}}"),
-                None => String::new(),
-            };
-            body.push_str(&format!(
-                "let __w;window.__froshHydrateRoot=async(r,s)=>{{if(!__w)__w=import(\"{wasm_js}\").then(async m=>{{await m.default({init_arg});m.frosh_hydrate_document();return m;}});return(await __w).frosh_hydrate_root(r,s);}};"
-            ));
-        }
-
-        if has_js_islands {
-            body.push_str("await hydrateJsIslands(document,null,window.__froshJsManifest);");
-        }
-
-        if body.is_empty() {
-            return None;
-        }
-        let nonce_attr = match csp_nonce {
-            Some(n) if !n.is_empty() => format!(" nonce=\"{n}\""),
-            _ => String::new(),
-        };
-        Some(format!(
-            "<script type=\"module\"{nonce_attr}>{body}</script>"
-        ))
-    }
-}
 
 #[derive(Clone, Debug)]
 pub struct RenderOptions {
@@ -241,7 +26,7 @@ pub struct RenderOptions {
     pub current_path: Option<String>,
     pub csp_nonce: Option<String>,
     pub client_boot: Option<ClientBootConfig>,
-    pub(crate) shared_client_boot: Option<Arc<ClientBootConfig>>,
+    pub(crate) shared_client_boot: Option<Arc<PreparedClientBoot>>,
     pub ensure_doctype: bool,
 }
 
@@ -398,25 +183,40 @@ pub fn render_page_with_assets(
     };
     let with_head = inject_head_into_document(with_active);
     let has_client_nav = with_head.contains("f-client-nav");
-    let fallback_boot;
-    let effective_boot = if let Some(ref cfg) = options.client_boot {
-        Some(cfg)
-    } else if let Some(ref cfg) = options.shared_client_boot {
-        Some(cfg.as_ref())
-    } else {
-        fallback_boot = ClientBootConfig::from_manifest(assets);
-        fallback_boot.as_ref()
-    };
     let state_script = format_state_script(&collected.state);
-    let boot_script = effective_boot.and_then(|cfg| {
-        cfg.render_boot_script_for_state(
-            &collected.state,
-            has_client_nav,
-            options.csp_nonce.as_deref(),
+    let (boot_script, preload_links) = if let Some(ref cfg) = options.client_boot {
+        (
+            cfg.render_boot_script_for_state(
+                &collected.state,
+                has_client_nav,
+                options.csp_nonce.as_deref(),
+            ),
+            cfg.render_preload_links(&collected.state, has_client_nav),
         )
-    });
+    } else if let Some(ref prepared) = options.shared_client_boot {
+        (
+            prepared.render_boot_script_for_state(
+                &collected.state,
+                has_client_nav,
+                options.csp_nonce.as_deref(),
+            ),
+            prepared.render_preload_links(&collected.state, has_client_nav),
+        )
+    } else if let Some(cfg) = ClientBootConfig::from_manifest(assets) {
+        (
+            cfg.render_boot_script_for_state(
+                &collected.state,
+                has_client_nav,
+                options.csp_nonce.as_deref(),
+            ),
+            cfg.render_preload_links(&collected.state, has_client_nav),
+        )
+    } else {
+        (None, None)
+    };
     let full_html = finalize_page_html(
         with_head,
+        preload_links.as_deref(),
         state_script.as_deref(),
         boot_script.as_deref(),
         options.ensure_doctype,
@@ -482,33 +282,67 @@ fn needs_doctype(html: &str) -> bool {
 
 fn finalize_page_html(
     html: String,
+    preload_links: Option<&str>,
     state_script: Option<&str>,
     boot_script: Option<&str>,
     ensure_doctype: bool,
 ) -> String {
     let add_doctype = ensure_doctype && needs_doctype(&html);
+    let preload_str = preload_links.unwrap_or("");
     let state_str = state_script.unwrap_or("");
     let boot_str = boot_script.unwrap_or("");
-    if !add_doctype && state_str.is_empty() && boot_str.is_empty() {
+    let head_pos = if preload_str.is_empty() {
+        None
+    } else {
+        html.rfind("</head>")
+    };
+    let body_pos = if state_str.is_empty() && boot_str.is_empty() {
+        None
+    } else {
+        html.rfind("</body>")
+    };
+    if !add_doctype && head_pos.is_none() && state_str.is_empty() && boot_str.is_empty() {
         return html;
     }
 
     let doctype = if add_doctype { "<!DOCTYPE html>" } else { "" };
-    let mut out =
-        String::with_capacity(doctype.len() + html.len() + state_str.len() + boot_str.len());
+    let head_extra = if head_pos.is_some() {
+        preload_str.len()
+    } else {
+        0
+    };
+    let mut out = String::with_capacity(
+        doctype.len() + html.len() + head_extra + state_str.len() + boot_str.len(),
+    );
     out.push_str(doctype);
 
-    if (!state_str.is_empty() || !boot_str.is_empty())
-        && let Some(pos) = html.rfind("</body>")
-    {
-        out.push_str(&html[..pos]);
-        out.push_str(state_str);
-        out.push_str(boot_str);
-        out.push_str(&html[pos..]);
-    } else {
-        out.push_str(&html);
-        out.push_str(state_str);
-        out.push_str(boot_str);
+    match (head_pos, body_pos) {
+        (Some(hp), Some(bp)) if hp <= bp => {
+            out.push_str(&html[..hp]);
+            out.push_str(preload_str);
+            out.push_str(&html[hp..bp]);
+            out.push_str(state_str);
+            out.push_str(boot_str);
+            out.push_str(&html[bp..]);
+        }
+        (Some(hp), _) => {
+            out.push_str(&html[..hp]);
+            out.push_str(preload_str);
+            out.push_str(&html[hp..]);
+            out.push_str(state_str);
+            out.push_str(boot_str);
+        }
+        (None, Some(bp)) => {
+            out.push_str(&html[..bp]);
+            out.push_str(state_str);
+            out.push_str(boot_str);
+            out.push_str(&html[bp..]);
+        }
+        (None, None) => {
+            out.push_str(&html);
+            out.push_str(state_str);
+            out.push_str(boot_str);
+        }
     }
     out
 }

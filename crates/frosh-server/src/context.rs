@@ -14,7 +14,7 @@ use crate::fs_routes::{FromParams, MatchedParams};
 use crate::info::ConnectionInfo;
 use crate::layout::{LayoutChain, RouteConfig, RsxLayoutChain};
 use crate::security::{CspNonce, CsrfToken, LazyCspNonce};
-use crate::ssr::{ClientBootConfig, RenderOptions, render_page_with_assets};
+use crate::ssr::{ClientBootConfig, PreparedClientBoot, RenderOptions, render_page_with_assets};
 use crate::streaming::{SuspenseCollector, render_async_page, render_streaming_response};
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -431,7 +431,7 @@ impl<S: Clone + Send + Sync + 'static> Context<S> {
             options.csp_nonce = self.csp_nonce().map(ToOwned::to_owned);
         }
         if options.client_boot.is_none() && options.shared_client_boot.is_none() {
-            if let Some(shared) = self.req.extensions().get::<Arc<ClientBootConfig>>() {
+            if let Some(shared) = self.req.extensions().get::<Arc<PreparedClientBoot>>() {
                 options.shared_client_boot = Some(Arc::clone(shared));
             } else if let Some(boot) = self.req.extensions().get::<ClientBootConfig>() {
                 options.client_boot = Some(boot.clone());

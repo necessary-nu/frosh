@@ -928,12 +928,27 @@ children (
                 title "Precompute escaped JS boot manifest JSON and emit preload hints for active islands"
                 kind @perf
                 deps (islands.lazy-wasm-client-nav assets.shared-manifest-boot)
+                sealed true
                 log (
                     {
                         at 2026-12-21T18:47:58.365904Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "crates/frosh-server/src/ssr.rs: cache the pre-escaped full js_islands manifest JSON on ClientBootConfig instead of serializing and escaping per request, and emit <link rel=\"modulepreload\"> / WASM <link rel=\"preload\"> hints into <head> for active island assets."
+                    }
+
+                    {
+                        at 2026-12-21T18:50:04.373085Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-21T18:53:44.824098Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

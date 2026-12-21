@@ -18,7 +18,7 @@ use crate::fs_routes::{FsRouter, FsRouterEndpoint, MatchedParams};
 use crate::info::ConnectionInfo;
 use crate::layout::{LayoutChain, RsxLayoutChain};
 use crate::security::{CspNonce, CsrfToken, LazyCspNonce};
-use crate::ssr::ClientBootConfig;
+use crate::ssr::{ClientBootConfig, PreparedClientBoot};
 
 pub(crate) struct RequestHeadSnap {
     method: Method,
@@ -50,7 +50,7 @@ impl RequestHeadSnap {
 
 pub(crate) struct RenderExtensionsSnap {
     assets: Option<AssetManifest>,
-    shared_boot: Option<Arc<ClientBootConfig>>,
+    shared_boot: Option<Arc<PreparedClientBoot>>,
     boot: Option<ClientBootConfig>,
     csp_nonce: Option<CspNonce>,
     lazy_csp_nonce: Option<LazyCspNonce>,
@@ -64,7 +64,7 @@ impl RenderExtensionsSnap {
         let ext = req.extensions();
         Self {
             assets: ext.get::<AssetManifest>().cloned(),
-            shared_boot: ext.get::<Arc<ClientBootConfig>>().cloned(),
+            shared_boot: ext.get::<Arc<PreparedClientBoot>>().cloned(),
             boot: ext.get::<ClientBootConfig>().cloned(),
             csp_nonce: ext.get::<CspNonce>().cloned(),
             lazy_csp_nonce: ext.get::<LazyCspNonce>().cloned(),
@@ -206,7 +206,7 @@ struct AppEndpoint<S> {
     layouts: LayoutChain,
     rsx_layouts: RsxLayoutChain<S>,
     assets: AssetManifest,
-    client_boot: Option<Arc<ClientBootConfig>>,
+    client_boot: Option<Arc<PreparedClientBoot>>,
     on_error: Option<Arc<dyn ErrorHandler<S>>>,
     not_found: Option<Arc<dyn Handler<S>>>,
 }
@@ -785,6 +785,7 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
         let client_boot = self
             .client_boot
             .or_else(|| ClientBootConfig::from_manifest(&self.assets))
+            .map(PreparedClientBoot::new)
             .map(Arc::new);
 
         AppEndpoint {

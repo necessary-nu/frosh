@@ -1,20 +1,56 @@
 use std::collections::HashMap;
+use std::io;
 use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock, RwLock};
+use std::time::SystemTime;
 
 use poem::http::{HeaderValue, Method, StatusCode, header};
 use poem::{Body, Response};
+use tokio::io::AsyncReadExt;
 
 use crate::compression::{ContentEncoding, accepted_encodings, vary_on_accept_encoding};
 use crate::context::{BoxFuture, Context, Middleware, RouteResult};
 
-pub fn content_hash(bytes: &[u8]) -> String {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for &b in bytes {
-        hash ^= u64::from(b);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+const MAX_DISK_HASH_CACHE_ENTRIES: usize = 4096;
+const HASH_READ_BUFFER_BYTES: usize = 16 * 1024;
+
+struct Fnv1a(u64);
+
+impl Fnv1a {
+    fn new() -> Self {
+        Self(0xcbf2_9ce4_8422_2325)
     }
-    format!("{hash:016x}")
+
+    fn update(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 ^= u64::from(b);
+            self.0 = self.0.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+
+    fn finish(self) -> String {
+        format!("{:016x}", self.0)
+    }
+}
+
+pub fn content_hash(bytes: &[u8]) -> String {
+    let mut hasher = Fnv1a::new();
+    hasher.update(bytes);
+    hasher.finish()
+}
+
+async fn hash_file_streaming(path: &Path) -> io::Result<String> {
+    let mut file = tokio::fs::File::open(path).await?;
+    let mut hasher = Fnv1a::new();
+    let mut buf = [0u8; HASH_READ_BUFFER_BYTES];
+    loop {
+        let n = file.read(&mut buf).await?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hasher.finish())
 }
 
 pub fn mime_from_path(path: &str) -> &'static str {
@@ -161,8 +197,71 @@ impl EmbeddedAssets {
     }
 }
 
+#[derive(Clone, Debug)]
+struct CachedDiskHash {
+    len: u64,
+    modified: Option<SystemTime>,
+    hash: String,
+}
+
+struct DiskStaticState {
+    root: PathBuf,
+    canonical_root: OnceLock<PathBuf>,
+    hashes: RwLock<HashMap<PathBuf, CachedDiskHash>>,
+}
+
+impl DiskStaticState {
+    fn new(root: PathBuf) -> Self {
+        Self {
+            root,
+            canonical_root: OnceLock::new(),
+            hashes: RwLock::new(HashMap::new()),
+        }
+    }
+
+    async fn canonical_root(&self) -> io::Result<PathBuf> {
+        if let Some(root) = self.canonical_root.get() {
+            return Ok(root.clone());
+        }
+        let canon = tokio::fs::canonicalize(&self.root).await?;
+        let _ = self.canonical_root.set(canon.clone());
+        Ok(canon)
+    }
+
+    async fn file_hash(
+        &self,
+        path: &Path,
+        len: u64,
+        modified: Option<SystemTime>,
+    ) -> io::Result<String> {
+        if let Ok(cache) = self.hashes.read()
+            && let Some(entry) = cache.get(path)
+            && entry.len == len
+            && entry.modified == modified
+        {
+            return Ok(entry.hash.clone());
+        }
+
+        let hash = hash_file_streaming(path).await?;
+        if let Ok(mut cache) = self.hashes.write() {
+            if cache.len() >= MAX_DISK_HASH_CACHE_ENTRIES && !cache.contains_key(path) {
+                cache.clear();
+            }
+            cache.insert(
+                path.to_path_buf(),
+                CachedDiskHash {
+                    len,
+                    modified,
+                    hash: hash.clone(),
+                },
+            );
+        }
+        Ok(hash)
+    }
+}
+
 enum StaticSource {
-    Disk(PathBuf),
+    Disk(Arc<DiskStaticState>),
     Embedded(Arc<EmbeddedAssets>),
 }
 
@@ -203,7 +302,7 @@ fn build_asset_headers(
 impl<S: Clone + Send + Sync + 'static> Middleware<S> for StaticFilesMiddleware {
     fn call(&self, ctx: Context<S>) -> BoxFuture<'static, RouteResult> {
         let source = match &self.source {
-            StaticSource::Disk(root) => StaticSource::Disk(root.clone()),
+            StaticSource::Disk(disk) => StaticSource::Disk(Arc::clone(disk)),
             StaticSource::Embedded(map) => StaticSource::Embedded(Arc::clone(map)),
         };
 
@@ -285,11 +384,11 @@ impl<S: Clone + Send + Sync + 'static> Middleware<S> for StaticFilesMiddleware {
                     }
                     Ok(resp)
                 }
-                StaticSource::Disk(root) => {
-                    let candidate = root.join(&rel);
-                    let Ok(canon_root) = tokio::fs::canonicalize(&root).await else {
+                StaticSource::Disk(disk) => {
+                    let Ok(canon_root) = disk.canonical_root().await else {
                         return ctx.next().await;
                     };
+                    let candidate = canon_root.join(&rel);
                     let Ok(mut canon_file) = tokio::fs::canonicalize(&candidate).await else {
                         return ctx.next().await;
                     };
@@ -322,20 +421,20 @@ impl<S: Clone + Send + Sync + 'static> Middleware<S> for StaticFilesMiddleware {
                         return ctx.next().await;
                     }
 
-                    let bytes_for_hash = tokio::fs::read(&canon_file)
+                    let hash = disk
+                        .file_hash(&canon_file, meta.len(), meta.modified().ok())
                         .await
                         .map_err(poem::error::InternalServerError)?;
-                    let hash = content_hash(&bytes_for_hash);
                     let content_type = mime_from_path(&canon_file.to_string_lossy());
 
                     let mut siblings = Vec::new();
                     for enc in PRECOMPRESSED {
                         let mut path = canon_file.clone().into_os_string();
                         path.push(enc.file_suffix());
-                        if let Ok(sibling) = tokio::fs::canonicalize(&path).await
-                            && sibling.starts_with(&canon_root)
-                            && let Ok(sibling_meta) = tokio::fs::metadata(&sibling).await
+                        if let Ok(sibling_meta) = tokio::fs::metadata(&path).await
                             && sibling_meta.is_file()
+                            && let Ok(sibling) = tokio::fs::canonicalize(&path).await
+                            && sibling.starts_with(&canon_root)
                         {
                             siblings.push((enc, sibling, sibling_meta.len()));
                         }
@@ -412,7 +511,7 @@ fn mark_representation(headers: &mut poem::http::HeaderMap, encoding: Option<Con
 // [spec:frosh:req:assets.static-serving]
 pub fn static_files(dir: impl Into<PathBuf>) -> StaticFilesMiddleware {
     StaticFilesMiddleware {
-        source: StaticSource::Disk(dir.into()),
+        source: StaticSource::Disk(Arc::new(DiskStaticState::new(dir.into()))),
     }
 }
 
@@ -654,6 +753,50 @@ mod tests {
         let md = disk.get("/notes.md").send().await;
         md.assert_header(header::CONTENT_TYPE, "text/markdown; charset=utf-8");
         assert!(md.0.headers().get(header::VARY).is_none());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn disk_hash_cache_reuses_and_invalidates_hashes() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("frosh-static-cache-{unique}"));
+        fs::create_dir_all(&dir).unwrap();
+
+        let v1 = "frosh-static-chunk-".repeat(2500);
+        let file_path = dir.join("bundle.js");
+        fs::write(&file_path, &v1).unwrap();
+        let expected_v1 = format!("\"{}\"", content_hash(v1.as_bytes()));
+
+        let client = App::<()>::new()
+            .compression(false)
+            .with(static_files(&dir))
+            .test_client();
+
+        let r1 = client.get("/bundle.js").send().await;
+        r1.assert_status_is_ok();
+        r1.assert_header(header::ETAG, &expected_v1);
+        r1.assert_text(&v1).await;
+
+        let r2 = client
+            .head("/bundle.js")
+            .header(header::IF_NONE_MATCH, &expected_v1)
+            .send()
+            .await;
+        r2.assert_status(StatusCode::NOT_MODIFIED);
+
+        let v2 = format!("{v1}//updated");
+        fs::write(&file_path, &v2).unwrap();
+        let expected_v2 = format!("\"{}\"", content_hash(v2.as_bytes()));
+        assert_ne!(expected_v1, expected_v2);
+
+        let r3 = client.get("/bundle.js").send().await;
+        r3.assert_status_is_ok();
+        r3.assert_header(header::ETAG, &expected_v2);
+        r3.assert_text(&v2).await;
 
         let _ = fs::remove_dir_all(&dir);
     }

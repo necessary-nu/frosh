@@ -160,6 +160,7 @@ assertions (
     {id deps-alignment, kind @complete, author "brendan@necessary.nu", at 2026-12-12T02:29:34.068345Z}
     {id dioxus-fork, kind @doing, author "brendan@necessary.nu", at 2026-12-12T02:30:17.419188Z}
     {id app.compression-tuning, kind @complete, author "brendan@necessary.nu", at 2026-12-21T16:54:20.828635Z}
+    {id assets.disk-hash-cache, kind @complete, author "brendan@necessary.nu", at 2026-12-21T16:55:56.641504Z}
 )
 
 impl_evidence (

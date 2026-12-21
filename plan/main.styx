@@ -854,12 +854,27 @@ children (
                 title "Cache canonical root and file content hashes in StaticFilesMiddleware instead of reading full files per request"
                 kind @perf
                 deps (assets.static-files assets.precompressed)
+                sealed true
                 log (
                     {
                         at 2026-12-21T16:05:13.701423Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "crates/frosh-server/src/assets.rs (StaticFilesMiddleware::call): canonicalize root once at construction, cache (mtime, len) -> hash or reuse AssetManifest hashes instead of calling tokio::fs::read on the entire file for every request (including HEAD and 304), and avoid opening the file twice."
+                    }
+
+                    {
+                        at 2026-12-21T16:55:08.817205Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-21T16:55:56.641504Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

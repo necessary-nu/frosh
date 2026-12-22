@@ -99,6 +99,7 @@ derived_priorities (
     {id assets.scss, priority 6, derived_at 2026-12-06T19:25:38.471705Z}
     {id assets.shared-manifest-boot, priority 6, derived_at 2026-12-21T16:05:56.056638Z}
     {id assets.static-files, priority 1, derived_at 2026-12-06T16:43:30.950911Z}
+    {id assets.static-nosniff-header, priority 0, derived_at 2026-12-22T01:05:24.773192Z}
     {id assets.static-serving-perf, priority 3, derived_at 2026-12-21T18:04:17.039519Z}
     {id cli-relative-project-dir, priority 0, derived_at 2026-12-08T11:45:50.551232635Z}
     {id cli.build, priority 5, derived_at 2026-12-06T16:43:30.950911Z}
@@ -115,10 +116,12 @@ derived_priorities (
     {id deps-alignment, priority 0, derived_at 2026-12-08T11:30:32.723058161Z}
     {id dioxus-fork, priority 1, derived_at 2026-12-12T02:33:55.74686Z}
     {id islands.boot-manifest-and-preload, priority 9, derived_at 2026-12-21T18:48:03.993628Z}
+    {id islands.boot-url-escaping, priority 0, derived_at 2026-12-22T01:05:24.773192Z}
     {id islands.client-boot, priority 5, derived_at 2026-12-06T18:40:22.968512Z}
     {id islands.empty-registry, priority 0, derived_at 2026-12-10T11:39:55.557996Z}
     {id islands.hydrate, priority 3, derived_at 2026-12-06T16:43:30.950911Z}
     {id islands.js-bridge-perf, priority 8, derived_at 2026-12-21T16:05:56.056638Z}
+    {id islands.js-bridge-sandbox-hardening, priority 0, derived_at 2026-12-22T01:05:24.773192Z}
     {id islands.js-bundle, priority 7, derived_at 2026-12-06T20:41:49.683163Z}
     {id islands.js-island, priority 6, derived_at 2026-12-06T20:41:49.683163Z}
     {id islands.js-server-bridge, priority 7, derived_at 2026-12-06T20:41:49.683163Z}
@@ -136,6 +139,7 @@ derived_priorities (
     {id kitchen-sink.suite, priority 7, derived_at 2026-12-06T16:43:30.950911Z}
     {id partials.ancestor-aria-current, priority 0, derived_at 2026-12-10T11:01:04.00757Z}
     {id partials.client, priority 4, derived_at 2026-12-06T16:43:30.950911Z}
+    {id partials.client-runtime-hardening, priority 0, derived_at 2026-12-22T01:05:24.773192Z}
     {id partials.client-runtime-perf, priority 7, derived_at 2026-12-21T16:05:56.056638Z}
     {id partials.server, priority 3, derived_at 2026-12-06T16:43:30.950911Z}
     {id partials.traversal-swap, priority 5, derived_at 2026-12-10T06:41:28.995377557Z}
@@ -149,9 +153,13 @@ derived_priorities (
     {id routing.scanner, priority 2, derived_at 2026-12-06T16:43:30.950911Z}
     {id runtime-net.middleware-allocs, priority 7, derived_at 2026-12-21T16:05:56.056638Z}
     {id runtime-net.otel, priority 2, derived_at 2026-12-06T16:43:30.950911Z}
+    {id runtime-net.otel-tracestate-bounds, priority 0, derived_at 2026-12-22T01:05:24.773192Z}
     {id runtime-net.ws, priority 1, derived_at 2026-12-06T16:43:30.950911Z}
     {id security.csp-static-fast-path, priority 3, derived_at 2026-12-21T18:04:17.039519Z}
+    {id security.csrf-and-ws-origin-hardening, priority 0, derived_at 2026-12-22T01:05:24.773192Z}
     {id security.middleware, priority 2, derived_at 2026-12-06T16:43:30.950911Z}
+    {id security.open-redirect-hardening, priority 0, derived_at 2026-12-22T01:05:24.773192Z}
+    {id security.proxy-header-spoofing, priority 0, derived_at 2026-12-22T01:05:24.773192Z}
     {id ssr.context-layouts, priority 5, derived_at 2026-12-06T19:25:38.471705Z}
     {id ssr.head, priority 2, derived_at 2026-12-06T16:43:30.950911Z}
     {id ssr.markdown, priority 2, derived_at 2026-12-06T19:25:38.471705Z}
@@ -159,6 +167,7 @@ derived_priorities (
     {id ssr.markdown-optional, priority 0, derived_at 2026-12-10T11:21:16.645232Z}
     {id ssr.render, priority 1, derived_at 2026-12-06T16:43:30.950911Z}
     {id ssr.safe-utf8-slicing-and-locks, priority 9, derived_at 2026-12-21T19:52:36.487104Z}
+    {id ssr.script-escaping-and-stream-nonce, priority 0, derived_at 2026-12-22T01:05:24.773192Z}
     {id ssr.shared-layout-chains, priority 6, derived_at 2026-12-21T18:48:03.993628Z}
     {id ssr.single-pass-html, priority 4, derived_at 2026-12-21T16:05:56.056638Z}
     {id ssr.streaming, priority 2, derived_at 2026-12-06T16:43:30.950911Z}

@@ -567,6 +567,20 @@ children (
                     }
                 )
             }
+
+            {
+                id ssr.script-escaping-and-stream-nonce
+                title "Escape JSON script tags fully and add CSP nonce to streaming SSR"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-22T01:04:35.73835Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "High severity:\n1) crates/frosh-core/src/island.rs:44-46 `escape_json_for_script` only replaces `</` with `<\\/`, leaving `<!--` (HTML5 script-data-escaped breakout in inline `<script>` blocks like boot.rs) and `\\u2028`/`\\u2029` unescaped. Escape `<` as `\\u003c`, `>` as `\\u003e` (or `<!--`/`-->`), and `\\u2028`/`\\u2029`, and remove the lossy `.replace(/<\\\\\\//g, \"</\")` unescape in js/runtime.js:113,740.\n2) crates/frosh-server/src/streaming.rs:85-89 `format_boundary_chunk` emits inline `<script>` without a CSP nonce; thread `options.csp_nonce` (and `ctx.csp_nonce()` in `render_stream`) into each streamed chunk's `<script nonce=\"...\">`."
+                    }
+                )
+            }
         )
     }
 
@@ -1131,6 +1145,34 @@ children (
                     }
                 )
             }
+
+            {
+                id islands.js-bridge-sandbox-hardening
+                title "Harden JsBridge temp worker script, runtime sandbox, and imports"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-22T01:04:35.83557Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Medium severity:\n1) crates/frosh-server/src/js_bridge.rs:327-330 writes worker script to predictable shared `/tmp/frosh-js-bridge-worker-{pid}.mjs` and trusts pre-existing files; create a private `0700` per-bridge directory or random `O_EXCL` file (or pass script safely) and clean it up on Drop.\n2) crates/frosh-server/src/js_bridge.rs:278-286 silently drops `allow_read`/`allow_net`/`allow_env` sandbox restrictions when `JsRuntime::Auto` falls back to `Bun` or `Node`; require explicit opt-in or fail closed when sandbox restrictions are configured without Deno.\n3) js/bridge_worker.mjs:20-33,51,73,82 accepts arbitrary `data:`/`file://`/`http(s)://`/`node:` specifiers and indexes `mod[req.export]` without `Object.hasOwn`. Restrict untrusted schemes (except controlled internal ping) and guard export lookups with `Object.hasOwn`."
+                    }
+                )
+            }
+
+            {
+                id islands.boot-url-escaping
+                title "Escape asset URLs in ClientBootConfig HTML and JS output"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-22T01:04:36.317072Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Low / Defense-in-depth:\ncrates/frosh-server/src/boot.rs:195-303 interpolates `runtime_js`, `wasm_js`, `wasm_bg`, and JS island URLs directly into HTML `<link href=\"...\">` attributes and inline JS `import ... from \"...\"` string literals. HTML-escape `<link>` attribute values and JSON-encode JS string literals (`serde_json::to_string` + `escape_json_for_script`), plus add a regression test with special characters."
+                    }
+                )
+            }
         )
     }
 
@@ -1306,6 +1348,20 @@ children (
                         author "brendan@necessary.nu"
                         kind @status
                         text "Doing → Done (nplan complete)"
+                    }
+                )
+            }
+
+            {
+                id partials.client-runtime-hardening
+                title "Harden runtime.js URL/import/prototype checks and slot selectors"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-22T01:04:35.982589Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Medium severity:\n1) js/runtime.js:52 `NON_LOCAL_HREF_RE` is case-sensitive and omits `data:`/`blob:`/`/\\`; make URL locality check case-insensitive via `new URL(raw, origin)` same-origin check (or strict relative/same-origin guard) and apply it to `href`, `f-partial`, and form `action` in `onClick`/`onSubmit` (lines 574-612).\n2) js/runtime.js:469-473 check `resp.ok` and same-origin `resp.url` in `performPartialNavigation` before swapping HTML/pushing history.\n3) js/runtime.js:750-757 restrict `resolveJsIslandUrl` fallback from importing arbitrary cross-origin `https://` URLs (allow manifest entries or same-origin paths only).\n4) js/runtime.js:720-725,811-813 prevent `__proto__` pollution in `resolveProps` (skip `__proto__`/`constructor`/`prototype` or use `Object.create(null)`) and check `Object.hasOwn(mod, exportName)` before calling `mod[exportName]`.\n5) crates/frosh-client/src/slot_reviver.rs:109 validate `slot_id.parse::<usize>().is_ok()` before interpolating into `template[data-frosh-slot=\"{slot_id}\"]`."
                     }
                 )
             }
@@ -1491,6 +1547,20 @@ children (
                     }
                 )
             }
+
+            {
+                id assets.static-nosniff-header
+                title "Send X-Content-Type-Options: nosniff on static asset responses"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-22T01:04:36.081047Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Low / Defense-in-depth:\ncrates/frosh-server/src/assets.rs:332-352 & serve_embedded do not emit `X-Content-Type-Options: nosniff` on static asset responses. Add `X-Content-Type-Options: nosniff` to both disk and embedded asset responses and add regression coverage."
+                    }
+                )
+            }
         )
     }
 
@@ -1548,6 +1618,48 @@ children (
                         author "brendan@necessary.nu"
                         kind @status
                         text "Doing → Done (nplan complete)"
+                    }
+                )
+            }
+
+            {
+                id security.open-redirect-hardening
+                title "Block open redirects in trailing_slashes and ctx.redirect"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-22T01:04:35.298022Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "High severity:\n1) crates/frosh-server/src/security/trailing_slashes.rs:76-95 emits protocol-relative open redirects for requests like `GET //evil.com` (Always -> `Location: //evil.com/`) or `GET //evil.com/` (Never -> `Location: //evil.com`). Collapse leading slashes or refuse redirecting paths starting with `//` or `/\\`.\n2) crates/frosh-server/src/context.rs:599-601 `sanitize_redirect_target` only rejects `//`, allowing browser-normalized protocol-relative targets `/\\evil.com`, `\\/evil.com`, `\\\\evil.com`, and control characters / leading whitespace before `//`. Harden sanitization and add regression tests for all variants."
+                    }
+                )
+            }
+
+            {
+                id security.proxy-header-spoofing
+                title "Fix proxy IP and Forwarded header spoofing under trust_proxy"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-22T01:04:35.478783Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "High severity:\ncrates/frosh-server/src/info.rs:28-62 takes the leftmost entry (`split(',').next()`) from `X-Forwarded-For` and `Forwarded`, and lets `Forwarded` unconditionally override `X-Forwarded-For`/`X-Forwarded-Proto`. Standard reverse proxies append the real client IP to the right and rarely strip `Forwarded`, allowing any client to spoof `remote_addr` and `scheme` and completely bypass `IpFilterMiddleware`.\nFix: select the rightmost untrusted hop (with configurable trusted proxy hops/policy), do not let client-forged `Forwarded` silently override proxy-populated `X-Forwarded-For` unless configured, and add spoof-attempt regression tests with `IpFilterMiddleware`."
+                    }
+                )
+            }
+
+            {
+                id security.csrf-and-ws-origin-hardening
+                title "Harden CSRF origin/scheme/Secure checks and WebSocket Origin"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-22T01:04:35.598147Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "High severity:\n1) crates/frosh-server/src/security/csrf.rs:107-121 silently allows state-changing requests (`POST`/`PUT`/`PATCH`/`DELETE`) missing both `Origin` and `Sec-Fetch-Site` when `require_token` is false; check `Referer` fallback and reject missing origin signals by default (or configurable).\n2) crates/frosh-server/src/security/csrf.rs:51-57 `origin_matches_host` ignores scheme mismatch (`http://app.example` passes against `https://app.example`); compare against `ctx.info().scheme`.\n3) crates/frosh-server/src/security/csrf.rs:145-149 omits `Secure` on the CSRF cookie even when `ctx.info().scheme == \"https\"`.\n4) crates/frosh-server/src/ws.rs:10-18 + csrf.rs: guard WebSocket upgrade requests (`Upgrade: websocket`) against Cross-Site WebSocket Hijacking (CSWSH) via Origin verification."
                     }
                 )
             }
@@ -1619,6 +1731,20 @@ children (
                         author "brendan@necessary.nu"
                         kind @status
                         text "Doing → Done (nplan complete)"
+                    }
+                )
+            }
+
+            {
+                id runtime-net.otel-tracestate-bounds
+                title "Enforce W3C 512-byte bound on echoed OTel tracestate header"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-22T01:04:36.211612Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Low / Defense-in-depth:\ncrates/frosh-server/src/otel.rs:268-333 echoes incoming `tracestate` verbatim onto every response without enforcing W3C Trace Context limits (max 512 bytes, max 32 list-members). Validate/truncate or drop oversized `tracestate` headers before echoing and add a regression test."
                     }
                 )
             }

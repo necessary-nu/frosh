@@ -1,10 +1,12 @@
 use std::future::Future;
 
 pub use futures_util::{SinkExt, StreamExt};
+use poem::http::{StatusCode, header};
 pub use poem::web::websocket::{Message as WsMessage, WebSocket, WebSocketStream};
-use poem::{FromRequest, IntoResponse};
+use poem::{FromRequest, IntoResponse, Response};
 
 use crate::context::{Context, RouteResult};
+use crate::security::{CsrfOriginVerified, origin_matches_host};
 
 impl<S: Clone + Send + Sync + 'static> Context<S> {
     // [spec:frosh:req:runtime-net.websocket-upgrade]
@@ -13,6 +15,28 @@ impl<S: Clone + Send + Sync + 'static> Context<S> {
         F: FnOnce(WebSocketStream) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = ()> + Send + 'static,
     {
+        if self
+            .req()
+            .extensions()
+            .get::<CsrfOriginVerified>()
+            .is_none()
+            && let Some(origin) = self
+                .req()
+                .headers()
+                .get(header::ORIGIN)
+                .and_then(|v| v.to_str().ok())
+        {
+            let host = self
+                .req()
+                .headers()
+                .get(header::HOST)
+                .and_then(|v| v.to_str().ok());
+            if !host.is_some_and(|h| origin_matches_host(origin, h, &self.info().scheme)) {
+                return Ok(Response::builder()
+                    .status(StatusCode::FORBIDDEN)
+                    .body("WebSocket origin mismatch"));
+            }
+        }
         let ws = WebSocket::from_request_without_body(self.req()).await?;
         Ok(ws.on_upgrade(on_upgrade).into_response())
     }
@@ -128,5 +152,120 @@ mod tests {
         assert_eq!(String::from_utf8(payload).unwrap(), "echo:frosh");
 
         server_task.abort();
+    }
+
+    #[test]
+    fn ws_upgrade_rejects_cross_origin_handshakes() -> Result<(), String> {
+        struct Report {
+            cross_origin_status: u16,
+            downgrade_status: u16,
+            same_origin_status: u16,
+            allowed_origin_status: u16,
+        }
+
+        fn produce() -> Report {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            rt.block_on(async {
+                let app = App::<()>::new()
+                    .trust_proxy(true)
+                    .get(
+                        "/ws",
+                        |ctx| async move { ctx.upgrade(|_socket| async {}).await },
+                    )
+                    .test_client();
+
+                let cross_origin_status = app
+                    .get("/ws")
+                    .header(poem::http::header::ORIGIN, "https://evil.example")
+                    .header(poem::http::header::HOST, "good.example")
+                    .send()
+                    .await
+                    .0
+                    .status()
+                    .as_u16();
+
+                let downgrade_status = app
+                    .get("/ws")
+                    .header("x-forwarded-proto", "https")
+                    .header(poem::http::header::ORIGIN, "http://good.example")
+                    .header(poem::http::header::HOST, "good.example")
+                    .send()
+                    .await
+                    .0
+                    .status()
+                    .as_u16();
+
+                let same_origin_status = app
+                    .get("/ws")
+                    .header(poem::http::header::ORIGIN, "https://good.example")
+                    .header(poem::http::header::HOST, "good.example")
+                    .send()
+                    .await
+                    .0
+                    .status()
+                    .as_u16();
+
+                let with_csrf = App::<()>::new()
+                    .with(crate::csrf(
+                        crate::CsrfConfig::default().allow_origin("https://partner.example"),
+                    ))
+                    .get(
+                        "/ws",
+                        |ctx| async move { ctx.upgrade(|_socket| async {}).await },
+                    )
+                    .test_client();
+
+                let allowed_origin_status = with_csrf
+                    .get("/ws")
+                    .header(poem::http::header::UPGRADE, "websocket")
+                    .header(poem::http::header::ORIGIN, "https://partner.example")
+                    .header(poem::http::header::HOST, "good.example")
+                    .send()
+                    .await
+                    .0
+                    .status()
+                    .as_u16();
+
+                Report {
+                    cross_origin_status,
+                    downgrade_status,
+                    same_origin_status,
+                    allowed_origin_status,
+                }
+            })
+        }
+
+        fn assert_report(
+            Report {
+                cross_origin_status,
+                downgrade_status,
+                same_origin_status,
+                allowed_origin_status,
+            }: Report,
+        ) -> Result<(), String> {
+            let forbidden = poem::http::StatusCode::FORBIDDEN.as_u16();
+            if cross_origin_status != forbidden {
+                return Err(format!(
+                    "cross-origin WS must return 403, got {cross_origin_status}"
+                ));
+            }
+            if downgrade_status != forbidden {
+                return Err(format!(
+                    "scheme-downgrade WS must return 403, got {downgrade_status}"
+                ));
+            }
+            if same_origin_status == forbidden {
+                return Err("same-origin WS should pass origin check".to_owned());
+            }
+            if allowed_origin_status == forbidden {
+                return Err("allow-listed WS origin should pass origin check".to_owned());
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 }

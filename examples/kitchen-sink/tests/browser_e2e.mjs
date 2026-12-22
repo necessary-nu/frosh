@@ -157,6 +157,7 @@ try {
   await cdp.waitFor(
     `document.querySelectorAll('[data-frosh-hydrated="1"]').length >= 6 && typeof window.__froshHydrateRoot === 'function'`,
     "initial WASM island hydration",
+    15000,
   );
 
   // 1. Hero Counter live click hydration

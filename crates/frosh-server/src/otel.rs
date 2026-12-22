@@ -271,7 +271,7 @@ impl<S: Clone + Send + Sync + 'static> Middleware<S> for OtelMiddleware {
                 .headers()
                 .get("tracestate")
                 .and_then(|v| v.to_str().ok())
-                .map(ToOwned::to_owned);
+                .and_then(sanitize_tracestate);
 
             let (trace_id, parent_span_id, parent_sampled) = match incoming_tp {
                 Some((tid, pid, sampled)) => (tid, Some(pid), Some(sampled)),
@@ -364,6 +364,41 @@ impl<S: Clone + Send + Sync + 'static> Middleware<S> for OtelMiddleware {
             Ok(response)
         })
     }
+}
+
+const MAX_TRACESTATE_BYTES: usize = 512;
+const MAX_TRACESTATE_MEMBERS: usize = 32;
+
+fn sanitize_tracestate(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.bytes().any(|b| b < 0x20 || b == 0x7f) {
+        return None;
+    }
+    let mut out = String::new();
+    let mut count = 0usize;
+    for member in trimmed.split(',') {
+        let item = member.trim();
+        if item.is_empty() {
+            continue;
+        }
+        if count >= MAX_TRACESTATE_MEMBERS {
+            break;
+        }
+        let extra = if out.is_empty() {
+            item.len()
+        } else {
+            item.len() + 1
+        };
+        if out.len() + extra > MAX_TRACESTATE_BYTES {
+            break;
+        }
+        if !out.is_empty() {
+            out.push(',');
+        }
+        out.push_str(item);
+        count += 1;
+    }
+    if out.is_empty() { None } else { Some(out) }
 }
 
 #[cfg(test)]
@@ -510,6 +545,83 @@ mod tests {
             }
             if max_sampled {
                 return Err("max trace id bucket should not sample at 0.5".to_owned());
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    #[test]
+    fn otel_bounds_reflected_tracestate_header() -> Result<(), String> {
+        struct Report {
+            oversized_len: usize,
+            member_count: usize,
+            single_huge_dropped: bool,
+        }
+
+        fn produce() -> Report {
+            let huge_members: String = (0..40)
+                .map(|i| format!("k{i}=val{i}"))
+                .collect::<Vec<_>>()
+                .join(",");
+            let bounded_members = super::sanitize_tracestate(&huge_members).unwrap_or_default();
+            let member_count = bounded_members.split(',').filter(|s| !s.is_empty()).count();
+
+            let long_state: String = (0..30)
+                .map(|i| format!("vendor{i}={}", "x".repeat(25)))
+                .collect::<Vec<_>>()
+                .join(",");
+
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let oversized_len = rt.block_on(async {
+                let client = App::<()>::new()
+                    .with(opentelemetry_with(OtelConfig::default()))
+                    .get("/ok", |_ctx| async { "ok" })
+                    .test_client();
+                let res = client
+                    .get("/ok")
+                    .header("tracestate", &long_state)
+                    .send()
+                    .await;
+                res.0
+                    .headers()
+                    .get("tracestate")
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::len)
+                    .unwrap_or(0)
+            });
+
+            let single_huge = format!("k={}", "a".repeat(600));
+            let single_huge_dropped = super::sanitize_tracestate(&single_huge).is_none();
+
+            Report {
+                oversized_len,
+                member_count,
+                single_huge_dropped,
+            }
+        }
+
+        fn assert_report(
+            Report {
+                oversized_len,
+                member_count,
+                single_huge_dropped,
+            }: Report,
+        ) -> Result<(), String> {
+            if oversized_len == 0 || oversized_len > 512 {
+                return Err(format!(
+                    "expected reflected tracestate in 1..=512 bytes, got {oversized_len}"
+                ));
+            }
+            if member_count != 32 {
+                return Err(format!("expected 32 capped members, got {member_count}"));
+            }
+            if !single_huge_dropped {
+                return Err("single >512 byte tracestate member must be dropped".to_owned());
             }
             Ok(())
         }

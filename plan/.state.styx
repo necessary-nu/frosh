@@ -219,6 +219,9 @@ assertions (
     {id ssr.unwind-safe-tls-and-expects, kind @complete, author "brendan@necessary.nu", at 2026-12-21T20:04:23.019074Z}
     {id security.open-redirect-hardening, kind @complete, author "brendan@necessary.nu", at 2026-12-22T01:13:46.332262Z}
     {id security.proxy-header-spoofing, kind @complete, author "brendan@necessary.nu", at 2026-12-22T01:13:46.750481Z}
+    {id security.csrf-and-ws-origin-hardening, kind @complete, author "brendan@necessary.nu", at 2026-12-22T01:25:30.223806Z}
+    {id assets.static-nosniff-header, kind @complete, author "brendan@necessary.nu", at 2026-12-22T01:25:31.649276Z}
+    {id runtime-net.otel-tracestate-bounds, kind @complete, author "brendan@necessary.nu", at 2026-12-22T01:25:37.31259Z}
 )
 
 impl_evidence (

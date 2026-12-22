@@ -339,6 +339,10 @@ fn build_asset_headers(
 ) -> poem::http::HeaderMap {
     let mut headers = poem::http::HeaderMap::new();
     headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
     headers.insert(header::CONTENT_LENGTH, HeaderValue::from(len));
     if let Ok(v) = HeaderValue::from_str(etag) {
         headers.insert(header::ETAG, v);
@@ -396,6 +400,10 @@ fn serve_embedded(
 
     let mut headers = poem::http::HeaderMap::new();
     headers.insert(header::CONTENT_TYPE, entry.content_type.clone());
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
     headers.insert(header::CONTENT_LENGTH, content_length.clone());
     headers.insert(header::ETAG, etag.clone());
     if meta.query_hash.as_deref().is_some_and(|h| h == entry.hash) {
@@ -903,5 +911,68 @@ mod tests {
         r3.assert_text(&v2).await;
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn static_assets_emit_nosniff_header() -> Result<(), String> {
+        struct Report {
+            disk_header: String,
+            embedded_header: String,
+        }
+
+        fn produce() -> Report {
+            let disk_headers =
+                super::build_asset_headers("image/svg+xml", 12, "\"abc\"", None, "abc");
+            let disk_header = disk_headers
+                .get(header::X_CONTENT_TYPE_OPTIONS)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or_default()
+                .to_owned();
+
+            let embedded = super::PreparedEmbeddedAssets::from_embedded(
+                EmbeddedAssets::default().insert("/icon.svg", b"<svg/>"),
+            );
+            let meta = super::StaticRequestMeta {
+                method: poem::http::Method::GET,
+                rel: std::path::PathBuf::from("icon.svg"),
+                if_none_match: None,
+                query_hash: None,
+                accepted: Vec::new(),
+                directory_index: false,
+            };
+            let embedded_header = super::serve_embedded(&embedded, &meta)
+                .and_then(|res| res.ok())
+                .and_then(|resp| {
+                    resp.headers()
+                        .get(header::X_CONTENT_TYPE_OPTIONS)
+                        .and_then(|v| v.to_str().ok())
+                        .map(ToOwned::to_owned)
+                })
+                .unwrap_or_default();
+
+            Report {
+                disk_header,
+                embedded_header,
+            }
+        }
+
+        fn assert_report(
+            Report {
+                disk_header,
+                embedded_header,
+            }: Report,
+        ) -> Result<(), String> {
+            if disk_header != "nosniff" {
+                return Err(format!("expected disk nosniff header, got {disk_header}"));
+            }
+            if embedded_header != "nosniff" {
+                return Err(format!(
+                    "expected embedded nosniff header, got {embedded_header}"
+                ));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 }

@@ -1552,12 +1552,27 @@ children (
                 id assets.static-nosniff-header
                 title "Send X-Content-Type-Options: nosniff on static asset responses"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-22T01:04:36.081047Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Low / Defense-in-depth:\ncrates/frosh-server/src/assets.rs:332-352 & serve_embedded do not emit `X-Content-Type-Options: nosniff` on static asset responses. Add `X-Content-Type-Options: nosniff` to both disk and embedded asset responses and add regression coverage."
+                    }
+
+                    {
+                        at 2026-12-22T01:16:48.282882Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-22T01:25:31.649276Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }
@@ -1684,12 +1699,27 @@ children (
                 id security.csrf-and-ws-origin-hardening
                 title "Harden CSRF origin/scheme/Secure checks and WebSocket Origin"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-22T01:04:35.598147Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "High severity:\n1) crates/frosh-server/src/security/csrf.rs:107-121 silently allows state-changing requests (`POST`/`PUT`/`PATCH`/`DELETE`) missing both `Origin` and `Sec-Fetch-Site` when `require_token` is false; check `Referer` fallback and reject missing origin signals by default (or configurable).\n2) crates/frosh-server/src/security/csrf.rs:51-57 `origin_matches_host` ignores scheme mismatch (`http://app.example` passes against `https://app.example`); compare against `ctx.info().scheme`.\n3) crates/frosh-server/src/security/csrf.rs:145-149 omits `Secure` on the CSRF cookie even when `ctx.info().scheme == \"https\"`.\n4) crates/frosh-server/src/ws.rs:10-18 + csrf.rs: guard WebSocket upgrade requests (`Upgrade: websocket`) against Cross-Site WebSocket Hijacking (CSWSH) via Origin verification."
+                    }
+
+                    {
+                        at 2026-12-22T01:16:47.707038Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-22T01:25:30.223806Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }
@@ -1769,12 +1799,27 @@ children (
                 id runtime-net.otel-tracestate-bounds
                 title "Enforce W3C 512-byte bound on echoed OTel tracestate header"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-22T01:04:36.211612Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Low / Defense-in-depth:\ncrates/frosh-server/src/otel.rs:268-333 echoes incoming `tracestate` verbatim onto every response without enforcing W3C Trace Context limits (max 512 bytes, max 32 list-members). Validate/truncate or drop oversized `tracestate` headers before echoing and add a regression test."
+                    }
+
+                    {
+                        at 2026-12-22T01:16:49.266332Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-22T01:25:37.31259Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

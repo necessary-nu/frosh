@@ -492,7 +492,11 @@ impl<S: Clone + Send + Sync + 'static> Context<S> {
             .extensions()
             .get::<AssetManifest>()
             .unwrap_or(&empty);
-        render_async_page(page, &self.layouts, manifest, RenderOptions::default()).await
+        let options = RenderOptions {
+            csp_nonce: self.csp_nonce().map(ToOwned::to_owned),
+            ..RenderOptions::default()
+        };
+        render_async_page(page, &self.layouts, manifest, options).await
     }
 
     // [spec:frosh:req:ssr.streaming-suspense]
@@ -506,12 +510,11 @@ impl<S: Clone + Send + Sync + 'static> Context<S> {
             .extensions()
             .get::<AssetManifest>()
             .unwrap_or(&empty);
-        render_streaming_response(
-            build_shell,
-            &self.layouts,
-            manifest,
-            RenderOptions::default(),
-        )
+        let options = RenderOptions {
+            csp_nonce: self.csp_nonce().map(ToOwned::to_owned),
+            ..RenderOptions::default()
+        };
+        render_streaming_response(build_shell, &self.layouts, manifest, options)
     }
 
     // [spec:frosh:sem:app.layout-hooks]

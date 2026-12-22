@@ -40,7 +40,20 @@ impl FroshPageState {
 }
 
 pub fn escape_json_for_script(json: &str) -> String {
-    json.replace("</", "<\\/")
+    if !json.contains(['<', '>', '\u{2028}', '\u{2029}']) {
+        return json.to_owned();
+    }
+    let mut out = String::with_capacity(json.len() + 16);
+    for ch in json.chars() {
+        match ch {
+            '<' => out.push_str("\\u003c"),
+            '>' => out.push_str("\\u003e"),
+            '\u{2028}' => out.push_str("\\u2028"),
+            '\u{2029}' => out.push_str("\\u2029"),
+            other => out.push(other),
+        }
+    }
+    out
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -675,6 +688,36 @@ mod tests {
             }
             if !outer_collector_intact {
                 return Err("outer collector should remain active after inner panic".to_owned());
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    #[test]
+    fn escape_json_blocks_script_comment_and_line_sep() -> Result<(), String> {
+        struct Report {
+            escaped: String,
+            roundtrip: String,
+        }
+
+        fn produce() -> Report {
+            let input = serde_json::to_string("</script><!--\u{2028}\u{2029}-->").unwrap();
+            let escaped = super::escape_json_for_script(&input);
+            let roundtrip: String = serde_json::from_str(&escaped).unwrap_or_default();
+            Report { escaped, roundtrip }
+        }
+
+        fn assert_report(Report { escaped, roundtrip }: Report) -> Result<(), String> {
+            if escaped.contains('<') || escaped.contains('>') {
+                return Err(format!("angle brackets must be escaped, got {escaped}"));
+            }
+            if escaped.contains('\u{2028}') || escaped.contains('\u{2029}') {
+                return Err("line/paragraph separators must be escaped".to_owned());
+            }
+            if roundtrip != "</script><!--\u{2028}\u{2029}-->" {
+                return Err(format!("JSON roundtrip mismatch: {roundtrip:?}"));
             }
             Ok(())
         }

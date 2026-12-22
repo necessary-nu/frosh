@@ -82,9 +82,20 @@ fn split_before_body_close(mut html: String) -> (String, String) {
     }
 }
 
-fn format_boundary_chunk(id: usize, resolved_html: &str) -> String {
+fn format_boundary_chunk(id: usize, resolved_html: &str, csp_nonce: Option<&str>) -> String {
+    let nonce_attr = match csp_nonce {
+        Some(n) if !n.is_empty() => {
+            let escaped = n
+                .replace('&', "&amp;")
+                .replace('"', "&quot;")
+                .replace('<', "&lt;")
+                .replace('>', "&gt;");
+            format!(" nonce=\"{escaped}\"")
+        }
+        _ => String::new(),
+    };
     format!(
-        "<template id=\"__frosh_r_{id}\">{resolved_html}</template><script>(function(){{var t=document.getElementById(\"__frosh_r_{id}\"),s=document.getElementById(\"__frosh_s_{id}\");if(t&&s){{s.replaceWith(t.content);t.remove();}}}})();</script>"
+        "<template id=\"__frosh_r_{id}\">{resolved_html}</template><script{nonce_attr}>(function(){{var t=document.getElementById(\"__frosh_r_{id}\"),s=document.getElementById(\"__frosh_s_{id}\");if(t&&s){{s.replaceWith(t.content);t.remove();}}}})();</script>"
     )
 }
 
@@ -123,6 +134,7 @@ where
     }
 
     let (head_chunk, tail_chunk) = split_before_body_close(full_shell);
+    let csp_nonce = options.csp_nonce;
     let (tx, rx) = mpsc::channel::<Result<Vec<u8>, std::io::Error>>(16);
     tokio::spawn(async move {
         if tx.send(Ok(head_chunk.into_bytes())).await.is_err() {
@@ -151,7 +163,7 @@ where
                     let Ok((id, resolved)) = joined else {
                         continue;
                     };
-                    let chunk = format_boundary_chunk(id, &resolved);
+                    let chunk = format_boundary_chunk(id, &resolved, csp_nonce.as_deref());
                     if tx.send(Ok(chunk.into_bytes())).await.is_err() {
                         join_set.abort_all();
                         return;
@@ -306,5 +318,91 @@ mod tests {
             .await
             .expect("boundary future should abort promptly when response drops");
         assert!(cancelled.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn streaming_suspense_scripts_include_csp_nonce() -> Result<(), String> {
+        struct Report {
+            direct_chunk: String,
+            stream_has_matching_nonce: bool,
+            async_ok: bool,
+        }
+
+        fn produce() -> Report {
+            let direct_chunk = super::format_boundary_chunk(0, "<p>ok</p>", Some("n123"));
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            rt.block_on(async {
+                let client = App::<()>::new()
+                    .with(crate::csp(crate::CspConfig::new(
+                        "default-src 'self'; script-src 'nonce-{nonce}'",
+                    )))
+                    .app_wrapper(|inner| format!("<html><body>{inner}</body></html>"))
+                    .get("/stream", |ctx| async move {
+                        ctx.render_stream(|suspense| {
+                            let part = suspense.boundary(rsx! { span { "loading" } }, async {
+                                rsx! { p { "done" } }
+                            });
+                            rsx! { main { {part} } }
+                        })
+                    })
+                    .get("/async", |ctx| async move {
+                        ctx.render_async(async {
+                            rsx! { p { "ready" } }
+                        })
+                        .await
+                    })
+                    .test_client();
+
+                let res = client.get("/stream").send().await;
+                let csp_hdr = res
+                    .0
+                    .headers()
+                    .get(header::CONTENT_SECURITY_POLICY)
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or_default()
+                    .to_owned();
+                let body = res.0.into_body().into_string().await.unwrap_or_default();
+                let nonce = csp_hdr
+                    .split("'nonce-")
+                    .nth(1)
+                    .and_then(|s| s.split('\'').next())
+                    .unwrap_or("");
+                let stream_has_matching_nonce =
+                    !nonce.is_empty() && body.contains(&format!("<script nonce=\"{nonce}\">"));
+
+                let async_res = client.get("/async").send().await;
+                let async_ok = async_res.0.status().is_success();
+
+                Report {
+                    direct_chunk,
+                    stream_has_matching_nonce,
+                    async_ok,
+                }
+            })
+        }
+
+        fn assert_report(
+            Report {
+                direct_chunk,
+                stream_has_matching_nonce,
+                async_ok,
+            }: Report,
+        ) -> Result<(), String> {
+            if !direct_chunk.contains("<script nonce=\"n123\">") {
+                return Err(format!("missing nonce in chunk: {direct_chunk}"));
+            }
+            if !stream_has_matching_nonce {
+                return Err("streamed boundary script must carry request CSP nonce".to_owned());
+            }
+            if !async_ok {
+                return Err("async page route failed".to_owned());
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 }

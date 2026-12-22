@@ -64,6 +64,28 @@ impl PreparedClientBoot {
     }
 }
 
+fn escape_html_attr(value: &str) -> String {
+    if !value.contains(['&', '"', '<', '>']) {
+        return value.to_owned();
+    }
+    let mut out = String::with_capacity(value.len() + 8);
+    for ch in value.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '"' => out.push_str("&quot;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+fn encode_js_string(value: &str) -> String {
+    let raw = frosh_core::serde_json::to_string(value).unwrap_or_else(|_| "\"\"".to_owned());
+    frosh_core::island::escape_json_for_script(&raw)
+}
+
 fn parse_js_island_asset_name(url_path: &str) -> Option<String> {
     let rest = url_path.strip_prefix("/_frosh/js/")?;
     if rest
@@ -196,16 +218,20 @@ impl ClientBootConfig {
         if has_client_nav || has_js_islands {
             out.push_str(&format!(
                 "<link rel=\"modulepreload\" href=\"{}\">",
-                self.runtime_js
+                escape_html_attr(&self.runtime_js)
             ));
         }
         if has_rust_islands {
             if let Some(ref wasm_js) = self.wasm_js {
-                out.push_str(&format!("<link rel=\"modulepreload\" href=\"{wasm_js}\">"));
+                out.push_str(&format!(
+                    "<link rel=\"modulepreload\" href=\"{}\">",
+                    escape_html_attr(wasm_js)
+                ));
             }
             if let Some(ref wasm_bg) = self.wasm_bg {
                 out.push_str(&format!(
-                    "<link rel=\"preload\" href=\"{wasm_bg}\" as=\"fetch\" crossorigin>"
+                    "<link rel=\"preload\" href=\"{}\" as=\"fetch\" crossorigin>",
+                    escape_html_attr(wasm_bg)
                 ));
             }
         }
@@ -215,7 +241,10 @@ impl ClientBootConfig {
                 if seen.insert(item.module.as_str())
                     && let Some(url) = self.js_islands.get(&item.module)
                 {
-                    out.push_str(&format!("<link rel=\"modulepreload\" href=\"{url}\">"));
+                    out.push_str(&format!(
+                        "<link rel=\"modulepreload\" href=\"{}\">",
+                        escape_html_attr(url)
+                    ));
                 }
             }
         }
@@ -246,9 +275,9 @@ impl ClientBootConfig {
         }
         if !runtime_imports.is_empty() {
             body.push_str(&format!(
-                "import{{{}}}from\"{}\";",
+                "import{{{}}}from{};",
                 runtime_imports.join(","),
-                self.runtime_js
+                encode_js_string(&self.runtime_js)
             ));
         }
 
@@ -285,23 +314,26 @@ impl ClientBootConfig {
         }
 
         if has_rust_islands && let Some(ref wasm_js) = self.wasm_js {
+            let wasm_js_lit = encode_js_string(wasm_js);
             body.push_str(&format!(
-                "import init,{{frosh_hydrate_document,frosh_hydrate_root}}from\"{wasm_js}\";"
+                "import init,{{frosh_hydrate_document,frosh_hydrate_root}}from{wasm_js_lit};"
             ));
             if let Some(ref wasm_bg) = self.wasm_bg {
-                body.push_str(&format!("await init({{module_or_path:\"{wasm_bg}\"}});"));
+                let wasm_bg_lit = encode_js_string(wasm_bg);
+                body.push_str(&format!("await init({{module_or_path:{wasm_bg_lit}}});"));
             } else {
                 body.push_str("await init();");
             }
             body.push_str("window.__froshHydrateRoot=(r,s)=>frosh_hydrate_root(r,s);");
             body.push_str("frosh_hydrate_document();");
         } else if has_client_nav && let Some(ref wasm_js) = self.wasm_js {
+            let wasm_js_lit = encode_js_string(wasm_js);
             let init_arg = match self.wasm_bg {
-                Some(ref wasm_bg) => format!("{{module_or_path:\"{wasm_bg}\"}}"),
+                Some(ref wasm_bg) => format!("{{module_or_path:{}}}", encode_js_string(wasm_bg)),
                 None => String::new(),
             };
             body.push_str(&format!(
-                "let __w;window.__froshHydrateRoot=async(r,s)=>{{if(!__w)__w=import(\"{wasm_js}\").then(async m=>{{await m.default({init_arg});m.frosh_hydrate_document();return m;}});return(await __w).frosh_hydrate_root(r,s);}};"
+                "let __w;window.__froshHydrateRoot=async(r,s)=>{{if(!__w)__w=import({wasm_js_lit}).then(async m=>{{await m.default({init_arg});m.frosh_hydrate_document();return m;}});return(await __w).frosh_hydrate_root(r,s);}};"
             ));
         }
 
@@ -313,7 +345,7 @@ impl ClientBootConfig {
             return None;
         }
         let nonce_attr = match csp_nonce {
-            Some(n) if !n.is_empty() => format!(" nonce=\"{n}\""),
+            Some(n) if !n.is_empty() => format!(" nonce=\"{}\"", escape_html_attr(n)),
             _ => String::new(),
         };
         Some(format!(
@@ -369,5 +401,60 @@ mod tests {
         assert!(full_preloads.contains("rel=\"preload\" href=\"/_frosh/app_bg.wasm?__frosh=ws1\""));
         assert!(full_preloads.contains("href=\"/_frosh/js/Chart.js?__frosh=ch1\""));
         assert!(!full_preloads.contains("Unused.js"));
+    }
+
+    #[test]
+    fn boot_config_escapes_html_and_js_asset_urls() -> Result<(), String> {
+        struct Report {
+            preloads: String,
+            script: String,
+        }
+
+        fn produce() -> Report {
+            let mut js_islands = std::collections::BTreeMap::new();
+            js_islands.insert("Chart".to_owned(), "/_frosh/js/a\"b</script>.js".to_owned());
+            let cfg = ClientBootConfig {
+                runtime_js: "/_frosh/rt\"</script>.js".to_owned(),
+                wasm_js: Some("/_frosh/app\"</script>.js".to_owned()),
+                wasm_bg: Some("/_frosh/app\"</script>_bg.wasm".to_owned()),
+                js_islands,
+            };
+            let mut state = frosh_core::island::FroshPageState::default();
+            state.islands.push(frosh_core::island::IslandInstance {
+                id: 0,
+                name: "Counter".to_owned(),
+                key: None,
+                props: frosh_core::serde_json::json!({}),
+            });
+            state.js_islands.push(frosh_core::island::JsIslandInstance {
+                id: 0,
+                module: "Chart".to_owned(),
+                export: Some("default".to_owned()),
+                key: None,
+                props: frosh_core::serde_json::json!({}),
+            });
+            Report {
+                preloads: cfg.render_preload_links(&state, true).unwrap_or_default(),
+                script: cfg
+                    .render_boot_script_for_state(&state, true, Some("n\"x"))
+                    .unwrap_or_default(),
+            }
+        }
+
+        fn assert_report(Report { preloads, script }: Report) -> Result<(), String> {
+            if preloads.contains("</script>") || !preloads.contains("&quot;") {
+                return Err(format!("preloads must HTML-escape asset URLs: {preloads}"));
+            }
+            let inner = script
+                .strip_prefix("<script type=\"module\" nonce=\"n&quot;x\">")
+                .and_then(|s| s.strip_suffix("</script>"))
+                .ok_or_else(|| format!("unexpected script wrapper: {script}"))?;
+            if inner.contains("</script>") || !inner.contains("\\u003c") {
+                return Err(format!("boot script body must escape </script>: {inner}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 }

@@ -114,7 +114,7 @@ export function parsePartialResponse(html) {
   );
   if (stateMatch) {
     try {
-      stateJson = JSON.parse(stateMatch[1].replace(/<\\\//g, "</"));
+      stateJson = JSON.parse(stateMatch[1]);
     } catch {
       stateJson = null;
     }
@@ -715,7 +715,7 @@ function readDocumentFroshState(root) {
   const raw = script.textContent || "";
   if (!raw.trim()) return null;
   try {
-    return JSON.parse(raw.replace(/<\\\//g, "</"));
+    return JSON.parse(raw);
   } catch {
     return null;
   }

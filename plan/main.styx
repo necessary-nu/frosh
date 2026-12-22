@@ -572,12 +572,27 @@ children (
                 id ssr.script-escaping-and-stream-nonce
                 title "Escape JSON script tags fully and add CSP nonce to streaming SSR"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-22T01:04:35.73835Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "High severity:\n1) crates/frosh-core/src/island.rs:44-46 `escape_json_for_script` only replaces `</` with `<\\/`, leaving `<!--` (HTML5 script-data-escaped breakout in inline `<script>` blocks like boot.rs) and `\\u2028`/`\\u2029` unescaped. Escape `<` as `\\u003c`, `>` as `\\u003e` (or `<!--`/`-->`), and `\\u2028`/`\\u2029`, and remove the lossy `.replace(/<\\\\\\//g, \"</\")` unescape in js/runtime.js:113,740.\n2) crates/frosh-server/src/streaming.rs:85-89 `format_boundary_chunk` emits inline `<script>` without a CSP nonce; thread `options.csp_nonce` (and `ctx.csp_nonce()` in `render_stream`) into each streamed chunk's `<script nonce=\"...\">`."
+                    }
+
+                    {
+                        at 2026-12-22T01:26:14.196018Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-22T01:29:26.349232Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }
@@ -1164,12 +1179,27 @@ children (
                 id islands.boot-url-escaping
                 title "Escape asset URLs in ClientBootConfig HTML and JS output"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-22T01:04:36.317072Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Low / Defense-in-depth:\ncrates/frosh-server/src/boot.rs:195-303 interpolates `runtime_js`, `wasm_js`, `wasm_bg`, and JS island URLs directly into HTML `<link href=\"...\">` attributes and inline JS `import ... from \"...\"` string literals. HTML-escape `<link>` attribute values and JSON-encode JS string literals (`serde_json::to_string` + `escape_json_for_script`), plus add a regression test with special characters."
+                    }
+
+                    {
+                        at 2026-12-22T01:26:14.718818Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-22T01:29:26.678857Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

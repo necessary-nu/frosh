@@ -1165,12 +1165,27 @@ children (
                 id islands.js-bridge-sandbox-hardening
                 title "Harden JsBridge temp worker script, runtime sandbox, and imports"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-22T01:04:35.83557Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Medium severity:\n1) crates/frosh-server/src/js_bridge.rs:327-330 writes worker script to predictable shared `/tmp/frosh-js-bridge-worker-{pid}.mjs` and trusts pre-existing files; create a private `0700` per-bridge directory or random `O_EXCL` file (or pass script safely) and clean it up on Drop.\n2) crates/frosh-server/src/js_bridge.rs:278-286 silently drops `allow_read`/`allow_net`/`allow_env` sandbox restrictions when `JsRuntime::Auto` falls back to `Bun` or `Node`; require explicit opt-in or fail closed when sandbox restrictions are configured without Deno.\n3) js/bridge_worker.mjs:20-33,51,73,82 accepts arbitrary `data:`/`file://`/`http(s)://`/`node:` specifiers and indexes `mod[req.export]` without `Object.hasOwn`. Restrict untrusted schemes (except controlled internal ping) and guard export lookups with `Object.hasOwn`."
+                    }
+
+                    {
+                        at 2026-12-22T01:29:56.766247Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-22T01:33:19.242383Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }
@@ -1386,12 +1401,27 @@ children (
                 id partials.client-runtime-hardening
                 title "Harden runtime.js URL/import/prototype checks and slot selectors"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-22T01:04:35.982589Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Medium severity:\n1) js/runtime.js:52 `NON_LOCAL_HREF_RE` is case-sensitive and omits `data:`/`blob:`/`/\\`; make URL locality check case-insensitive via `new URL(raw, origin)` same-origin check (or strict relative/same-origin guard) and apply it to `href`, `f-partial`, and form `action` in `onClick`/`onSubmit` (lines 574-612).\n2) js/runtime.js:469-473 check `resp.ok` and same-origin `resp.url` in `performPartialNavigation` before swapping HTML/pushing history.\n3) js/runtime.js:750-757 restrict `resolveJsIslandUrl` fallback from importing arbitrary cross-origin `https://` URLs (allow manifest entries or same-origin paths only).\n4) js/runtime.js:720-725,811-813 prevent `__proto__` pollution in `resolveProps` (skip `__proto__`/`constructor`/`prototype` or use `Object.create(null)`) and check `Object.hasOwn(mod, exportName)` before calling `mod[exportName]`.\n5) crates/frosh-client/src/slot_reviver.rs:109 validate `slot_id.parse::<usize>().is_ok()` before interpolating into `template[data-frosh-slot=\"{slot_id}\"]`."
+                    }
+
+                    {
+                        at 2026-12-22T01:29:57.257003Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-22T01:33:19.86847Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

@@ -224,6 +224,8 @@ assertions (
     {id runtime-net.otel-tracestate-bounds, kind @complete, author "brendan@necessary.nu", at 2026-12-22T01:25:37.31259Z}
     {id ssr.script-escaping-and-stream-nonce, kind @complete, author "brendan@necessary.nu", at 2026-12-22T01:29:26.349232Z}
     {id islands.boot-url-escaping, kind @complete, author "brendan@necessary.nu", at 2026-12-22T01:29:26.678857Z}
+    {id islands.js-bridge-sandbox-hardening, kind @complete, author "brendan@necessary.nu", at 2026-12-22T01:33:19.242383Z}
+    {id partials.client-runtime-hardening, kind @complete, author "brendan@necessary.nu", at 2026-12-22T01:33:19.86847Z}
 )
 
 impl_evidence (

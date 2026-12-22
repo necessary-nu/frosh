@@ -2,6 +2,10 @@ use std::collections::HashMap;
 #[cfg(target_arch = "wasm32")]
 use std::rc::Rc;
 
+pub fn is_valid_slot_id(slot_id: &str) -> bool {
+    !slot_id.is_empty() && slot_id.bytes().all(|b| b.is_ascii_digit())
+}
+
 // [spec:frosh:req:islands.slot-reviver]
 pub fn extract_slot_templates(html: &str) -> HashMap<usize, String> {
     let mut map = HashMap::new();
@@ -19,7 +23,9 @@ pub fn extract_slot_templates(html: &str) -> HashMap<usize, String> {
         let Some(end_rel) = html[inner_start..].find(close) else {
             break;
         };
-        if let Ok(id) = id_str.parse::<usize>() {
+        if is_valid_slot_id(id_str)
+            && let Ok(id) = id_str.parse::<usize>()
+        {
             map.insert(id, html[inner_start..inner_start + end_rel].to_owned());
         }
         pos = inner_start + end_rel + close.len();
@@ -106,6 +112,9 @@ pub(crate) fn revive_slots_in_element_rc(
         let Some(slot_id) = target.get_attribute("data-frosh-slot-target") else {
             continue;
         };
+        if !is_valid_slot_id(&slot_id) {
+            continue;
+        }
         let selector = format!("template[data-frosh-slot=\"{slot_id}\"]");
         if target.child_element_count() == 0
             && let Ok(Some(tpl_el)) = document.query_selector(&selector)
@@ -157,5 +166,102 @@ mod tests {
         assert_eq!(templates[&0], "<p>a</p>");
         assert_eq!(templates[&2], "<span>b</span>");
         assert!(extract_slot_templates("<template data-frosh-slot=\"1\">unclosed").is_empty());
+    }
+
+    #[test]
+    fn slot_reviver_rejects_non_numeric_slot_ids() -> Result<(), String> {
+        struct Report {
+            numeric_valid: bool,
+            empty_valid: bool,
+            injected_valid: bool,
+            extracted_len: usize,
+        }
+
+        fn produce() -> Report {
+            let extracted = super::extract_slot_templates(
+                "<template data-frosh-slot=\"0\"><p>ok</p></template>\
+                 <template data-frosh-slot=\"+1\"><p>bad</p></template>",
+            );
+            Report {
+                numeric_valid: super::is_valid_slot_id("42"),
+                empty_valid: super::is_valid_slot_id(""),
+                injected_valid: super::is_valid_slot_id("0\"],script[src"),
+                extracted_len: extracted.len(),
+            }
+        }
+
+        fn assert_report(
+            Report {
+                numeric_valid,
+                empty_valid,
+                injected_valid,
+                extracted_len,
+            }: Report,
+        ) -> Result<(), String> {
+            if !numeric_valid {
+                return Err("numeric slot id should be valid".to_owned());
+            }
+            if empty_valid || injected_valid {
+                return Err("non-numeric or selector-injecting slot id must be rejected".to_owned());
+            }
+            if extracted_len != 1 {
+                return Err(format!(
+                    "expected 1 valid extracted slot, got {extracted_len}"
+                ));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+}
+
+#[cfg(all(test, target_arch = "wasm32"))]
+mod wasm_tests {
+    use std::rc::Rc;
+
+    use super::{is_valid_slot_id, revive_slots_in_element_rc};
+
+    #[test]
+    fn revive_slots_ignores_invalid_slot_ids() -> Result<(), String> {
+        struct Report {
+            invalid_rejected: bool,
+            revived_count: usize,
+        }
+
+        fn produce() -> Report {
+            let invalid_rejected = !is_valid_slot_id("0\"],script");
+            let revived_count = web_sys::window()
+                .and_then(|w| w.document())
+                .and_then(|d| d.create_element("div").ok())
+                .and_then(|el| {
+                    let _ = el.set_attribute("data-frosh-slot-target", "0\"],script");
+                    let reg = crate::registry::IslandRegistry::default();
+                    let state = Rc::new(frosh_core::island::FroshPageState::default());
+                    revive_slots_in_element_rc(&el, &reg, &state).ok()
+                })
+                .unwrap_or(0);
+            Report {
+                invalid_rejected,
+                revived_count,
+            }
+        }
+
+        fn assert_report(
+            Report {
+                invalid_rejected,
+                revived_count,
+            }: Report,
+        ) -> Result<(), String> {
+            if !invalid_rejected {
+                return Err("malformed slot id must be rejected".to_owned());
+            }
+            if revived_count != 0 {
+                return Err(format!("expected 0 revived slots, got {revived_count}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 }

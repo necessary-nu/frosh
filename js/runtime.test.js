@@ -748,3 +748,79 @@ test("hydrateJsIslands fetches unique modules concurrently and batches wasm boot
     else globalThis.__froshHydrateRoot = prevHydrate;
   }
 });
+
+test("runtime blocks cross-origin urls, bad partial responses, remote imports, and proto keys", async () => {
+  const doc = createMockDoc();
+  const open = comment("frosh-partial:main:replace");
+  const close = comment("/frosh-partial");
+  doc.body.appendChild(open);
+  doc.body.appendChild(el("p", {}, [text("initial")]));
+  doc.body.appendChild(close);
+
+  const fetches = [];
+  const pushed = [];
+  const env = {
+    document: doc,
+    location: { origin: "https://app.example", pathname: "/" },
+    history: { pushState: (_s, _t, url) => pushed.push(url) },
+    parseFragment: parseMiniFragment,
+    fetch: async (url) => {
+      fetches.push(url);
+      if (url === "/err") {
+        return { ok: false, status: 500, text: async () => "<!--frosh-partial:main:replace--><p>err</p><!--/frosh-partial-->" };
+      }
+      if (url === "/redir") {
+        return { ok: true, url: "https://evil.example/pwn", text: async () => "<!--frosh-partial:main:replace--><p>pwn</p><!--/frosh-partial-->" };
+      }
+      return { ok: true, url: "https://app.example/ok", text: async () => "<!--frosh-partial:main:replace--><p>ok</p><!--/frosh-partial-->" };
+    },
+  };
+
+  for (const bad of ["HTTPS://evil.example/x", "JavaScript:alert(1)", "data:text/html,hi", "/\\evil.example", "//evil.example"]) {
+    await performPartialNavigation(env, { targetUrl: bad });
+    await performPartialNavigation(env, { targetUrl: "/ok", partialUrl: bad });
+  }
+  assert.equal(fetches.length, 0);
+
+  await performPartialNavigation(env, { targetUrl: "/err" });
+  await performPartialNavigation(env, { targetUrl: "/redir" });
+  assert.equal(pushed.length, 0);
+  assert.equal(doc.body.childNodes[1].childNodes[0].textContent, "initial");
+
+  const detach = installClientNav(env);
+  let prevented = false;
+  const badForm = el("form", { action: "HTTPS://evil.example/post", method: "POST" });
+  doc.body.appendChild(badForm);
+  doc.dispatch("submit", { target: badForm, preventDefault: () => { prevented = true; } });
+  assert.equal(prevented, false);
+  detach();
+
+  const hub = ensureSignalHub({});
+  const cleaned = hub.resolveProps(JSON.parse('{"__proto__":{"polluted":true},"safe":1}'));
+  assert.equal(cleaned.safe, 1);
+  assert.equal(Object.hasOwn(cleaned, "__proto__"), false);
+  assert.equal(({}).polluted, undefined);
+
+  const remoteEl = el("frosh-js-island", { "data-frosh-js-island": "https://evil.example/x.js", "data-frosh-js-id": "0" });
+  const protoEl = el("frosh-js-island", { "data-frosh-js-island": "Local", "data-frosh-js-id": "1" });
+  const imported = [];
+  const mounted = await hydrateJsIslands(
+    el("div", {}, [remoteEl, protoEl]),
+    {
+      js_islands: [
+        { id: 0, module: "https://evil.example/x.js", props: {} },
+        { id: 1, module: "Local", export: "toString", props: {} },
+      ],
+    },
+    { Local: "/_frosh/js/Local.js" },
+    {
+      env: {},
+      importer: async (url) => {
+        imported.push(url);
+        return {};
+      },
+    },
+  );
+  assert.deepEqual(imported, ["/_frosh/js/Local.js"]);
+  assert.equal(mounted, 0);
+});

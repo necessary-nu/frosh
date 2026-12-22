@@ -52,8 +52,30 @@ export function normalizePathname(raw) {
   return trimmed ? (trimmed.startsWith("/") ? trimmed : `/${trimmed}`) : "/";
 }
 
-const NON_LOCAL_HREF_RE = /^(?:#|\/\/|(?:https?|mailto|tel|javascript):)/;
-const isLocalHref = (href) => Boolean(href) && !NON_LOCAL_HREF_RE.test(href);
+const NON_LOCAL_HREF_RE = /^(?:#|\/\/|\/\\|\\|[a-z][a-z0-9+.-]*:)/i;
+const isLocalHref = (href) => {
+  if (typeof href !== "string") return false;
+  const trimmed = href.trim();
+  return Boolean(trimmed) && !NON_LOCAL_HREF_RE.test(trimmed);
+};
+
+function isSameOriginUrl(raw, env) {
+  if (typeof raw !== "string") return false;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.startsWith("//") || trimmed.startsWith("/\\") || trimmed.startsWith("\\")) {
+    return false;
+  }
+  if (!NON_LOCAL_HREF_RE.test(trimmed)) return true;
+  const origin = env?.location?.origin;
+  if (origin && /^https?:\/\//i.test(trimmed)) {
+    try {
+      return new URL(trimmed).origin === origin;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
 
 // [spec:frosh:req:partials.indicator-and-active-links]
 // [spec:frosh:req:partials.ancestor-aria-current]
@@ -443,6 +465,9 @@ export async function performPartialNavigation(env, requestSpec) {
   const { document: doc, fetch: fetchFn, history } = env;
   const fetchUrl = requestSpec.partialUrl || requestSpec.targetUrl;
   const targetUrl = requestSpec.targetUrl;
+  if (!isSameOriginUrl(fetchUrl, env) || !isSameOriginUrl(targetUrl, env)) {
+    return null;
+  }
   const method = (requestSpec.method || "GET").toUpperCase();
   const useTransition = Boolean(requestSpec.viewTransition);
 
@@ -458,6 +483,10 @@ export async function performPartialNavigation(env, requestSpec) {
       fetchInit.body = requestSpec.body;
     }
     const resp = await fetchFn.call(env, fetchUrl, fetchInit);
+    if (!resp || resp.ok === false) return resp;
+    if (resp.url && env?.location?.origin && !isSameOriginUrl(resp.url, env)) {
+      return resp;
+    }
     const html = await resp.text();
 
     const commitSwap = () => {
@@ -546,6 +575,8 @@ export function installClientNav(env = globalThis) {
         typeof sourceEl?.getAttribute === "function"
           ? sourceEl.getAttribute("f-partial")
           : null;
+      if (partialUrl && !isSameOriginUrl(partialUrl, env)) return;
+      if (!isSameOriginUrl(targetUrl, env)) return;
       const viewTransition = isViewTransitionEnabled(sourceEl);
       event.intercept({
         async handler() {
@@ -579,11 +610,13 @@ export function installClientNav(env = globalThis) {
     const link = event.target?.closest ? event.target.closest("a[href]") : null;
     if (!link || !isClientNavEnabled(link)) return;
     const href = link.getAttribute("href");
+    const partialUrl = link.getAttribute("f-partial") || undefined;
     if (!isLocalHref(href) || link.getAttribute("target") === "_blank") return;
+    if (partialUrl && !isLocalHref(partialUrl)) return;
     event.preventDefault();
     performPartialNavigation(env, {
       targetUrl: href,
-      partialUrl: link.getAttribute("f-partial") || undefined,
+      partialUrl,
       method: "GET",
       viewTransition: isViewTransitionEnabled(link),
     });
@@ -592,10 +625,11 @@ export function installClientNav(env = globalThis) {
   const onSubmit = (event) => {
     const form = event.target;
     if (!form || !isClientNavEnabled(form)) return;
-    event.preventDefault();
     const action = form.getAttribute("action") || env.location?.pathname || "/";
-    const method = (form.getAttribute("method") || "GET").toUpperCase();
     const partialUrl = form.getAttribute("f-partial") || undefined;
+    if (!isLocalHref(action) || (partialUrl && !isLocalHref(partialUrl))) return;
+    event.preventDefault();
+    const method = (form.getAttribute("method") || "GET").toUpperCase();
     const body = method === "GET" ? undefined : form._body;
     const targetUrl =
       method === "GET" && form._query ? `${action}?${form._query}` : action;
@@ -690,6 +724,7 @@ function createSignalHub(env = globalThis) {
       if (typeof value.$frosh_signal === "string") return hub.ref(value);
       const out = {};
       for (const [k, v] of Object.entries(value)) {
+        if (k === "__proto__" || k === "constructor" || k === "prototype") continue;
         out[k] = hub.resolveProps(v);
       }
       return out;
@@ -721,12 +756,19 @@ function readDocumentFroshState(root) {
   }
 }
 
-const DIRECT_MODULE_URL_RE = /^(?:\/|\.\.?\/|https?:\/\/)/;
+const DIRECT_MODULE_URL_RE = /^(?:\/(?!\/|\\)|\.\.?\/)/;
 
 function resolveJsIslandUrl(moduleName, manifest, env) {
-  if (manifest && typeof manifest[moduleName] === "string") return manifest[moduleName];
+  if (typeof moduleName !== "string" || !moduleName) return null;
+  if (manifest && Object.hasOwn(manifest, moduleName) && typeof manifest[moduleName] === "string") {
+    return manifest[moduleName];
+  }
   const globalManifest = env?.__froshJsManifest;
-  if (globalManifest && typeof globalManifest[moduleName] === "string") {
+  if (
+    globalManifest &&
+    Object.hasOwn(globalManifest, moduleName) &&
+    typeof globalManifest[moduleName] === "string"
+  ) {
     return globalManifest[moduleName];
   }
   return DIRECT_MODULE_URL_RE.test(moduleName) ? moduleName : null;
@@ -809,8 +851,11 @@ export async function hydrateJsIslands(root, state = null, manifest = null, opti
     const { el, instance } = pending[i];
     const mod = modules[i];
     const exportName = instance.export || el.getAttribute("data-frosh-js-export") || "default";
+    const ownMount = Object.hasOwn(mod, "mount") ? mod.mount : undefined;
+    const ownNamed = Object.hasOwn(mod, exportName) ? mod[exportName] : undefined;
+    const ownDefault = Object.hasOwn(mod, "default") ? mod.default : undefined;
     const entryFn =
-      [mod.mount, mod[exportName], mod.default].find((fn) => typeof fn === "function") || null;
+      [ownMount, ownNamed, ownDefault].find((fn) => typeof fn === "function") || null;
     if (!entryFn) {
       el.removeAttribute("data-frosh-js-hydrated");
       continue;

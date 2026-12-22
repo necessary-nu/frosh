@@ -179,6 +179,16 @@ struct JsBridgeInner {
     worker_script: Mutex<Option<PathBuf>>,
 }
 
+impl Drop for JsBridgeInner {
+    fn drop(&mut self) {
+        if let Some(script_path) = lock_unpoisoned(&self.worker_script).take()
+            && let Some(parent) = script_path.parent()
+        {
+            let _ = fs::remove_dir_all(parent);
+        }
+    }
+}
+
 // [spec:frosh:req:islands.js-server-bridge]
 #[derive(Clone)]
 pub struct JsBridge {
@@ -252,6 +262,22 @@ fn detect_deno_config(config: &JsBridgeConfig) -> Option<PathBuf> {
     None
 }
 
+fn check_sandbox_runtime(
+    config: &JsBridgeConfig,
+    resolved: JsRuntime,
+) -> Result<JsRuntime, JsBridgeError> {
+    let has_sandbox_policy = !config.allow_read.is_empty()
+        || !config.allow_net.is_empty()
+        || config.deno_config.is_some();
+    if config.runtime == JsRuntime::Auto && resolved != JsRuntime::Deno && has_sandbox_policy {
+        return Err(JsBridgeError::RuntimeUnavailable(
+            "sandboxed JsBridge requires `deno`; select JsRuntime::Bun or JsRuntime::Node explicitly to opt out of sandboxing"
+                .to_owned(),
+        ));
+    }
+    Ok(resolved)
+}
+
 fn build_worker_command(
     config: &JsBridgeConfig,
     runtime: JsRuntime,
@@ -322,8 +348,25 @@ impl JsBridge {
         {
             return Ok(existing.clone());
         }
-        let path =
-            std::env::temp_dir().join(format!("frosh-js-bridge-worker-{}.mjs", std::process::id()));
+        let mut rand_bytes = [0u8; 8];
+        let _ = getrandom::fill(&mut rand_bytes);
+        let mut suffix = String::with_capacity(16);
+        for b in rand_bytes {
+            let _ = std::fmt::Write::write_fmt(&mut suffix, format_args!("{b:02x}"));
+        }
+        let dir =
+            std::env::temp_dir().join(format!("frosh-js-bridge-{}-{suffix}", std::process::id()));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            fs::DirBuilder::new()
+                .mode(0o700)
+                .create(&dir)
+                .map_err(JsBridgeError::Io)?;
+        }
+        #[cfg(not(unix))]
+        fs::create_dir(&dir).map_err(JsBridgeError::Io)?;
+        let path = dir.join("worker.mjs");
         fs::write(&path, BRIDGE_WORKER_JS).map_err(JsBridgeError::Io)?;
         *slot = Some(path.clone());
         Ok(path)
@@ -351,6 +394,7 @@ impl JsBridge {
             } else {
                 resolve_js_runtime_async(self.inner.config.runtime).await?
             };
+        let runtime = check_sandbox_runtime(&self.inner.config, runtime)?;
 
         if guard.is_some() {
             let prev_restarts = self.inner.restarts.fetch_add(1, Ordering::AcqRel);
@@ -534,14 +578,13 @@ impl JsBridge {
     }
 
     pub async fn ping(&self) -> Result<bool, JsBridgeError> {
-        let empty_args = Value::Array(Vec::new());
         let _: Value = self
             .send_request(BridgeRequest {
                 id: 0,
-                op: "call",
-                module: "data:text/javascript,export function ok(){return true;}",
-                export: Some("ok"),
-                args: Some(&empty_args),
+                op: "ping",
+                module: "",
+                export: None,
+                args: None,
                 props: None,
                 framework: None,
             })
@@ -667,6 +710,123 @@ export function crash() {
         fn assert_report(Report { ping_ok }: Report) -> Result<(), String> {
             if !ping_ok {
                 return Err("js bridge ping should succeed after mutex poison".to_owned());
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    #[test]
+    fn js_bridge_hardens_temp_dir_sandbox_and_specifiers() -> Result<(), String> {
+        struct Report {
+            sandbox_blocks_bun_fallback: bool,
+            sandbox_allows_deno: bool,
+            private_dir_mode_ok: bool,
+            cleaned_on_drop: bool,
+            data_url_blocked: bool,
+            traversal_blocked: bool,
+            proto_export_blocked: bool,
+        }
+
+        fn produce() -> Report {
+            let sandboxed_cfg =
+                JsBridgeConfig::for_project(std::env::temp_dir()).allow_net(["api.example"]);
+            let sandbox_blocks_bun_fallback =
+                super::check_sandbox_runtime(&sandboxed_cfg, super::JsRuntime::Bun).is_err();
+            let sandbox_allows_deno =
+                super::check_sandbox_runtime(&sandboxed_cfg, super::JsRuntime::Deno).is_ok();
+
+            let unique = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let dir = std::env::temp_dir().join(format!("frosh-js-sec-test-{unique}"));
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("fixture.mjs"), "export const ok = 1;\n").unwrap();
+
+            let bridge = JsBridge::new(
+                JsBridgeConfig::for_project(&dir).call_timeout(Duration::from_secs(5)),
+            );
+            let script_path = bridge.ensure_worker_script().unwrap();
+            let script_parent = script_path.parent().unwrap().to_path_buf();
+            #[cfg(unix)]
+            let private_dir_mode_ok = {
+                use std::os::unix::fs::PermissionsExt;
+                fs::metadata(&script_parent)
+                    .map(|m| (m.permissions().mode() & 0o777) == 0o700)
+                    .unwrap_or(false)
+            };
+            #[cfg(not(unix))]
+            let private_dir_mode_ok = script_parent.is_dir();
+
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let (data_url_blocked, traversal_blocked, proto_export_blocked) = rt.block_on(async {
+                let _ = bridge.ping().await;
+                let data_err = bridge
+                    .call::<i32>(
+                        "data:text/javascript,export function x(){return 1;}",
+                        "x",
+                        json!([]),
+                    )
+                    .await;
+                let trav_err = bridge.call::<i32>("../escape.mjs", "x", json!([])).await;
+                let proto_err = bridge
+                    .get::<serde_json::Value>("./fixture.mjs", "constructor")
+                    .await;
+                (
+                    matches!(data_err, Err(JsBridgeError::Remote(_))),
+                    matches!(trav_err, Err(JsBridgeError::Remote(_))),
+                    matches!(proto_err, Err(JsBridgeError::Remote(_))),
+                )
+            });
+
+            drop(bridge);
+            let cleaned_on_drop = !script_parent.exists();
+            let _ = fs::remove_dir_all(&dir);
+
+            Report {
+                sandbox_blocks_bun_fallback,
+                sandbox_allows_deno,
+                private_dir_mode_ok,
+                cleaned_on_drop,
+                data_url_blocked,
+                traversal_blocked,
+                proto_export_blocked,
+            }
+        }
+
+        fn assert_report(
+            Report {
+                sandbox_blocks_bun_fallback,
+                sandbox_allows_deno,
+                private_dir_mode_ok,
+                cleaned_on_drop,
+                data_url_blocked,
+                traversal_blocked,
+                proto_export_blocked,
+            }: Report,
+        ) -> Result<(), String> {
+            if !sandbox_blocks_bun_fallback || !sandbox_allows_deno {
+                return Err("sandbox runtime check did not enforce Deno".to_owned());
+            }
+            if !private_dir_mode_ok {
+                return Err("worker script parent dir must have 0700 permissions".to_owned());
+            }
+            if !cleaned_on_drop {
+                return Err("worker script private dir must be removed on drop".to_owned());
+            }
+            if !data_url_blocked {
+                return Err("data: URL module specifier must be rejected".to_owned());
+            }
+            if !traversal_blocked {
+                return Err("relative traversal outside project root must be rejected".to_owned());
+            }
+            if !proto_export_blocked {
+                return Err("prototype property export lookup must be rejected".to_owned());
             }
             Ok(())
         }

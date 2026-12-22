@@ -18,19 +18,29 @@ console.debug = forwardToStderr;
 const moduleCache = new Map();
 
 function resolveSpecifier(spec) {
+  if (typeof spec !== "string" || !spec) {
+    throw new Error("Empty module specifier");
+  }
+  const lower = spec.toLowerCase();
   if (
-    spec.startsWith("jsr:") ||
-    spec.startsWith("npm:") ||
-    spec.startsWith("http://") ||
-    spec.startsWith("https://") ||
-    spec.startsWith("file://") ||
-    spec.startsWith("data:") ||
-    spec.startsWith("node:")
+    lower.startsWith("data:") ||
+    lower.startsWith("file:") ||
+    lower.startsWith("http://") ||
+    lower.startsWith("https://")
   ) {
+    throw new Error(`Disallowed module scheme in JsBridge specifier '${spec}'`);
+  }
+  if (lower.startsWith("jsr:") || lower.startsWith("npm:") || lower.startsWith("node:")) {
     return spec;
   }
   if (spec.startsWith(".") || spec.startsWith("/") || /^[A-Za-z]:[\\/]/.test(spec)) {
-    return pathToFileURL(path.resolve(process.cwd(), spec)).href;
+    const root = path.resolve(process.cwd());
+    const resolved = path.resolve(root, spec);
+    const rel = path.relative(root, resolved);
+    if (rel.startsWith("..") || path.isAbsolute(rel)) {
+      throw new Error(`Module specifier '${spec}' escapes project root`);
+    }
+    return pathToFileURL(resolved).href;
   }
   return spec;
 }
@@ -48,9 +58,13 @@ async function loadModule(spec) {
   }
 }
 
+function getOwnExport(mod, key) {
+  return mod && typeof key === "string" && Object.hasOwn(mod, key) ? mod[key] : undefined;
+}
+
 async function renderComponent(mod, exportName, props, framework) {
   const key = exportName || "default";
-  const Comp = mod[key] ?? mod.default;
+  const Comp = getOwnExport(mod, key) ?? getOwnExport(mod, "default");
   if (typeof Comp !== "function") {
     throw new Error(`Export '${key}' is not a function`);
   }
@@ -72,9 +86,11 @@ async function renderComponent(mod, exportName, props, framework) {
 async function handleRequest(req) {
   const { id, op } = req;
   try {
-    if (op === "call") {
+    if (op === "ping") {
+      writeFrame({ id, ok: true, result: true });
+    } else if (op === "call") {
       const mod = await loadModule(req.module);
-      const fn = mod[req.export];
+      const fn = getOwnExport(mod, req.export);
       if (typeof fn !== "function") {
         throw new Error(`Export '${req.export}' in '${req.module}' is not a function`);
       }
@@ -83,7 +99,7 @@ async function handleRequest(req) {
       writeFrame({ id, ok: true, result: result === undefined ? null : result });
     } else if (op === "get") {
       const mod = await loadModule(req.module);
-      if (!(req.export in mod)) {
+      if (!mod || typeof req.export !== "string" || !Object.hasOwn(mod, req.export)) {
         throw new Error(`Export '${req.export}' not found in '${req.module}'`);
       }
       const result = mod[req.export];

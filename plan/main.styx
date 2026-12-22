@@ -1626,12 +1626,27 @@ children (
                 id security.open-redirect-hardening
                 title "Block open redirects in trailing_slashes and ctx.redirect"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-22T01:04:35.298022Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "High severity:\n1) crates/frosh-server/src/security/trailing_slashes.rs:76-95 emits protocol-relative open redirects for requests like `GET //evil.com` (Always -> `Location: //evil.com/`) or `GET //evil.com/` (Never -> `Location: //evil.com`). Collapse leading slashes or refuse redirecting paths starting with `//` or `/\\`.\n2) crates/frosh-server/src/context.rs:599-601 `sanitize_redirect_target` only rejects `//`, allowing browser-normalized protocol-relative targets `/\\evil.com`, `\\/evil.com`, `\\\\evil.com`, and control characters / leading whitespace before `//`. Harden sanitization and add regression tests for all variants."
+                    }
+
+                    {
+                        at 2026-12-22T01:05:43.7241Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-22T01:13:46.332262Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }
@@ -1640,12 +1655,27 @@ children (
                 id security.proxy-header-spoofing
                 title "Fix proxy IP and Forwarded header spoofing under trust_proxy"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-22T01:04:35.478783Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "High severity:\ncrates/frosh-server/src/info.rs:28-62 takes the leftmost entry (`split(',').next()`) from `X-Forwarded-For` and `Forwarded`, and lets `Forwarded` unconditionally override `X-Forwarded-For`/`X-Forwarded-Proto`. Standard reverse proxies append the real client IP to the right and rarely strip `Forwarded`, allowing any client to spoof `remote_addr` and `scheme` and completely bypass `IpFilterMiddleware`.\nFix: select the rightmost untrusted hop (with configurable trusted proxy hops/policy), do not let client-forged `Forwarded` silently override proxy-populated `X-Forwarded-For` unless configured, and add spoof-attempt regression tests with `IpFilterMiddleware`."
+                    }
+
+                    {
+                        at 2026-12-22T01:05:44.095783Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-22T01:13:46.750481Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

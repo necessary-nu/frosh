@@ -385,4 +385,92 @@ mod tests {
         res.assert_status_is_ok();
         res.assert_text("page").await;
     }
+
+    #[test]
+    fn redirect_guard_blocks_backslash_and_scheme_bypasses() -> Result<(), String> {
+        struct Report {
+            backslash: String,
+            leading_backslash: String,
+            leading_space: String,
+            javascript: String,
+            control_char: String,
+            safe_path: String,
+        }
+
+        fn produce() -> Report {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            rt.block_on(async {
+                let client = App::<()>::new()
+                    .get("/bs", |ctx| async move {
+                        ctx.redirect("/\\evil.example", StatusCode::FOUND)
+                    })
+                    .get("/lbs", |ctx| async move {
+                        ctx.redirect("\\/evil.example", StatusCode::FOUND)
+                    })
+                    .get("/sp", |ctx| async move {
+                        ctx.redirect(" //evil.example", StatusCode::FOUND)
+                    })
+                    .get("/js", |ctx| async move {
+                        ctx.redirect("JaVaScRiPt:alert(1)", StatusCode::FOUND)
+                    })
+                    .get("/ctl", |ctx| async move {
+                        ctx.redirect("/ok\r\nX-Injected: 1", StatusCode::FOUND)
+                    })
+                    .get("/ok", |ctx| async move {
+                        ctx.redirect("/users/a:b", StatusCode::FOUND)
+                    })
+                    .test_client();
+
+                let loc = |res: poem::test::TestResponse| {
+                    res.0
+                        .headers()
+                        .get(header::LOCATION)
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or_default()
+                        .to_owned()
+                };
+
+                Report {
+                    backslash: loc(client.get("/bs").send().await),
+                    leading_backslash: loc(client.get("/lbs").send().await),
+                    leading_space: loc(client.get("/sp").send().await),
+                    javascript: loc(client.get("/js").send().await),
+                    control_char: loc(client.get("/ctl").send().await),
+                    safe_path: loc(client.get("/ok").send().await),
+                }
+            })
+        }
+
+        fn assert_report(
+            Report {
+                backslash,
+                leading_backslash,
+                leading_space,
+                javascript,
+                control_char,
+                safe_path,
+            }: Report,
+        ) -> Result<(), String> {
+            for (label, got) in [
+                ("backslash", backslash),
+                ("leading_backslash", leading_backslash),
+                ("leading_space", leading_space),
+                ("javascript", javascript),
+                ("control_char", control_char),
+            ] {
+                if got != "/" {
+                    return Err(format!("{label} redirect should sanitize to /, got {got}"));
+                }
+            }
+            if safe_path != "/users/a:b" {
+                return Err(format!("expected /users/a:b, got {safe_path}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
 }

@@ -72,6 +72,8 @@ impl<S: Clone + Send + Sync + 'static> Middleware<S> for TrailingSlashesMiddlewa
             let uri = ctx.url();
             let path = uri.path();
             if path != "/"
+                && !path.starts_with("//")
+                && !path.starts_with("/\\")
                 && !(skip_files && is_file_path(path))
                 && !matches_excluded_prefix(path, &excluded_prefixes)
             {
@@ -88,7 +90,10 @@ impl<S: Clone + Send + Sync + 'static> Middleware<S> for TrailingSlashesMiddlewa
                     _ => None,
                 };
 
-                if let Some(new_path) = target_path {
+                if let Some(new_path) = target_path
+                    && !new_path.starts_with("//")
+                    && !new_path.starts_with("/\\")
+                {
                     let location = match uri.query() {
                         Some(q) => format!("{new_path}?{q}"),
                         None => new_path,
@@ -110,5 +115,79 @@ pub fn trailing_slashes(mode: TrailingSlash) -> TrailingSlashesMiddleware {
         status: StatusCode::PERMANENT_REDIRECT,
         skip_files: true,
         excluded_prefixes: Arc::from([]),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use poem::http::header;
+
+    use crate::{App, TrailingSlash, trailing_slashes};
+
+    #[test]
+    fn trailing_slashes_blocks_protocol_relative_redirects() -> Result<(), String> {
+        struct Report {
+            always_double_slash_loc: Option<String>,
+            never_double_slash_loc: Option<String>,
+            normal_always_loc: Option<String>,
+        }
+
+        fn produce() -> Report {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            rt.block_on(async {
+                let always = App::<()>::new()
+                    .with(trailing_slashes(TrailingSlash::Always))
+                    .get("/about/", |_ctx| async { "about" })
+                    .test_client();
+                let never = App::<()>::new()
+                    .with(trailing_slashes(TrailingSlash::Never))
+                    .get("/about", |_ctx| async { "about" })
+                    .test_client();
+
+                let loc = |res: poem::test::TestResponse| {
+                    res.0
+                        .headers()
+                        .get(header::LOCATION)
+                        .and_then(|v| v.to_str().ok())
+                        .map(ToOwned::to_owned)
+                };
+
+                Report {
+                    always_double_slash_loc: loc(always.get("//evil.example").send().await),
+                    never_double_slash_loc: loc(never.get("//evil.example/").send().await),
+                    normal_always_loc: loc(always.get("/about").send().await),
+                }
+            })
+        }
+
+        fn assert_report(
+            Report {
+                always_double_slash_loc,
+                never_double_slash_loc,
+                normal_always_loc,
+            }: Report,
+        ) -> Result<(), String> {
+            if always_double_slash_loc.is_some() {
+                return Err(format!(
+                    "Always mode must not redirect //host, got {always_double_slash_loc:?}"
+                ));
+            }
+            if never_double_slash_loc.is_some() {
+                return Err(format!(
+                    "Never mode must not redirect //host/, got {never_double_slash_loc:?}"
+                ));
+            }
+            if normal_always_loc.as_deref() != Some("/about/") {
+                return Err(format!(
+                    "expected /about/ redirect, got {normal_always_loc:?}"
+                ));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 }

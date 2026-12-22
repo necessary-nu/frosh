@@ -1,3 +1,5 @@
+use std::net::IpAddr;
+
 use poem::Request;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -25,6 +27,19 @@ impl ConnectionInfo {
             };
         }
 
+        let xff_ip = req
+            .headers()
+            .get("x-forwarded-for")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| select_forwarded_ip(v.split(',')));
+
+        let xfp_proto = req
+            .headers()
+            .get("x-forwarded-proto")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.rsplit(',').next())
+            .and_then(normalize_forwarded_proto);
+
         let (fwd_ip, fwd_proto) = req
             .headers()
             .get("forwarded")
@@ -32,63 +47,239 @@ impl ConnectionInfo {
             .map(parse_forwarded_header)
             .unwrap_or((None, None));
 
-        let xff_ip = req
-            .headers()
-            .get("x-forwarded-for")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.split(',').next())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(strip_ip_port);
-
-        let xfp_proto = req
-            .headers()
-            .get("x-forwarded-proto")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.split(',').next())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_ascii_lowercase);
-
         Self {
-            remote_addr: fwd_ip.or(xff_ip).or(peer_ip),
-            scheme: fwd_proto.or(xfp_proto).unwrap_or(direct_scheme),
+            remote_addr: xff_ip.or(fwd_ip).or(peer_ip),
+            scheme: xfp_proto.or(fwd_proto).unwrap_or(direct_scheme),
         }
+    }
+}
+
+fn is_private_proxy_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4.is_private() || v4.is_loopback() || v4.is_link_local(),
+        IpAddr::V6(v6) => v6.is_loopback() || v6.is_unique_local() || v6.is_unicast_link_local(),
+    }
+}
+
+fn select_forwarded_ip<'a>(entries: impl DoubleEndedIterator<Item = &'a str>) -> Option<String> {
+    let mut rightmost_valid: Option<IpAddr> = None;
+    for raw in entries.rev() {
+        let candidate = strip_ip_port(raw.trim());
+        let Ok(ip) = candidate.parse::<IpAddr>() else {
+            continue;
+        };
+        if rightmost_valid.is_none() {
+            rightmost_valid = Some(ip);
+        }
+        if !is_private_proxy_ip(ip) {
+            return Some(ip.to_string());
+        }
+    }
+    rightmost_valid.map(|ip| ip.to_string())
+}
+
+fn normalize_forwarded_proto(raw: &str) -> Option<String> {
+    let trimmed = raw.trim().trim_matches('"');
+    if trimmed.eq_ignore_ascii_case("https") {
+        Some("https".to_owned())
+    } else if trimmed.eq_ignore_ascii_case("http") {
+        Some("http".to_owned())
+    } else {
+        None
     }
 }
 
 fn parse_forwarded_header(raw: &str) -> (Option<String>, Option<String>) {
-    let first = raw.split(',').next().unwrap_or("");
-    let mut ip = None;
+    let mut for_entries = Vec::new();
     let mut proto = None;
-    for part in first.split(';') {
-        let Some((k, v)) = part.split_once('=') else {
-            continue;
-        };
-        let key = k.trim();
-        let val = v.trim().trim_matches('"');
-        if val.is_empty() {
-            continue;
+    for element in raw.split(',') {
+        let mut elem_for = None;
+        let mut elem_proto = None;
+        for part in element.split(';') {
+            let Some((k, v)) = part.split_once('=') else {
+                continue;
+            };
+            let key = k.trim();
+            let val = v.trim().trim_matches('"');
+            if val.is_empty() {
+                continue;
+            }
+            if key.eq_ignore_ascii_case("for") && elem_for.is_none() {
+                elem_for = Some(val);
+            } else if key.eq_ignore_ascii_case("proto") && elem_proto.is_none() {
+                elem_proto = normalize_forwarded_proto(val);
+            }
         }
-        if key.eq_ignore_ascii_case("for") && ip.is_none() {
-            ip = Some(strip_ip_port(val));
-        } else if key.eq_ignore_ascii_case("proto") && proto.is_none() {
-            proto = Some(val.to_ascii_lowercase());
+        if let Some(ip) = elem_for {
+            for_entries.push(ip);
+        }
+        if elem_proto.is_some() {
+            proto = elem_proto;
         }
     }
+    let ip = select_forwarded_ip(for_entries.into_iter());
     (ip, proto)
 }
 
-fn strip_ip_port(raw: &str) -> String {
+fn strip_ip_port(raw: &str) -> &str {
     if let Some(rest) = raw.strip_prefix('[')
         && let Some((host, _)) = rest.split_once(']')
     {
-        return host.to_owned();
+        return host;
     }
     if raw.matches(':').count() == 1
         && let Some((host, _)) = raw.split_once(':')
     {
-        return host.to_owned();
+        return host;
     }
-    raw.to_owned()
+    raw
+}
+
+#[cfg(test)]
+mod tests {
+    use poem::http::StatusCode;
+
+    use crate::{App, IpFilterConfig, ip_filter};
+
+    #[test]
+    fn proxy_headers_block_spoofed_ip_and_forwarded_override() -> Result<(), String> {
+        struct Report {
+            spoofed_xff_status: u16,
+            spoofed_forwarded_status: u16,
+            invalid_proto_scheme: String,
+            trusted_chain_ip: String,
+            direct_forwarded_ip: String,
+        }
+
+        fn produce() -> Report {
+            let direct_req = poem::Request::builder()
+                .header(
+                    "forwarded",
+                    "for=10.0.0.1, for=\"[2001:db8::1]:443\";proto=https",
+                )
+                .finish();
+            let direct_info = super::ConnectionInfo::from_request(&direct_req, true);
+            let direct_forwarded_ip = direct_info.remote_addr.unwrap_or_default();
+
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            rt.block_on(async {
+                let cfg = IpFilterConfig::default().allow("10.0.0.0/8".parse().unwrap());
+                let filtered = App::<()>::new()
+                    .trust_proxy(true)
+                    .with(ip_filter(cfg))
+                    .get("/admin", |_ctx| async { "ok" })
+                    .test_client();
+
+                let spoofed_xff_status = filtered
+                    .get("/admin")
+                    .header("x-forwarded-for", "10.0.0.1, 198.51.100.5")
+                    .send()
+                    .await
+                    .0
+                    .status()
+                    .as_u16();
+
+                let spoofed_forwarded_status = filtered
+                    .get("/admin")
+                    .header("x-forwarded-for", "198.51.100.5")
+                    .header("forwarded", "for=10.0.0.1;proto=https")
+                    .send()
+                    .await
+                    .0
+                    .status()
+                    .as_u16();
+
+                let inspector = App::<()>::new()
+                    .trust_proxy(true)
+                    .get("/info", |ctx| async move {
+                        format!(
+                            "{}|{}",
+                            ctx.info().remote_addr.as_deref().unwrap_or(""),
+                            ctx.info().scheme
+                        )
+                    })
+                    .test_client();
+
+                let invalid_proto = inspector
+                    .get("/info")
+                    .header("x-forwarded-proto", "javascript")
+                    .send()
+                    .await
+                    .0
+                    .into_body()
+                    .into_string()
+                    .await
+                    .unwrap_or_default();
+                let invalid_proto_scheme = invalid_proto
+                    .split_once('|')
+                    .map(|(_, s)| s.to_owned())
+                    .unwrap_or_default();
+
+                let chain = inspector
+                    .get("/info")
+                    .header("x-forwarded-for", "203.0.113.10, 10.0.0.1")
+                    .send()
+                    .await
+                    .0
+                    .into_body()
+                    .into_string()
+                    .await
+                    .unwrap_or_default();
+                let trusted_chain_ip = chain
+                    .split_once('|')
+                    .map(|(ip, _)| ip.to_owned())
+                    .unwrap_or_default();
+
+                Report {
+                    spoofed_xff_status,
+                    spoofed_forwarded_status,
+                    invalid_proto_scheme,
+                    trusted_chain_ip,
+                    direct_forwarded_ip,
+                }
+            })
+        }
+
+        fn assert_report(
+            Report {
+                spoofed_xff_status,
+                spoofed_forwarded_status,
+                invalid_proto_scheme,
+                trusted_chain_ip,
+                direct_forwarded_ip,
+            }: Report,
+        ) -> Result<(), String> {
+            if spoofed_xff_status != StatusCode::FORBIDDEN.as_u16() {
+                return Err(format!(
+                    "spoofed leftmost XFF must be 403, got {spoofed_xff_status}"
+                ));
+            }
+            if spoofed_forwarded_status != StatusCode::FORBIDDEN.as_u16() {
+                return Err(format!(
+                    "forged Forwarded header must not override XFF, got {spoofed_forwarded_status}"
+                ));
+            }
+            if invalid_proto_scheme != "http" {
+                return Err(format!(
+                    "invalid x-forwarded-proto must fall back to http, got {invalid_proto_scheme}"
+                ));
+            }
+            if trusted_chain_ip != "203.0.113.10" {
+                return Err(format!(
+                    "expected 203.0.113.10 across private proxy hop, got {trusted_chain_ip}"
+                ));
+            }
+            if direct_forwarded_ip != "2001:db8::1" {
+                return Err(format!(
+                    "expected 2001:db8::1 from Forwarded header, got {direct_forwarded_ip}"
+                ));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
 }

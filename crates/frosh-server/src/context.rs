@@ -597,5 +597,23 @@ fn hex_val(b: u8) -> Option<u8> {
 }
 
 fn sanitize_redirect_target(path: &str) -> &str {
-    if path.starts_with("//") { "/" } else { path }
+    if path.bytes().any(|b| b < 0x20 || b == 0x7f) {
+        return "/";
+    }
+    let trimmed = path.trim_start();
+    if trimmed.is_empty()
+        || trimmed.starts_with("//")
+        || trimmed.starts_with("/\\")
+        || trimmed.starts_with('\\')
+    {
+        return "/";
+    }
+    if let Some((scheme, _)) = trimmed.split_once(':')
+        && !scheme.contains('/')
+        && !scheme.eq_ignore_ascii_case("http")
+        && !scheme.eq_ignore_ascii_case("https")
+    {
+        return "/";
+    }
+    trimmed
 }

@@ -14,7 +14,7 @@ export function htmlResponse(html, { url, ...init } = {}) {
   return resp;
 }
 
-export function createBrowser(doc, { url, respond, navigationApi = true, ...hooks }) {
+export function createBrowser(doc, { url, respond, onScroll, navigationApi = true, ...hooks }) {
   const entries = [{ url: new URL(url, ORIGIN).href, state: null, historyState: null }];
   let index = 0;
   let ongoing = null;
@@ -22,6 +22,11 @@ export function createBrowser(doc, { url, respond, navigationApi = true, ...hook
   const requests = [];
   const pageLoads = [];
   const errors = [];
+  doc.getElementById ??= () => null;
+  doc.querySelector ??= () => null;
+  doc.body.focus ??= () => {
+    doc.activeElement = doc.body;
+  };
   const listeners = new Map(
     ["navigate", "popstate", "hashchange"].map((type) => [type, new Set()]),
   );
@@ -60,6 +65,7 @@ export function createBrowser(doc, { url, respond, navigationApi = true, ...hook
         formData: null,
         sourceElement: null,
         signal,
+        scroll: () => onScroll?.("by the browser"),
         ...init,
         intercept: (given) => {
           options = given;
@@ -126,6 +132,13 @@ export function createBrowser(doc, { url, respond, navigationApi = true, ...hook
         current().historyState = state;
         current().url = to === undefined ? from : absolute(to);
       },
+    },
+    scrollX: 0,
+    scrollY: 0,
+    scrollTo({ left, top }) {
+      env.scrollX = left;
+      env.scrollY = top;
+      onScroll?.(top);
     },
     async fetch(target, init) {
       requests.push(`${init.method} ${relative(absolute(target))}`);

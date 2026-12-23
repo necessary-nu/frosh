@@ -476,6 +476,7 @@ test("client nav handles opt-out, f-partial, transitions, indicator, and active 
   doc.startViewTransition = (cb) => {
     transitions += 1;
     cb();
+    return { ready: Promise.resolve(), updateCallbackDone: Promise.resolve() };
   };
 
   const browser = createBrowser(doc, {
@@ -916,6 +917,70 @@ async function fragmentEntryBelongsToItsPage(navigationApi) {
   detach();
 }
 
+// [spec:frosh:req:partials.scroll-and-focus/test]
+async function pageScrollsOnceItIsShown(navigationApi) {
+  const { doc, frame, link } = createInnerFrameDoc();
+  frame.setAttribute("f-view-transition", "true");
+  const scrolls = [];
+  const browser = createBrowser(doc, {
+    url: "/ledger",
+    navigationApi,
+    parseFragment: parseMiniFragment,
+    respond: (url) => htmlResponse(region(`<p>${url}</p>`)),
+    onScroll: (position) => scrolls.push([position, regionText(frame)]),
+  });
+  const detach = installClientNav(browser.env);
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+  // The browser runs the callback in a later frame, also when it skips the transition.
+  doc.startViewTransition = (swap) => ({
+    ready: Promise.reject(new DOMException("Skipped", "AbortError")),
+    updateCallbackDone: settle().then(swap),
+  });
+  browser.env.scrollY = 700;
+  await browser.click(link);
+  await settle();
+  await browser.traverse(-1);
+  await settle();
+  assert.deepEqual(scrolls, [
+    [navigationApi ? "by the browser" : 0, "/ledger/drafts/7"],
+    [navigationApi ? "by the browser" : 700, "/ledger"],
+  ]);
+
+  browser.env.location.reload();
+  assert.equal(browser.requests.length, 2);
+  assert.deepEqual(browser.pageLoads, ["reload"], "a reload is the browser's");
+  detach();
+}
+
+// [spec:frosh:req:partials.scroll-and-focus/test]
+async function typingKeepsFocus(navigationApi) {
+  const { doc, link } = createInnerFrameDoc();
+  const field = el("input");
+  const browser = createBrowser(doc, {
+    url: "/ledger",
+    navigationApi,
+    parseFragment: parseMiniFragment,
+    respond: () => htmlResponse(region("<p>new</p>")),
+  });
+  const detach = installClientNav(browser.env);
+  doc.activeElement = field;
+  await browser.click(link);
+  assert.ok(doc.activeElement === field, "a field that is still there");
+  doc.activeElement = link;
+  await browser.click(link);
+  assert.ok(doc.activeElement === doc.body, "the link that was followed");
+  assert.equal(doc.body.getAttribute("tabindex"), null);
+
+  const autofocus = el("input");
+  autofocus.focus = () => {
+    doc.activeElement = autofocus;
+  };
+  doc.querySelector = (selector) => (selector === "[autofocus]" ? autofocus : null);
+  await browser.click(link);
+  assert.ok(doc.activeElement === autofocus);
+  detach();
+}
+
 const eitherWay = {
   "a traversal swaps the page when f-client-nav is set below body": traversalSwapsBelowBody,
   "a page without client navigation leaves traversals alone": traversalIsLeftAlone,
@@ -928,6 +993,8 @@ const eitherWay = {
   "a traversal replaces what append regions gathered": traversalReplacesAppendedItems,
   "a redirect names the address": redirectNamesTheAddress,
   "an entry made by a fragment link belongs to its page": fragmentEntryBelongsToItsPage,
+  "a page scrolls once it is shown": pageScrollsOnceItIsShown,
+  "a navigation takes focus unless the reader is typing": typingKeepsFocus,
 };
 for (const [name, run] of Object.entries(eitherWay)) {
   test(`${name}, by the Navigation API`, (t) => run(true, t));

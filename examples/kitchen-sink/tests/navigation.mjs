@@ -69,6 +69,38 @@ async function walk(cdp, baseUrl) {
   await cdp.waitFor(`document.querySelectorAll("li").length === 1`, "back to the second page");
   assert.equal(await items(), "item 2");
 
+  // Scroll and focus go where the reader expects them.
+  await start();
+  await click("#to-total");
+  await cdp.waitFor(
+    `Math.abs(document.querySelector("#total")?.getBoundingClientRect().top) < 2`,
+    "a scroll to the fragment after a view transition",
+  );
+  await cdp.eval("history.back()");
+  await arrived("/nav", "start", "back to the top of a page");
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(await cdp.eval("scrollY"), 0, "the scroll position of the page left does not stick");
+  await cdp.eval("history.forward()");
+  await arrived("/nav/long#total", "long", "forward to the long page");
+  await cdp.eval("scrollTo(0, 500)");
+  await click("#to-fast");
+  await arrived("/nav/fast", "fast", "a page to come back from");
+  await cdp.waitFor("scrollY === 0", "the top of a new page");
+  await cdp.eval("history.back()");
+  await cdp.waitFor(`document.querySelector("#total") && scrollY === 500`, "the scroll position of an entry");
+  await start();
+  await cdp.eval(`(() => {
+    const form = document.querySelector("#live");
+    form.addEventListener("input", () => form.requestSubmit());
+    form.elements.q.focus();
+  })()`);
+  await cdp.send("Input.insertText", { text: "r" });
+  await arrived("/nav/results?q=r", "results q=r", "a search on the first key");
+  await cdp.send("Input.insertText", { text: "s" });
+  await arrived("/nav/results?q=rs", "results q=rs", "a search on the second key");
+  await cdp.eval(`document.body.setAttribute("f-client-nav", "true"); location.reload()`);
+  await cdp.waitFor("window.sameDocument === undefined && document.readyState === 'complete'", "a real reload");
+
   // The slow page answers after the fast one it was given up for.
   await start();
   await click("#to-slow");

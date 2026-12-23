@@ -69,6 +69,14 @@
 > fragment link on a page belongs to that page; moving between the two
 > MUST NOT request it again.
 
+> [spec:frosh:req:partials.scroll-and-focus]
+> Once a navigation's page is in place, and inside its view transition if
+> it has one, the runtime MUST scroll to the target of the address's
+> fragment or else to the top, and on a traversal to where the entry was
+> left. Focus MUST start over as on a page load, except in an element the
+> swap left in the document, other than the link or button that was
+> activated. A reload MUST be left to the browser.
+
 > [spec:frosh:req:partials.swap-modes-and-head+3]
 > Upon receiving a partial response, `js/runtime.js` MUST update every
 > matching `<Partial>` region according to its `replace`, `append`, or

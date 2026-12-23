@@ -19,10 +19,14 @@ fn page(title: &str, body: Element) -> Element {
             a { id: "to-bare", href: "/nav/bare", "Bare" }
             a { id: "to-slow", href: "/nav/slow", "Slow" }
             a { id: "to-fast", href: "/nav/fast", "Fast" }
+            a { id: "to-total", href: "/nav/long#total", "f-view-transition": "true", "Total" }
+            form { id: "live", action: "/nav/results",
+                input { name: "q" }
+            }
             a { id: "to-page-2", href: "/nav/feed?page=2", "Page 2" }
             a { id: "to-page-3", href: "/nav/feed?page=3", "Page 3" }
         }
-        main { "f-client-nav": "true",
+        main { "f-client-nav": "true", style: "min-height: 2000px",
             Partial { name: "nav:main", {body} }
             Partial { name: "nav:feed", mode: PartialMode::Append }
         }
@@ -79,6 +83,17 @@ pub fn add_navigation_routes(app: App<AppState>) -> App<AppState> {
             Partial { name: "nav:feed", mode: PartialMode::Append, li { "item {page}" } }
         })
     })
+    .get("/nav/long", |ctx| async move {
+        ctx.render(page(
+            "Long",
+            rsx! {
+                h1 { "long" }
+                div { style: "height: 3000px" }
+                h2 { id: "total", "Total" }
+                div { style: "height: 3000px" }
+            },
+        ))
+    })
     .get("/nav/results", |ctx| async move {
         let query = ctx.url().query().unwrap_or_default().to_owned();
         ctx.render(page("Results", rsx! { h1 { "results {query}" } }))
@@ -107,7 +122,7 @@ mod tests {
         async fn produce() -> Report {
             let client = build_kitchen_sink_app(Path::new("static"), None, None).test_client();
             let mut answers = Vec::new();
-            for name in ["error", "slow", "fast"] {
+            for name in ["error", "slow", "fast", "long"] {
                 let request = client.get(format!("/nav/{name}"));
                 let response = request.header("frosh-partial", "true").send().await.0;
                 let status = response.status().as_u16();

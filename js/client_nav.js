@@ -45,8 +45,7 @@ let loadingInFull = false;
 function loadInFull(env, url) {
   loadingInFull = true;
   try {
-    if (url === null) env.location.reload();
-    else env.location.assign(url);
+    env.location.assign(url);
   } finally {
     loadingInFull = false;
   }
@@ -151,20 +150,55 @@ function replaceBody(env, html) {
   doc.body.replaceWith(doc.adoptNode(answer.body));
 }
 
+// Runs `arrive` with the new content in place, inside any view transition, so
+// that the transition ends on the scroll position it sets.
 // [spec:frosh:req:partials.f-partial-and-transitions]
-async function showPage(env, page, viewTransition) {
+async function showPage(env, page, { viewTransition, arrive }) {
   const { document: doc } = env;
   const swap = () => {
     if (!page.swappable) replaceBody(env, page.html);
     const html = page.swappable ? page.html : withoutModes(page.html);
     applyPartialResponse(doc, html, env, { isFragment: page.isFragment });
     updateActiveLinks(doc, page.url);
+    arrive?.();
   };
   if (viewTransition && typeof doc.startViewTransition === "function") {
-    await doc.startViewTransition(swap);
+    const transition = doc.startViewTransition(swap);
+    // A newer transition skips this one, which still swaps its page in.
+    transition.ready.catch(() => {});
+    await transition.updateCallbackDone;
   } else {
     swap();
   }
+}
+
+// Focus starts over as on a page load, except in a field that is still there:
+// the reader may be typing in the search form that asked for this page.
+// [spec:frosh:req:partials.scroll-and-focus]
+function resetFocus(doc, source) {
+  const focused = doc.activeElement;
+  if (focused && focused !== doc.body && focused !== source) return;
+  const target = doc.querySelector("[autofocus]") || doc.body;
+  const borrowed = target === doc.body && target.getAttribute("tabindex") === null;
+  if (borrowed) target.setAttribute("tabindex", "-1");
+  target.focus({ preventScroll: true });
+  if (borrowed) target.removeAttribute("tabindex");
+}
+
+// Without the Navigation API nothing else scrolls a swapped page into place.
+// [spec:frosh:req:partials.scroll-and-focus]
+function scrollToPlace(env, url, position) {
+  const id = new URL(url).hash.slice(1);
+  let decoded = id;
+  try {
+    decoded = decodeURIComponent(id);
+  } catch {
+    // A stray % stands for itself.
+  }
+  const { document: doc } = env;
+  const target = id ? doc.getElementById(id) || doc.getElementById(decoded) : null;
+  if (target && !position) target.scrollIntoView({ behavior: "instant" });
+  else env.scrollTo({ left: 0, top: 0, ...position, behavior: "instant" });
 }
 
 // A submit button speaks for its form, attribute by attribute.
@@ -201,7 +235,8 @@ function navigationRequest(env, source, targetUrl, formData = null) {
   const partial = submitted ? submitted.partial : source.getAttribute("f-partial");
   let partialUrl = partial ? localUrl(partial, env) : undefined;
   if (partialUrl === null) return null;
-  const request = { method: "GET", targetUrl, viewTransition: isViewTransitionEnabled(source) };
+  const viewTransition = isViewTransitionEnabled(source);
+  const request = { source, method: "GET", targetUrl, viewTransition };
   if (formData) {
     const enctype = (attr("enctype") || "").toLowerCase();
     if (enctype === "text/plain") return null;
@@ -257,16 +292,24 @@ export function installClientNav(env = globalThis) {
   // is stale once another has followed.
   let visit = 0;
 
-  const restorePage = async (targetUrl) => {
+  // Scrolls first: focusing lays the new page out, at which Chrome cuts the old
+  // scroll position to the new page's height and saves it as the entry's own.
+  const settleAt = (scroll, source) => () => {
+    scroll();
+    resetFocus(doc, source);
+  };
+
+  const restorePage = async (targetUrl, scroll) => {
     visit += 1;
     const mine = visit;
     const page = await requestPage(env, { targetUrl }).catch(() => null);
     if (mine !== visit) return;
     if (page?.swappable && !page.resp.redirected) {
       const html = withoutModes(page.html);
-      await showPage(env, { ...page, html }, isViewTransitionEnabled(doc.body));
+      const viewTransition = isViewTransitionEnabled(doc.body);
+      await showPage(env, { ...page, html }, { viewTransition, arrive: settleAt(scroll, null) });
     } else {
-      loadInFull(env, null);
+      env.location.reload();
     }
   };
 
@@ -281,7 +324,7 @@ export function installClientNav(env = globalThis) {
       if (mine !== visit) return;
       if (page.swappable) {
         const shown = { ...page, url: env.location.href, isFragment: true };
-        await showPage(env, shown, viewTransition);
+        await showPage(env, shown, { viewTransition });
       } else if (page.resp.redirected) {
         loadInFull(env, page.resp.url);
       } else {
@@ -316,11 +359,17 @@ export function installClientNav(env = globalThis) {
     if (clientNavOnLoad) markCurrentEntry();
     const onNavigate = (event) => {
       if (loadingInFull || !event.canIntercept || event.hashChange) return;
-      if (event.downloadRequest !== null) return;
+      if (event.downloadRequest !== null || event.navigationType === "reload") return;
+      // The swap decides where focus goes, and scrolls before any view
+      // transition takes its picture of the new page.
+      const focusReset = "manual";
+      const scroll = () => {
+        if (!event.signal.aborted) event.scroll();
+      };
       if (event.navigationType === "traverse") {
         if (!isFroshEntry(event.destination.getState())) return;
         const { url } = event.destination;
-        event.intercept({ handler: () => restorePage(url) });
+        event.intercept({ focusReset, handler: () => restorePage(url, scroll) });
         return;
       }
       // Another script's history.pushState or replaceState.
@@ -330,6 +379,7 @@ export function installClientNav(env = globalThis) {
       if (!request) return;
       let page = null;
       event.intercept({
+        focusReset,
         async precommitHandler(controller) {
           page = await requestNavigation(env, { ...request, signal: event.signal });
           if (!page) throw new DOMException("There is no page to swap in", "AbortError");
@@ -338,7 +388,7 @@ export function installClientNav(env = globalThis) {
         async handler() {
           visit += 1;
           markCurrentEntry();
-          await showPage(env, page, request.viewTransition);
+          await showPage(env, page, { ...request, arrive: settleAt(scroll, source) });
         },
       });
     };
@@ -347,9 +397,19 @@ export function installClientNav(env = globalThis) {
     return () => cleanups.forEach((fn) => fn());
   }
 
-  const history = env.history;
-  if (clientNavOnLoad && history && typeof history.replaceState === "function") {
-    const state = withFroshMark(history.state);
+  // Scroll positions by entry. The browser restores one as soon as a traversal
+  // starts, when the page it belongs to is not back yet.
+  const { history } = env;
+  const positions = new Map();
+  const froshState = (state) => {
+    const marked = withFroshMark(state);
+    return marked && { ...marked, froshEntry: Math.random() };
+  };
+  const rememberScroll = () => {
+    positions.set(history.state?.froshEntry, { left: env.scrollX, top: env.scrollY });
+  };
+  if (clientNavOnLoad) {
+    const state = froshState(history.state);
     if (state) history.replaceState(state, "");
   }
 
@@ -362,11 +422,13 @@ export function installClientNav(env = globalThis) {
     const page = await requestNavigation(env, { ...request, signal: inFlight.signal });
     if (!page) return;
     visit += 1;
+    rememberScroll();
     // As the browser does, asking for the page one is on makes no new entry.
     const refreshes = request.method === "GET" && request.targetUrl === env.location.href;
-    history[refreshes ? "replaceState" : "pushState"]({ frosh: true }, "", page.url);
+    history[refreshes ? "replaceState" : "pushState"](froshState(null), "", page.url);
     shownUrl = page.url;
-    await showPage(env, page, request.viewTransition);
+    const arrive = settleAt(() => scrollToPlace(env, page.url), request.source);
+    await showPage(env, page, { ...request, arrive });
   };
 
   const onClick = (event) => {
@@ -403,24 +465,29 @@ export function installClientNav(env = globalThis) {
     const from = shownUrl;
     shownUrl = env.location.href;
     const isFragmentMove = from !== shownUrl && isSamePage(from, shownUrl);
-    if (isFroshEntry(event.state) && !isFragmentMove) void restorePage(shownUrl);
+    if (!isFroshEntry(event.state) || isFragmentMove) return;
+    // Read now: the browser is about to scroll the page that is still shown.
+    const position = positions.get(event.state.froshEntry);
+    void restorePage(shownUrl, () => scrollToPlace(env, env.location.href, position));
   };
 
   // A link to a fragment makes an entry with no state, yet the page behind it
   // is as much frosh's as the one it was followed from.
   const onHashChange = () => {
-    if (history.state === null && opensClientNav(doc)) history.replaceState({ frosh: true }, "");
+    if (history.state === null && opensClientNav(doc)) history.replaceState(froshState(null), "");
   };
 
   doc.addEventListener("click", onClick);
   doc.addEventListener("submit", onSubmit);
   env.addEventListener("popstate", onPopState);
   env.addEventListener("hashchange", onHashChange);
+  env.addEventListener("scroll", rememberScroll, { passive: true });
   cleanups.push(
     () => doc.removeEventListener("click", onClick),
     () => doc.removeEventListener("submit", onSubmit),
     () => env.removeEventListener("popstate", onPopState),
     () => env.removeEventListener("hashchange", onHashChange),
+    () => env.removeEventListener("scroll", rememberScroll),
   );
   return () => cleanups.forEach((fn) => fn());
 }

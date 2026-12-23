@@ -2283,12 +2283,22 @@ children (
                 id partials.navigation-scroll-focus
                 title "Keep scroll target, focus and reload working with client navigation"
                 kind @fix
+                implements {
+                    runtime ([spec:frosh:req:partials.scroll-and-focus])
+                }
                 log (
                     {
                         at 2026-12-23T17:07:02.893766Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Medium severity.\njs/runtime.js:\n1) with f-view-transition, a link to #target does not scroll to it; wait for updateCallbackDone;\n2) a search form that submits on input loses focus after the first key; use focusReset: \"manual\" when the focused element survives;\n3) with f-client-nav on <body>, location.reload() swaps instead of reloading."
+                    }
+
+                    {
+                        at 2026-12-23T18:18:18.311803Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
                     }
                 )
             }

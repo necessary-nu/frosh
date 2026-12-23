@@ -68,6 +68,7 @@ rule_versions (
     {id frosh:req:partials.island-reconciliation, version 1}
     {id frosh:req:partials.landing, version 0}
     {id frosh:req:partials.navigation-order, version 0}
+    {id frosh:req:partials.scroll-and-focus, version 0}
     {id frosh:req:partials.server-protocol, version 0}
     {id frosh:req:partials.signal-values, version 0}
     {id frosh:req:partials.swap-modes-and-head, version 3}
@@ -732,6 +733,13 @@ impl_evidence (
         {impl_name runtime, rule frosh:req:partials.navigation-order}
     ), rule_versions_seen (
         {id frosh:req:partials.navigation-order, version 0}
+    )}
+    {id partials.navigation-scroll-focus, covered_rules (
+        frosh:req:partials.scroll-and-focus
+    ), covered_claims (
+        {impl_name runtime, rule frosh:req:partials.scroll-and-focus}
+    ), rule_versions_seen (
+        {id frosh:req:partials.scroll-and-focus, version 0}
     )}
     {id partials.server, covered_rules (
         frosh:req:partials.server-protocol

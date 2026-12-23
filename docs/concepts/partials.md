@@ -48,6 +48,10 @@ When a request is redirected, the address becomes the page the redirect led to. 
 
 Back and forward request the entry's URL and show what the server answers. A region in `Append` or `Prepend` mode is replaced then, so going back over "Load more" links shows the items of the page in the address and not everything gathered so far.
 
+### Scrolling and Focus
+
+A new page scrolls to the address's `#fragment`, or to the top, and going back returns to where you were. Focus starts over as it does on a page load, on the first `autofocus` element if there is one. A field outside the swapped regions keeps focus, so a search form can submit itself on every `input` event while the reader types.
+
 ### What Happens to `<head>`
 
 The page's `<Head>` elements are merged into the document. `<title>` and the canonical link replace the one that is there. So does an element with the same `data-frosh-key`, `id`, `<meta name>`, `<meta property>` or `<meta http-equiv>`. An element that is already in the head, such as a shared stylesheet, is left alone and does not load again. Everything else is added, and stays on later pages.

@@ -113,6 +113,9 @@ export function computeHeadKey(el) {
     if (name) return `meta:name:${name.toLowerCase()}`;
     const prop = el.getAttribute("property");
     if (prop) return `meta:property:${prop.toLowerCase()}`;
+    const pragma = el.getAttribute("http-equiv")?.toLowerCase();
+    // Every policy in the page applies, so one does not stand in for another.
+    if (pragma && pragma !== "content-security-policy") return `meta:http-equiv:${pragma}`;
   }
   if (tag === "link") {
     const rel = el.getAttribute("rel");
@@ -121,7 +124,7 @@ export function computeHeadKey(el) {
   return null;
 }
 
-// [spec:frosh:req:partials.swap-modes-and-head+1]
+// [spec:frosh:req:partials.swap-modes-and-head+2]
 export function parsePartialResponse(html) {
   let headDelta = "";
   let stateJson = null;
@@ -179,30 +182,39 @@ export function parsePartialResponse(html) {
   return { headDelta, regions, state: stateJson };
 }
 
-function applyHeadDelta(doc, headDeltaHtml, parseFragment) {
-  if (!headDeltaHtml || !doc.head) return;
-  const incoming = parseFragment(doc, headDeltaHtml);
-  const existingByKey = new Map();
-  for (const existing of doc.head.children) {
-    const key = computeHeadKey(existing);
-    if (key && !existingByKey.has(key)) {
-      existingByKey.set(key, existing);
-    }
+// A nonce belongs to one response, and the browser hides it once it is in the page.
+function isSameElement(a, b) {
+  const [left, right] = [a, b].map((el) => {
+    const copy = el.cloneNode(true);
+    copy.removeAttribute("nonce");
+    return copy;
+  });
+  return left.isEqualNode(right);
+}
+
+function applyHeadDelta(doc, headDeltaHtml, parseFragment, isFragment) {
+  if (!doc.head) return;
+  const parseElements = (html) => parseFragment(doc, html).filter((node) => node.nodeType === 1);
+  const incoming = parseElements(headDeltaHtml);
+  const shellTitle = globalThis.__froshShellTitle;
+  if (!isFragment && shellTitle && !incoming.some((el) => computeHeadKey(el) === "title")) {
+    incoming.push(...parseElements(shellTitle));
   }
-  for (const node of incoming) {
-    if (node.nodeType !== 1) continue;
-    const key = computeHeadKey(node);
-    if (key) {
-      const existing = existingByKey.get(key);
-      if (existing) {
-        doc.head.replaceChild(node, existing);
-      } else {
-        doc.head.appendChild(node);
-      }
-      existingByKey.set(key, node);
-    } else {
-      doc.head.appendChild(node);
-    }
+
+  const present = [...doc.head.children];
+  // A page's own elements come after the shell's, so the last one is the page's.
+  const presentByKey = new Map(present.map((el) => [computeHeadKey(el), el]));
+  for (const el of incoming) {
+    const key = computeHeadKey(el);
+    const existing = key
+      ? presentByKey.get(key)
+      : present.find((other) => computeHeadKey(other) === null && isSameElement(other, el));
+    // Putting an equal stylesheet or script back would load it again.
+    if (existing && isSameElement(existing, el)) continue;
+    if (existing) doc.head.replaceChild(el, existing);
+    else doc.head.appendChild(el);
+    if (key) presentByKey.set(key, el);
+    else present.push(el);
   }
 }
 
@@ -449,11 +461,11 @@ function replaceSlotTemplates(doc, html, parseFragment) {
   }
 }
 
-// [spec:frosh:req:partials.swap-modes-and-head+1]
-export function applyPartialResponse(doc, html, options = {}) {
+// [spec:frosh:req:partials.swap-modes-and-head+2]
+export function applyPartialResponse(doc, html, options = {}, { isFragment = false } = {}) {
   const parseFragment = options.parseFragment || defaultParseFragment;
   const parsed = parsePartialResponse(html);
-  applyHeadDelta(doc, parsed.headDelta, parseFragment);
+  applyHeadDelta(doc, parsed.headDelta, parseFragment, isFragment);
 
   const ranges = findPartialRanges(doc);
   const bootedContainers = [];
@@ -633,7 +645,7 @@ export async function performPartialNavigation(env, requestSpec) {
     }
 
     const commitSwap = () => {
-      applyPartialResponse(doc, html, env);
+      applyPartialResponse(doc, html, env, { isFragment: Boolean(requestSpec.partialUrl) });
       if (!requestSpec.skipHistory && history && typeof history.pushState === "function") {
         history.pushState({ frosh: true }, "", address);
       } else if (redirectedTo) {

@@ -42,16 +42,22 @@ impl PreparedClientBoot {
         &self,
         state: &FroshPageState,
         has_client_nav: bool,
+        shell_title: Option<&str>,
         csp_nonce: Option<&str>,
         timing: ScriptTiming,
     ) -> Option<String> {
         let js_modules: Vec<&str> = state.js_islands.iter().map(|i| i.module.as_str()).collect();
-        let body = self.config.document_boot_body(
+        let mut body = String::new();
+        if has_client_nav {
+            let title = encode_js_string(shell_title.unwrap_or("<title></title>"));
+            body.push_str(&format!("window.__froshShellTitle={title};"));
+        }
+        body.push_str(&self.config.document_boot_body(
             !state.islands.is_empty(),
             &js_modules,
             has_client_nav,
             Some(&self.full_js_manifest_json),
-        );
+        ));
         module_script(&body, csp_nonce, timing)
     }
 
@@ -385,7 +391,7 @@ impl ClientBootConfig {
     /// Neither script may set `__froshHydrateRoot` ahead of the document's own
     /// hydration: while it is missing, the runtime withholds the islands it
     /// swaps in, which that hydration would pair with the wrong state.
-    // [spec:frosh:req:partials.swap-modes-and-head+1]
+    // [spec:frosh:req:partials.swap-modes-and-head+2]
     fn lazy_wasm_start(&self) -> Option<String> {
         let wasm_js = encode_js_string(self.wasm_js.as_deref()?);
         let init_arg = self.wasm_init_arg();
@@ -519,7 +525,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:partials.swap-modes-and-head+1/test]
+    // [spec:frosh:req:partials.swap-modes-and-head+2/test]
     #[test]
     fn swaps_hydrate_only_after_the_document() -> Result<(), String> {
         struct Report {

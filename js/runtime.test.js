@@ -100,6 +100,18 @@ class MiniNode {
     return prev;
   }
 
+  cloneNode() {
+    const copy = new MiniNode(this.nodeType, { tagName: this.tagName, data: this.data, textContent: this.textContent });
+    copy.attrs = new Map(this.attrs);
+    for (const child of this.childNodes) copy.appendChild(child.cloneNode());
+    return copy;
+  }
+
+  isEqualNode(other) {
+    const shape = (n) => [n.tagName, n.textContent, [...n.attrs].sort(), n.childNodes.map(shape)];
+    return JSON.stringify(shape(this)) === JSON.stringify(shape(other));
+  }
+
   closest(selector) {
     for (let cur = this; cur; cur = cur.parentElement) {
       if (selector === "a[href]" && cur.tagName === "A" && cur.getAttribute("href") !== null) return cur;
@@ -208,7 +220,7 @@ function createMockDoc() {
   };
 }
 
-// [spec:frosh:req:partials.swap-modes-and-head+1/test]
+// [spec:frosh:req:partials.swap-modes-and-head+2/test]
 // [spec:frosh:req:partials.island-reconciliation+1/test]
 test("partial swaps handle replace/append/prepend, head delta, and keyed islands", () => {
   const doc = createMockDoc();
@@ -280,6 +292,56 @@ test("partial swaps handle replace/append/prepend, head delta, and keyed islands
     alertItems.push(n.childNodes[0].textContent);
   }
   assert.deepEqual(alertItems, ["newest", "older"]);
+});
+
+// [spec:frosh:req:partials.swap-modes-and-head+2/test]
+test("a head delta replaces what the head already has", () => {
+  const doc = createMockDoc();
+  const sheet = el("link", { rel: "stylesheet", href: "/app.css", nonce: "" });
+  const policy = el("meta", { "http-equiv": "Content-Security-Policy", content: "img-src 'self'" });
+  for (const node of [
+    el("meta", { "http-equiv": "refresh", content: "9000" }),
+    el("meta", { "http-equiv": "refresh", content: "100" }),
+    sheet,
+    policy,
+  ]) {
+    doc.head.appendChild(node);
+  }
+  const swap = (delta, request) =>
+    applyPartialResponse(
+      doc,
+      `<template data-frosh-head-delta="true">${delta}</template>`,
+      { parseFragment: parseMiniFragment },
+      request,
+    );
+  const contents = (pragma) =>
+    doc.head.children.filter((n) => n.getAttribute("http-equiv") === pragma).map((n) => n.getAttribute("content"));
+  const title = () => doc.head.children.find((n) => n.tagName === "TITLE").childNodes[0].textContent;
+
+  for (const page of [1, 2, 3]) {
+    swap(
+      `<title>Page ${page}</title><meta http-equiv="refresh" content="${page}00">` +
+        `<meta http-equiv="Content-Security-Policy" content="script-src 'self'">` +
+        `<link rel="stylesheet" href="/app.css" nonce="n${page}"><link rel="stylesheet" href="/more.css">`,
+    );
+  }
+  assert.deepEqual(contents("refresh"), ["9000", "300"]);
+  assert.deepEqual(contents("Content-Security-Policy"), ["img-src 'self'", "script-src 'self'"]);
+  const sheets = doc.head.children.filter((n) => n.tagName === "LINK");
+  assert.deepEqual(sheets.map((n) => n.getAttribute("href")), ["/app.css", "/more.css"]);
+  assert.equal(sheets[0], sheet, "an equal stylesheet must not load again");
+
+  swap("");
+  assert.equal(title(), "Page 3", "a page without client navigation names no shell title");
+  globalThis.__froshShellTitle = "<title>Shell</title>";
+  try {
+    swap("", { isFragment: true });
+    assert.equal(title(), "Page 3");
+    swap("");
+    assert.equal(title(), "Shell");
+  } finally {
+    delete globalThis.__froshShellTitle;
+  }
 });
 
 // A live island that records its unmount, as the WASM and JS runtimes leave one.
@@ -904,6 +966,10 @@ function swapPage(initial, slotted = "") {
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
 
+async function until(isDone) {
+  for (let tries = 0; tries < 400 && !isDone(); tries += 1) await settle();
+}
+
 async function swapBeforeWasmLoads(global) {
   const doc = createMockDoc();
   doc.body.appendChild(el("frosh-island", { "data-frosh-island": "Layout", "data-frosh-id": "0" }));
@@ -930,7 +996,7 @@ async function swapBeforeWasmLoads(global) {
     assert.deepEqual(wasm.hydrated, []);
     assert.deepEqual(mounted, [], "a js island in a slot waits for the island around it");
     wasm.finish();
-    await settle();
+    await until(() => mounted.length > 0);
     applyPartialResponse(doc, swapPage(78), options);
   } finally {
     delete globalThis[global];
@@ -939,7 +1005,7 @@ async function swapBeforeWasmLoads(global) {
   return { hydrated: wasm.hydrated, mounted };
 }
 
-// [spec:frosh:req:partials.swap-modes-and-head+1/test]
+// [spec:frosh:req:partials.swap-modes-and-head+2/test]
 test("islands swapped in before wasm loads keep their own state", async () => {
   for (const global of ["__froshWasm", "__froshLoadWasm"]) {
     const { hydrated, mounted } = await swapBeforeWasmLoads(global);

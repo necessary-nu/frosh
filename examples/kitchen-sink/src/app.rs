@@ -204,9 +204,18 @@ pub fn build_kitchen_sink_app(
         .get("/swap", |ctx| async move {
             let page = ctx.query_param("page").and_then(|n| n.parse().ok());
             let page: i32 = page.unwrap_or(1);
+            let css_href = ctx.asset("/styles.css");
             ctx.render(rsx! {
+                if page != 3 {
+                    Head {
+                        title { "Swap {page}" }
+                        meta { "http-equiv": "refresh", content: "{page}000" }
+                        link { rel: "stylesheet", href: "{css_href}" }
+                    }
+                }
                 nav { "f-client-nav": "true",
                     a { id: "swap-2", href: "/swap?page=2", "Page 2" }
+                    a { id: "swap-3", href: "/swap?page=3", "Page 3" }
                 }
                 Partial { name: "swap",
                     p { id: "swap-page", "page {page}" }
@@ -306,21 +315,31 @@ mod tests {
         struct Report {
             first: String,
             second: String,
+            third: String,
         }
 
         async fn produce() -> Report {
             let client = build_kitchen_sink_app(Path::new("static"), None, None).test_client();
             let mut pages = Vec::new();
-            for url in ["/swap", "/swap?page=2"] {
+            for url in ["/swap", "/swap?page=2", "/swap?page=3"] {
                 let page = client.get(url).header("frosh-partial", "true").send().await;
                 pages.push(page.0.into_body().into_string().await.unwrap());
             }
-            let second = pages.pop().unwrap();
-            let first = pages.pop().unwrap();
-            Report { first, second }
+            let [first, second, third] = pages.try_into().unwrap();
+            Report {
+                first,
+                second,
+                third,
+            }
         }
 
-        fn assert_report(Report { first, second }: Report) -> Result<(), String> {
+        fn assert_report(
+            Report {
+                first,
+                second,
+                third,
+            }: Report,
+        ) -> Result<(), String> {
             for key in ["kept", "kept-shell", "kept-probe", "panel"] {
                 let attr = format!("data-frosh-key=\"{key}\"");
                 if !first.contains(&attr) || !second.contains(&attr) {
@@ -331,6 +350,11 @@ mod tests {
                 if !html.contains(&format!(r#""props":{{"initial":{initial}}}"#)) {
                     return Err(format!("each page needs its own counter: {html}"));
                 }
+            }
+            if !first.contains("<title>Swap 1</title>") || third.contains("<title>") {
+                return Err(format!(
+                    "only the third page goes untitled: {first} {third}"
+                ));
             }
             if first.contains("SignalTrigger") || !second.contains("SignalTrigger") {
                 return Err("the panel key must change its component".to_owned());

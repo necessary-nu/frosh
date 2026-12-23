@@ -42,11 +42,11 @@ nav { "f-client-nav": "true", "f-view-transition": "true",
 }
 ```
 
-### When a Response Cannot Be Swapped
+### What Happens to `<head>`
 
-A redirect is followed, and the address bar shows where it led. An error, a file, or a page with none of the current page's `<Partial>` names (a sign-in page, say) is loaded in full instead of being swapped in. The response to a form that was refused is shown as it came, and the form is not sent twice.
+The page's `<Head>` elements are merged into the document. `<title>` and the canonical link replace the one that is there. So does an element with the same `data-frosh-key`, `id`, `<meta name>`, `<meta property>` or `<meta http-equiv>`. An element that is already in the head, such as a shared stylesheet, is left alone and does not load again. Everything else is added, and stays on later pages.
 
-Forms are sent urlencoded, as browsers send them, unless they set `enctype="multipart/form-data"`.
+A page without a `<title>` gets the one from your app wrapper, as it would on a full load. A response fetched through `f-partial` changes the title only if it has one.
 
 ## Detecting Partial Requests on the Server
 

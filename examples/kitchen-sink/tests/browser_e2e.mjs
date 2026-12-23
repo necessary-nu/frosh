@@ -320,7 +320,19 @@ try {
   assert.equal(await cdp.eval(`document.querySelector('[data-frosh-key="kept-probe"]').textContent`), "probe 1");
   assert.equal(await cdp.eval(`window.__liveProbes`), 1);
 
-  // 10. Islands swapped in before the WASM module loads hydrate with their own state
+  // 10. A navigation replaces the page's head elements and restores the shell's title
+  const headOf = () =>
+    cdp.eval(`({
+      title: document.title,
+      sheets: document.querySelectorAll('link[rel="stylesheet"]').length,
+      refresh: [...document.querySelectorAll('meta[http-equiv="refresh"]')].map((meta) => meta.content),
+    })`);
+  assert.deepEqual(await headOf(), { title: "Swap 2", sheets: 1, refresh: ["2000"] });
+  await click("#swap-3");
+  await waitForText("#swap-page", "page 3", "swap to an untitled page");
+  assert.equal((await headOf()).title, "Frosh Default");
+
+  // 11. Islands swapped in before the WASM module loads hydrate with their own state
   let heldRequests = [];
   const resume = (requestId) => cdp.send("Fetch.continueRequest", { requestId });
   cdp.on("Fetch.requestPaused", ({ requestId }) => {

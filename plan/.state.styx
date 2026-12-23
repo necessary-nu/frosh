@@ -58,7 +58,7 @@ rule_versions (
     {id frosh:req:partials.island-reconciliation, version 1}
     {id frosh:req:partials.landing, version 0}
     {id frosh:req:partials.server-protocol, version 0}
-    {id frosh:req:partials.swap-modes-and-head, version 1}
+    {id frosh:req:partials.swap-modes-and-head, version 2}
     {id frosh:req:routing.auto-get-and-methods, version 0}
     {id frosh:req:routing.auto-router-codegen, version 0}
     {id frosh:req:routing.codegen-determinism, version 0}
@@ -305,6 +305,7 @@ assertions (
     {id islands.zero-clone-wire-props, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:57:58.272559Z}
     {id partials.client-runtime-hardening, kind @complete, author "brendan@necessary.nu", at 2026-12-22T01:33:19.86847Z}
     {id partials.client-runtime-perf, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:19:25.058402Z}
+    {id partials.head-delta, kind @complete, author "brendan@necessary.nu", at 2026-12-23T17:52:47.299995Z}
     {id partials.keyed-islands, kind @complete, author "brendan@necessary.nu", at 2026-12-23T17:38:17.375564Z}
     {id partials.navigation-before-boot, kind @complete, author "brendan@necessary.nu", at 2026-12-23T17:46:43.003489Z}
     {id partials.traversal-swap, kind @doing, author "brendan@necessary.nu", at 2026-12-10T06:40:21.775594618Z}
@@ -613,7 +614,7 @@ impl_evidence (
         {id frosh:req:partials.client-nav, version 0}
         {id frosh:req:partials.f-partial-and-transitions, version 0}
         {id frosh:req:partials.indicator-and-active-links, version 0}
-        {id frosh:req:partials.island-reconciliation, version 0}
+        {id frosh:req:partials.island-reconciliation, version 1}
         {id frosh:req:partials.swap-modes-and-head, version 0}
     )}
     {id partials.landing, covered_rules (

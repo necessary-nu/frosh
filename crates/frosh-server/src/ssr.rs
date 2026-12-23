@@ -4,6 +4,7 @@ use std::sync::Arc;
 use dioxus::prelude::Element;
 use frosh_core::head::{
     deduplicate_head_elements, extract_head_templates, inject_head_into_document,
+    split_head_elements,
 };
 use frosh_core::island::{
     CollectedRender, FroshPageState, IslandIds, collect_islands, collect_islands_from,
@@ -184,6 +185,22 @@ pub(crate) struct ComposedPage {
     state: FroshPageState,
     pub(crate) next_ids: IslandIds,
     pub(crate) has_client_nav: bool,
+    shell_title: Option<String>,
+}
+
+/// The `<title>` a page without its own would show. Injecting the page's
+/// `<Head>` replaces it, so nothing in the finished document still tells.
+// [spec:frosh:req:partials.swap-modes-and-head+2]
+fn find_shell_title(document: &str) -> Option<String> {
+    let head = document
+        .find("<head")
+        .zip(document.find("</head>"))
+        .and_then(|(start, end)| document.get(start..end))?;
+    let (shell_head, _) = extract_head_templates(head);
+    split_head_elements(&shell_head)
+        .into_iter()
+        .find(|element| element.dedup_key.as_deref() == Some("title"))
+        .map(|element| element.raw)
 }
 
 pub(crate) fn compose_page(
@@ -201,9 +218,11 @@ pub(crate) fn compose_page(
         Some(path) => mark_active_links_owned(wrapped, path),
         None => wrapped,
     };
+    let shell_title = find_shell_title(&with_active);
     let html = inject_head_into_document(with_active);
     ComposedPage {
         has_client_nav: html.contains("f-client-nav"),
+        shell_title,
         html,
         state: collected.state,
         next_ids: collected.next_ids,
@@ -221,6 +240,7 @@ impl ComposedPage {
             boot.render_boot_script_for_state(
                 &self.state,
                 self.has_client_nav,
+                self.shell_title.as_deref(),
                 options.csp_nonce.as_deref(),
                 timing,
             )
@@ -548,6 +568,87 @@ mod tests {
         assert!(!html.contains("content=\"base\""));
         assert!(html.contains("rel=\"canonical\""));
         assert!(html.contains("<body><article>Post Body</article></body>"));
+    }
+
+    // [spec:frosh:req:partials.swap-modes-and-head+2/test]
+    #[tokio::test]
+    async fn boot_names_the_title_a_page_replaced() -> Result<(), String> {
+        struct Report {
+            replaced: String,
+            untitled_shell: String,
+            without_nav: String,
+        }
+
+        async fn produce() -> Report {
+            let mut manifest = crate::AssetManifest::default();
+            manifest.insert("/_frosh/runtime.js", "rt1");
+            let titled = App::<()>::new()
+                .asset_manifest(manifest.clone())
+                .rsx_app_wrapper(|_ctx, children| {
+                    rsx! {
+                        frosh_core::Document {
+                            head { title { "Shell & Co" } }
+                            body { {children} }
+                        }
+                    }
+                })
+                .get("/page", |ctx| async move {
+                    ctx.render(rsx! {
+                        frosh_core::Head { title { "Page" } }
+                        nav { "f-client-nav": "true" }
+                    })
+                })
+                .test_client();
+            let untitled = App::<()>::new()
+                .asset_manifest(manifest)
+                .app_wrapper(|inner| format!("<html><head></head><body>{inner}</body></html>"))
+                .get("/page", |ctx| async move {
+                    ctx.render(rsx! {
+                        frosh_core::Head { title { "Page" } }
+                        header { "f-client-nav": "true" }
+                    })
+                })
+                .get("/plain", |ctx| async move { ctx.render(rsx! { p {} }) })
+                .test_client();
+            let mut pages = Vec::new();
+            for (client, path) in [
+                (&titled, "/page"),
+                (&untitled, "/page"),
+                (&untitled, "/plain"),
+            ] {
+                let page = client.get(path).send().await;
+                pages.push(page.0.into_body().into_string().await.unwrap());
+            }
+            let [replaced, untitled_shell, without_nav] = pages.try_into().unwrap();
+            Report {
+                replaced,
+                untitled_shell,
+                without_nav,
+            }
+        }
+
+        fn assert_report(
+            Report {
+                replaced,
+                untitled_shell,
+                without_nav,
+            }: Report,
+        ) -> Result<(), String> {
+            for (page, title) in [(&replaced, "Shell &#38; Co"), (&untitled_shell, "")] {
+                let global = format!(
+                    r#"window.__froshShellTitle="\u003ctitle\u003e{title}\u003c/title\u003e""#
+                );
+                if !page.contains(&global) || !page.contains("<title>Page</title>") {
+                    return Err(format!("expected {global} beside the page's title: {page}"));
+                }
+            }
+            if without_nav.contains("__froshShellTitle") {
+                return Err(format!("a page that never swaps names it: {without_nav}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
     }
 
     // [spec:frosh:req:islands.client-boot/test]

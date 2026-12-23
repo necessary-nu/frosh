@@ -24,13 +24,20 @@
 > traversals (via the Navigation API with click, submit, and `popstate`
 > fallback) and request partial HTML with `Frosh-Partial: true`.
 
-> [spec:frosh:req:partials.swap-modes-and-head+1]
+> [spec:frosh:req:partials.swap-modes-and-head+2]
 > Upon receiving a partial response, `js/runtime.js` MUST update every
 > matching `<Partial>` region according to its `replace`, `append`, or
 > `prepend` mode, apply `<Head>` delta updates to `document.head`, and
 > boot newly inserted Rust and JavaScript islands, those in slots
 > included. Each MUST boot with the state of the response it came in, also
 > when it was swapped in before the WASM module had loaded.
+>
+> A delta element MUST replace the one with the same key: those of
+> `ssr.head-dedup`, and `http-equiv` for a `<meta>` other than a content
+> security policy. One that equals an element already in the head MUST NOT
+> be added again. After navigating to a page without a title of its own the
+> document MUST show the title of the application shell; a response fetched
+> through `f-partial` without a title leaves the title as it is.
 
 > [spec:frosh:req:partials.island-reconciliation+1]
 > When a partial swap replaces a region containing a live island, Rust or

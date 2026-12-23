@@ -2112,12 +2112,27 @@ children (
                 id partials.head-delta
                 title "Replace head elements on navigation instead of adding copies"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-23T17:07:03.225418Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Medium severity.\njs/runtime.js computeHeadKey gives stylesheets and http-equiv metas no key, so every navigation adds another copy (1 stylesheet became 4 after 3 navigations). A page without a title keeps the previous page's title."
+                    }
+
+                    {
+                        at 2026-12-23T17:49:36.250807Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-23T17:52:47.299995Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

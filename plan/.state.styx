@@ -349,7 +349,7 @@ assertions (
     {id partials.wasm-island-unmount, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:08:13.420436Z}
     {id routing.catch-all-suffix, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:18:37.72503Z}
     {id routing.fs-router-fast-path, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:02:22.542833Z}
-    {id routing.generated-names, kind @doing, author "brendan@necessary.nu", at 2026-12-23T18:18:42.035958Z}
+    {id routing.generated-names, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:26:24.975474Z}
     {id routing.middleware-exports, kind @complete, author "brendan@necessary.nu", at 2026-12-23T17:48:09.029041Z}
     {id routing.path-normalisation, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:00:29.300739Z}
     {id routing.route-module-exports, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:12:41.476305Z}

@@ -5,11 +5,17 @@
 #[path = "_app.rs"]
 pub mod _app;
 #[cfg(server)]
+#[path = "do.rs"]
+pub mod _do;
+#[cfg(server)]
 #[path = "_error.rs"]
 pub mod _error;
 #[cfg(server)]
 #[path = "_layout.rs"]
 pub mod _layout;
+#[cfg(server)]
+#[path = "str.rs"]
+pub mod _str;
 #[cfg(server)]
 #[path = "bare.rs"]
 pub mod bare;
@@ -31,6 +37,24 @@ pub mod index;
 #[cfg(server)]
 #[path = "methods.rs"]
 pub mod methods;
+#[cfg(server)]
+#[path = "names/a/b/[type].rs"]
+pub mod names_a_b_type;
+#[cfg(server)]
+#[path = "names/a_b/[type].rs"]
+pub mod names_a_b_type_2;
+#[cfg(server)]
+#[path = "names/by/[[userId]].rs"]
+pub mod names_by_userid_opt;
+#[cfg(server)]
+#[path = "names/[slug].rs"]
+pub mod names_slug;
+#[cfg(server)]
+#[path = "names/[...slug].rs"]
+pub mod names_slug_all;
+#[cfg(server)]
+#[path = "names/[...slug]/edit.rs"]
+pub mod names_slug_all_edit;
 #[cfg(server)]
 #[path = "plural/index.rs"]
 pub mod plural_index;
@@ -90,6 +114,177 @@ const _: () = {
     let _ = page;
 };
 
+#[allow(dead_code, non_snake_case)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoutesNamesABTypeParams {
+    pub r#type: String,
+}
+
+#[allow(dead_code)]
+impl RoutesNamesABTypeParams {
+    pub fn from_map(map: &::std::collections::HashMap<String, String>) -> Result<Self, String> {
+        Ok(Self {
+            r#type: map
+                .get("type")
+                .cloned()
+                .ok_or_else(|| "missing param `type`".to_owned())?,
+        })
+    }
+}
+
+#[cfg(server)]
+impl ::frosh::FromParams for RoutesNamesABTypeParams {
+    fn from_params(
+        map: &::std::collections::HashMap<String, String>,
+    ) -> Result<Self, ::frosh::HttpError> {
+        Self::from_map(map).map_err(|msg| {
+            ::frosh::HttpError::new(::frosh::poem::http::StatusCode::BAD_REQUEST, msg)
+        })
+    }
+}
+
+#[allow(dead_code, non_snake_case)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoutesNamesABType2Params {
+    pub r#type: String,
+}
+
+#[allow(dead_code)]
+impl RoutesNamesABType2Params {
+    pub fn from_map(map: &::std::collections::HashMap<String, String>) -> Result<Self, String> {
+        Ok(Self {
+            r#type: map
+                .get("type")
+                .cloned()
+                .ok_or_else(|| "missing param `type`".to_owned())?,
+        })
+    }
+}
+
+#[cfg(server)]
+impl ::frosh::FromParams for RoutesNamesABType2Params {
+    fn from_params(
+        map: &::std::collections::HashMap<String, String>,
+    ) -> Result<Self, ::frosh::HttpError> {
+        Self::from_map(map).map_err(|msg| {
+            ::frosh::HttpError::new(::frosh::poem::http::StatusCode::BAD_REQUEST, msg)
+        })
+    }
+}
+
+#[allow(dead_code, non_snake_case)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoutesNamesByUserIdParams {
+    pub userId: Option<String>,
+}
+
+#[allow(dead_code)]
+impl RoutesNamesByUserIdParams {
+    pub fn from_map(map: &::std::collections::HashMap<String, String>) -> Result<Self, String> {
+        Ok(Self {
+            userId: map.get("userId").cloned(),
+        })
+    }
+}
+
+#[cfg(server)]
+impl ::frosh::FromParams for RoutesNamesByUserIdParams {
+    fn from_params(
+        map: &::std::collections::HashMap<String, String>,
+    ) -> Result<Self, ::frosh::HttpError> {
+        Self::from_map(map).map_err(|msg| {
+            ::frosh::HttpError::new(::frosh::poem::http::StatusCode::BAD_REQUEST, msg)
+        })
+    }
+}
+
+#[allow(dead_code, non_snake_case)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoutesNamesSlugParams {
+    pub slug: String,
+}
+
+#[allow(dead_code)]
+impl RoutesNamesSlugParams {
+    pub fn from_map(map: &::std::collections::HashMap<String, String>) -> Result<Self, String> {
+        Ok(Self {
+            slug: map
+                .get("slug")
+                .cloned()
+                .ok_or_else(|| "missing param `slug`".to_owned())?,
+        })
+    }
+}
+
+#[cfg(server)]
+impl ::frosh::FromParams for RoutesNamesSlugParams {
+    fn from_params(
+        map: &::std::collections::HashMap<String, String>,
+    ) -> Result<Self, ::frosh::HttpError> {
+        Self::from_map(map).map_err(|msg| {
+            ::frosh::HttpError::new(::frosh::poem::http::StatusCode::BAD_REQUEST, msg)
+        })
+    }
+}
+
+#[allow(dead_code, non_snake_case)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoutesNamesSlugAllParams {
+    pub slug: String,
+}
+
+#[allow(dead_code)]
+impl RoutesNamesSlugAllParams {
+    pub fn from_map(map: &::std::collections::HashMap<String, String>) -> Result<Self, String> {
+        Ok(Self {
+            slug: map
+                .get("slug")
+                .cloned()
+                .ok_or_else(|| "missing param `slug`".to_owned())?,
+        })
+    }
+}
+
+#[cfg(server)]
+impl ::frosh::FromParams for RoutesNamesSlugAllParams {
+    fn from_params(
+        map: &::std::collections::HashMap<String, String>,
+    ) -> Result<Self, ::frosh::HttpError> {
+        Self::from_map(map).map_err(|msg| {
+            ::frosh::HttpError::new(::frosh::poem::http::StatusCode::BAD_REQUEST, msg)
+        })
+    }
+}
+
+#[allow(dead_code, non_snake_case)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoutesNamesSlugEditParams {
+    pub slug: String,
+}
+
+#[allow(dead_code)]
+impl RoutesNamesSlugEditParams {
+    pub fn from_map(map: &::std::collections::HashMap<String, String>) -> Result<Self, String> {
+        Ok(Self {
+            slug: map
+                .get("slug")
+                .cloned()
+                .ok_or_else(|| "missing param `slug`".to_owned())?,
+        })
+    }
+}
+
+#[cfg(server)]
+impl ::frosh::FromParams for RoutesNamesSlugEditParams {
+    fn from_params(
+        map: &::std::collections::HashMap<String, String>,
+    ) -> Result<Self, ::frosh::HttpError> {
+        Self::from_map(map).map_err(|msg| {
+            ::frosh::HttpError::new(::frosh::poem::http::StatusCode::BAD_REQUEST, msg)
+        })
+    }
+}
+
 #[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RouteManifestEntry {
@@ -132,6 +327,15 @@ pub const ROUTE_MANIFEST: &[RouteManifestEntry] = &[
         error_handler: Some("routes::_error"),
     },
     RouteManifestEntry {
+        url_pattern: "/do",
+        module_path: "routes::do",
+        params: &[],
+        app_wrapper: Some("routes::_app"),
+        layouts: &["routes::_layout"],
+        middlewares: &[],
+        error_handler: Some("routes::_error"),
+    },
+    RouteManifestEntry {
         url_pattern: "/generic",
         module_path: "routes::generic::index",
         params: &[],
@@ -144,6 +348,60 @@ pub const ROUTE_MANIFEST: &[RouteManifestEntry] = &[
         url_pattern: "/methods",
         module_path: "routes::methods",
         params: &[],
+        app_wrapper: Some("routes::_app"),
+        layouts: &["routes::_layout"],
+        middlewares: &[],
+        error_handler: Some("routes::_error"),
+    },
+    RouteManifestEntry {
+        url_pattern: "/names/a/b/:type",
+        module_path: "routes::names::a::b::[type]",
+        params: &["type"],
+        app_wrapper: Some("routes::_app"),
+        layouts: &["routes::_layout"],
+        middlewares: &[],
+        error_handler: Some("routes::_error"),
+    },
+    RouteManifestEntry {
+        url_pattern: "/names/a_b/:type",
+        module_path: "routes::names::a_b::[type]",
+        params: &["type"],
+        app_wrapper: Some("routes::_app"),
+        layouts: &["routes::_layout"],
+        middlewares: &[],
+        error_handler: Some("routes::_error"),
+    },
+    RouteManifestEntry {
+        url_pattern: "/names/by/:userId?",
+        module_path: "routes::names::by::[[userId]]",
+        params: &["userId"],
+        app_wrapper: Some("routes::_app"),
+        layouts: &["routes::_layout"],
+        middlewares: &[],
+        error_handler: Some("routes::_error"),
+    },
+    RouteManifestEntry {
+        url_pattern: "/names/:slug",
+        module_path: "routes::names::[slug]",
+        params: &["slug"],
+        app_wrapper: Some("routes::_app"),
+        layouts: &["routes::_layout"],
+        middlewares: &[],
+        error_handler: Some("routes::_error"),
+    },
+    RouteManifestEntry {
+        url_pattern: "/names/*slug",
+        module_path: "routes::names::[...slug]",
+        params: &["slug"],
+        app_wrapper: Some("routes::_app"),
+        layouts: &["routes::_layout"],
+        middlewares: &[],
+        error_handler: Some("routes::_error"),
+    },
+    RouteManifestEntry {
+        url_pattern: "/names/*slug/edit",
+        module_path: "routes::names::[...slug]::edit",
+        params: &["slug"],
         app_wrapper: Some("routes::_app"),
         layouts: &["routes::_layout"],
         middlewares: &[],
@@ -194,6 +452,15 @@ pub const ROUTE_MANIFEST: &[RouteManifestEntry] = &[
         middlewares: &["routes::single::_middleware"],
         error_handler: Some("routes::_error"),
     },
+    RouteManifestEntry {
+        url_pattern: "/str",
+        module_path: "routes::str",
+        params: &[],
+        app_wrapper: Some("routes::_app"),
+        layouts: &["routes::_layout"],
+        middlewares: &[],
+        error_handler: Some("routes::_error"),
+    },
 ];
 
 #[cfg(server)]
@@ -220,6 +487,13 @@ pub fn build_fs_router() -> ::frosh::FsRouter<crate::State> {
             .with_error_handler(_error::error),
     );
     router = router.route(
+        ::frosh::FsRoute::new("/do")
+            .get(_do::get)
+            .with_app_wrapper_export(_app::app_wrapper)
+            .with_layout_export(_layout::layout)
+            .with_error_handler(_error::error),
+    );
+    router = router.route(
         ::frosh::FsRoute::page("/generic", generic_index::page)
             .with_app_wrapper_export(_app::app_wrapper)
             .with_layout_export(_layout::layout)
@@ -234,6 +508,48 @@ pub fn build_fs_router() -> ::frosh::FsRouter<crate::State> {
             .put(methods::put)
             .patch(methods::patch)
             .delete(methods::delete)
+            .with_app_wrapper_export(_app::app_wrapper)
+            .with_layout_export(_layout::layout)
+            .with_error_handler(_error::error),
+    );
+    router = router.route(
+        ::frosh::FsRoute::new("/names/a/b/:type")
+            .get(names_a_b_type::get)
+            .with_app_wrapper_export(_app::app_wrapper)
+            .with_layout_export(_layout::layout)
+            .with_error_handler(_error::error),
+    );
+    router = router.route(
+        ::frosh::FsRoute::new("/names/a_b/:type")
+            .get(names_a_b_type_2::get)
+            .with_app_wrapper_export(_app::app_wrapper)
+            .with_layout_export(_layout::layout)
+            .with_error_handler(_error::error),
+    );
+    router = router.route(
+        ::frosh::FsRoute::new("/names/by/:userId?")
+            .get(names_by_userid_opt::get)
+            .with_app_wrapper_export(_app::app_wrapper)
+            .with_layout_export(_layout::layout)
+            .with_error_handler(_error::error),
+    );
+    router = router.route(
+        ::frosh::FsRoute::new("/names/:slug")
+            .get(names_slug::get)
+            .with_app_wrapper_export(_app::app_wrapper)
+            .with_layout_export(_layout::layout)
+            .with_error_handler(_error::error),
+    );
+    router = router.route(
+        ::frosh::FsRoute::new("/names/*slug")
+            .get(names_slug_all::get)
+            .with_app_wrapper_export(_app::app_wrapper)
+            .with_layout_export(_layout::layout)
+            .with_error_handler(_error::error),
+    );
+    router = router.route(
+        ::frosh::FsRoute::new("/names/*slug/edit")
+            .get(names_slug_all_edit::get)
             .with_app_wrapper_export(_app::app_wrapper)
             .with_layout_export(_layout::layout)
             .with_error_handler(_error::error),
@@ -271,6 +587,13 @@ pub fn build_fs_router() -> ::frosh::FsRouter<crate::State> {
             .with_app_wrapper_export(_app::app_wrapper)
             .with_layout_export(_layout::layout)
             .with_middlewares(single_middleware::middleware())
+            .with_error_handler(_error::error),
+    );
+    router = router.route(
+        ::frosh::FsRoute::new("/str")
+            .get(_str::get)
+            .with_app_wrapper_export(_app::app_wrapper)
+            .with_layout_export(_layout::layout)
             .with_error_handler(_error::error),
     );
     router

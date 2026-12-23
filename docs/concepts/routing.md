@@ -138,6 +138,8 @@ pub async fn get(ctx: Context<AppState>) -> frosh::poem::Result<frosh::poem::Res
 }
 ```
 
+The struct is named after the file's path, and its fields after the parameters: `[type].rs` gives a field `r#type`. Beside `docs/[slug].rs`, which has `RoutesDocsSlugParams`, `docs/[...slug].rs` gets `RoutesDocsSlugAllParams` and `docs/[[slug]].rs` would get `RoutesDocsSlugOptParams`; any other two names that would be equal are told apart by a number. `routes/mod.rs` lists them.
+
 Parameters are percent-decoded: `/en/post/datamaskiner-snakker-s%C3%B8rsamisk/` gives `datamaskiner-snakker-sørsamisk`. A file route named `søk.rs` answers `/s%C3%B8k`.
 
 Before any middleware runs, a path is rewritten to one spelling, so what middleware compares is what the router matches: `/%61dmin` becomes `/admin`, `%c3%b8` becomes `%C3%B8`, and a character that needs no escape loses it. `ctx.req().original_uri()` keeps the path as it was sent.

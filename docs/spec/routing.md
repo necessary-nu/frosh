@@ -38,6 +38,15 @@
 > a strongly typed `Params` struct populated from matched URL segments
 > (`[slug]` to `params.slug`, `[...path]` to `params.path`).
 
+> [spec:frosh:req:routing.generated-names]
+> The generated module MUST compile whatever routes it is generated for. A
+> parameter named after a Rust keyword is a raw identifier (`r#type`), and
+> `Params` structs of different routes have different names: where two would
+> be equal, the later in route order names its kind of parameter
+> (`RoutesDocsSlugAllParams`) or ends in a number. Generation MUST fail,
+> naming the file, for a parameter that no field can be named after and for
+> a name used twice in one URL.
+
 > [spec:frosh:sem:routing.specificity]
 > Route resolution matches static segments before dynamic `[name]`
 > segments and dynamic segments before catch-all `[...name]` segments.

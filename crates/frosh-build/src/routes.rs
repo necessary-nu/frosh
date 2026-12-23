@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use crate::route_exports::{
     ROUTE_EXPORTS, RouteExports, convention_export, hidden_exports_check, refuse, route_exports,
 };
+use crate::route_names::{field_ident, is_valid_param_name, params_struct_name, route_mod_ident};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Segment {
@@ -66,6 +67,10 @@ pub struct RouteTree {
     pub convention_files: BTreeMap<String, (ConventionKind, PathBuf)>,
 }
 
+fn unusable_param(stem: &str) -> String {
+    format!("invalid parameter `{stem}`: it names a Rust field, such as `post_id` or `type`")
+}
+
 // [spec:frosh:syn:routing.file-conventions]
 pub fn parse_route_segment(stem: &str) -> Result<ParsedSegment, String> {
     if stem.is_empty() {
@@ -102,7 +107,7 @@ pub fn parse_route_segment(stem: &str) -> Result<ParsedSegment, String> {
     // [spec:frosh:req:routing.optional-segments]
     if let Some(inner) = stem.strip_prefix("[[").and_then(|s| s.strip_suffix("]]")) {
         if !is_valid_param_name(inner) {
-            return Err(format!("invalid optional parameter `{stem}`"));
+            return Err(unusable_param(stem));
         }
         return Ok(ParsedSegment::Segment(Segment::Optional(inner.to_owned())));
     }
@@ -110,12 +115,12 @@ pub fn parse_route_segment(stem: &str) -> Result<ParsedSegment, String> {
     if let Some(inner) = stem.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
         if let Some(rest) = inner.strip_prefix("...") {
             if !is_valid_param_name(rest) {
-                return Err(format!("invalid catch-all parameter `{stem}`"));
+                return Err(unusable_param(stem));
             }
             return Ok(ParsedSegment::Segment(Segment::CatchAll(rest.to_owned())));
         }
         if !is_valid_param_name(inner) {
-            return Err(format!("invalid dynamic parameter `{stem}`"));
+            return Err(unusable_param(stem));
         }
         return Ok(ParsedSegment::Segment(Segment::Dynamic(inner.to_owned())));
     }
@@ -126,14 +131,13 @@ pub fn parse_route_segment(stem: &str) -> Result<ParsedSegment, String> {
     if stem.starts_with('_') {
         return Ok(ParsedSegment::Ignored);
     }
+    if stem.starts_with([':', '*']) {
+        return Err(format!(
+            "`{stem}` looks like a parameter: write `[name]` or `[...name]`"
+        ));
+    }
 
     Ok(ParsedSegment::Segment(Segment::Static(stem.to_owned())))
-}
-
-fn is_valid_param_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-        && !name.starts_with(|c: char| c.is_ascii_digit())
 }
 
 #[derive(Clone, Default)]
@@ -316,6 +320,11 @@ fn walk_dir(
                 Segment::Static(_) => None,
             })
             .collect();
+        let mut names = BTreeSet::new();
+        if let Some(twice) = param_names.iter().find(|name| !names.insert(*name)) {
+            let problem = format!("uses the parameter name `{twice}` twice in one URL");
+            return Err(refuse(&path, &problem));
+        }
         let url_pattern = format_url_pattern(&segments);
         tree.routes.push(DiscoveredRoute {
             url_pattern,
@@ -390,30 +399,13 @@ pub fn format_rerun_directives(tree: &RouteTree) -> Vec<String> {
         .collect()
 }
 
-fn route_struct_name(module_path: &str) -> String {
-    let mut name = String::new();
-    for segment in module_path.split("::") {
-        let cleaned = segment.trim_matches(|c: char| matches!(c, '(' | ')' | '[' | ']' | '.'));
-        for part in cleaned.split(|c: char| !c.is_ascii_alphanumeric()) {
-            let mut chars = part.chars();
-            if let Some(first) = chars.next() {
-                name.push(first.to_ascii_uppercase());
-                name.extend(chars);
-            }
-        }
-    }
-    if name.is_empty() {
-        name.push_str("Root");
-    }
-    name.push_str("Params");
-    name
-}
-
 // [spec:frosh:req:routing.typed-params]
 // [spec:frosh:req:routing.optional-segments]
+// [spec:frosh:req:routing.generated-names]
 // [spec:frosh:req:cli.generated-cfgs]
 pub fn generate_typed_params(tree: &RouteTree) -> String {
     let mut out = String::new();
+    let mut used = BTreeSet::new();
     for r in &tree.routes {
         if r.param_names.is_empty() {
             continue;
@@ -426,15 +418,16 @@ pub fn generate_typed_params(tree: &RouteTree) -> String {
                 _ => None,
             })
             .collect();
-        let struct_name = route_struct_name(&r.module_path);
+        let struct_name = params_struct_name(r, &mut used);
         out.push_str(&format!(
-            "#[allow(dead_code)]\n#[derive(Clone, Debug, PartialEq, Eq)]\npub struct {struct_name} {{\n"
+            "#[allow(dead_code, non_snake_case)]\n#[derive(Clone, Debug, PartialEq, Eq)]\npub struct {struct_name} {{\n"
         ));
         for p in &r.param_names {
+            let field = field_ident(p);
             if optional_params.contains(p.as_str()) {
-                out.push_str(&format!("    pub {p}: Option<String>,\n"));
+                out.push_str(&format!("    pub {field}: Option<String>,\n"));
             } else {
-                out.push_str(&format!("    pub {p}: String,\n"));
+                out.push_str(&format!("    pub {field}: String,\n"));
             }
         }
         out.push_str("}\n\n");
@@ -442,11 +435,12 @@ pub fn generate_typed_params(tree: &RouteTree) -> String {
             "#[allow(dead_code)]\nimpl {struct_name} {{\n    pub fn from_map(map: &::std::collections::HashMap<String, String>) -> Result<Self, String> {{\n        Ok(Self {{\n"
         ));
         for p in &r.param_names {
+            let field = field_ident(p);
             if optional_params.contains(p.as_str()) {
-                out.push_str(&format!("            {p}: map.get({p:?}).cloned(),\n"));
+                out.push_str(&format!("            {field}: map.get({p:?}).cloned(),\n"));
             } else {
                 out.push_str(&format!(
-                    "            {p}: map\n                .get({p:?})\n                .cloned()\n                .ok_or_else(|| \"missing param `{p}`\".to_owned())?,\n"
+                    "            {field}: map\n                .get({p:?})\n                .cloned()\n                .ok_or_else(|| \"missing param `{p}`\".to_owned())?,\n"
                 ));
             }
         }
@@ -510,111 +504,6 @@ fn relative_path_lit(routes_root: &Path, file_path: &Path) -> io::Result<String>
         })?;
     let unix_rel = rel.to_string_lossy().replace('\\', "/");
     Ok(unix_rel.replace('"', "\\\""))
-}
-
-fn is_rust_keyword(ident: &str) -> bool {
-    matches!(
-        ident,
-        "as" | "async"
-            | "await"
-            | "break"
-            | "const"
-            | "continue"
-            | "crate"
-            | "dyn"
-            | "else"
-            | "enum"
-            | "extern"
-            | "false"
-            | "fn"
-            | "for"
-            | "gen"
-            | "if"
-            | "impl"
-            | "in"
-            | "let"
-            | "loop"
-            | "match"
-            | "mod"
-            | "move"
-            | "mut"
-            | "pub"
-            | "ref"
-            | "return"
-            | "self"
-            | "Self"
-            | "static"
-            | "struct"
-            | "super"
-            | "trait"
-            | "true"
-            | "try"
-            | "type"
-            | "unsafe"
-            | "use"
-            | "where"
-            | "while"
-    )
-}
-
-fn route_mod_ident(rel_path: &str, used: &mut BTreeSet<String>) -> String {
-    let without_ext = rel_path.strip_suffix(".rs").unwrap_or(rel_path);
-    let mut parts = Vec::new();
-    for raw in without_ext.split('/') {
-        let piece = if let Some(inner) = raw.strip_prefix("[[").and_then(|s| s.strip_suffix("]]")) {
-            format!("{inner}_opt")
-        } else if let Some(inner) = raw.strip_prefix("[...").and_then(|s| s.strip_suffix(']')) {
-            format!("{inner}_all")
-        } else if let Some(inner) = raw.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-            inner.to_owned()
-        } else if let Some(inner) = raw.strip_prefix('(').and_then(|s| s.strip_suffix(')')) {
-            inner.to_owned()
-        } else {
-            raw.to_owned()
-        };
-        let sanitized: String = piece
-            .chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || c == '_' {
-                    c.to_ascii_lowercase()
-                } else {
-                    '_'
-                }
-            })
-            .collect();
-        let trimmed = if parts.is_empty() {
-            sanitized.trim_end_matches('_')
-        } else {
-            sanitized.trim_matches('_')
-        };
-        if !trimmed.is_empty() {
-            parts.push(trimmed.to_owned());
-        }
-    }
-    let joined = parts.join("_");
-    let mut base = String::with_capacity(joined.len());
-    let mut prev_underscore = false;
-    for ch in joined.chars() {
-        if ch == '_' {
-            if !prev_underscore {
-                base.push(ch);
-            }
-            prev_underscore = true;
-        } else {
-            base.push(ch);
-            prev_underscore = false;
-        }
-    }
-    if base.is_empty() || base.starts_with(|c: char| c.is_ascii_digit()) || is_rust_keyword(&base) {
-        base.insert(0, '_');
-    }
-    let mut candidate = base.clone();
-    let mut suffix = 2usize;
-    while !used.insert(candidate.clone()) {
-        candidate = format!("{base}_{suffix}");
-        suffix += 1;
-    }
-    candidate
 }
 
 // [spec:frosh:req:routing.generated-module]
@@ -958,6 +847,69 @@ mod tests {
         }
 
         fn assert_report(Report { refusals }: Report) -> Result<(), String> {
+            for (why, outcome) in refusals {
+                let refusal = outcome.err().ok_or(format!("accepted: {why}"))?;
+                if !refusal.contains(why) || !refusal.contains("frosh_generate_") {
+                    return Err(format!("expected the file and {why:?}: {refusal}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:routing.generated-names/test]
+    #[test]
+    fn generated_names_are_valid_and_unique() -> Result<(), String> {
+        struct Report {
+            module: Result<String, String>,
+            refusals: Vec<(&'static str, Result<String, String>)>,
+        }
+
+        fn produce() -> Report {
+            let page = "pub async fn page() {}";
+            let refused = |file, why| (why, generate(&[(file, page)]));
+            Report {
+                module: generate(&[
+                    ("routes/docs/[slug].rs", page),
+                    ("routes/docs/[...slug].rs", page),
+                    ("routes/a/b/[type].rs", page),
+                    ("routes/a_b/[[type]].rs", page),
+                    ("routes/a-b/[type].rs", page),
+                    ("routes/do.rs", page),
+                    ("routes/str.rs", page),
+                ]),
+                refusals: vec![
+                    refused("routes/[self].rs", "invalid parameter `[self]`"),
+                    refused("routes/[_].rs", "invalid parameter `[_]`"),
+                    refused("routes/[a-b].rs", "invalid parameter `[a-b]`"),
+                    refused("routes/[id]/[id].rs", "`id` twice"),
+                    refused("routes/:id.rs", "write `[name]`"),
+                ],
+            }
+        }
+
+        fn assert_report(Report { module, refusals }: Report) -> Result<(), String> {
+            let module = module?;
+            let expected = [
+                "pub struct RoutesDocsSlugParams {",
+                "pub struct RoutesDocsSlugAllParams {",
+                "pub struct RoutesABTypeParams {",
+                "pub struct RoutesABTypeOptParams {",
+                "pub struct RoutesABType2Params {",
+                "pub r#type: String,",
+                "pub r#type: Option<String>,",
+                "r#type: map.get(\"type\").cloned(),",
+                "pub mod _do;",
+                "pub mod _str;",
+            ];
+            if let Some(name) = expected
+                .iter()
+                .find(|name| module.matches(**name).count() == 0)
+            {
+                return Err(format!("expected {name} in {module}"));
+            }
             for (why, outcome) in refusals {
                 let refusal = outcome.err().ok_or(format!("accepted: {why}"))?;
                 if !refusal.contains(why) || !refusal.contains("frosh_generate_") {

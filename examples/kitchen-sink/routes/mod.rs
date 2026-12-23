@@ -29,7 +29,7 @@ pub mod docs_path_all;
 #[path = "(marketing)/about.rs"]
 pub mod marketing_about;
 
-#[allow(dead_code)]
+#[allow(dead_code, non_snake_case)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RoutesBlogSlugParams {
     pub slug: String,
@@ -58,7 +58,7 @@ impl ::frosh::FromParams for RoutesBlogSlugParams {
     }
 }
 
-#[allow(dead_code)]
+#[allow(dead_code, non_snake_case)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RoutesDocsPathParams {
     pub path: String,

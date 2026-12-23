@@ -1124,6 +1124,7 @@ children (
                 id routing.generated-names
                 title "Generate valid, unique Rust names for route params"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-23T16:57:58.116285Z
@@ -1137,6 +1138,13 @@ children (
                         author "brendan@necessary.nu"
                         kind @status
                         text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-23T18:26:24.975474Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

@@ -7,10 +7,8 @@ use std::path::Path;
 use frosh::poem::http::Method;
 use frosh::prelude::*;
 
-pub mod shared;
-
-#[rustfmt::skip]
 mod routes;
+pub mod shared;
 
 #[derive(Clone, Default)]
 pub struct State;
@@ -168,6 +166,60 @@ async fn every_route_export_reaches_the_router() -> Result<(), String> {
         }
         if bare_error != "boundary:405" {
             return Err(format!("the error boundary stays in charge: {bare_error}"));
+        }
+        Ok(())
+    }
+
+    assert_report(produce().await)
+}
+
+// [spec:frosh:req:routing.generated-names/test]
+#[tokio::test]
+async fn generated_params_structs_compile_and_bind() -> Result<(), String> {
+    struct Report {
+        generated: Result<(), String>,
+        answers: Vec<(&'static str, String)>,
+    }
+
+    async fn produce() -> Report {
+        let generated = regenerate();
+        let client = App::<State>::new()
+            .fs_routes(routes::build_fs_router())
+            .test_client();
+        let mut answers = Vec::new();
+        for path in [
+            "/names/one",
+            "/names/one/two",
+            "/names/one/two/edit",
+            "/names/a/b/post",
+            "/names/a_b/post",
+            "/names/by/me",
+            "/do",
+            "/str",
+        ] {
+            let answer = client.get(path).send().await.0;
+            let body = answer.into_body().into_string().await.unwrap_or_default();
+            answers.push((path, body));
+        }
+        Report { generated, answers }
+    }
+
+    fn assert_report(Report { generated, answers }: Report) -> Result<(), String> {
+        generated?;
+        let expected = [
+            "RoutesNamesSlugParams one",
+            "RoutesNamesSlugAllParams one/two",
+            "RoutesNamesSlugEditParams one/two",
+            "RoutesNamesABTypeParams post",
+            "RoutesNamesABType2Params post",
+            "RoutesNamesByUserIdParams me",
+            "do",
+            "str",
+        ];
+        for ((path, body), expected) in answers.iter().zip(expected) {
+            if body != expected {
+                return Err(format!("{path}: expected {expected:?}, got {body:?}"));
+            }
         }
         Ok(())
     }

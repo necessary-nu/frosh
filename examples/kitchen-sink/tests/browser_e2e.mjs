@@ -556,7 +556,7 @@ try {
     "a layout's <Head> must not add its stylesheet again",
   );
 
-  // 10. A redirect to a path with non-ASCII letters arrives
+  // 17. A redirect to a path with non-ASCII letters arrives
   assert.equal(
     await cdp.eval(`fetch("/to-search").then(async (r) => decodeURI(r.url) + " " + (await r.text()))`),
     `${BASE_URL}/søk?q=blåbær blåbær`,

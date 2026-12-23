@@ -347,18 +347,13 @@ mod tests {
             admitted: Vec<(String, String)>,
         }
 
-        async fn visit(app: App<()>, method: Method, path: &str, upgrade: bool) -> (String, u16) {
-            let mut request = request(method.clone(), path, Body::empty());
+        fn visit(method: Method, path: &str, upgrade: bool) -> Request {
+            let mut request = request(method, path, Body::empty());
             if upgrade {
-                request
-                    .headers_mut()
-                    .insert(header::UPGRADE, "x".parse().unwrap());
+                let headers = request.headers_mut();
+                headers.insert(header::UPGRADE, "x".parse().unwrap());
             }
-            let status = app.into_endpoint().get_response(request).await.status();
-            (
-                format!("{method} {path} upgrade={upgrade}"),
-                status.as_u16(),
-            )
+            request
         }
 
         async fn produce() -> Report {
@@ -366,37 +361,45 @@ mod tests {
                 std::env::temp_dir().join(format!("frosh-mounted-files-{}", std::process::id()));
             std::fs::create_dir_all(&static_dir).unwrap();
             std::fs::write(static_dir.join("logo.svg"), "logo").unwrap();
-            let app = |filter: IpFilterConfig, inner: App<()>| {
+            let app = |base: &str, filter: IpFilterConfig, inner: App<()>| {
                 let admin = App::<()>::new()
                     .with(ip_filter(filter))
                     .with(static_files(&static_dir))
                     .get("/", |_ctx| async { "admin" })
                     .mount_app("/nested", inner);
-                App::<()>::new().mount_app("/admin", admin).fs_routes(
-                    catch_all()
-                        .route(file_page("/admin/report", "report"))
-                        .route(file_page("/admin/nested/deep", "deep")),
-                )
+                let files = catch_all()
+                    .route(file_page("/admin/report", "report"))
+                    .route(file_page("/admin/nested/deep", "deep"));
+                let app = App::<()>::new().base_path(base);
+                app.mount_app("/admin", admin).fs_routes(files)
             };
             let deny = || IpFilterConfig::default().deny(format!("{PEER}/32").parse().unwrap());
             let allow = || IpFilterConfig::default().allow(format!("{PEER}/32").parse().unwrap());
 
             let mut denied = Vec::new();
             let mut admitted = Vec::new();
-            for upgrade in [false, true] {
+            for (base, upgrade) in [("", false), ("", true), ("/v1", false), ("/v1", true)] {
+                let below = |path: &str| format!("{base}{path}");
                 for method in [Method::GET, Method::HEAD, Method::POST] {
                     for path in [
                         "/admin",
                         "/admin/report",
+                        "/%61dmin/%72eport",
+                        "/admin//report",
                         "/admin/unknown",
                         "/admin/logo.svg",
                         "/admin/nested/deep",
                     ] {
-                        let outer = app(deny(), App::new());
-                        denied.push(visit(outer, method.clone(), path, upgrade).await);
+                        let outer = app(base, deny(), App::new()).into_endpoint();
+                        let request = visit(method.clone(), &below(path), upgrade);
+                        let status = outer.get_response(request).await.status().as_u16();
+                        denied.push((format!("{method} {base}{path} upgrade={upgrade}"), status));
                     }
-                    let inner = app(allow(), App::new().with(ip_filter(deny())));
-                    denied.push(visit(inner, method, "/admin/nested/deep", upgrade).await);
+                    let filtered = App::new().with(ip_filter(deny()));
+                    let inner = app(base, allow(), filtered).into_endpoint();
+                    let request = visit(method.clone(), &below("/admin/nested/deep"), upgrade);
+                    let status = inner.get_response(request).await.status().as_u16();
+                    denied.push((format!("{method} to the inner app, base {base:?}"), status));
                 }
                 for path in [
                     "/admin",
@@ -404,13 +407,8 @@ mod tests {
                     "/admin/logo.svg",
                     "/admin/nested/deep",
                 ] {
-                    let mut request = request(Method::GET, path, Body::empty());
-                    if upgrade {
-                        request
-                            .headers_mut()
-                            .insert(header::UPGRADE, "x".parse().unwrap());
-                    }
-                    let page = answer(app(allow(), App::new()), request).await;
+                    let request = visit(Method::GET, &below(path), upgrade);
+                    let page = answer(app(base, allow(), App::new()), request).await;
                     admitted.push((path.to_owned(), page));
                 }
             }

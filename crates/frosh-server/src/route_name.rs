@@ -113,7 +113,12 @@ mod tests {
                 Err::<String, _>(poem::Error::from_status(StatusCode::BAD_GATEWAY))
             })
             .mount_app("/admin", admin)
-            .fs_routes(FsRouter::default().route(file_page("/blog/:slug")))
+            .fs_routes(
+                FsRouter::default()
+                    .route(file_page("/blog/:slug"))
+                    .route(file_page("/admin/reports/:id"))
+                    .boundary(FsRoute::new("/")),
+            )
             .on_error(|_ctx, err| async move { err.into_response() })
     }
 
@@ -163,12 +168,17 @@ mod tests {
                 ("GET", "/admin"),
                 ("GET", "/admin/users/s3cret"),
                 ("GET", "/admin/files/s3cret/a.txt"),
+                ("GET", "/admin/reports/s3cret"),
                 ("GET", "/s3cret"),
             ];
             let (spans, fields) = trace(|otel| app().with(otel), &requests).await;
             let (under_a_base_path, _) = trace(
                 |otel| app().base_path("/v1").with(otel),
-                &[("GET", "/v1/orders/1"), ("GET", "/v1/blog/1")],
+                &[
+                    ("GET", "/v1/orders/1"),
+                    ("GET", "/v1/blog/1"),
+                    ("GET", "/v1/admin/reports/1"),
+                ],
             )
             .await;
             let (traced_twice, _) = trace(
@@ -176,7 +186,7 @@ mod tests {
                     let shop = app().with(otel.clone());
                     App::<()>::new().with(otel).mount_app("/shop", shop)
                 },
-                &[("GET", "/shop/blog/1")],
+                &[("GET", "/shop/admin/reports/1")],
             )
             .await;
             Report {
@@ -205,15 +215,21 @@ mod tests {
                 "GET /admin 200",
                 "GET /admin/users/:id 200",
                 "GET /admin/files/*path 200",
+                "GET /admin/reports/:id 200",
                 "GET unmatched 404",
             ];
             if spans != expected {
                 return Err(format!("wrong routes: {spans:#?}"));
             }
-            if under_a_base_path != ["GET /v1/orders/:id 200", "GET /v1/blog/:slug 200"] {
+            let expected = [
+                "GET /v1/orders/:id 200",
+                "GET /v1/blog/:slug 200",
+                "GET /v1/admin/reports/:id 200",
+            ];
+            if under_a_base_path != expected {
                 return Err(format!("wrong below a base path: {under_a_base_path:?}"));
             }
-            if traced_twice != ["GET /shop/blog/:slug 200"; 2] {
+            if traced_twice != ["GET /shop/admin/reports/:id 200"; 2] {
                 return Err(format!("wrong when traced twice: {traced_twice:?}"));
             }
             if fields.contains("s3cret") || fields.contains("BREW") {

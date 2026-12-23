@@ -133,7 +133,7 @@ const WINDOW_HANDLES: [&str; 12] = [
     "__froshHydrateRoot",
     "__froshJsManifest",
     "__froshLoadWasm",
-    "__froshShellTitle",
+    "__froshShellHead",
     "__froshSignals",
     "__froshSignalValues",
     "__froshUnmountWasmIsland",

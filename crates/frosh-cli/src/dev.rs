@@ -8,12 +8,13 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
+use frosh_server::PAGE_VERSION_FILE_ENV;
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use walkdir::WalkDir;
 
 use crate::build::{
-    BuildConfig, BuildPlan, CommandRunner, check_out_dir, detect_package_name, package_client,
-    plan_build_commands, sync_generated_routes_module,
+    BuildConfig, BuildPlan, CommandRunner, CommandSpec, check_out_dir, detect_package_name,
+    package_client, plan_build_commands, sync_generated_routes_module,
 };
 
 pub const LIVE_RELOAD_CLIENT_JS: &str = r#"(() => {
@@ -58,8 +59,7 @@ pub trait ReloadBroadcaster {
 }
 
 pub trait ServerProcess {
-    fn start(&mut self, binary: &Path, cwd: &Path) -> io::Result<()>;
-    fn restart(&mut self, binary: &Path, cwd: &Path) -> io::Result<()>;
+    fn start(&mut self, spec: &CommandSpec) -> io::Result<()>;
     fn stop(&mut self) -> io::Result<()>;
 }
 
@@ -69,15 +69,14 @@ pub struct ChildServerProcess {
 }
 
 impl ServerProcess for ChildServerProcess {
-    fn start(&mut self, binary: &Path, cwd: &Path) -> io::Result<()> {
-        let child = Command::new(binary).current_dir(cwd).spawn()?;
+    fn start(&mut self, spec: &CommandSpec) -> io::Result<()> {
+        let child = Command::new(&spec.program)
+            .args(&spec.args)
+            .current_dir(&spec.cwd)
+            .envs(&spec.env)
+            .spawn()?;
         self.child = Some(child);
         Ok(())
-    }
-
-    fn restart(&mut self, binary: &Path, cwd: &Path) -> io::Result<()> {
-        self.stop()?;
-        self.start(binary, cwd)
     }
 
     fn stop(&mut self) -> io::Result<()> {
@@ -247,12 +246,31 @@ impl DevConfig {
     }
 }
 
+/// The file that tells the running server when its pages have gone out of date.
+struct PageVersionFile(PathBuf);
+
+impl PageVersionFile {
+    // [spec:frosh:req:assets.dev-fingerprints]
+    fn advance(&self) -> io::Result<()> {
+        let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+        let version = now.map_err(io::Error::other)?.as_nanos().to_string();
+        // The server may read it at any moment, and must not find half of it.
+        let written = self.0.with_extension("new");
+        fs::write(&written, version)?;
+        fs::rename(written, &self.0)
+    }
+}
+
 pub struct DevSession<'a, P: ServerProcess, B: ReloadBroadcaster> {
     build: BuildConfig,
     plan: BuildPlan,
     runner: &'a dyn CommandRunner,
     server: P,
     broadcaster: B,
+    page_version: PageVersionFile,
+    /// The static files that pages of the current version show. A build script
+    /// may write some, which are no news once the server has restarted.
+    shown_static_files: [DirSnapshot; 2],
     /// When Cargo made the running binary, and the WASM the client assets were
     /// built from. `None` is out of date whatever Cargo says.
     running_server: Option<SystemTime>,
@@ -278,11 +296,13 @@ impl<'a, P: ServerProcess, B: ReloadBroadcaster> DevSession<'a, P, B> {
         check_out_dir(&build)?;
         let plan = plan_build_commands(&build, &package_name, None)?;
         Ok(Self {
+            page_version: PageVersionFile(build.out_dir.join("page-version")),
             build,
             plan,
             runner,
             server,
             broadcaster,
+            shown_static_files: Default::default(),
             running_server: None,
             packaged_wasm: None,
         })
@@ -294,8 +314,24 @@ impl<'a, P: ServerProcess, B: ReloadBroadcaster> DevSession<'a, P, B> {
 
     pub fn initial_start(&mut self) -> io::Result<()> {
         self.rebuild()?;
-        self.server
-            .start(&self.plan.server_binary, &self.build.project_dir)?;
+        self.restart_server()
+    }
+
+    fn restart_server(&mut self) -> io::Result<()> {
+        self.server.stop()?;
+        // While no server runs, so that a page has the version of the server
+        // that made it.
+        self.shown_static_files = capture_static_files(&self.build.project_dir);
+        self.page_version.advance()?;
+        self.server.start(&CommandSpec {
+            program: self.plan.server_binary.to_string_lossy().into_owned(),
+            args: Vec::new(),
+            cwd: self.build.project_dir.clone(),
+            env: BTreeMap::from([(
+                PAGE_VERSION_FILE_ENV.to_owned(),
+                self.page_version.0.to_string_lossy().into_owned(),
+            )]),
+        })?;
         self.running_server = modified_at(&self.plan.server_binary);
         Ok(())
     }
@@ -323,24 +359,36 @@ impl<'a, P: ServerProcess, B: ReloadBroadcaster> DevSession<'a, P, B> {
 
     // [spec:frosh:req:cli.smart-dev-watcher+2]
     pub fn handle_changes(&mut self, changed_paths: &[PathBuf]) -> io::Result<DevReaction> {
-        match classify_batch(&self.build.project_dir, changed_paths) {
+        let rebuilt = match classify_batch(&self.build.project_dir, changed_paths) {
             ChangeKind::Ignored => return Ok(DevReaction::Noop),
-            ChangeKind::Static => {
-                self.broadcaster.notify(ReloadEvent::StaticAsset);
-                return Ok(DevReaction::ReloadedStatic);
+            ChangeKind::Static => Ok(DevReaction::Noop),
+            ChangeKind::Rust => self.rebuild(),
+            ChangeKind::Other => {
+                self.packaged_wasm = None;
+                self.rebuild()
             }
-            ChangeKind::Rust => {}
-            ChangeKind::Other => self.packaged_wasm = None,
-        }
-        let reaction = self.rebuild()?;
-        if reaction != DevReaction::Noop {
-            self.server
-                .restart(&self.plan.server_binary, &self.build.project_dir)?;
-            self.running_server = modified_at(&self.plan.server_binary);
+        };
+        if matches!(
+            rebuilt,
+            Ok(DevReaction::RestartedServer | DevReaction::RebuiltClient)
+        ) {
+            self.restart_server()?;
             self.broadcaster.notify(ReloadEvent::FullReload);
+            return rebuilt;
         }
-        Ok(reaction)
+        let static_files = capture_static_files(&self.build.project_dir);
+        if static_files == self.shown_static_files {
+            return rebuilt;
+        }
+        self.page_version.advance()?;
+        self.shown_static_files = static_files;
+        self.broadcaster.notify(ReloadEvent::StaticAsset);
+        rebuilt.map(|_| DevReaction::ReloadedStatic)
     }
+}
+
+fn capture_static_files(project_dir: &Path) -> [DirSnapshot; 2] {
+    ["static", "public"].map(|dir| DirSnapshot::capture(&project_dir.join(dir)))
 }
 
 fn modified_at(file: &Path) -> Option<SystemTime> {
@@ -441,6 +489,8 @@ mod tests {
     use std::thread;
     use std::time::{Duration, SystemTime};
 
+    use frosh_server::PAGE_VERSION_FILE_ENV;
+
     use super::{
         ChangeKind, DevConfig, DevReaction, DevSession, DirSnapshot, ProjectWatch,
         ReloadBroadcaster, ReloadEvent, ServerProcess, classify_batch, classify_path, run_dev_loop,
@@ -484,25 +534,21 @@ mod tests {
 
     #[derive(Default)]
     struct FakeServer {
-        binary: Option<PathBuf>,
+        running: Option<CommandSpec>,
         starts: usize,
-        restarts: usize,
-        stops: usize,
     }
 
     impl ServerProcess for FakeServer {
-        fn start(&mut self, binary: &Path, _cwd: &Path) -> io::Result<()> {
-            self.binary = Some(binary.to_path_buf());
+        fn start(&mut self, spec: &CommandSpec) -> io::Result<()> {
+            if self.running.is_some() {
+                return Err(io::Error::other("the port is taken"));
+            }
+            self.running = Some(spec.clone());
             self.starts += 1;
             Ok(())
         }
-        fn restart(&mut self, binary: &Path, _cwd: &Path) -> io::Result<()> {
-            self.binary = Some(binary.to_path_buf());
-            self.restarts += 1;
-            Ok(())
-        }
         fn stop(&mut self) -> io::Result<()> {
-            self.stops += 1;
+            self.running = None;
             Ok(())
         }
     }
@@ -554,7 +600,10 @@ mod tests {
             RecordingBroadcaster::default(),
         )
         .unwrap();
+        session.initial_start().unwrap();
+        runner.cmds.borrow_mut().clear();
 
+        fs::write(root.join("static/app.css"), "body{color:red}").unwrap();
         let r_static = session
             .handle_changes(&[root.join("static/app.css")])
             .unwrap();
@@ -576,7 +625,7 @@ mod tests {
         assert_eq!(commands[2].program, "wasm-bindgen");
 
         let (server, broadcaster) = session.into_parts();
-        assert_eq!(server.restarts, 1);
+        assert_eq!(server.starts, 2);
         assert_eq!(
             *broadcaster.events.borrow(),
             vec![ReloadEvent::StaticAsset, ReloadEvent::FullReload]
@@ -620,14 +669,14 @@ mod tests {
             session
                 .handle_changes(&[PathBuf::from("islands/counter.rs")])
                 .unwrap();
-            let binary = session.into_parts().0.binary;
+            let server = session.into_parts().0.running;
             let commands = runner.cmds.into_inner();
             let bindgen = commands.iter().rfind(|cmd| cmd.program == "wasm-bindgen");
             let target = read_target_dir(&mut cargo_metadata(&member)).unwrap();
             let _ = fs::remove_dir_all(&root);
             Report {
                 target,
-                binary,
+                binary: server.map(|spec| PathBuf::from(spec.program)),
                 wasm: PathBuf::from(&bindgen.unwrap().args[0]),
             }
         }
@@ -673,6 +722,8 @@ mod tests {
             if fs::read_to_string(&artifact).is_ok_and(|previous| previous == made) {
                 return Ok(());
             }
+            // As a build script does with the app's SCSS.
+            fs::write(self.root.join("static/styles.css"), "a{}")?;
             fs::create_dir_all(artifact.parent().unwrap())?;
             fs::write(&artifact, made)?;
             self.builds.set(self.builds.get() + 1);
@@ -791,7 +842,7 @@ mod tests {
                         edits,
                         served_wasm: cargo.served_wasm(),
                         packaged: cargo.packaged.get(),
-                        restarts: session.server.restarts,
+                        restarts: session.server.starts - 1,
                     }
                 })
                 .collect();
@@ -816,6 +867,79 @@ mod tests {
                 let found = (step.served_wasm.as_str(), step.packaged, step.restarts);
                 if found != expected {
                     return Err(format!("{:?} gave {found:?}, not {expected:?}", step.edits));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:assets.dev-fingerprints/test]
+    #[test]
+    fn static_edits_change_the_page_version() -> Result<(), String> {
+        type Edits = &'static [(&'static str, &'static str)];
+
+        struct Step {
+            edits: Edits,
+            advanced: bool,
+            starts: usize,
+        }
+
+        const STEPS: [(Edits, bool, usize); 6] = [
+            (&[("static/app.css", "a{}")], true, 1),
+            (&[("static/app.css", "")], false, 1),
+            (
+                &[("static/app.css", "b{}"), ("src/unused.rs", "x")],
+                true,
+                1,
+            ),
+            (
+                &[("static/app.css", "c{}"), ("src/route.rs", "broken")],
+                true,
+                1,
+            ),
+            (&[("src/route.rs", "route fixed")], true, 2),
+            // Written by the build of the step before.
+            (&[("static/styles.css", "")], false, 2),
+        ];
+
+        fn produce() -> Vec<Step> {
+            let cargo = FakeCargo::new();
+            let mut session = cargo.start();
+            let version = |session: &DevSession<'_, FakeServer, RecordingBroadcaster>| {
+                let server = session.server.running.as_ref().unwrap();
+                fs::read_to_string(&server.env[PAGE_VERSION_FILE_ENV]).unwrap()
+            };
+            let mut previous = version(&session);
+            let steps = STEPS
+                .into_iter()
+                .map(|(edits, ..)| {
+                    for (path, contents) in edits.iter().filter(|(_, new)| !new.is_empty()) {
+                        fs::write(cargo.root.join(path), contents).unwrap();
+                    }
+                    let paths: Vec<PathBuf> = edits.iter().map(|(path, _)| path.into()).collect();
+                    let _ = session.handle_changes(&paths);
+                    let current = version(&session);
+                    let advanced = std::mem::replace(&mut previous, current.clone()) != current;
+                    Step {
+                        edits,
+                        advanced,
+                        starts: session.server.starts,
+                    }
+                })
+                .collect();
+            let _ = fs::remove_dir_all(&cargo.root);
+            steps
+        }
+
+        fn assert_report(steps: Vec<Step>) -> Result<(), String> {
+            for (step, (_, advanced, starts)) in steps.iter().zip(STEPS) {
+                if (step.advanced, step.starts) != (advanced, starts) {
+                    return Err(format!(
+                        "after {:?} the version advanced: {}, servers started: {}",
+                        step.edits, step.advanced, step.starts
+                    ));
                 }
             }
             Ok(())

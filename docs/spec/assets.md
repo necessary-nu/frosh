@@ -99,6 +99,13 @@
 > inside a URL is part of it, and MUST leave everything else in the value
 > as it was.
 
+> [spec:frosh:req:assets.dev-fingerprints]
+> While `frosh dev` runs the app, the URLs that `asset` and `asset_srcset`
+> give MUST follow the files in the static directory: an edited file MUST
+> get a new URL without a restart, since browsers keep the old one for a
+> year. An app that `frosh dev` does not run MUST NOT look at the files
+> again.
+
 > [spec:frosh:req:assets.auto-img-lock]
 > During SSR, Frosh MUST rewrite `<img src>` and `srcset` attributes
 > targeting `static/` files to their fingerprinted asset URLs unless the

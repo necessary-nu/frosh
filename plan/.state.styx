@@ -26,6 +26,7 @@ rule_versions (
     {id frosh:req:app.trusted-proxies, version 0}
     {id frosh:req:assets.auto-img-lock, version 0}
     {id frosh:req:assets.chunk-names, version 0}
+    {id frosh:req:assets.dev-fingerprints, version 0}
     {id frosh:req:assets.directory-index, version 0}
     {id frosh:req:assets.disk-reads, version 0}
     {id frosh:req:assets.hashed-names, version 0}
@@ -630,7 +631,14 @@ impl_evidence (
     ), covered_claims (
         {impl_name main, rule frosh:req:cli.smart-dev-watcher}
     ), rule_versions_seen (
-        {id frosh:req:cli.smart-dev-watcher, version 1}
+        {id frosh:req:cli.smart-dev-watcher, version 2}
+    )}
+    {id cli.dev-static-urls, covered_rules (
+        frosh:req:assets.dev-fingerprints
+    ), covered_claims (
+        {impl_name main, rule frosh:req:assets.dev-fingerprints}
+    ), rule_versions_seen (
+        {id frosh:req:assets.dev-fingerprints, version 0}
     )}
     {id cli.embed-module, covered_rules (
         frosh:req:cli.embedded-assets-cfg

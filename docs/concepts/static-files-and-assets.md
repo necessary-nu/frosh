@@ -59,6 +59,8 @@ let app = App::<AppState>::new()
     .with(static_files("static"));
 ```
 
+The files are hashed once, when the app starts. Under `frosh dev` they are hashed again after each edit, so an edited file gets a new URL without a restart.
+
 Inside any route, layout, or `_app.rs`:
 
 ```rust

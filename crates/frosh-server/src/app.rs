@@ -146,7 +146,7 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for AppEndpoint<S> {
         }
         req.extensions_mut().insert(self.base_path.clone());
         if let Some(ref assets) = self.assets {
-            req.extensions_mut().insert(assets.clone());
+            req.extensions_mut().insert(assets.current());
         }
         if let Some(ref boot) = self.client_boot {
             req.extensions_mut().insert(Arc::clone(boot));

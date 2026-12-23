@@ -8,6 +8,7 @@ mod chain;
 mod client_build;
 mod compression;
 mod context;
+mod dev;
 mod disk_files;
 mod dispatch;
 mod either_slash;
@@ -47,6 +48,7 @@ pub use context::{
     Context, ErrorHandler, FallibleResponse, Handler, IntoRouteResult, Middleware, Next,
     PageRenderer, PlainResponse, RouteResult,
 };
+pub use dev::PAGE_VERSION_FILE_ENV;
 pub use error::{HttpError, MethodNotAllowedError, NotFoundError};
 pub use fingerprint::{AssetManifest, asset, asset_srcset, rewrite_img_locks, with_asset_manifest};
 pub use frosh_core::CsrfInput;

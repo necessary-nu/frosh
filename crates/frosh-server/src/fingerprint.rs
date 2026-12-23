@@ -10,23 +10,42 @@ use frosh_core::html_scan::{Edits, Token, Tokens};
 
 use crate::assets::{EmbeddedAssets, content_hash};
 use crate::base_path::BasePath;
+use crate::dev::{LiveDir, PageVersion};
 
 #[derive(Clone, Debug, Default)]
 pub struct AssetManifest {
     hashes: Arc<HashMap<String, String>>,
     base_path: BasePath,
+    live: Option<Arc<LiveDir>>,
 }
 
 impl AssetManifest {
     pub fn from_dir(root: &Path) -> io::Result<Self> {
-        let mut hashes = HashMap::new();
-        if root.is_dir() {
-            collect_hashes(root, root, &mut hashes)?;
-        }
+        Self::of_dir(root, PageVersion::from_env())
+    }
+
+    pub(crate) fn of_dir(root: &Path, dev: Option<PageVersion>) -> io::Result<Self> {
+        let hashes = Arc::new(hash_dir(root)?);
+        let live = dev.map(|version| Arc::new(LiveDir::new(root, version, Arc::clone(&hashes))));
         Ok(Self {
-            hashes: Arc::new(hashes),
+            hashes,
             base_path: BasePath::default(),
+            live,
         })
+    }
+
+    /// The manifest for one request: `frosh dev` lets files change under a
+    /// running app.
+    pub(crate) fn current(&self) -> Self {
+        let refreshed = self.live.as_ref().and_then(|dir| dir.refresh(&self.hashes));
+        match refreshed {
+            Some(hashes) => Self {
+                hashes: Arc::new(hashes),
+                base_path: self.base_path.clone(),
+                live: None,
+            },
+            None => self.clone(),
+        }
     }
 
     pub fn from_embedded(embedded: &EmbeddedAssets) -> Self {
@@ -40,6 +59,7 @@ impl AssetManifest {
         Self {
             hashes: Arc::new(hashes),
             base_path: BasePath::default(),
+            live: None,
         }
     }
 
@@ -174,6 +194,14 @@ fn map_srcset_urls(srcset: &str, map_url: impl Fn(&str) -> String) -> String {
     }
     out.push_str(rest);
     out
+}
+
+pub(crate) fn hash_dir(root: &Path) -> io::Result<HashMap<String, String>> {
+    let mut hashes = HashMap::new();
+    if root.is_dir() {
+        collect_hashes(root, root, &mut hashes)?;
+    }
+    Ok(hashes)
 }
 
 /// The length of what precedes the comma that ends a `srcset` candidate. The

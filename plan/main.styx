@@ -4553,12 +4553,22 @@ children (
                 id cli.dev-static-urls
                 title "Change static asset URLs under frosh dev when the file changes"
                 kind @fix
+                implements {
+                    main ([spec:frosh:req:assets.dev-fingerprints])
+                }
                 log (
                     {
                         at 2026-12-23T16:57:59.678814Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Medium severity.\nAssetManifest is read once at startup, so ctx.asset(\"/styles.css\") keeps its old hash while the file is served as public, max-age=31536000, immutable. CSS and SCSS edits stay invisible after an ordinary refresh until dev is restarted. Re-read the manifest per request in dev, or send no-cache there."
+                    }
+
+                    {
+                        at 2026-12-23T18:08:01.881671Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
                     }
                 )
             }

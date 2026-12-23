@@ -621,7 +621,7 @@ impl_evidence (
         {impl_name main, rule frosh:req:islands.client-head}
         {impl_name main, rule frosh:req:islands.real-hydration}
     ), rule_versions_seen (
-        {id frosh:req:islands.client-head, version 0}
+        {id frosh:req:islands.client-head, version 1}
         {id frosh:req:islands.real-hydration, version 0}
     )}
     {id islands.js-bridge-packages, covered_rules (

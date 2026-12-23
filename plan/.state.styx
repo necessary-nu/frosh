@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-23T21:25:36.605467Z
+last_sync_at 2026-12-23T21:32:05.828884Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -908,7 +908,7 @@ impl_evidence (
     ), rule_versions_seen (
         {id frosh:req:partials.client-nav, version 0}
         {id frosh:req:partials.f-partial-and-transitions, version 0}
-        {id frosh:req:partials.indicator-and-active-links, version 1}
+        {id frosh:req:partials.indicator-and-active-links, version 2}
         {id frosh:req:partials.island-reconciliation, version 2}
         {id frosh:req:partials.swap-modes-and-head, version 3}
     )}

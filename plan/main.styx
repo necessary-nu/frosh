@@ -2943,12 +2943,27 @@ children (
                 id security.forwarded-header-lines
                 title "Read every X-Forwarded-For and Forwarded header line under trust_proxy"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-23T16:57:57.027789Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "High severity: allow list bypass.\ncrates/frosh-server/src/info.rs:32 reads only the first header line. When the proxy adds its own line instead of merging, the client controls the one that is read: lines `10.0.0.1` then `198.51.100.5` passed an allow list of 10.0.0.0/8, while the same values on one line were refused. Join all lines in order before choosing the rightmost untrusted address, for X-Forwarded-Proto and Forwarded as well."
+                    }
+
+                    {
+                        at 2026-12-23T18:12:59.303212Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-23T18:16:38.310168Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

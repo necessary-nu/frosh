@@ -508,7 +508,7 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
         self
     }
 
-    // [spec:frosh:req:app.trust-proxy]
+    // [spec:frosh:req:app.trust-proxy+1]
     pub fn trust_proxy(mut self, trust: bool) -> Self {
         self.trust_proxy = trust;
         self

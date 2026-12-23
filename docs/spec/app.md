@@ -34,12 +34,18 @@
 > with the normalized base path (stripping trailing slashes except `/`)
 > and MUST respond with `404 Not Found` for requests outside that prefix.
 
-> [spec:frosh:req:app.trust-proxy]
+> [spec:frosh:req:app.trust-proxy+1]
 > When `App::trust_proxy(true)` is enabled, `Context::info` MUST resolve
 > client IP address and request scheme from `Forwarded`,
-> `X-Forwarded-For`, and `X-Forwarded-Proto` headers. When `false` (the
-> default), `Context::info` MUST use the direct socket peer address and
-> ignore forwarded proxy headers.
+> `X-Forwarded-For`, and `X-Forwarded-Proto` headers, reading every line
+> of each in order. The client is the nearest address, counted from the
+> server, that is not private, loopback, link-local or carrier-grade NAT;
+> if all are, it is the nearest one. The client's address MUST be unknown
+> when a hop that is not an address comes first, or when `Forwarded` and
+> `X-Forwarded-For` name different clients; the scheme is `https` when
+> either family says so. When `false` (the default), `Context::info` MUST
+> use the direct socket peer address and ignore forwarded proxy headers.
+> An IPv4-mapped IPv6 address MUST be reported in its IPv4 form.
 
 > [spec:frosh:req:app.mount-app]
 > `App::mount_app(prefix, sub_app)` MUST mount a nested `App` at

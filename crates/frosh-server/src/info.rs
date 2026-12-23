@@ -1,6 +1,7 @@
 use std::net::IpAddr;
 
 use poem::Request;
+use poem::http::HeaderMap;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ConnectionInfo {
@@ -9,12 +10,12 @@ pub struct ConnectionInfo {
 }
 
 impl ConnectionInfo {
-    // [spec:frosh:req:app.trust-proxy]
+    // [spec:frosh:req:app.trust-proxy+1]
     pub fn from_request(req: &Request, trust_proxy: bool) -> Self {
         let peer_ip = req
             .remote_addr()
             .as_socket_addr()
-            .map(|addr| addr.ip().to_canonical().to_string());
+            .map(|addr| addr.ip().to_canonical());
         let direct_scheme = {
             let s = req.scheme().as_str();
             if s.is_empty() { "http" } else { s }.to_owned()
@@ -22,103 +23,192 @@ impl ConnectionInfo {
 
         if !trust_proxy {
             return Self {
-                remote_addr: peer_ip,
+                remote_addr: peer_ip.map(|ip| ip.to_string()),
                 scheme: direct_scheme,
             };
         }
 
-        let xff_ip = req
-            .headers()
-            .get("x-forwarded-for")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| select_forwarded_ip(v.split(',')));
-
-        let xfp_proto = req
-            .headers()
-            .get("x-forwarded-proto")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.rsplit(',').next())
-            .and_then(normalize_forwarded_proto);
-
-        let (fwd_ip, fwd_proto) = req
-            .headers()
-            .get("forwarded")
-            .and_then(|v| v.to_str().ok())
-            .map(parse_forwarded_header)
-            .unwrap_or((None, None));
+        let x_forwarded = ProxyClaim::from_x_forwarded(req.headers());
+        let forwarded = ProxyClaim::from_forwarded(req.headers());
+        let client_ip = match (x_forwarded.client, forwarded.client) {
+            (None, None) => peer_ip,
+            (Some(client), None) | (None, Some(client)) => client,
+            // A proxy passes on the headers it does not write itself, so one of
+            // two differing claims may be the client's own.
+            (Some(client), Some(other)) => client.filter(|_| client == other),
+        };
+        // https is the claim that leaves CSRF checks and cookies strictest.
+        let claimed = [x_forwarded.scheme, forwarded.scheme];
+        let scheme = claimed.into_iter().flatten().max();
 
         Self {
-            remote_addr: xff_ip.or(fwd_ip).or(peer_ip),
-            scheme: xfp_proto.or(fwd_proto).unwrap_or(direct_scheme),
+            remote_addr: client_ip.map(|ip| ip.to_string()),
+            scheme: scheme.map_or(direct_scheme, ToOwned::to_owned),
         }
     }
 }
 
+/// What one family of proxy headers says about the client.
+struct ProxyClaim {
+    /// `Some(None)` if it speaks of the client without a usable address.
+    client: Option<Option<IpAddr>>,
+    scheme: Option<&'static str>,
+}
+
+impl ProxyClaim {
+    fn from_x_forwarded(headers: &HeaderMap) -> Self {
+        let hops = header_lines(headers, "x-forwarded-for").join(",");
+        let hops: Vec<&str> = list_items(&hops).collect();
+        let protos = header_lines(headers, "x-forwarded-proto").join(",");
+        Self {
+            client: (!hops.is_empty()).then(|| select_client(hops.into_iter())),
+            scheme: list_items(&protos).last().and_then(known_scheme),
+        }
+    }
+
+    fn from_forwarded(headers: &HeaderMap) -> Self {
+        let mut hops = Vec::new();
+        for line in header_lines(headers, "forwarded") {
+            hops.extend(forwarded_hops(&line).unwrap_or_else(|| vec![Hop::unreadable()]));
+        }
+        let names_client = hops.iter().any(|hop| hop.client.is_some());
+        let clients = hops
+            .iter()
+            .map(|hop| hop.client.as_deref().unwrap_or_default());
+        let mut protos = hops.iter().rev().filter_map(|hop| hop.proto.as_deref());
+        Self {
+            client: names_client.then(|| select_client(clients)),
+            scheme: protos.find_map(known_scheme),
+        }
+    }
+}
+
+/// One element of a `Forwarded` header.
+#[derive(Default)]
+struct Hop {
+    client: Option<String>,
+    proto: Option<String>,
+}
+
+impl Hop {
+    /// Stands for a client that has no address.
+    fn unreadable() -> Self {
+        Self {
+            client: Some(String::new()),
+            proto: None,
+        }
+    }
+}
+
+/// The elements of one line of `Forwarded`, or `None` if the line is malformed. A
+/// proxy may append to the client's line, and a quote left open there would
+/// otherwise take in what the proxy wrote.
+fn forwarded_hops(line: &str) -> Option<Vec<Hop>> {
+    let mut hops = Vec::new();
+    let mut rest = line.trim();
+    let mut starts_hop = true;
+    while !rest.is_empty() {
+        if let Some(after) = rest.strip_prefix([',', ';']) {
+            starts_hop |= rest.starts_with(',');
+            rest = after.trim_start();
+            continue;
+        }
+        let (name, after) = rest.split_once('=')?;
+        let name = name.trim_end();
+        let (value, after) = parameter_value(after.trim_start())?;
+        rest = after.trim_start();
+        let closed = rest.is_empty() || rest.starts_with([',', ';']);
+        if !closed || name.contains([',', ';', '"', '\\', ' ', '\t']) {
+            return None;
+        }
+        if std::mem::take(&mut starts_hop) {
+            hops.push(Hop::default());
+        }
+        let hop = hops.last_mut()?;
+        if name.eq_ignore_ascii_case("for") {
+            hop.client.get_or_insert(value);
+        } else if name.eq_ignore_ascii_case("proto") {
+            hop.proto.get_or_insert(value);
+        }
+    }
+    Some(hops)
+}
+
+/// A parameter's value, and what follows it.
+fn parameter_value(text: &str) -> Option<(String, &str)> {
+    let Some(quoted) = text.strip_prefix('"') else {
+        let end = text.find([',', ';']).unwrap_or(text.len());
+        let (value, rest) = text.split_at(end);
+        let readable = !value.contains(['"', '\\']);
+        return readable.then(|| (value.trim_end().to_owned(), rest));
+    };
+    let mut value = String::new();
+    let mut chars = quoted.chars();
+    loop {
+        match chars.next()? {
+            '"' => return Some((value, chars.as_str())),
+            '\\' => value.push(chars.next()?),
+            c => value.push(c),
+        }
+    }
+}
+
+/// Every line of a header: a proxy may add its own below the client's. Bytes
+/// that are not UTF-8 spoil only the item they are in.
+fn header_lines(headers: &HeaderMap, name: &str) -> Vec<String> {
+    let lines = headers.get_all(name).iter();
+    lines
+        .map(|line| String::from_utf8_lossy(line.as_bytes()).into_owned())
+        .collect()
+}
+
+fn list_items(list: &str) -> impl DoubleEndedIterator<Item = &str> {
+    list.split(',')
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+}
+
+/// Carrier-grade NAT addresses (100.64.0.0/10) count as private: cloud networks
+/// and VPNs give them to proxies.
 fn is_private_proxy_ip(ip: IpAddr) -> bool {
     match ip {
-        IpAddr::V4(v4) => v4.is_private() || v4.is_loopback() || v4.is_link_local(),
+        IpAddr::V4(v4) => {
+            let [first, second, ..] = v4.octets();
+            let shared = first == 100 && second & 0xc0 == 64;
+            v4.is_private() || v4.is_loopback() || v4.is_link_local() || shared
+        }
         IpAddr::V6(v6) => v6.is_loopback() || v6.is_unique_local() || v6.is_unicast_link_local(),
     }
 }
 
-fn select_forwarded_ip<'a>(entries: impl DoubleEndedIterator<Item = &'a str>) -> Option<String> {
-    let mut rightmost_valid: Option<IpAddr> = None;
-    for raw in entries.rev() {
-        let candidate = strip_ip_port(raw.trim());
-        let Ok(ip) = candidate.parse::<IpAddr>().map(|ip| ip.to_canonical()) else {
-            continue;
-        };
-        if rightmost_valid.is_none() {
-            rightmost_valid = Some(ip);
-        }
+/// The nearest public address, reading from the server outwards. Private
+/// addresses are taken for our own proxies. A hop that is no address ends the
+/// walk with nothing: whatever stands beyond it was written by someone unknown.
+fn select_client<'a>(hops: impl DoubleEndedIterator<Item = &'a str>) -> Option<IpAddr> {
+    let mut nearest = None;
+    for hop in hops.rev() {
+        let ip = parse_hop(hop)?;
         if !is_private_proxy_ip(ip) {
-            return Some(ip.to_string());
+            return Some(ip);
         }
+        nearest.get_or_insert(ip);
     }
-    rightmost_valid.map(|ip| ip.to_string())
+    nearest
 }
 
-fn normalize_forwarded_proto(raw: &str) -> Option<String> {
-    let trimmed = raw.trim().trim_matches('"');
-    if trimmed.eq_ignore_ascii_case("https") {
-        Some("https".to_owned())
-    } else if trimmed.eq_ignore_ascii_case("http") {
-        Some("http".to_owned())
-    } else {
-        None
-    }
+fn parse_hop(raw: &str) -> Option<IpAddr> {
+    let host = strip_ip_port(raw);
+    let ip = match host.split_once('%') {
+        Some((address, _zone)) => IpAddr::V6(address.parse().ok()?),
+        None => host.parse().ok()?,
+    };
+    Some(ip.to_canonical())
 }
 
-fn parse_forwarded_header(raw: &str) -> (Option<String>, Option<String>) {
-    let mut for_entries = Vec::new();
-    let mut proto = None;
-    for element in raw.split(',') {
-        let mut elem_for = None;
-        let mut elem_proto = None;
-        for part in element.split(';') {
-            let Some((k, v)) = part.split_once('=') else {
-                continue;
-            };
-            let key = k.trim();
-            let val = v.trim().trim_matches('"');
-            if val.is_empty() {
-                continue;
-            }
-            if key.eq_ignore_ascii_case("for") && elem_for.is_none() {
-                elem_for = Some(val);
-            } else if key.eq_ignore_ascii_case("proto") && elem_proto.is_none() {
-                elem_proto = normalize_forwarded_proto(val);
-            }
-        }
-        if let Some(ip) = elem_for {
-            for_entries.push(ip);
-        }
-        if elem_proto.is_some() {
-            proto = elem_proto;
-        }
-    }
-    let ip = select_forwarded_ip(for_entries.into_iter());
-    (ip, proto)
+fn known_scheme(claimed: &str) -> Option<&'static str> {
+    let claimed = claimed.trim_matches('"');
+    let mut known = ["http", "https"].into_iter();
+    known.find(|scheme| claimed.eq_ignore_ascii_case(scheme))
 }
 
 fn strip_ip_port(raw: &str) -> &str {
@@ -322,6 +412,147 @@ mod tests {
                 return Err(format!(
                     "a mapped private proxy must not pass for the client, got {behind_mapped_proxy:?}"
                 ));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:app.trust-proxy+1/test]
+    #[test]
+    fn forwarded_headers_are_read_across_lines() -> Result<(), String> {
+        const PEER: &str = "192.0.2.1";
+        const XFF: &str = "x-forwarded-for";
+        const XFP: &str = "x-forwarded-proto";
+        const FWD: &str = "forwarded";
+        type Case = (&'static [(&'static str, &'static [u8])], &'static str);
+        const CASES: &[Case] = &[
+            (
+                &[(XFF, b"10.0.0.1"), (XFF, b"198.51.100.5")],
+                "198.51.100.5|http",
+            ),
+            (
+                &[(XFF, b"198.51.100.5"), (XFF, b"10.0.0.1")],
+                "198.51.100.5|http",
+            ),
+            (&[(XFP, b"https"), (XFP, b"http")], "192.0.2.1|http"),
+            (
+                &[
+                    (FWD, b"for=10.0.0.1;proto=https"),
+                    (FWD, b"For=198.51.100.5;Proto=http"),
+                ],
+                "198.51.100.5|http",
+            ),
+            (&[(XFF, b"\xff, 198.51.100.5")], "198.51.100.5|http"),
+            (&[(XFF, b"10.0.0.1, unknown")], "-|http"),
+            (&[(XFF, b"unknown, 10.0.0.1")], "-|http"),
+            (&[(XFF, b"10.0.0.1, fe80::1%en0")], "fe80::1|http"),
+            (
+                &[(XFF, b"10.0.0.1, [2001:db8::7%5]:443")],
+                "2001:db8::7|http",
+            ),
+            (
+                &[(XFF, b"10.0.0.1, 198.51.100.5:4711")],
+                "198.51.100.5|http",
+            ),
+            (
+                &[(XFF, b"203.0.113.9, 100.64.0.1, ::ffff:100.127.255.254")],
+                "203.0.113.9|http",
+            ),
+            (&[(XFF, b"203.0.113.9, 100.128.0.1")], "100.128.0.1|http"),
+            (&[(XFF, b" , ")], "192.0.2.1|http"),
+            (&[(FWD, b"for=10.0.0.1, by=203.0.113.1")], "-|http"),
+            (&[(FWD, b"for=_hidden")], "-|http"),
+            (&[(FWD, b"proto=https")], "192.0.2.1|https"),
+            (
+                &[(FWD, b"for=\"10.0.0.1"), (FWD, b"for=198.51.100.5")],
+                "198.51.100.5|http",
+            ),
+            (
+                &[(
+                    FWD,
+                    b"for=198.51.100.5;host=\"x,for=203.0.113.9;\\\"\";proto=https",
+                )],
+                "198.51.100.5|https",
+            ),
+            (
+                &[(FWD, b", For=\"198.51.100.5\" ; Proto=HTTPS;, ")],
+                "198.51.100.5|https",
+            ),
+            (
+                &[(FWD, b"for=203.0.113.9;x=\", for=198.51.100.5")],
+                "-|http",
+            ),
+            (
+                &[(FWD, b"for=203.0.113.9;x=\", for=\"[2001:db8::7]\"")],
+                "-|http",
+            ),
+            (
+                &[(
+                    FWD,
+                    b"for=203.0.113.9;x=\", for=198.51.100.5;host=\"a\\\"b\"",
+                )],
+                "-|http",
+            ),
+            (
+                &[(
+                    FWD,
+                    b"x=\", for=198.51.100.5;host=\",for=203.0.113.9;y=\\\"\"",
+                )],
+                "-|http",
+            ),
+            (&[(FWD, b"spam, for=203.0.113.9")], "-|http"),
+            (
+                &[(FWD, b"x-id=7;for = 198.51.100.5; proto = https")],
+                "198.51.100.5|https",
+            ),
+            (&[(XFF, b"198.51.100.5"), (FWD, b"for=10.0.0.1")], "-|http"),
+            (&[(XFF, b"10.0.0.1"), (FWD, b"for=198.51.100.5")], "-|http"),
+            (
+                &[
+                    (XFF, b"198.51.100.5"),
+                    (FWD, b"for=\"198.51.100.5:80\";proto=https"),
+                ],
+                "198.51.100.5|https",
+            ),
+            (&[(XFP, b"http"), (FWD, b"proto=https")], "192.0.2.1|https"),
+            (&[(XFP, b"https, javascript")], "192.0.2.1|http"),
+        ];
+
+        struct Report {
+            resolved: Vec<String>,
+        }
+
+        fn produce() -> Report {
+            let resolve = |headers: &[(&str, &[u8])]| {
+                let mut head = poem::http::Request::get("/");
+                for (name, value) in headers {
+                    head = head.header(*name, *value);
+                }
+                let peer = Some(PEER.parse().unwrap());
+                let request = crate::security::received_request(head, peer, ());
+                let info = super::ConnectionInfo::from_request(&request, true);
+                format!(
+                    "{}|{}",
+                    info.remote_addr.as_deref().unwrap_or("-"),
+                    info.scheme
+                )
+            };
+            Report {
+                resolved: CASES.iter().map(|(headers, _)| resolve(headers)).collect(),
+            }
+        }
+
+        fn assert_report(Report { resolved }: Report) -> Result<(), String> {
+            for ((headers, expected), got) in CASES.iter().zip(resolved) {
+                if got != *expected {
+                    let lines = headers.iter();
+                    let lines: Vec<String> = lines
+                        .map(|(name, value)| format!("{name}: {}", value.escape_ascii()))
+                        .collect();
+                    return Err(format!("{lines:?}: expected {expected}, got {got}"));
+                }
             }
             Ok(())
         }

@@ -375,6 +375,7 @@ assertions (
     {id islands.propless-macro, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:21:32.462372Z}
     {id islands.signal-and-slot-clones, kind @complete, author "brendan@necessary.nu", at 2026-12-21T19:56:26.795276Z}
     {id islands.signal-sync-roundtrips, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:19:24.914202Z}
+    {id islands.signal-unmount-growth, kind @complete, author "brendan@necessary.nu", at 2026-12-23T20:04:55.824549Z}
     {id islands.slot-cleanup, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:08:13.610533Z}
     {id islands.slot-revival, kind @complete, author "brendan@necessary.nu", at 2026-12-23T17:52:58.4704Z}
     {id islands.wasm-tracing-off, kind @complete, author "brendan@necessary.nu", at 2026-12-10T11:12:06.18174Z}

@@ -94,12 +94,11 @@ impl<T: Clone + Serialize + DeserializeOwned + 'static> IslandSignal<T> {
         let from_hub = use_hook(|| Rc::new(Cell::new(false)));
         let writing_from_effect = use_hook(|| Rc::new(Cell::new(false)));
         let id = self.id.clone();
-        let drop_id = self.id.clone();
         let effect_id = self.id.clone();
         let init_json = serde_json::to_value(&self.initial).unwrap_or(Value::Null);
         let sub_from_hub = Rc::clone(&from_hub);
         let sub_writing = Rc::clone(&writing_from_effect);
-        let sub_id = use_hook(move || {
+        let subscription = use_hook(move || {
             let runtime = dioxus::dioxus_vdom::Runtime::try_current();
             let sub_id = subscribe_hub_signal_with_id(&id, init_json, move |val| {
                 if sub_writing.get() {
@@ -119,15 +118,15 @@ impl<T: Clone + Serialize + DeserializeOwned + 'static> IslandSignal<T> {
                     }
                 }
             });
-            if let Some(lifecycle) = current_island() {
-                hold_signal(&id, &lifecycle);
-                let teardown_id = id.clone();
-                lifecycle.on_unmount(move || unsubscribe_hub_signal(&teardown_id, sub_id));
-            }
-            sub_id
+            // Without an island, this one lives and ends with the component.
+            let lifecycle = current_island().unwrap_or_default();
+            hold_signal(&id, &lifecycle);
+            let cleanup = lifecycle.on_unmount(move || unsubscribe_hub_signal(&id, sub_id));
+            (lifecycle, cleanup)
         });
         use_drop(move || {
-            unsubscribe_hub_signal(&drop_id, sub_id);
+            let (lifecycle, cleanup) = subscription;
+            lifecycle.clean_up(cleanup);
         });
         use_effect(move || {
             let current_json = {

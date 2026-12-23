@@ -2313,12 +2313,27 @@ children (
                 id islands.signal-unmount-growth
                 title "Register one unmount callback per signal binding"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-23T19:17:22.2606Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "bind_signal adds an unmount callback on every mount, so a page that remounts islands grows slowly."
+                    }
+
+                    {
+                        at 2026-12-23T19:57:38.759028Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan worktree)"
+                    }
+
+                    {
+                        at 2026-12-23T20:04:55.824549Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

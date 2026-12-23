@@ -53,6 +53,8 @@ pub async fn error(ctx: Context<AppState>, err: Error) -> Response {
 }
 ```
 
+`frosh gen` fails when an `_error.rs` does not export `error` (`pub use` counts).
+
 When an error occurs inside a nested directory (for example `/blog/missing`), Frosh walks upward to find the nearest `_error.rs` (`routes/blog/_error.rs` before `routes/_error.rs`).
 
 ## Programmatic Handlers

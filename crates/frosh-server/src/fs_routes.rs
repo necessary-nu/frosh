@@ -16,6 +16,7 @@ use crate::context::{
 use crate::error::{HttpError, MethodNotAllowedError};
 use crate::info::ConnectionInfo;
 use crate::layout::{LayoutChain, RsxLayoutChain};
+use crate::layout_export::LayoutExport;
 use crate::middleware_list::{IntoMiddlewareStack, SharedMiddleware};
 use crate::route_name::RouteName;
 
@@ -458,6 +459,18 @@ impl<S: Clone + Send + Sync + 'static> FsRoute<S> {
         self
     }
 
+    // [spec:frosh:req:ssr.context-layouts]
+    pub fn with_app_wrapper_export<M>(mut self, wrapper: impl LayoutExport<S, M>) -> Self {
+        wrapper.set_app_wrapper(&mut self.layouts, &mut self.rsx_layouts);
+        self
+    }
+
+    // [spec:frosh:req:ssr.context-layouts]
+    pub fn with_layout_export<M>(mut self, layout: impl LayoutExport<S, M>) -> Self {
+        layout.push_layout(&mut self.layouts, &mut self.rsx_layouts);
+        self
+    }
+
     pub fn with_error_handler<F, Fut, R, M>(mut self, handler: F) -> Self
     where
         F: Fn(Context<S>, poem::Error) -> Fut + Send + Sync + 'static,
@@ -867,6 +880,53 @@ mod tests {
         let catch = client.get("/blog/2026/12/deep").send().await;
         catch.assert_status_is_ok();
         catch.assert_text("catchall:2026/12/deep").await;
+    }
+
+    // [spec:frosh:req:ssr.context-layouts/test]
+    #[tokio::test]
+    async fn layout_exports_take_html_or_rsx() -> Result<(), String> {
+        struct Report {
+            body: String,
+        }
+
+        fn html(inner: String) -> String {
+            format!("<html-layout>{inner}</html-layout>")
+        }
+
+        fn rsx_layout<S: 'static>(_ctx: &Context<S>, children: Element) -> Element {
+            rsx! { main { {children} } }
+        }
+
+        fn rsx_app(_ctx: &Context, children: Element) -> Element {
+            rsx! { section { {children} } }
+        }
+
+        async fn produce() -> Report {
+            let route = FsRoute::page("/", |_ctx| async {
+                rsx! { "page" }
+            })
+            .with_app_wrapper_export(rsx_app)
+            .with_layout_export(rsx_layout)
+            .with_app_wrapper_export(|inner: String| format!("<html-app>{inner}</html-app>"))
+            .with_layout_export(html);
+            let client = App::<()>::new()
+                .fs_routes(FsRouter::default().route(route))
+                .test_client();
+            let page = client.get("/").send().await;
+            Report {
+                body: page.0.into_body().into_string().await.unwrap_or_default(),
+            }
+        }
+
+        fn assert_report(Report { body }: Report) -> Result<(), String> {
+            let page = "<section><main>page</main></section>";
+            if !body.contains(&html(page.to_owned())) || !body.contains("<html-app>") {
+                return Err(format!("expected both shapes of wrapper: {body}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
     }
 
     // [spec:frosh:req:routing.auto-get-and-methods/test]

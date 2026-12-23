@@ -24,6 +24,7 @@ tokio.workspace = true
 frosh-build.workspace = true
 
 [dev-dependencies]
+frosh-build.workspace = true
 frosh-cli.workspace = true
 tokio.workspace = true
 

@@ -15,10 +15,21 @@
 > and generate a deterministic compiled route manifest with no runtime
 > filesystem discovery.
 
-> [spec:frosh:req:routing.middleware-forms]
+> [spec:frosh:req:routing.middleware-forms+1]
 > `_middleware.rs` MUST accept either a single middleware function or a
-> sequence (slice or `Vec`) of middleware functions, executing them
+> sequence (array, slice or `Vec`) of middleware functions, returned by an
+> exported `middleware` or `middlewares` function, executing them
 > left-to-right from outermost ancestor directory to innermost directory.
+
+> [spec:frosh:req:routing.convention-exports]
+> The generated router MUST apply what each `_app.rs` (`app_wrapper`),
+> `_layout.rs` (`layout`), `_middleware.rs` (`middleware` or `middlewares`)
+> and `_error.rs` (`error`) exports, whether the name is a function, a
+> constant or a `pub use`. Generation MUST fail, naming the file, what it
+> exports and what is accepted, when such a file exports none of its names
+> or both middleware names, when any other file exports one of them, and
+> when a file or directory is misnamed so that it would not be read
+> (`_middlewares.rs`, or `_middleware/` without `_middleware.rs`).
 
 ## Typed Dispatch & Precedence
 

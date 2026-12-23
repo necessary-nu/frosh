@@ -19,7 +19,7 @@ pub trait IntoMiddlewareStack<S> {
     fn into_middleware_stack(self) -> Vec<SharedMiddleware<S>>;
 }
 
-// [spec:frosh:req:routing.middleware-forms]
+// [spec:frosh:req:routing.middleware-forms+1]
 impl<S: Send + Sync + 'static> IntoMiddlewareStack<S> for SharedMiddleware<S> {
     fn into_middleware_stack(self) -> Vec<SharedMiddleware<S>> {
         vec![self]
@@ -49,7 +49,7 @@ pub struct MiddlewareGroup<S> {
 }
 
 impl<S: Clone + Send + Sync + 'static> MiddlewareGroup<S> {
-    // [spec:frosh:req:routing.middleware-forms]
+    // [spec:frosh:req:routing.middleware-forms+1]
     pub fn new(layers: impl IntoMiddlewareStack<S>) -> Self {
         Self {
             layers: layers.into_middleware_stack().into(),
@@ -117,7 +117,7 @@ mod tests {
 
     use super::{MiddlewareGroup, middleware_fn};
 
-    // [spec:frosh:req:routing.middleware-forms/test]
+    // [spec:frosh:req:routing.middleware-forms+1/test]
     #[tokio::test]
     async fn middleware_accepts_single_and_sequence_in_order() {
         #[derive(Clone, Default)]

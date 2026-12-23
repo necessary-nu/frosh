@@ -1008,12 +1008,27 @@ children (
                 id routing.middleware-exports
                 title "Wire every documented _middleware.rs export into the generated router and refuse a file with none"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-23T16:57:56.56762Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Critical severity: access checks silently missing.\ncrates/frosh-build/src/routes.rs:776 wires only a function literally named `middleware`. docs/concepts/middleware.md documents `pub fn middlewares() -> Vec<SharedMiddleware<S>>`, and `pub use crate::auth::middleware;` is ordinary Rust; both generate a router with no middleware and no warning, so a guarded route answers 200 where 401 is expected. Wire `middlewares()`, recognise re-exports, and fail generation when a _middleware.rs offers neither. The same silence applies to _layout, _app and _error files whose function is not found: fail for those too. Rule: routing.middleware-forms."
+                    }
+
+                    {
+                        at 2026-12-23T17:10:57.174584Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan worktree)"
+                    }
+
+                    {
+                        at 2026-12-23T17:48:09.029041Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

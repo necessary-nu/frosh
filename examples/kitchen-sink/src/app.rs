@@ -97,11 +97,7 @@ pub fn build_kitchen_sink_app(
     crate::navigation::add_navigation_routes(app)
         .with(static_files(static_dir))
         .with(static_files_embedded(kitchen_sink_embedded_assets()))
-        .app_wrapper(|inner| {
-            format!(
-                "<!DOCTYPE html><html><head><link rel=\"icon\" href=\"/logo.svg\"><title>Frosh Default</title><meta name=\"description\" content=\"Default\"></head><body>{inner}</body></html>"
-            )
-        })
+        .app_wrapper(crate::routes::_app::app_wrapper)
         .layout(|inner| format!("<div class=\"site-layout\">{inner}</div>"))
         .not_found(|ctx| async move {
             Response::builder()
@@ -385,6 +381,47 @@ mod tests {
     use std::path::Path;
 
     use super::build_kitchen_sink_app;
+
+    // [spec:frosh:req:kitchen-sink.fresh2-parity/test]
+    #[tokio::test]
+    async fn file_routes_use_their_root_conventions() -> Result<(), String> {
+        struct Report {
+            page: String,
+            header: bool,
+            refused: String,
+        }
+
+        async fn produce() -> Report {
+            let client = build_kitchen_sink_app(Path::new("static"), None, None).test_client();
+            let page = client.get("/docs/islands").send().await;
+            let refused = client.delete("/docs/islands").send().await;
+            Report {
+                header: page.0.headers().contains_key("x-frosh-file-route"),
+                page: page.0.into_body().into_string().await.unwrap(),
+                refused: refused.0.into_body().into_string().await.unwrap(),
+            }
+        }
+
+        fn assert_report(
+            Report {
+                page,
+                header,
+                refused,
+            }: Report,
+        ) -> Result<(), String> {
+            let wrapped = "<div class=\"site-layout\"><div class=\"file-routes\">";
+            if !header || !page.contains(wrapped) || !page.contains("<title>Frosh Default</title>")
+            {
+                return Err(format!("expected the root files to apply: {page}"));
+            }
+            if refused != "file-route-error:405" {
+                return Err(format!("expected `routes/_error.rs` to answer: {refused}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
 
     #[tokio::test]
     async fn streamed_islands_keep_their_props() -> Result<(), String> {

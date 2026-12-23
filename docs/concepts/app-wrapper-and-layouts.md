@@ -68,6 +68,8 @@ Layouts nest automatically following your directory tree:
 - `routes/_layout.rs` wraps everything under `/`
 - `routes/docs/_layout.rs` wraps everything under `/docs/*` inside `routes/_layout.rs`
 
+`_app.rs` and `_layout.rs` may also re-export the function by name (`pub use crate::shell::layout;`), or export one that takes and returns rendered HTML (`pub fn layout(inner: String) -> String`). `frosh gen` fails when either file does not export its function.
+
 ## Opting Out of Wrappers or Layouts
 
 Export `pub fn config() -> RouteConfig` in a route file to skip either the app wrapper or inherited layouts:

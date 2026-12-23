@@ -7,3 +7,9 @@ repository.workspace = true
 
 [dependencies]
 grass = { workspace = true }
+proc-macro2 = { workspace = true, features = ["span-locations"] }
+syn = { workspace = true }
+
+[lints.rust]
+dead_code = "deny"
+unused_variables = "deny"

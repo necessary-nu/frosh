@@ -1,5 +1,6 @@
 pub mod islands;
 pub mod js_islands;
+mod route_exports;
 pub mod routes;
 pub mod runner;
 pub mod scss;
@@ -13,7 +14,7 @@ pub use js_islands::{
 };
 pub use routes::{
     ConventionKind, DiscoveredRoute, GENERATED_ROUTES_HEADER, ParsedSegment, RouteTree, Segment,
-    detect_frosh_state_type, format_rerun_directives, generate_fs_router, generate_routes_manifest,
+    detect_frosh_state_type, format_rerun_directives, generate_routes_manifest,
     generate_routes_module, generate_typed_params, parse_route_segment, scan_routes,
     write_routes_module,
 };

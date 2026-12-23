@@ -137,13 +137,28 @@ pub const ROUTE_MANIFEST: &[RouteManifestEntry] = &[
 #[cfg(server)]
 pub fn build_fs_router() -> ::frosh::FsRouter<crate::app::AppState> {
     let mut router = ::frosh::FsRouter::default();
-    router = router.route(::frosh::FsRoute::page("/about", marketing_about::page));
+    router = router.route(
+        ::frosh::FsRoute::page("/about", marketing_about::page)
+            .with_app_wrapper_export(_app::app_wrapper)
+            .with_layout_export(_layout::layout)
+            .with_middlewares(_middleware::middlewares())
+            .with_error_handler(_error::error),
+    );
     router = router.route(
         ::frosh::FsRoute::new("/blog/:slug")
             .get(blog_slug::get)
+            .with_app_wrapper_export(_app::app_wrapper)
+            .with_layout_export(_layout::layout)
+            .with_middlewares(_middleware::middlewares())
             .with_middlewares(blog_middleware::middleware())
             .with_error_handler(blog_error::error),
     );
-    router = router.route(::frosh::FsRoute::page("/docs/*path", docs_path_all::page));
+    router = router.route(
+        ::frosh::FsRoute::page("/docs/*path", docs_path_all::page)
+            .with_app_wrapper_export(_app::app_wrapper)
+            .with_layout_export(_layout::layout)
+            .with_middlewares(_middleware::middlewares())
+            .with_error_handler(_error::error),
+    );
     router
 }

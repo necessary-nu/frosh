@@ -12,6 +12,7 @@ mod fs_routes;
 mod info;
 pub mod js_bridge;
 mod layout;
+mod layout_export;
 // [spec:frosh:req:ssr.markdown.optional+1]
 #[cfg(feature = "markdown")]
 pub mod markdown;
@@ -45,6 +46,7 @@ pub use js_bridge::{
     resolve_js_runtime,
 };
 pub use layout::{LayoutChain, LayoutFn, RouteConfig, RsxLayoutChain, RsxLayoutFn};
+pub use layout_export::{HtmlLayout, LayoutExport, RsxLayout};
 // [spec:frosh:req:ssr.markdown.optional+1]
 #[cfg(feature = "markdown")]
 pub use markdawn;

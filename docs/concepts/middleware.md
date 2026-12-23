@@ -28,10 +28,18 @@ Inside any middleware, handler, layout, or page:
 
 Place `_middleware.rs` in any directory under `routes/` to apply it to all routes in that directory and its subdirectories.
 
-Export either a single middleware (`pub fn middleware() -> SharedMiddleware<S>`) or a list (`pub fn middlewares() -> Vec<SharedMiddleware<S>>`):
+Export either a single middleware (`pub fn middleware() -> SharedMiddleware<S>`) or a list (`pub fn middlewares() -> Vec<SharedMiddleware<S>>`), not both. To share one between directories, define it elsewhere and re-export it by name:
 
 ```rust
-use frosh::poem::http::{HeaderValue, StatusCode};
+pub use crate::auth::require_login as middleware;
+```
+
+`frosh gen`, `frosh dev` and `frosh build` fail when a `_middleware.rs` exports neither name, or when another route file exports one of them, so a check cannot be left out unnoticed. A glob (`pub use crate::auth::*`) or a macro hides its names from `frosh gen`: name what you export.
+
+A full example:
+
+```rust
+use frosh::poem::http::HeaderValue;
 use frosh::prelude::*;
 use crate::state::AppState;
 
@@ -53,10 +61,14 @@ pub fn middleware() -> SharedMiddleware<AppState> {
 Return a response or `Err(HttpError::...)` without calling `ctx.next().await`:
 
 ```rust
+use frosh::poem::http::StatusCode;
+use frosh::prelude::*;
+use crate::state::AppState;
+
 pub fn middleware() -> SharedMiddleware<AppState> {
     middleware_fn(|ctx: Context<AppState>| async move {
         if ctx.req().headers().get("authorization").is_none() {
-            return Err(HttpError::unauthorized("Authentication required").into());
+            return Err(HttpError::new(StatusCode::UNAUTHORIZED, "Authentication required").into());
         }
         ctx.next().await
     })

@@ -374,6 +374,7 @@ assertions (
     {id islands.boot-manifest-and-preload, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:53:44.824098Z}
     {id islands.boot-url-escaping, kind @complete, author "brendan@necessary.nu", at 2026-12-22T01:29:26.678857Z}
     {id islands.bun-js-build, kind @complete, author "brendan@necessary.nu", at 2026-12-23T19:52:06.100007Z}
+    {id islands.colocated-modules, kind @complete, author "brendan@necessary.nu", at 2026-12-23T20:10:36.63768Z}
     {id islands.empty-registry, kind @complete, author "brendan@necessary.nu", at 2026-12-10T11:39:12.809793Z}
     {id islands.head-in-islands, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:51:04.803503Z}
     {id islands.hydration-isolation, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:32:09.794697Z}

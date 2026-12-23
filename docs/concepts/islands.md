@@ -33,6 +33,23 @@ pub async fn page(_ctx: Context<AppState>) -> Element {
 }
 ```
 
+### Islands Beside Their Routes (`_islands/`)
+
+An island that only one part of the site uses can live beside its routes, in a folder called `_islands`. `frosh gen`, `frosh dev` and `frosh build` declare the folder in `routes/mod.rs`, as a module named after the folder around it, and export every island from there:
+
+| Folder | Import |
+| --- | --- |
+| `routes/_islands/` | `use crate::routes::islands::Banner;` |
+| `routes/blog/_islands/` | `use crate::routes::blog_islands::LikeButton;` |
+| `routes/blog/[slug]/_islands/` | `use crate::routes::blog_slug_islands::Comments;` |
+| `routes/(marketing)/_islands/` | `use crate::routes::marketing_islands::Newsletter;` |
+
+The folder needs no `mod.rs`. Each file in it is a module, so one can use another through `super`, for example `use super::format::format_date;`. If you do write `_islands/mod.rs`, it declares the modules instead, as `src/islands/mod.rs` does.
+
+A JS island in `routes/(marketing)/_islands/Chart.ts` is called `"marketing_islands/Chart"` in [`JsIsland { module: ... }`](js-islands.md#rendering-jsisland-from-rust).
+
+Pages refer to a Rust island by the name of its component, so the build fails if two islands have the same name, even in different folders.
+
 ### How SSR & Hydration Work
 
 1. **Server render:** `#[island]` wraps the rendered HTML in `<frosh-island data-frosh-island="Counter" data-frosh-id="0" style="display:contents">...</frosh-island>` and records its serialized JSON props in `<script id="__FROSH_STATE__" type="application/json">`.
@@ -194,6 +211,6 @@ if cfg!(browser) {
 
 ## Build-Time Island Discovery
 
-`frosh_build::build()` scans `src/islands/` (or `islands/`) in `build.rs`, generates the WASM hydration registry (`frosh_hydrate_document` and `frosh_hydrate_root`), and `frosh::include_islands!()` wires it into `src/lib.rs`. See [Getting Started](../getting-started/index.md#build-script-buildrs).
+`frosh_build::build()` scans `src/islands/` (or `islands/`) and the `_islands/` folders of your routes in `build.rs`, generates the WASM hydration registry (`frosh_hydrate_document` and `frosh_hydrate_root`), and `frosh::include_islands!()` wires it into `src/lib.rs`. See [Getting Started](../getting-started/index.md#build-script-buildrs).
 
 The registry refers to an island by its file's path, as `crate::islands::counter::Counter` for `src/islands/counter.rs`, so the build fails for an island in a file that is not named like a Rust module, such as `my-counter.rs`.

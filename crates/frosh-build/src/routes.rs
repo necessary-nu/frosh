@@ -5,6 +5,7 @@ use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 
 use toml_edit::DocumentMut;
 
+use crate::island_folders::{declare_island_folders, island_folders};
 use crate::route_exports::{
     ROUTE_EXPORTS, RouteExports, convention_export, hidden_exports_check, refuse, route_exports,
 };
@@ -419,13 +420,18 @@ fn walk_dir(
     Ok(())
 }
 
-// [spec:frosh:req:routing.codegen-determinism]
-pub fn scan_routes(project_root: &Path) -> io::Result<RouteTree> {
-    let routes_root = if project_root.join("src/routes").is_dir() {
-        project_root.join("src/routes")
+pub(crate) fn routes_root(project_root: &Path) -> PathBuf {
+    let in_src = project_root.join("src/routes");
+    if in_src.is_dir() {
+        in_src
     } else {
         project_root.join("routes")
-    };
+    }
+}
+
+// [spec:frosh:req:routing.codegen-determinism]
+pub fn scan_routes(project_root: &Path) -> io::Result<RouteTree> {
+    let routes_root = routes_root(project_root);
 
     let mut tree = RouteTree {
         routes_root: routes_root.clone(),
@@ -604,7 +610,8 @@ impl RouteModules {
     // [spec:frosh:req:routing.convention-exports]
     // [spec:frosh:req:routing.route-exports]
     fn read(tree: &RouteTree) -> io::Result<Self> {
-        let mut used = BTreeSet::new();
+        // These names are the ones that apps import from.
+        let mut used = BTreeSet::from_iter(island_folders(&tree.routes_root)?.into_values());
         let mut modules = Self::default();
         for (module_path, (kind, file)) in &tree.convention_files {
             let (export, exports) = convention_export(*kind, file)?;
@@ -709,6 +716,7 @@ pub fn generate_routes_module(tree: &RouteTree, state_type: &str) -> io::Result<
         ));
     }
 
+    let island_modules = declare_island_folders(&tree.routes_root)?;
     let manifest = generate_routes_manifest(tree);
     let routes = tree.routes.iter().zip(&modules.routes);
     let mut route_bindings: String = routes
@@ -727,7 +735,7 @@ pub fn generate_routes_module(tree: &RouteTree, state_type: &str) -> io::Result<
     Ok(format!(
         "{GENERATED_ROUTES_HEADER} — do not edit manually.\n\
          // Regenerate with `frosh gen` (also run automatically by `frosh dev` and `frosh build`).\n\n\
-         {mod_decls}{hidden_exports_checks}\n\
+         {mod_decls}{island_modules}{hidden_exports_checks}\n\
          {manifest}\n\
          #[cfg(server)]\n\
          pub fn build_fs_router() -> ::frosh::FsRouter<{state_type}> {{\n\

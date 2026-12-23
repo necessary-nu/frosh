@@ -2382,12 +2382,27 @@ children (
                 id islands.colocated-modules
                 title "Build islands kept beside their routes"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-23T19:52:05.511358Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Islands in routes/blog/_islands/ register crate::routes::blog in the browser registry, but the generated routes module does not declare that path, so they never build for the browser. The rule islands.discovery promises they do. Confirmed by the code generation agent; crates/frosh-build/src/islands.rs (module_path) and routes.rs."
+                    }
+
+                    {
+                        at 2026-12-23T19:52:20.97678Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan worktree)"
+                    }
+
+                    {
+                        at 2026-12-23T20:10:36.63768Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

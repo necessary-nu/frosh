@@ -227,3 +227,69 @@ async fn generated_params_structs_compile_and_bind() -> Result<(), String> {
 
     assert_report(produce().await)
 }
+
+/// Names functions that exist, as the browser's island registry has to.
+macro_rules! existing {
+    ($($path:path),* $(,)?) => {
+        [$({
+            let _ = $path;
+            stringify!($path)
+        }),*]
+    };
+}
+
+// [spec:frosh:req:islands.colocated-folders/test]
+#[tokio::test]
+async fn islands_beside_routes_have_one_module() -> Result<(), String> {
+    struct Report {
+        generated: Result<(), String>,
+        page: String,
+        registered: Vec<String>,
+    }
+
+    async fn produce() -> Report {
+        let generated = regenerate();
+        let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/generated_routes");
+        let islands = frosh_build::discover_islands(&project).unwrap();
+        let hydrate = |island: frosh_build::DiscoveredIsland| {
+            let (module, name) = (island.module_path, island.component);
+            format!("{module}::__frosh_hydrate_{name}")
+        };
+        let app = App::<State>::new().fs_routes(routes::build_fs_router());
+        let page = app.test_client().get("/beside").send().await.0;
+        Report {
+            generated,
+            page: page.into_body().into_string().await.unwrap_or_default(),
+            registered: islands.into_iter().map(hydrate).collect(),
+        }
+    }
+
+    fn assert_report(
+        Report {
+            generated,
+            page,
+            registered,
+        }: Report,
+    ) -> Result<(), String> {
+        generated?;
+        let existing = existing![
+            routes::islands::_islands::banner::__frosh_hydrate_Banner,
+            routes::names_slug_all_islands::_islands::søk::__frosh_hydrate_Search,
+            routes::names_slug_all_islands::_islands::forms::TextField::__frosh_hydrate_TextField,
+            routes::names_slug_all_islands::_islands::r#type::__frosh_hydrate_type_size,
+        ];
+        if registered != existing {
+            return Err(format!(
+                "the registry names other functions: {registered:?}"
+            ));
+        }
+        for island in ["Banner", "TextField", "Search", "type_size"] {
+            if !page.contains(&format!("data-frosh-island=\"{island}\"")) {
+                return Err(format!("{island} is no island of the page: {page}"));
+            }
+        }
+        Ok(())
+    }
+
+    assert_report(produce().await)
+}

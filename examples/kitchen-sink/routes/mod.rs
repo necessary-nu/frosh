@@ -29,6 +29,26 @@ pub mod docs_path_all;
 #[path = "(marketing)/about.rs"]
 pub mod marketing_about;
 
+#[path = "(marketing)"]
+pub mod marketing_islands {
+    pub mod _islands {
+        pub mod newsletter;
+    }
+
+    pub use self::_islands::newsletter::Newsletter;
+}
+
+#[path = "blog/[slug]"]
+pub mod blog_slug_islands {
+    pub mod _islands {
+        #[allow(non_snake_case)]
+        pub mod LikeButton;
+        pub mod plural;
+    }
+
+    pub use self::_islands::LikeButton::LikeButton;
+}
+
 #[allow(dead_code, non_snake_case)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RoutesBlogSlugParams {

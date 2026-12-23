@@ -10,7 +10,7 @@ use std::time::Duration;
 use frosh::poem::http::{StatusCode, header};
 use frosh::poem::listener::{Acceptor, Listener, TcpListener};
 use frosh::prelude::*;
-use frosh_cli::{BuildConfig, CommandRunner, CommandSpec, run_build};
+use frosh_cli::{BuildConfig, CommandRunner, CommandSpec, JsBundler, run_build};
 use kitchen_sink::app::build_kitchen_sink_app;
 use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -283,6 +283,7 @@ async fn kitchen_sink_verifies_assets_security_ws_and_packaging() {
     cfg.out_dir = out_dir.clone();
     cfg.release = true;
     cfg.embed = true;
+    cfg.js_bundler = JsBundler::CopyEsm;
     let runner = PackagingStubRunner {
         commands: RefCell::new(Vec::new()),
     };

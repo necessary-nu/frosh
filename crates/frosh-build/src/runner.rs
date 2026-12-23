@@ -7,6 +7,7 @@ pub const FROSH_CLI_ENV: &str = "FROSH_CLI";
 /// Set by `frosh build --embed` to the generated `embedded_assets.rs` module.
 pub const FROSH_EMBEDDED_ASSETS_ENV: &str = "FROSH_EMBEDDED_ASSETS";
 
+use crate::island_folders::island_folders;
 use crate::islands::{
     DiscoveredIsland, discover_islands, generate_island_registry, generate_islands_manifest,
 };
@@ -14,6 +15,7 @@ use crate::js_islands::{
     DiscoveredJsIsland, discover_js_islands, format_js_island_rerun_directives,
     generate_js_islands_manifest,
 };
+use crate::routes::routes_root;
 use crate::scss::{CompiledCss, compile_scss_to_file, format_scss_rerun_directives};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -217,10 +219,16 @@ impl Builder {
                 island.source_file.display()
             ));
         }
-        for candidate in [
+        // The routes module changes when an island folder comes or goes. Watching
+        // all routes would compile the browser code again after each edit.
+        let routes_root = routes_root(&manifest_dir);
+        let mut watched = vec![
             manifest_dir.join("src/islands"),
             manifest_dir.join("islands"),
-        ] {
+            routes_root.join("mod.rs"),
+        ];
+        watched.extend(island_folders(&routes_root)?.into_keys());
+        for candidate in watched {
             if candidate.exists() {
                 directives.push(format!("cargo::rerun-if-changed={}", candidate.display()));
             }

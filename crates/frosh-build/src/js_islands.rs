@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 
 use walkdir::DirEntry;
 
+use crate::island_folders::island_folders;
+use crate::routes::routes_root;
 use crate::source_files::{entries_below, url_path};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -71,10 +73,16 @@ pub fn detect_js_adapter(source: &str, ext: &str) -> JsFrameworkAdapter {
 }
 
 // [spec:frosh:req:islands.js-bundle]
+// [spec:frosh:req:islands.colocated-folders]
 pub fn discover_js_islands(project_root: &Path) -> io::Result<Vec<DiscoveredJsIsland>> {
+    let mut dirs: Vec<(PathBuf, String)> = ["js_islands", "islands", "src/islands"]
+        .map(|dir| (project_root.join(dir), String::new()))
+        .into();
+    for (folder, module) in island_folders(&routes_root(project_root))? {
+        dirs.push((folder, format!("{module}/")));
+    }
     let mut islands = Vec::new();
-    for dir in ["js_islands", "islands", "src/islands"] {
-        let scan_root = project_root.join(dir);
+    for (scan_root, prefix) in dirs {
         let visible = |entry: &DirEntry| {
             let name = entry.file_name().to_string_lossy();
             entry.depth() == 0 || !name.starts_with(['_', '.'])
@@ -87,7 +95,7 @@ pub fn discover_js_islands(project_root: &Path) -> io::Result<Vec<DiscoveredJsIs
             let file = entry.into_path();
             let source = fs::read_to_string(&file)?;
             let ext = file.extension().and_then(|e| e.to_str()).unwrap_or("");
-            let mut name = url_path(&scan_root, &file)?;
+            let mut name = prefix.clone() + &url_path(&scan_root, &file)?;
             name.truncate(name.len() - ext.len() - 1);
             islands.push(DiscoveredJsIsland {
                 name,

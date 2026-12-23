@@ -20,6 +20,9 @@ pub mod _str;
 #[path = "bare.rs"]
 pub mod bare;
 #[cfg(server)]
+#[path = "beside.rs"]
+pub mod beside;
+#[cfg(server)]
 #[path = "constant/index.rs"]
 pub mod constant_index;
 #[cfg(server)]
@@ -85,6 +88,31 @@ pub mod single_index;
 #[cfg(server)]
 #[path = "single/_middleware.rs"]
 pub mod single_middleware;
+
+#[path = "."]
+pub mod islands {
+    pub mod _islands;
+
+    pub use self::_islands::banner::Banner;
+}
+
+#[path = "names/[...slug]"]
+pub mod names_slug_all_islands {
+    pub mod _islands {
+        pub mod forms {
+            #[allow(non_snake_case)]
+            pub mod TextField;
+        }
+        pub mod label;
+        #[path = "søk.rs"]
+        pub mod søk;
+        pub mod r#type;
+    }
+
+    pub use self::_islands::forms::TextField::TextField;
+    pub use self::_islands::søk::Search;
+    pub use self::_islands::r#type::type_size;
+}
 
 // `frosh gen` cannot see what `thread_local!` exports from `methods`. An error here
 // says that a name is ambiguous: `methods` does export it, and the router would
@@ -318,6 +346,15 @@ pub const ROUTE_MANIFEST: &[RouteManifestEntry] = &[
         error_handler: Some("routes::_error"),
     },
     RouteManifestEntry {
+        url_pattern: "/beside",
+        module_path: "routes::beside",
+        params: &[],
+        app_wrapper: Some("routes::_app"),
+        layouts: &["routes::_layout"],
+        middlewares: &[],
+        error_handler: Some("routes::_error"),
+    },
+    RouteManifestEntry {
         url_pattern: "/constant",
         module_path: "routes::constant::index",
         params: &[],
@@ -475,6 +512,12 @@ pub fn build_fs_router() -> ::frosh::FsRouter<crate::State> {
     router = router.route(
         ::frosh::FsRoute::page("/bare", bare::page)
             .with_config(bare::config())
+            .with_app_wrapper_export(_app::app_wrapper)
+            .with_layout_export(_layout::layout)
+            .with_error_handler(_error::error),
+    );
+    router = router.route(
+        ::frosh::FsRoute::page("/beside", beside::page)
             .with_app_wrapper_export(_app::app_wrapper)
             .with_layout_export(_layout::layout)
             .with_error_handler(_error::error),

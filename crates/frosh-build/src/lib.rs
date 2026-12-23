@@ -1,3 +1,4 @@
+mod island_folders;
 pub mod islands;
 pub mod js_islands;
 mod route_exports;

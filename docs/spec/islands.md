@@ -24,6 +24,17 @@
 > `PascalCase` filenames and component names) and emit a compiled island
 > registry manifest.
 
+> [spec:frosh:req:islands.colocated-folders]
+> An `_islands` folder below the routes directory, whatever the folders above
+> it are called, MUST work like `islands/` and `js_islands/`: its Rust and JS
+> islands render on the server and hydrate in the browser. The generated routes
+> module MUST declare one module for each folder that holds a Rust island,
+> named after the folder that `_islands` is in (`blog_slug_islands` for
+> `routes/blog/[slug]/_islands/`) and exporting every island in it. The page
+> and the browser's registry MUST use that same module. The names of its JS
+> islands MUST start with the module's name. Two Rust islands with the same
+> name MUST fail the build, since pages refer to an island by its name.
+
 > [spec:frosh:req:islands.ssr-boundary+1]
 > When rendering an outermost `#[island]` on the server, Frosh MUST render
 > an isolated Dioxus `VirtualDom` with `dioxus-ssr`,

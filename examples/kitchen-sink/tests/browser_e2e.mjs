@@ -5,6 +5,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 
+import * as colocatedChecks from "./colocated_e2e.mjs";
 import * as labChecks from "./lab_e2e.mjs";
 import { checkNavigation } from "./navigation.mjs";
 import { checkWasmTests } from "./wasm_tests.mjs";
@@ -611,7 +612,7 @@ try {
 
   await checkNavigation(cdp, BASE_URL);
 
-  for (const check of Object.values(labChecks)) await check(cdp, BASE_URL);
+  for (const check of Object.values({ ...labChecks, ...colocatedChecks })) await check(cdp, BASE_URL);
 
   // 12. A shell island that cannot hydrate leaves the boundaries' islands alone
   assert.deepEqual(errors, [], `Browser reported errors:\n${errors.join("\n")}`);

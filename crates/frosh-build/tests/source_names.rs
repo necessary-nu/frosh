@@ -76,7 +76,6 @@ fn island_modules_are_spelled_as_rust_does() -> Result<(), String> {
             "src/islands/shop floor/cart.rs",
             "src/islands/self.rs",
             "src/islands/cart.v2.rs",
-            "routes/(shop)/_islands/cart.rs",
         ];
         Report {
             keyword: Project::with(&[("src/islands/type/søk.rs", ISLAND)]).registry(),

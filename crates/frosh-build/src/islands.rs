@@ -2,8 +2,9 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::island_folders::{has_generated_routes, island_folders, module_path};
 use crate::route_exports::refuse;
-use crate::route_names::module_ident;
+use crate::routes::routes_root;
 use crate::source_files::files_with_extension;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -13,7 +14,7 @@ pub struct DiscoveredIsland {
     pub source_file: PathBuf,
 }
 
-fn extract_island_components(source: &str) -> Vec<String> {
+pub(crate) fn extract_island_components(source: &str) -> Vec<String> {
     let mut names = Vec::new();
     let lines: Vec<&str> = source.lines().collect();
     let mut i = 0;
@@ -49,51 +50,41 @@ fn extract_island_components(source: &str) -> Vec<String> {
     names
 }
 
-/// The Rust path of the module in `file`, without `crate::`.
-// [spec:frosh:req:cli.generated-names]
-fn module_path(root: &Path, file: &Path) -> io::Result<String> {
-    let rel = file.strip_prefix(root).unwrap_or(file).with_extension("");
-    let mut modules = Vec::new();
-    for name in rel.strip_prefix("src").unwrap_or(&rel) {
-        let name = name.to_string_lossy();
-        modules.push(module_ident(&name).ok_or_else(|| {
-            let problem = format!(
-                "defines an island, but `{name}` cannot name a Rust module, so the browser code \
-                 has no path to it: rename it, or move the island to `src/islands/`"
-            );
-            refuse(file, &problem)
-        })?);
-    }
-    if modules.last().is_some_and(|last| last == "r#mod") {
-        modules.pop();
-    }
-    Ok(modules.join("::"))
-}
-
 // [spec:frosh:req:islands.discovery]
+// [spec:frosh:req:islands.colocated-folders]
 pub fn discover_islands(project_root: &Path) -> io::Result<Vec<DiscoveredIsland>> {
-    let mut files = Vec::new();
-    for dir in ["islands", "src/islands"] {
-        files.extend(files_with_extension(&project_root.join(dir), "rs")?);
+    // Each directory with the directory and the name of the module it lies in.
+    let mut dirs = Vec::new();
+    for crate_dir in [project_root.to_path_buf(), project_root.join("src")] {
+        dirs.push((crate_dir.join("islands"), crate_dir, None));
     }
-    for dir in ["routes", "src/routes"] {
-        let mut routes = files_with_extension(&project_root.join(dir), "rs")?;
-        routes.retain(|file| {
-            let below = file.strip_prefix(project_root).unwrap_or(file);
-            below.iter().any(|name| name == "_islands")
-        });
-        files.extend(routes);
+    let routes_root = routes_root(project_root);
+    let is_generated = has_generated_routes(&routes_root);
+    for (folder, name) in island_folders(&routes_root)? {
+        if is_generated {
+            dirs.push((
+                folder.clone(),
+                folder,
+                Some(format!("routes::{name}::_islands")),
+            ));
+        } else {
+            let crate_dir = routes_root.parent().unwrap_or(project_root);
+            dirs.push((folder, crate_dir.to_path_buf(), None));
+        }
     }
 
     let mut islands = Vec::new();
-    for file in files {
-        let source = fs::read_to_string(&file)?;
-        for component in extract_island_components(&source) {
-            islands.push(DiscoveredIsland {
-                component,
-                module_path: module_path(project_root, &file)?,
-                source_file: file.clone(),
-            });
+    for (dir, module_dir, module) in dirs {
+        for file in files_with_extension(&dir, "rs")? {
+            for component in extract_island_components(&fs::read_to_string(&file)?) {
+                let modules = module_path(&module_dir, &file)?;
+                let modules: Vec<String> = module.iter().cloned().chain(modules).collect();
+                islands.push(DiscoveredIsland {
+                    component,
+                    module_path: modules.join("::"),
+                    source_file: file.clone(),
+                });
+            }
         }
     }
     islands.sort_by(|a, b| {
@@ -101,6 +92,19 @@ pub fn discover_islands(project_root: &Path) -> io::Result<Vec<DiscoveredIsland>
             .cmp(&b.component)
             .then_with(|| a.module_path.cmp(&b.module_path))
     });
+    islands.dedup();
+    // The page names an island by its component, and the browser finds it so.
+    let clash = islands
+        .windows(2)
+        .find(|pair| pair[0].component == pair[1].component);
+    if let Some([first, second]) = clash {
+        let problem = format!(
+            "defines an island called `{}`, and so does {}: give one another name",
+            second.component,
+            first.source_file.display()
+        );
+        return Err(refuse(&second.source_file, &problem));
+    }
     Ok(islands)
 }
 
@@ -211,7 +215,7 @@ mod tests {
 
         let manifest = generate_islands_manifest(&found);
         assert!(manifest.contains("name: \"CommentForm\""));
-        assert!(manifest.contains("module_path: \"routes::blog::_islands::CommentForm\""));
+        assert!(manifest.contains("module_path: \"routes::blog_islands::_islands::CommentForm\""));
         assert!(manifest.contains("name: \"ThemeToggle\""));
         assert!(manifest.contains("name: \"counter_box\""));
 

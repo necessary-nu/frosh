@@ -4,7 +4,7 @@ When you need an existing JavaScript/TypeScript library (D3, Preact/React compon
 
 ## Client-Side JS/TS Islands (`<JsIsland>`)
 
-Place modules in `js_islands/` at the root of your project (`.js`, `.mjs`, `.ts`, `.jsx`, `.tsx`).
+Place modules in `js_islands/` at the root of your project (`.js`, `.mjs`, `.ts`, `.jsx`, `.tsx`), or in an [`_islands/` folder beside a route](islands.md#islands-beside-their-routes-_islands).
 
 ### Supported Adapters
 
@@ -61,7 +61,7 @@ pub async fn page(_ctx: Context<AppState>) -> Element {
 
 | Prop | Type | Purpose |
 | --- | --- | --- |
-| `module` | `String` | Stem of the file in `js_islands/` (e.g. `"KeyboardPicker"`) |
+| `module` | `String` | Path of the file in `js_islands/`, without its extension (e.g. `"KeyboardPicker"`). For a file in an `_islands/` folder, the folder's module name comes first (e.g. `"blog_islands/Chart"`) |
 | `export` | `Option<String>` | Export name to invoke (`None` defaults to `mount` / `default`) |
 | `props` | `serde_json::Value` | JSON props passed to the island (supports `IslandSignal`!) |
 | `wrapper` | `Option<String>` | Custom HTML wrapper tag (defaults to `<frosh-js-island style="display:contents">`). It must be the lowercase name of an element that holds markup, as for [`#[island]`](islands.md#custom-wrapper-element-wrapper--); any other is logged as an error and the default is used |

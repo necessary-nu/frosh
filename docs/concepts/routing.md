@@ -19,6 +19,7 @@ Place route files inside `src/routes/` (or top-level `routes/`):
 | `routes/_layout.rs` | *(special)* | Nested layout wrapper for this directory and children |
 | `routes/_middleware.rs` | *(special)* | Directory-scoped middleware |
 | `routes/_error.rs` | *(special)* | Directory-scoped error boundary |
+| `routes/blog/_islands/` | *(special)* | [Islands](islands.md#islands-beside-their-routes-_islands) that only the routes here use |
 
 ### Generated `routes/mod.rs` (`frosh gen`)
 

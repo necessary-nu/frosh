@@ -1557,12 +1557,22 @@ children (
                 id islands.slot-signal-ids
                 title "Give unnamed IslandSignals inside a Slot their own ids"
                 kind @fix
+                implements {
+                    main ([spec:frosh:req:islands.unnamed-signals])
+                }
                 log (
                     {
                         at 2026-12-23T16:57:59.556713Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "High severity.\ncrates/frosh-core/src/slot.rs Slot::from_element collects in a fresh collector whose signal ids start at sig_0 again, and register_slot merges signals by id. An IslandSignal::new(1) outside the slot and IslandSignal::new(2) inside it became one signal holding 1. Start the nested collector at the outer collector's next ids (collect_islands_from) or rebase signal ids like island ids."
+                    }
+
+                    {
+                        at 2026-12-23T17:41:46.280015Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
                     }
                 )
             }

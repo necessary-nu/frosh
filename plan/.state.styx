@@ -50,6 +50,7 @@ rule_versions (
     {id frosh:req:islands.signal-sync, version 0}
     {id frosh:req:islands.slot-reviver, version 0}
     {id frosh:req:islands.ssr-boundary, version 1}
+    {id frosh:req:islands.unnamed-signals, version 0}
     {id frosh:req:kitchen-sink.browser-e2e, version 0}
     {id frosh:req:kitchen-sink.fresh2-parity, version 0}
     {id frosh:req:partials.ancestor-aria-current, version 0}
@@ -576,6 +577,13 @@ impl_evidence (
         {id frosh:def:islands.control-flow-helpers, version 0}
         {id frosh:def:islands.shared-signal, version 0}
         {id frosh:req:islands.signal-sync, version 0}
+    )}
+    {id islands.slot-signal-ids, covered_rules (
+        frosh:req:islands.unnamed-signals
+    ), covered_claims (
+        {impl_name main, rule frosh:req:islands.unnamed-signals}
+    ), rule_versions_seen (
+        {id frosh:req:islands.unnamed-signals, version 0}
     )}
     {id islands.slots, covered_rules (
         frosh:def:islands.slot-type

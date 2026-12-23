@@ -79,6 +79,11 @@
 > response they belong to, so that no request can read or change a value of
 > another.
 
+> [spec:frosh:req:islands.unnamed-signals]
+> Each signal made with `IslandSignal::new` MUST get an identifier that no
+> other signal shares: not one inside a `Slot`, in another boundary of a
+> streamed page, or in another response.
+
 > [spec:frosh:def:islands.control-flow-helpers]
 > `<If>` and `<Each>` are built-in reactive helper islands that subscribe
 > to `IslandSignal` state to conditionally render or iterate client UI.

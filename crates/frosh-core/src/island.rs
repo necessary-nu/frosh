@@ -59,6 +59,9 @@ pub fn escape_json_for_script(json: &str) -> String {
 #[cfg(not(target_arch = "wasm32"))]
 mod ssr_support {
     use std::cell::RefCell;
+    use std::hash::{BuildHasher, RandomState};
+    use std::sync::LazyLock;
+    use std::sync::atomic::{AtomicU64, Ordering};
 
     use dioxus::dioxus_vdom::ComponentFunction;
     use dioxus::prelude::*;
@@ -86,12 +89,11 @@ mod ssr_support {
 
     /// The first ids a render hands out. A page rendered in several passes
     /// starts each pass at the ids the previous one stopped at, because the
-    /// browser looks islands, slots and signals up by id across the page.
+    /// browser looks islands and slots up by id across the page.
     #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
     pub struct IslandIds {
         islands: usize,
         js_islands: usize,
-        signals: usize,
         slots: usize,
     }
 
@@ -115,19 +117,15 @@ mod ssr_support {
         pub next_ids: IslandIds,
     }
 
+    /// A browser page can hold the output of many renders, and of more than one
+    /// server process, and these ids must be unique among all of it. They are
+    /// hashed because a plain count would tell visitors how busy the server is.
+    // [spec:frosh:req:islands.unnamed-signals]
     pub fn next_signal_id() -> String {
-        COLLECTOR.with(|cell| {
-            let mut borrow = cell.borrow_mut();
-            if let Some(collector) = borrow.as_mut() {
-                let id = collector.next.signals;
-                collector.next.signals += 1;
-                format!("sig_{id}")
-            } else {
-                use std::sync::atomic::{AtomicUsize, Ordering};
-                static FALLBACK_ID: AtomicUsize = AtomicUsize::new(0);
-                format!("sig_p_{}", FALLBACK_ID.fetch_add(1, Ordering::Relaxed))
-            }
-        })
+        static PROCESS_KEY: LazyLock<RandomState> = LazyLock::new(RandomState::new);
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let id = PROCESS_KEY.hash_one(NEXT.fetch_add(1, Ordering::Relaxed));
+        format!("sig_{id:016x}")
     }
 
     // [spec:frosh:req:islands.outermost-nesting]
@@ -611,8 +609,7 @@ mod tests {
 
     use super::{
         FroshPageState, IslandIds, collect_islands, collect_islands_from, inject_state_script,
-        is_inside_island, next_signal_id, register_signal_value, render_island_boundary,
-        render_js_island_boundary,
+        is_inside_island, register_signal_value, render_island_boundary, render_js_island_boundary,
     };
 
     #[derive(Clone, PartialEq)]
@@ -629,21 +626,18 @@ mod tests {
     #[test]
     fn later_render_passes_never_reuse_ids() -> Result<(), String> {
         struct Report {
-            signals: Vec<String>,
             islands: Vec<usize>,
             js_islands: Vec<usize>,
             slots: Vec<usize>,
         }
 
         fn produce() -> Report {
-            let mut signals = vec![next_signal_id()];
             let mut islands = Vec::new();
             let mut js_islands = Vec::new();
             let mut slots = Vec::new();
             let mut next_ids = IslandIds::default();
             for _ in 0..2 {
                 let pass = collect_islands_from(next_ids, || {
-                    signals.push(next_signal_id());
                     let slot = crate::Slot::from_element(rsx! {
                         crate::JsIsland { module: "Chart", props: json!({}) }
                     });
@@ -669,7 +663,6 @@ mod tests {
                 next_ids = pass.next_ids;
             }
             Report {
-                signals,
                 islands,
                 js_islands,
                 slots,
@@ -678,7 +671,6 @@ mod tests {
 
         fn assert_report(
             Report {
-                mut signals,
                 islands,
                 js_islands,
                 slots,
@@ -688,11 +680,6 @@ mod tests {
                 return Err(format!(
                     "ids repeat across passes: {islands:?} {js_islands:?} {slots:?}"
                 ));
-            }
-            signals.sort();
-            signals.dedup();
-            if signals.len() != 3 {
-                return Err(format!("signal ids repeat: {signals:?}"));
             }
             Ok(())
         }

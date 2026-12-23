@@ -130,6 +130,8 @@ pub fn SignalTrigger(shared: IslandSignal<i32>) -> Element {
 }
 ```
 
+Signals with the same name are one signal. `IslandSignal::new(...)` makes a signal without a name, which only the islands you pass it to share. Give a signal a name if islands must still share it after client navigation, because every response gives an unnamed signal a new identity.
+
 The server renders each signal with the initial value you gave it. Signals become live in the browser: on the server `set` does nothing, and no value is kept between requests.
 
 Frosh also provides `<If when: signal { ... }>` and `<Each items: list_signal, render: |item| rsx! { ... }>` helper components for signal-driven conditional and list rendering.

@@ -2768,12 +2768,22 @@ children (
                 id assets.range-requests
                 title "Answer Range requests for static files"
                 kind @feat
+                implements {
+                    main ([spec:frosh:req:assets.range-requests])
+                }
                 log (
                     {
                         at 2026-12-23T17:59:02.809601Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Medium severity. static_files ignores Range and always sends the whole file with 200. Safari needs byte ranges to play audio and video at all, and seeking in other browsers restarts the download. Support single ranges with 206, Content-Range and Accept-Ranges, 416 for a range outside the file, and If-Range with the ETag; a request for several ranges may get the whole file. Never combine a range with a compressed sibling: the range refers to the encoded bytes."
+                    }
+
+                    {
+                        at 2026-12-23T18:33:02.951261Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
                     }
                 )
             }

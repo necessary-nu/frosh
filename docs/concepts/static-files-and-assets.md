@@ -15,6 +15,7 @@ A file at `static/images/logo.svg` is served at `/images/logo.svg` with:
 
 - A `Content-Type` from the file's extension, covering common web, image, audio, video, font and document types. A file with any other extension is sent as `application/octet-stream`, and since responses carry `X-Content-Type-Options: nosniff`, browsers do not guess a better type
 - Strong `ETag` headers and `If-None-Match` → `304 Not Modified`
+- Byte ranges (`Range` → `206 Partial Content`), so that browsers can seek in audio and video, and Safari can play them at all. Ranges always come from the uncompressed file
 - Immutable cache headers (`Cache-Control: public, max-age=31536000, immutable`) when the URL carries the hash of the file's content, in a `__frosh=<hash>` query parameter or in the file name, as in the `app.<hash>.js` that `frosh build` writes. A hash that does not match the file does not count, and neither does one that some other tool put into the name: those responses are revalidated by `ETag`
 - A directory's `index.html` at the directory's path (`static/talk/index.html` at `/talk`), as in Fresh
 - A precompressed sibling (`logo.svg.br`, `logo.svg.gz`) in place of the file when the browser accepts that encoding. A sibling that no longer matches its file, because only the file was edited, is ignored

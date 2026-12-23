@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::io::{self, Read};
+use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
@@ -7,11 +8,12 @@ use poem::http::{HeaderValue, Method, StatusCode, header};
 use poem::{Body, Response};
 use tokio::task::spawn_blocking;
 
+use crate::byte_range::RequestedPart;
 use crate::compression::{
     ContentEncoding, PRECOMPRESSED, accepted_encodings, vary_on_accept_encoding,
 };
 use crate::context::{BoxFuture, Context, Middleware, RouteResult};
-use crate::disk_files::{DiskAsset, StaticDir};
+use crate::disk_files::{DiskAsset, DiskFile, StaticDir};
 
 const HASH_READ_BUFFER_BYTES: usize = 64 * 1024;
 const IMMUTABLE: &str = "public, max-age=31536000, immutable";
@@ -213,14 +215,12 @@ impl EmbeddedAssets {
 struct PreparedSibling {
     encoding: ContentEncoding,
     bytes: &'static [u8],
-    content_length: HeaderValue,
     etag: HeaderValue,
 }
 
 struct PreparedEmbeddedAsset {
     bytes: &'static [u8],
     content_type: HeaderValue,
-    content_length: HeaderValue,
     hash: String,
     etag: HeaderValue,
     siblings: Vec<PreparedSibling>,
@@ -244,7 +244,6 @@ impl PreparedEmbeddedAssets {
                     siblings.push(PreparedSibling {
                         encoding: enc,
                         bytes: sibling.bytes,
-                        content_length: HeaderValue::from(sibling.bytes.len()),
                         etag: HeaderValue::from_str(&etag_str)
                             .expect("encoded etag is valid ASCII"),
                     });
@@ -256,7 +255,6 @@ impl PreparedEmbeddedAssets {
                 PreparedEmbeddedAsset {
                     bytes: asset.bytes,
                     content_type: HeaderValue::from_static(asset.content_type),
-                    content_length: HeaderValue::from(asset.bytes.len()),
                     hash: asset.hash.clone(),
                     etag: HeaderValue::from_str(&etag_str).expect("etag is valid ASCII"),
                     siblings,
@@ -280,32 +278,102 @@ pub struct StaticFilesMiddleware {
     source: StaticSource,
 }
 
-fn build_asset_headers(
-    content_type: &'static str,
-    len: u64,
-    etag: &str,
-    immutable: bool,
-) -> poem::http::HeaderMap {
-    let mut headers = poem::http::HeaderMap::new();
-    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
-    headers.insert(
-        header::X_CONTENT_TYPE_OPTIONS,
-        HeaderValue::from_static("nosniff"),
-    );
-    headers.insert(header::CONTENT_LENGTH, HeaderValue::from(len));
-    if let Ok(v) = HeaderValue::from_str(etag) {
-        headers.insert(header::ETAG, v);
+enum Content {
+    Embedded(&'static [u8]),
+    Disk(DiskFile),
+}
+
+impl Content {
+    fn len(&self) -> u64 {
+        match self {
+            Content::Embedded(bytes) => bytes.len() as u64,
+            Content::Disk(file) => file.len(),
+        }
     }
-    if immutable {
+
+    fn into_body(self, part: Range<u64>) -> Body {
+        match self {
+            Content::Embedded(bytes) => Body::from(&bytes[part.start as usize..part.end as usize]),
+            Content::Disk(file) => file.into_body(part),
+        }
+    }
+}
+
+/// A file in the encoding chosen for a request.
+struct Representation<'a> {
+    content: Content,
+    content_type: HeaderValue,
+    encoding: Option<ContentEncoding>,
+    etag: HeaderValue,
+    /// Of the file itself, whatever the encoding.
+    hash: &'a str,
+    varies: bool,
+}
+
+// [spec:frosh:req:assets.range-requests]
+fn respond(meta: &StaticRequestMeta, file: Representation<'_>, part: RequestedPart) -> Response {
+    let len = file.content.len();
+    let mut response = Response::builder()
+        .header(header::CONTENT_TYPE, file.content_type)
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+        .header(header::ETAG, &file.etag)
+        .finish();
+    let headers = response.headers_mut();
+    if meta.pins(file.hash) {
         headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(IMMUTABLE));
     }
-    headers
+    if file.varies {
+        vary_on_accept_encoding(headers);
+    }
+    match file.encoding {
+        Some(encoding) => {
+            let encoding = HeaderValue::from_static(encoding.as_str());
+            headers.insert(header::CONTENT_ENCODING, encoding);
+        }
+        None => {
+            headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+        }
+    }
+    let is_unchanged = |known: &str| {
+        let etag = file.etag.to_str();
+        etag.is_ok_and(|etag| etag_matches(known, etag))
+    };
+    if meta.if_none_match.as_deref().is_some_and(is_unchanged) {
+        return not_modified_response(headers);
+    }
+
+    let part = match part {
+        RequestedPart::Whole => 0..len,
+        RequestedPart::Bytes(part) => {
+            let range = format!("bytes {}-{}/{len}", part.start, part.end - 1);
+            let range = HeaderValue::from_str(&range).expect("numbers are valid in a header");
+            response.headers_mut().insert(header::CONTENT_RANGE, range);
+            response.set_status(StatusCode::PARTIAL_CONTENT);
+            part
+        }
+        RequestedPart::OutOfBounds => {
+            return Response::builder()
+                .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                .header(header::CONTENT_RANGE, format!("bytes */{len}"))
+                .finish();
+        }
+    };
+    let part_len = HeaderValue::from(part.end - part.start);
+    response
+        .headers_mut()
+        .insert(header::CONTENT_LENGTH, part_len);
+    if meta.method == Method::GET {
+        response.set_body(file.content.into_body(part));
+    }
+    response
 }
 
 struct StaticRequestMeta {
     method: Method,
     rel: PathBuf,
     if_none_match: Option<String>,
+    if_range: Option<String>,
+    range: Option<String>,
     query_hash: Option<String>,
     accepted: Vec<ContentEncoding>,
     directory_index: bool,
@@ -326,12 +394,21 @@ impl StaticRequestMeta {
                 .and_then(|name| name.to_str())
                 .is_some_and(|name| name.split('.').any(|part| part == content_hash))
     }
+
+    /// The part that is asked for of the file with this ETag. It counts in
+    /// bytes of the file itself, so a compressed sibling cannot answer it.
+    fn requested_part(&self, etag: &str, len: u64) -> RequestedPart {
+        let is_still_valid = self.if_range.as_deref().is_none_or(|known| known == etag);
+        match self.range.as_deref() {
+            Some(range) if is_still_valid && self.method == Method::GET => {
+                RequestedPart::parse(range, len)
+            }
+            _ => RequestedPart::Whole,
+        }
+    }
 }
 
-fn serve_embedded(
-    assets: &PreparedEmbeddedAssets,
-    meta: &StaticRequestMeta,
-) -> Option<RouteResult> {
+fn serve_embedded(assets: &PreparedEmbeddedAssets, meta: &StaticRequestMeta) -> Option<Response> {
     let key = meta.rel.to_string_lossy();
     let normalized = if key.contains('\\') {
         std::borrow::Cow::Owned(key.replace('\\', "/"))
@@ -347,48 +424,28 @@ fn serve_embedded(
         return None;
     };
 
-    let chosen = meta
-        .accepted
-        .iter()
-        .find_map(|enc| entry.siblings.iter().find(|s| s.encoding == *enc));
-    let (encoding, bytes, content_length, etag) = match chosen {
-        Some(sibling) => (
-            Some(sibling.encoding),
-            sibling.bytes,
-            &sibling.content_length,
-            &sibling.etag,
-        ),
-        None => (None, entry.bytes, &entry.content_length, &entry.etag),
+    let etag = entry.etag.to_str().unwrap_or_default();
+    let part = meta.requested_part(etag, entry.bytes.len() as u64);
+    let sibling = match part {
+        RequestedPart::Whole => meta
+            .accepted
+            .iter()
+            .find_map(|enc| entry.siblings.iter().find(|s| s.encoding == *enc)),
+        _ => None,
     };
-
-    let mut headers = poem::http::HeaderMap::new();
-    headers.insert(header::CONTENT_TYPE, entry.content_type.clone());
-    headers.insert(
-        header::X_CONTENT_TYPE_OPTIONS,
-        HeaderValue::from_static("nosniff"),
-    );
-    headers.insert(header::CONTENT_LENGTH, content_length.clone());
-    headers.insert(header::ETAG, etag.clone());
-    if meta.pins(&entry.hash) {
-        headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(IMMUTABLE));
-    }
-    if !entry.siblings.is_empty() {
-        mark_representation(&mut headers, encoding);
-    }
-    if let Ok(etag_str) = etag.to_str()
-        && meta
-            .if_none_match
-            .as_deref()
-            .is_some_and(|inm| etag_matches(inm, etag_str))
-    {
-        return Some(Ok(not_modified_response(&headers)));
-    }
-    let mut resp = Response::builder().status(StatusCode::OK).finish();
-    *resp.headers_mut() = headers;
-    if meta.method == Method::GET {
-        resp.set_body(Body::from(bytes));
-    }
-    Some(Ok(resp))
+    let (encoding, bytes, etag) = match sibling {
+        Some(sibling) => (Some(sibling.encoding), sibling.bytes, &sibling.etag),
+        None => (None, entry.bytes, &entry.etag),
+    };
+    let file = Representation {
+        content: Content::Embedded(bytes),
+        content_type: entry.content_type.clone(),
+        encoding,
+        etag: etag.clone(),
+        hash: &entry.hash,
+        varies: !entry.siblings.is_empty(),
+    };
+    Some(respond(meta, file, part))
 }
 
 // [spec:frosh:req:assets.disk-reads]
@@ -407,34 +464,29 @@ async fn serve_disk(
 
     let content_type = mime_from_path(&file.path().to_string_lossy());
     let hash = disk.hashes.content_hash(&file).await?;
+    let part = meta.requested_part(&encoded_etag(&hash, None), file.len());
     let varies = !siblings.is_empty();
-    let sibling = disk
-        .matching_sibling(siblings, &meta.accepted, &hash)
-        .await?;
+    let sibling = match part {
+        RequestedPart::Whole => {
+            disk.matching_sibling(siblings, &meta.accepted, &hash)
+                .await?
+        }
+        _ => None,
+    };
     let (encoding, file) = match sibling {
         Some((encoding, sibling)) => (Some(encoding), sibling),
         None => (None, file),
     };
-
     let etag = encoded_etag(&hash, encoding);
-    let mut headers = build_asset_headers(content_type, file.len(), &etag, meta.pins(&hash));
-    if varies {
-        mark_representation(&mut headers, encoding);
-    }
-    if meta
-        .if_none_match
-        .as_deref()
-        .is_some_and(|inm| etag_matches(inm, &etag))
-    {
-        return Ok(Some(not_modified_response(&headers)));
-    }
-
-    let mut resp = Response::builder().status(StatusCode::OK).finish();
-    *resp.headers_mut() = headers;
-    if meta.method == Method::GET {
-        resp.set_body(file.into_body());
-    }
-    Ok(Some(resp))
+    let file = Representation {
+        content: Content::Disk(file),
+        content_type: HeaderValue::from_static(content_type),
+        encoding,
+        etag: HeaderValue::from_str(&etag).expect("etag is valid ASCII"),
+        hash: &hash,
+        varies,
+    };
+    Ok(Some(respond(meta, file, part)))
 }
 
 // [spec:frosh:req:assets.static-serving+1]
@@ -461,12 +513,9 @@ impl<S: Clone + Send + Sync + 'static> Middleware<S> for StaticFilesMiddleware {
             let req_meta = StaticRequestMeta {
                 method,
                 rel,
-                if_none_match: ctx
-                    .req()
-                    .headers()
-                    .get(header::IF_NONE_MATCH)
-                    .and_then(|v| v.to_str().ok())
-                    .map(ToOwned::to_owned),
+                if_none_match: ctx.req().header(header::IF_NONE_MATCH).map(str::to_owned),
+                if_range: ctx.req().header(header::IF_RANGE).map(str::to_owned),
+                range: ctx.req().header(header::RANGE).map(str::to_owned),
                 query_hash: extract_frosh_query_hash(ctx.url().query()).map(ToOwned::to_owned),
                 accepted: accepted_encodings(ctx.req().headers()),
                 // As in Fresh, `/dir` (never `/dir/`) serves `dir/index.html`.
@@ -474,7 +523,7 @@ impl<S: Clone + Send + Sync + 'static> Middleware<S> for StaticFilesMiddleware {
             };
 
             let served = match source {
-                StaticSource::Embedded(assets) => serve_embedded(&assets, &req_meta),
+                StaticSource::Embedded(assets) => serve_embedded(&assets, &req_meta).map(Ok),
                 StaticSource::Disk(disk) => serve_disk(disk, &req_meta)
                     .await
                     .map_err(poem::error::InternalServerError)
@@ -510,17 +559,8 @@ fn encoded_etag(hash: &str, encoding: Option<ContentEncoding>) -> String {
     }
 }
 
-fn mark_representation(headers: &mut poem::http::HeaderMap, encoding: Option<ContentEncoding>) {
-    vary_on_accept_encoding(headers);
-    if let Some(enc) = encoding {
-        headers.insert(
-            header::CONTENT_ENCODING,
-            HeaderValue::from_static(enc.as_str()),
-        );
-    }
-}
-
 // [spec:frosh:req:assets.static-serving+1]
+// [spec:frosh:req:assets.range-requests]
 pub fn static_files(dir: impl Into<PathBuf>) -> StaticFilesMiddleware {
     StaticFilesMiddleware {
         source: StaticSource::Disk(Arc::new(StaticDir::new(dir.into()))),
@@ -528,6 +568,7 @@ pub fn static_files(dir: impl Into<PathBuf>) -> StaticFilesMiddleware {
 }
 
 // [spec:frosh:req:assets.single-binary-embed]
+// [spec:frosh:req:assets.range-requests]
 pub fn static_files_embedded(assets: EmbeddedAssets) -> StaticFilesMiddleware {
     StaticFilesMiddleware {
         source: StaticSource::Embedded(Arc::new(PreparedEmbeddedAssets::from_embedded(assets))),
@@ -1373,65 +1414,34 @@ mod tests {
         assert_report(produce().await)
     }
 
-    #[test]
-    fn static_assets_emit_nosniff_header() -> Result<(), String> {
+    #[tokio::test]
+    async fn static_assets_emit_nosniff_header() -> Result<(), String> {
         struct Report {
-            disk_header: String,
-            embedded_header: String,
+            headers: Vec<Option<String>>,
         }
 
-        fn produce() -> Report {
-            let disk_headers = super::build_asset_headers("image/svg+xml", 12, "\"abc\"", false);
-            let disk_header = disk_headers
-                .get(header::X_CONTENT_TYPE_OPTIONS)
-                .and_then(|v| v.to_str().ok())
-                .unwrap_or_default()
-                .to_owned();
-
-            let embedded = super::PreparedEmbeddedAssets::from_embedded(
-                EmbeddedAssets::default().insert("/icon.svg", b"<svg/>"),
-            );
-            let meta = super::StaticRequestMeta {
-                method: poem::http::Method::GET,
-                rel: std::path::PathBuf::from("icon.svg"),
-                if_none_match: None,
-                query_hash: None,
-                accepted: Vec::new(),
-                directory_index: false,
-            };
-            let embedded_header = super::serve_embedded(&embedded, &meta)
-                .and_then(|res| res.ok())
-                .and_then(|resp| {
-                    resp.headers()
-                        .get(header::X_CONTENT_TYPE_OPTIONS)
-                        .and_then(|v| v.to_str().ok())
-                        .map(ToOwned::to_owned)
-                })
-                .unwrap_or_default();
-
-            Report {
-                disk_header,
-                embedded_header,
+        async fn produce() -> Report {
+            let dir = temp_dir("nosniff");
+            fs::write(dir.join("icon.svg"), "<svg/>").unwrap();
+            let embedded = EmbeddedAssets::default().insert("/icon.svg", b"<svg/>");
+            let mut headers = Vec::new();
+            for middleware in [static_files(&dir), static_files_embedded(embedded)] {
+                let client = App::<()>::new().with(middleware).test_client();
+                let response = client.get("/icon.svg").send().await.0;
+                let header = response.header(header::X_CONTENT_TYPE_OPTIONS);
+                headers.push(header.map(str::to_owned));
             }
+            let _ = fs::remove_dir_all(&dir);
+            Report { headers }
         }
 
-        fn assert_report(
-            Report {
-                disk_header,
-                embedded_header,
-            }: Report,
-        ) -> Result<(), String> {
-            if disk_header != "nosniff" {
-                return Err(format!("expected disk nosniff header, got {disk_header}"));
-            }
-            if embedded_header != "nosniff" {
-                return Err(format!(
-                    "expected embedded nosniff header, got {embedded_header}"
-                ));
+        fn assert_report(Report { headers }: Report) -> Result<(), String> {
+            if headers.iter().any(|h| h.as_deref() != Some("nosniff")) {
+                return Err(format!("expected nosniff twice, got {headers:?}"));
             }
             Ok(())
         }
 
-        assert_report(produce())
+        assert_report(produce().await)
     }
 }

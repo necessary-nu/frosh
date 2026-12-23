@@ -35,6 +35,14 @@
 > file once, however many requests need it at the same time, and MUST
 > bound the number of hashes it remembers.
 
+> [spec:frosh:req:assets.range-requests]
+> `static_files()` MUST answer a `GET` for a single byte range with `206`,
+> `Content-Range` and those bytes of the file, from disk and embedded, and
+> a range outside the file with `416`. It MUST offer `Accept-Ranges: bytes`
+> on uncompressed files only, and MUST NOT take a range from a compressed
+> sibling. A failed `If-Range`, an invalid range or several ranges MUST get
+> the whole file, and `If-None-Match` MUST decide before the range.
+
 > [spec:frosh:req:assets.precompressed]
 > `static_files()` MUST serve a file's precompressed sibling
 > (`<path>.br` or `<path>.gz`, on disk or embedded) when the request

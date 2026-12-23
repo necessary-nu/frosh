@@ -509,6 +509,18 @@ try {
   assert.match(broken, /unregistered island `Unregistered`/);
   assert.deepEqual(others, [], `Browser reported errors:\n${others.join("\n")}`);
 
+  // 9. Media seeks ahead of what has loaded, which takes range requests
+  assert.equal(
+    await cdp.eval(`new Promise((resolve) => {
+      const audio = new Audio("/silence.wav");
+      audio.onloadedmetadata = () => { audio.currentTime = 200; };
+      audio.onseeked = () => resolve(audio.currentTime);
+      audio.onerror = () => resolve(audio.error.message);
+      setTimeout(() => resolve("the seek never ended"), 10000);
+    })`),
+    200,
+  );
+
   assert.deepEqual(errors, [], `Browser reported errors:\n${errors.join("\n")}`);
 
   // 13. A form with <CsrfInput> passes a required token, whatever its encoding.

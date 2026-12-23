@@ -12,6 +12,26 @@ fn manifest_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
+/// Four minutes of silence, too long for a browser to load ahead of a seek.
+fn write_silent_wav(path: &Path) -> std::io::Result<()> {
+    const BYTES_PER_SECOND: u32 = 88_200;
+    const DATA_LEN: u32 = 240 * BYTES_PER_SECOND;
+
+    let mut header = b"RIFF".to_vec();
+    header.extend((36 + DATA_LEN).to_le_bytes());
+    header.extend(b"WAVEfmt ");
+    header.extend(16u32.to_le_bytes());
+    header.extend([1, 0, 1, 0]);
+    header.extend(44_100u32.to_le_bytes());
+    header.extend(BYTES_PER_SECOND.to_le_bytes());
+    header.extend([2, 0, 16, 0]);
+    header.extend(b"data");
+    header.extend(DATA_LEN.to_le_bytes());
+    fs::write(path, &header)?;
+    let file = fs::File::options().write(true).open(path)?;
+    file.set_len(header.len() as u64 + u64::from(DATA_LEN))
+}
+
 // [spec:frosh:req:kitchen-sink.browser-e2e/test]
 #[tokio::test]
 async fn live_frosh_build_and_headless_chrome_e2e() {
@@ -51,6 +71,8 @@ async fn live_frosh_build_and_headless_chrome_e2e() {
             .entries
             .contains_key("/_frosh/runtime.js")
     );
+
+    write_silent_wav(&dist_dir.join("assets/silence.wav")).unwrap();
 
     let acceptor = TcpListener::bind("127.0.0.1:0")
         .into_acceptor()

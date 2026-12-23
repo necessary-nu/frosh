@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::fs::{File, Metadata};
 use std::io::{self, Read, Seek, SeekFrom};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::SystemTime;
@@ -158,13 +159,10 @@ impl DiskFile {
         self.version.len
     }
 
-    pub(crate) fn into_body(self) -> Body {
-        let unsent = UnsentFile {
-            remaining: self.len(),
-            file: self,
-        };
+    pub(crate) fn into_body(self, part: Range<u64>) -> Body {
+        let unsent = UnsentFile { file: self, part };
         Body::from_bytes_stream(futures_util::stream::try_unfold(unsent, |unsent| async {
-            if unsent.remaining == 0 {
+            if unsent.part.is_empty() {
                 return Ok(None);
             }
             spawn_blocking(move || unsent.next_chunk().map(Some))
@@ -176,7 +174,7 @@ impl DiskFile {
 
 struct UnsentFile {
     file: DiskFile,
-    remaining: u64,
+    part: Range<u64>,
 }
 
 impl UnsentFile {
@@ -186,11 +184,11 @@ impl UnsentFile {
     // [spec:frosh:req:assets.disk-reads]
     fn next_chunk(mut self) -> io::Result<(Vec<u8>, Self)> {
         let DiskFile { file, version, .. } = &mut self.file;
-        let wanted = self.remaining.min(BODY_CHUNK_BYTES);
+        let wanted = BODY_CHUNK_BYTES.min(self.part.end - self.part.start);
         let mut chunk = Vec::with_capacity(wanted as usize);
-        file.seek(SeekFrom::Start(version.len - self.remaining))?;
+        file.seek(SeekFrom::Start(self.part.start))?;
         file.take(wanted).read_to_end(&mut chunk)?;
-        self.remaining -= chunk.len() as u64;
+        self.part.start += chunk.len() as u64;
 
         // The change time is no use here: it also moves when the path gets a
         // new file, and that leaves this open one as it was.
@@ -200,7 +198,7 @@ impl UnsentFile {
                 (now.len, now.modified) != (version.len, version.modified)
             })
         };
-        if (chunk.len() as u64) < wanted || (self.remaining == 0 && is_rewritten()?) {
+        if (chunk.len() as u64) < wanted || (self.part.is_empty() && is_rewritten()?) {
             return Err(io::Error::other("the file changed while it was sent"));
         }
         Ok((chunk, self))

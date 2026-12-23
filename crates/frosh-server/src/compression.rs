@@ -223,6 +223,7 @@ pub(crate) fn compress_response(
     // must still reach the browser as they are produced.
     let flush_each_chunk = declared_len.is_none();
     headers.remove(header::CONTENT_LENGTH);
+    headers.remove(header::ACCEPT_RANGES);
     headers.insert(
         header::CONTENT_ENCODING,
         HeaderValue::from_static(encoding.as_str()),

@@ -11,6 +11,7 @@ import {
   isClientNavEnabled,
   reconcileIslands,
   updateActiveLinks,
+  parsePartialResponse,
 } from "./runtime.js";
 
 class MiniNode {
@@ -1193,6 +1194,19 @@ test("partial swaps prune superseded slot templates and run wasm cleanup", () =>
   assert.equal(slotTemplates[0].childNodes[0].textContent, "new-slot");
 });
 
+test("slot templates are kept whole and apart from the regions", () => {
+  const region = "<!--frosh-partial:main:replace--><p>page</p><!--/frosh-partial-->";
+  const slot =
+    '<template data-frosh-slot="0"><template>own</template>' +
+    "<!--frosh-partial:inner:replace-->late<!--/frosh-partial--></template>";
+  const state = '<script id="__FROSH_STATE__" type="application/json">{"islands":[]}</script>';
+
+  const parsed = parsePartialResponse(region + slot + state);
+  assert.deepEqual(parsed.regions, [{ name: "main", mode: "replace", html: "<p>page</p>" }]);
+  assert.equal(parsed.slots.startsWith(slot), true);
+  assert.deepEqual(parsed.state, { islands: [] });
+});
+
 test("hydrateJsIslands fetches unique modules concurrently and batches wasm boot", async () => {
   const aEl = el("frosh-js-island", { "data-frosh-js-island": "A", "data-frosh-js-id": "0" });
   const bEl = el("frosh-js-island", { "data-frosh-js-island": "B", "data-frosh-js-id": "1" });
@@ -1350,9 +1364,9 @@ async function swapBeforeWasmLoads(global) {
     applyPartialResponse(doc, swapPage(77, "SLOTTED"), options);
     await settle();
     assert.deepEqual(wasm.hydrated, []);
-    assert.deepEqual(mounted, [], "a js island in a slot waits for the island around it");
+    assert.deepEqual(mounted, ["0"], "a js island in a slot needs no wasm");
     wasm.finish();
-    await until(() => mounted.length > 0);
+    await until(() => wasm.hydrated.length > 1);
     applyPartialResponse(doc, swapPage(78), options);
   } finally {
     delete globalThis[global];

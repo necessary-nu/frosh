@@ -2333,12 +2333,27 @@ children (
                 id partials.slot-templates
                 title "Send slot templates with partial responses"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-23T16:57:59.43668Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "High severity: the wrong page's content is shown.\ncrates/frosh-server/src/ssr.rs render_partial_html keeps only the regions, and the <template data-frosh-slot> elements sit outside them. After client navigation the runtime finds the previous page's template under the same id. Reproduced in Chrome: a SlotShell reached through f-client-nav showed the earlier page's slot text and Counter value, with no error; a full load was right. Append the templates the kept regions refer to; js/runtime.js already replaces templates by id."
+                    }
+
+                    {
+                        at 2026-12-23T18:04:23.056117Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-23T18:14:39.140597Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

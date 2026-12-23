@@ -712,8 +712,8 @@ mod tests {
     use crate::{Slot, SlotView};
 
     use super::{
-        CollectedRender, FroshPageState, IslandIds, collect_islands, collect_islands_from,
-        inject_state_script, is_inside_island, register_slot, render_element,
+        CollectedRender, FroshPageState, IslandIds, append_slot_templates, collect_islands,
+        collect_islands_from, inject_state_script, is_inside_island, register_slot, render_element,
         render_island_boundary, render_js_island_boundary, serialize_island_props,
     };
     use crate::signal::IslandSignal;
@@ -1103,9 +1103,10 @@ mod tests {
             });
             let page = inject_state_script(collected.html, &collected.state);
             let slot_page = collect_islands(|| {
-                let _ = crate::Slot::from_element(rsx! { b { "s" } });
+                let _ = crate::Slot::from_element(rsx! { b { "s" } }).id();
                 "<body></BODY><!-- </body> -->".to_owned()
             });
+            let slot_html = append_slot_templates(slot_page.html, &slot_page.slots);
             Report {
                 pages: vec![
                     (
@@ -1120,7 +1121,7 @@ mod tests {
                         ),
                     ),
                     (
-                        slot_page.html,
+                        slot_html,
                         concat!(
                             "<body><template data-frosh-slot=\"0\"><b>s</b></template></BODY>",
                             "<!-- </body> -->",

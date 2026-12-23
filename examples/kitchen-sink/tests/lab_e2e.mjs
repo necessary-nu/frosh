@@ -90,3 +90,24 @@ export async function checkSlotEvents(cdp, base) {
   await click(cdp, "#events input");
   await waitForText(cdp, "#events output", "clicks=2 removals=1", "click in an island in a slot");
 }
+
+export async function checkSlotsAcrossNavigation(cdp, base) {
+  await open(cdp, `${base}/lab/pages/one`);
+  await click(cdp, "#to-two");
+  await waitForText(cdp, "#region h1", "two", "navigation to the second page");
+
+  const shell = "#region [data-frosh-island=SlotShell]";
+  await cdp.waitFor(`document.querySelectorAll("#region [data-frosh-hydrated]").length === 3`, "swapped islands");
+  assert.equal(await textOf(cdp, `${shell} p`), "open two");
+  await click(cdp, `${shell} button`);
+  await waitForText(cdp, `${shell} button`, "Count: 201", "island in the new page's slot");
+
+  const disclosure = "#region [data-frosh-island=Disclosure]";
+  await click(cdp, `${disclosure} button`);
+  await waitForText(cdp, `${disclosure} p`, "closed two", "the new page's closed slot");
+  await click(cdp, `${disclosure} [data-frosh-island=Counter] button`);
+  await waitForText(cdp, `${disclosure} [data-frosh-island=Counter]`, "Count: 251", "island in it");
+
+  await click(cdp, "aside button");
+  await waitForText(cdp, "aside p", "aside one", "a slot of an island that outlived its page");
+}

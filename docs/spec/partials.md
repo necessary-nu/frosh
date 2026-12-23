@@ -15,6 +15,12 @@
 > emit `<Head>` delta metadata and `__FROSH_STATE__` island state scoped
 > strictly to the returned partial regions.
 
+> [spec:frosh:req:partials.slot-snapshots]
+> A partial response MUST carry the slot snapshots that islands in its
+> regions can show, including slots nested in a slot that is still closed,
+> and the state of the islands in them. It MUST leave out the slots of
+> islands outside its regions.
+
 ## Client Navigation Runtime
 
 > [spec:frosh:req:partials.client-nav]

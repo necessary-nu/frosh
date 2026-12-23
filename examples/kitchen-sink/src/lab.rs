@@ -11,6 +11,41 @@ pub fn add_lab_routes(app: App<AppState>) -> App<AppState> {
     let assets = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/assets");
     app.with(static_files(assets))
         .get("/lab/slots", |ctx| async move { ctx.render(slots_page()) })
+        .get("/lab/pages/:name", |ctx| async move {
+            let name = ctx.param("name").unwrap_or_default().to_owned();
+            ctx.render(slot_navigation_page(&name))
+        })
+}
+
+fn slot_navigation_page(name: &str) -> Element {
+    let first = if name == "one" { 100 } else { 200 };
+    rsx! {
+        nav { "f-client-nav": "true",
+            a { id: "to-two", href: "/lab/pages/two", "Two" }
+        }
+        aside {
+            Disclosure {
+                start_open: false,
+                body: Slot::from_element(rsx! { p { "aside {name}" } }),
+            }
+        }
+        section { id: "region",
+            Partial { name: "region",
+                h1 { "{name}" }
+                SlotShell {
+                    heading: "Shell",
+                    body: Slot::from_element(rsx! { p { "open {name}" } Counter { initial: first } }),
+                }
+                Disclosure {
+                    start_open: false,
+                    body: Slot::from_element(rsx! {
+                        p { "closed {name}" }
+                        Counter { initial: first + 50 }
+                    }),
+                }
+            }
+        }
+    }
 }
 
 fn slots_page() -> Element {
@@ -132,6 +167,33 @@ mod tests {
             // template of the slot around it. A closed one is only in its own.
             if nested_texts != [3, 3, 1, 1] {
                 return Err(format!("nested slots appear {nested_texts:?} times"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    #[tokio::test]
+    async fn lab_navigation_sends_the_new_page_slots() -> Result<(), String> {
+        struct Report {
+            texts: Vec<usize>,
+        }
+
+        async fn produce() -> Report {
+            let client = build_kitchen_sink_app(Path::new("static"), None, None).test_client();
+            let request = client.get("/lab/pages/two").header("Frosh-Partial", "true");
+            let body = request.send().await.0.into_body();
+            let html = body.into_string().await.unwrap();
+            let count = |text: &str| html.matches(text).count();
+            Report {
+                texts: ["open two", "closed two", "aside two"].map(count).to_vec(),
+            }
+        }
+
+        fn assert_report(Report { texts }: Report) -> Result<(), String> {
+            if texts != [2, 1, 0] {
+                return Err(format!("open, closed and outside slots sent: {texts:?}"));
             }
             Ok(())
         }

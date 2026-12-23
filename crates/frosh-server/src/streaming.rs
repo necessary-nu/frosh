@@ -6,7 +6,9 @@ use std::sync::{Arc, Mutex};
 
 use dioxus::prelude::*;
 use frosh_core::html_scan::{Edits, Tag, Token, Tokens, shell_ends};
-use frosh_core::island::{CollectedRender, FroshPageState, IslandIds, collect_islands};
+use frosh_core::island::{
+    CollectedRender, FroshPageState, IslandIds, append_slot_templates, collect_islands,
+};
 use poem::{Body, Response};
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
@@ -15,9 +17,9 @@ use tokio_stream::wrappers::ReceiverStream;
 use crate::fingerprint::{AssetManifest, with_asset_manifest};
 use crate::layout::LayoutChain;
 use crate::ssr::{
-    PreparedClientBoot, RenderOptions, ScriptTiming, compose_page, filter_state_to_html,
-    html_response, opts_into_client_nav, render_element, render_page_fragment,
-    render_page_with_assets, render_partial_html, resolve_client_boot, suspended_response,
+    PreparedClientBoot, RenderOptions, ScriptTiming, compose_page, html_response,
+    opts_into_client_nav, render_element, render_page_fragment, render_page_with_assets,
+    render_partial_html, resolve_client_boot, suspended_response,
 };
 
 type BoundaryFuture = Pin<Box<dyn Future<Output = Element> + Send>>;
@@ -249,13 +251,11 @@ where
         options.current_path.as_deref(),
     );
     let has_client_nav = shell.has_client_nav;
-    let shell_state = shell.state.clone();
     let shell_html = shell.into_html(boot.as_deref(), &options, ScriptTiming::Immediate);
     let (tx, rx) = mpsc::channel::<Result<Vec<u8>, io::Error>>(16);
     tokio::spawn(send_streamed_page(
         tx,
         shell_html,
-        shell_state,
         renders,
         boot,
         has_client_nav,
@@ -267,7 +267,6 @@ where
 async fn send_streamed_page(
     tx: mpsc::Sender<Result<Vec<u8>, io::Error>>,
     shell_html: String,
-    shell_state: FroshPageState,
     mut renders: BoundaryRenders,
     boot: Option<Arc<PreparedClientBoot>>,
     mut has_client_nav: bool,
@@ -286,14 +285,12 @@ async fn send_streamed_page(
         let Some((id, rendered)) = rendered else {
             break;
         };
-        let installs_client_nav = !has_client_nav && opts_into_client_nav(&rendered.html);
+        let html = append_slot_templates(rendered.html, &rendered.slots);
+        let installs_client_nav = !has_client_nav && opts_into_client_nav(&html);
         has_client_nav |= installs_client_nav;
-        // Islands in a slot that was built with the shell are in its state only.
-        let mut state = filter_state_to_html(&rendered.html, &shell_state);
-        extend_state(&mut state, rendered.state);
-        let mut chunk = format_boundary_chunk(id, &rendered.html, csp_nonce.as_deref());
+        let mut chunk = format_boundary_chunk(id, &html, csp_nonce.as_deref());
         let script = boot.as_ref().and_then(|boot| {
-            boot.render_boundary_script(&state, installs_client_nav, csp_nonce.as_deref())
+            boot.render_boundary_script(&rendered.state, installs_client_nav, csp_nonce.as_deref())
         });
         chunk.push_str(script.as_deref().unwrap_or_default());
         if tx.send(Ok(chunk.into_bytes())).await.is_err() {
@@ -343,6 +340,7 @@ where
         let mut resolved = HashMap::new();
         while let Some((id, rendered)) = renders.next().await {
             extend_state(&mut page.state, rendered.state);
+            page.slots.extend(rendered.slots);
             resolved.insert(id, rendered.html);
         }
         // A boundary's content can hold the placeholder of an earlier one, by
@@ -350,6 +348,9 @@ where
         for id in boundary_ids.rev() {
             let html = resolved.get(&id).map(String::as_str);
             page.html = resolve_placeholders(page.html, id, html);
+            for slot in &mut page.slots {
+                slot.html = resolve_placeholders(std::mem::take(&mut slot.html), id, html);
+            }
         }
         let html = render_partial_html(page, &layouts, &assets, &body_options);
         Ok::<_, io::Error>(html)

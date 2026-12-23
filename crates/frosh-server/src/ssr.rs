@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use dioxus::prelude::Element;
@@ -9,8 +9,8 @@ use frosh_core::head::{
 use frosh_core::html_scan::{ShellEnds, Token, Tokens, shell_ends};
 pub use frosh_core::island::render_element;
 use frosh_core::island::{
-    CollectedRender, FroshPageState, IslandIds, append_slot_templates, collect_islands,
-    collect_islands_from, format_state_script, inject_state_script,
+    CollectedRender, FroshPageState, IslandIds, SlotTemplate, append_slot_templates,
+    collect_islands, collect_islands_from, format_state_script, inject_state_script,
 };
 use frosh_core::partial::{materialize_partial_markers_owned, parse_partial_regions};
 use frosh_core::serde_json::Value;
@@ -97,78 +97,108 @@ fn append_vary_partial(headers: &mut HeaderMap) {
     }
 }
 
-// [spec:frosh:req:ssr.html-scanning]
-pub(crate) fn filter_state_to_html(html: &str, state: &FroshPageState) -> FroshPageState {
-    let mut active_ids = HashSet::new();
-    let mut active_js_ids = HashSet::new();
-    for token in Tokens::new(html) {
-        let Token::Open(tag) = token else {
-            continue;
-        };
-        for attr in tag.attrs() {
-            let ids = match attr.name {
-                "data-frosh-id" => &mut active_ids,
-                "data-frosh-js-id" => &mut active_js_ids,
-                _ => continue,
+/// What the islands in a piece of HTML refer to.
+#[derive(Default)]
+struct IslandRefs {
+    islands: HashSet<usize>,
+    js_islands: HashSet<usize>,
+    signals: HashSet<String>,
+    slots: Vec<usize>,
+}
+
+impl IslandRefs {
+    // [spec:frosh:req:ssr.html-scanning]
+    fn scan_html(&mut self, html: &str, state: &FroshPageState) {
+        let mut islands = HashSet::new();
+        let mut js_islands = HashSet::new();
+        for token in Tokens::new(html) {
+            let Token::Open(tag) = token else {
+                continue;
             };
-            ids.extend(attr.value.parse::<usize>());
+            for attr in tag.attrs() {
+                let ids = match attr.name {
+                    "data-frosh-id" => &mut islands,
+                    "data-frosh-js-id" => &mut js_islands,
+                    _ => continue,
+                };
+                ids.extend(attr.value.parse::<usize>());
+            }
         }
+        for island in state.islands.iter().filter(|i| islands.contains(&i.id)) {
+            self.scan_props(&island.props, state);
+        }
+        for island in state
+            .js_islands
+            .iter()
+            .filter(|i| js_islands.contains(&i.id))
+        {
+            self.scan_props(&island.props, state);
+        }
+        self.islands.extend(islands);
+        self.js_islands.extend(js_islands);
     }
 
-    let islands: Vec<_> = state
-        .islands
-        .iter()
-        .filter(|i| active_ids.contains(&i.id))
-        .cloned()
-        .collect();
-    let js_islands: Vec<_> = state
-        .js_islands
-        .iter()
-        .filter(|i| active_js_ids.contains(&i.id))
-        .cloned()
-        .collect();
-    let mut referenced_signals = HashSet::new();
-    for isl in &islands {
-        collect_signal_refs(&isl.props, &state.signals, &mut referenced_signals);
-    }
-    for js_isl in &js_islands {
-        collect_signal_refs(&js_isl.props, &state.signals, &mut referenced_signals);
-    }
-    let signals = state
-        .signals
-        .iter()
-        .filter(|(k, _)| referenced_signals.contains(*k))
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
-
-    FroshPageState {
-        islands,
-        js_islands,
-        signals,
+    // [spec:frosh:req:islands.signal-sync+1]
+    fn scan_props(&mut self, value: &Value, state: &FroshPageState) {
+        match value {
+            Value::Object(map) => {
+                if let Some(id) = map.get("$frosh_signal").and_then(|v| v.as_str())
+                    && self.signals.insert(id.to_owned())
+                    && let Some(value) = state.signals.get(id)
+                {
+                    self.scan_props(value, state);
+                }
+                if let Some(id) = map.get("$frosh_slot").and_then(|v| v.as_u64()) {
+                    self.slots.push(id as usize);
+                }
+                for value in map.values() {
+                    self.scan_props(value, state);
+                }
+            }
+            Value::Array(items) => {
+                for item in items {
+                    self.scan_props(item, state);
+                }
+            }
+            _ => {}
+        }
     }
 }
 
-// [spec:frosh:req:islands.signal-sync+1]
-fn collect_signal_refs(val: &Value, signals: &BTreeMap<String, Value>, out: &mut HashSet<String>) {
-    match val {
-        Value::Object(map) => {
-            if let Some(id) = map.get("$frosh_signal").and_then(|v| v.as_str())
-                && out.insert(id.to_owned())
-                && let Some(value) = signals.get(id)
-            {
-                collect_signal_refs(value, signals, out);
-            }
-            for v in map.values() {
-                collect_signal_refs(v, signals, out);
-            }
+/// Keeps the state and the slots that islands in `html` can reach, also through
+/// a slot that is still closed.
+// [spec:frosh:req:partials.slot-snapshots]
+fn scope_to_html(
+    html: &str,
+    state: FroshPageState,
+    slots: Vec<SlotTemplate>,
+) -> (FroshPageState, Vec<SlotTemplate>) {
+    let mut refs = IslandRefs::default();
+    refs.scan_html(html, &state);
+    let mut unused: HashMap<usize, SlotTemplate> =
+        slots.into_iter().map(|slot| (slot.id, slot)).collect();
+    let mut kept = Vec::new();
+    while let Some(id) = refs.slots.pop() {
+        if let Some(slot) = unused.remove(&id) {
+            refs.scan_html(&slot.html, &state);
+            kept.push(slot);
         }
-        Value::Array(arr) => {
-            for v in arr {
-                collect_signal_refs(v, signals, out);
-            }
-        }
-        _ => {}
     }
+
+    let FroshPageState {
+        mut islands,
+        mut js_islands,
+        mut signals,
+    } = state;
+    islands.retain(|island| refs.islands.contains(&island.id));
+    js_islands.retain(|island| refs.js_islands.contains(&island.id));
+    signals.retain(|id, _| refs.signals.contains(id));
+    let state = FroshPageState {
+        islands,
+        js_islands,
+        signals,
+    };
+    (state, kept)
 }
 
 pub(crate) fn resolve_client_boot(
@@ -280,13 +310,19 @@ pub(crate) fn render_page_fragment(
     let mut collected = with_asset_manifest(assets, || {
         collect_islands_from(first_ids, || render_element(element))
     });
-    let with_slots = append_slot_templates(collected.html, &collected.slots);
-    let locked = rewrite_img_locks_owned(with_slots, assets);
-    let with_partials = materialize_partial_markers_owned(locked);
-    collected.html = match current_path {
-        Some(path) => mark_active_links_owned(with_partials, path),
-        None => with_partials,
+    let finish = |html: &mut String| {
+        let locked = rewrite_img_locks_owned(std::mem::take(html), assets);
+        let with_partials = materialize_partial_markers_owned(locked);
+        *html = match current_path {
+            Some(path) => mark_active_links_owned(with_partials, path),
+            None => with_partials,
+        };
     };
+    finish(&mut collected.html);
+    collected
+        .slots
+        .iter_mut()
+        .for_each(|slot| finish(&mut slot.html));
     collected
 }
 
@@ -361,22 +397,34 @@ pub(crate) fn render_partial_html(
     assets: &AssetManifest,
     options: &RenderOptions,
 ) -> String {
-    let with_slots = append_slot_templates(collected.html, &collected.slots);
-    let locked = rewrite_img_locks_owned(with_slots, assets);
-    let materialized = materialize_partial_markers_owned(locked);
-    let (stripped, head_elements) = extract_head_templates(&materialized);
+    let mut head_elements = Vec::new();
+    let mut finish = |html: &mut String| {
+        let locked = rewrite_img_locks_owned(std::mem::take(html), assets);
+        let materialized = materialize_partial_markers_owned(locked);
+        let (stripped, head) = extract_head_templates(&materialized);
+        head_elements.extend(head);
+        *html = stripped;
+    };
+    let CollectedRender {
+        mut html,
+        state,
+        mut slots,
+        ..
+    } = collected;
+    finish(&mut html);
+    slots.iter_mut().for_each(|slot| finish(&mut slot.html));
     let deduped_head = deduplicate_head_elements(head_elements);
 
-    let regions_html = match parse_partial_regions(&stripped) {
+    let regions_html = match parse_partial_regions(&html) {
         Ok(regions) if !regions.is_empty() => regions
             .into_iter()
             .map(|r| r.raw_html)
             .collect::<Vec<_>>()
             .join(""),
-        _ => layouts.apply(stripped, &options.route_config),
+        _ => layouts.apply(html, &options.route_config),
     };
 
-    let scoped_state = filter_state_to_html(&regions_html, &collected.state);
+    let (state, slots) = scope_to_html(&regions_html, state, slots);
     let mut out = String::new();
     if !deduped_head.is_empty() {
         out.push_str("<template data-frosh-head-delta=\"true\">");
@@ -385,8 +433,8 @@ pub(crate) fn render_partial_html(
         }
         out.push_str("</template>");
     }
-    out.push_str(&regions_html);
-    inject_state_script(out, &scoped_state)
+    out.push_str(&append_slot_templates(regions_html, &slots));
+    inject_state_script(out, &state)
 }
 
 fn needs_doctype(html: &str) -> bool {
@@ -937,6 +985,95 @@ mod tests {
             let signals = r#""signals":{"done":true,"tasks":[{"$frosh_signal":"done"}]}"#;
             if !partial.contains(signals) {
                 return Err(format!("expected {signals} in {partial}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    #[component]
+    fn ClosedShell(name: String, body: frosh_core::Slot) -> Element {
+        frosh_core::island::render_island_boundary(
+            "ClosedShell",
+            None,
+            None,
+            frosh_core::serde_json::json!({ "name": name, "body": body }),
+            name,
+            |name: String| rsx! { b { "{name}" } },
+        )
+    }
+
+    // [spec:frosh:req:partials.slot-snapshots/test]
+    #[tokio::test]
+    async fn partials_carry_slots_their_islands_can_show() -> Result<(), String> {
+        struct Report {
+            partials: Vec<String>,
+            streamed_page: String,
+        }
+
+        fn nested_shells(name: &str) -> Element {
+            let deep = frosh_core::Slot::from_element(rsx! {
+                a { href: "/", "{name} deep" }
+            });
+            let body = frosh_core::Slot::from_element(rsx! {
+                ClosedShell { name: "{name}-nested", body: deep }
+            });
+            rsx! { ClosedShell { name: "{name}", body } }
+        }
+
+        async fn produce() -> Report {
+            let client = App::<()>::new()
+                .compression(false)
+                .get("/page", |ctx| async move {
+                    ctx.render(rsx! {
+                        {nested_shells("outside")}
+                        frosh_core::Partial { name: "main", {nested_shells("inside")} }
+                    })
+                })
+                .get("/stream", |ctx| async move {
+                    ctx.render_stream(|suspense| {
+                        let late =
+                            suspense.boundary(rsx! { "wait" }, async { nested_shells("inside") });
+                        rsx! {
+                            {nested_shells("outside")}
+                            frosh_core::Partial { name: "main", {late} }
+                        }
+                    })
+                })
+                .test_client();
+            let mut partials = Vec::new();
+            for path in ["/page", "/stream"] {
+                let request = client.get(path).header("Frosh-Partial", "true");
+                let body = request.send().await.0.into_body();
+                partials.push(body.into_string().await.unwrap());
+            }
+            let streamed = client.get("/stream").send().await;
+            Report {
+                partials,
+                streamed_page: streamed.0.into_body().into_string().await.unwrap(),
+            }
+        }
+
+        fn assert_report(
+            Report {
+                partials,
+                streamed_page,
+            }: Report,
+        ) -> Result<(), String> {
+            for html in partials.iter().chain([&streamed_page]) {
+                let nested = html.matches(">inside deep</a></template>").count();
+                let nested_state = html.contains(r#"inside-nested"#);
+                if nested != 1 || !nested_state {
+                    return Err(format!("a slot behind a closed slot is missing: {html}"));
+                }
+            }
+            for html in &partials {
+                if html.contains("outside")
+                    || html.matches("<template data-frosh-slot").count() != 2
+                {
+                    return Err(format!("the partial leaks slots or islands: {html}"));
+                }
             }
             Ok(())
         }

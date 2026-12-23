@@ -129,6 +129,12 @@ export function parsePartialResponse(html) {
     }
   }
 
+  // Slot templates come after the regions. A slot can hold a Partial of its
+  // own, and that one is not a region of this response.
+  const slotsAt = html.indexOf('<template data-frosh-slot="');
+  const slots = slotsAt === -1 ? "" : html.slice(slotsAt);
+  if (slotsAt !== -1) html = html.slice(0, slotsAt);
+
   const regions = [];
   PARTIAL_OPEN_RE.lastIndex = 0;
   let match;
@@ -164,7 +170,7 @@ export function parsePartialResponse(html) {
   }
 
   // Parsing rounds integers beyond 2^53, so WASM needs the text itself.
-  return { headDelta, regions, state, stateJson };
+  return { headDelta, regions, slots, state, stateJson };
 }
 
 // A nonce belongs to one response, and the browser hides it once it is in the page.
@@ -384,21 +390,17 @@ function defaultBootWasmIslands(nodes, _state, stateJson) {
 
 // Every response numbers its islands from 0, and the first hydration pairs all
 // islands in the document with the state of the page load. An island swapped
-// in before that goes without its id until then. So does a JS island in its
-// slot, which hydration replaces with a copy from the slot's template.
+// in before that goes without its id until then.
 function withholdIslandIds(nodes) {
   const withheld = [];
   for (const island of collectIslands(nodes)) {
-    const isWasm = island.getAttribute("data-frosh-island") !== null;
-    if (!isWasm && !island.parentElement?.closest("[data-frosh-island]")) continue;
-    const attr = isWasm ? "data-frosh-id" : "data-frosh-js-id";
-    const id = island.getAttribute(attr);
+    const id = island.getAttribute("data-frosh-id");
     if (id === null) continue;
-    withheld.push([island, attr, id]);
-    island.removeAttribute(attr);
+    withheld.push([island, id]);
+    island.removeAttribute("data-frosh-id");
   }
   return () => {
-    for (const [island, attr, id] of withheld) island.setAttribute(attr, id);
+    for (const [island, id] of withheld) island.setAttribute("data-frosh-id", id);
   };
 }
 
@@ -419,9 +421,8 @@ function bootOnceWasmLoads(boot) {
     .finally(boot);
 }
 
-function replaceSlotTemplates(doc, html, parseFragment) {
-  const slotMatches = html.match(/<template data-frosh-slot="\d+">[\s\S]*?<\/template>/g);
-  if (!slotMatches || !doc.body) return;
+function replaceSlotTemplates(doc, slots, parseFragment) {
+  if (!slots || !doc.body) return;
   const existingSlots = new Map();
   for (const existing of doc.body.children) {
     if (existing.tagName?.toLowerCase() === "template") {
@@ -429,19 +430,14 @@ function replaceSlotTemplates(doc, html, parseFragment) {
       if (id !== null) existingSlots.set(id, existing);
     }
   }
-  for (const tplHtml of slotMatches) {
-    const nodes = parseFragment(doc, tplHtml);
-    for (const n of nodes) {
-      const slotId = n.nodeType === 1 ? n.getAttribute("data-frosh-slot") : null;
-      if (slotId !== null) {
-        const prev = existingSlots.get(slotId);
-        if (prev && prev.parentNode === doc.body) {
-          doc.body.removeChild(prev);
-        }
-        existingSlots.set(slotId, n);
-      }
-      doc.body.appendChild(n);
+  for (const node of parseFragment(doc, slots)) {
+    const slotId = node.nodeType === 1 ? node.getAttribute("data-frosh-slot") : null;
+    if (slotId === null) continue;
+    const prev = existingSlots.get(slotId);
+    if (prev && prev.parentNode === doc.body) {
+      doc.body.removeChild(prev);
     }
+    doc.body.appendChild(node);
   }
 }
 
@@ -490,16 +486,10 @@ export function applyPartialResponse(doc, html, options = {}, { isFragment = fal
 
   const { state, stateJson } = parsed;
   ensureSignalHub(options.env).replace(state?.signals || {}, stateJson ?? "{}");
-  const bootJs = () => {
-    if (!state?.js_islands?.length) return;
-    void hydrateJsIslands(bootedContainers, state, options.jsManifest || null, options);
-  };
   const bootWasm = () => {
-    replaceSlotTemplates(doc, html, parseFragment);
+    replaceSlotTemplates(doc, parsed.slots, parseFragment);
     if (!state?.islands?.length) return;
     (options.bootIslands || defaultBootWasmIslands)(bootedContainers, state, stateJson);
-    // Hydration fills slots in microtasks of its own, one per level of nesting.
-    setTimeout(bootJs, 0);
   };
 
   if (state?.islands?.length && !options.bootIslands && awaitsWasm()) {
@@ -511,7 +501,9 @@ export function applyPartialResponse(doc, html, options = {}, { isFragment = fal
   } else {
     bootWasm();
   }
-  bootJs();
+  if (state?.js_islands?.length) {
+    void hydrateJsIslands(bootedContainers, state, options.jsManifest || null, options);
+  }
   return parsed;
 }
 

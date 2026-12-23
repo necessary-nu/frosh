@@ -96,7 +96,7 @@ pub async fn get(ctx: Context<AppState>) -> Response {
 }
 ```
 
-Frosh automatically sets `Vary: Frosh-Partial` on rendered HTML responses so CDNs and browser caches never mix full-document and partial responses, and filters serialized `__FROSH_STATE__` islands to only those inside the returned partial boundaries.
+Frosh automatically sets `Vary: Frosh-Partial` on rendered HTML responses so CDNs and browser caches never mix full-document and partial responses, and filters serialized `__FROSH_STATE__` islands and slots to those the returned partial regions use.
 
 ## Keyed Island State Preservation
 

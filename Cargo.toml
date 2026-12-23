@@ -46,6 +46,7 @@ markdawn = { git = "https://github.com/necessary-nu/markdawn", rev = "5e88660610
 multer = { version = "3", default-features = false }
 notify = "8"
 ntreesitter-catalog = { git = "https://github.com/necessary-nu/ntreesitter", rev = "4cb2eaffb2569b3f881fa95659cf2852c164520c", default-features = false, features = ["bash", "css", "diff", "html", "javascript", "json", "markdown", "rust", "scss", "toml", "tsx", "typescript", "yaml"] }
+percent-encoding = "2"
 poem = { version = "3.1.12", features = ["websocket"] }
 proc-macro2 = "1"
 quote = "1"

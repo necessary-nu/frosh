@@ -13,6 +13,10 @@ pub async fn page(_ctx: Context<AppState>) -> Element {
                 module: "marketing_islands/Ticker",
                 props: frosh::serde_json::json!({ "symbol": "FROSH" }),
             }
+            JsIsland {
+                module: "marketing_islands/chunk C#",
+                props: frosh::serde_json::json!({ "name": "C#" }),
+            }
         }
     }
 }
@@ -43,6 +47,7 @@ mod tests {
             for island in [
                 "data-frosh-island=\"Newsletter\"",
                 "data-frosh-js-island=\"marketing_islands/Ticker\"",
+                "data-frosh-js-island=\"marketing_islands/chunk C#\"",
             ] {
                 if !html.contains(island) {
                     return Err(format!("{island} is missing from {html}"));

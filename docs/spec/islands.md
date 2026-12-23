@@ -189,6 +189,11 @@
 > shimming) into fingerprinted `/_frosh/js/<name>.<hash>.js` assets
 > loaded by `ClientBootConfig`.
 
+> [spec:frosh:req:islands.js-asset-urls]
+> `ClientBootConfig` MUST know every bundled JS island by its name, whatever
+> its file is called, and give the browser a percent-encoded URL for it. It
+> MUST NOT list the files that islands share or load later as islands.
+
 > [spec:frosh:req:islands.js-fallback]
 > When a Preact or React component mounts in a `<JsIsland>` without
 > server-rendered HTML, it MUST replace the fallback children that the

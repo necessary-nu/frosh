@@ -7,6 +7,7 @@ use frosh_core::island::FroshPageState;
 
 use crate::base_path::BasePath;
 use crate::fingerprint::AssetManifest;
+use crate::request_path::escape_path;
 
 // [spec:frosh:req:islands.client-boot]
 // [spec:frosh:req:islands.js-island]
@@ -186,22 +187,12 @@ fn encode_js_string(value: &str) -> String {
     frosh_core::island::escape_json_for_script(&raw)
 }
 
-fn parse_js_island_asset_name(url_path: &str) -> Option<String> {
-    let rest = url_path.strip_prefix("/_frosh/js/")?;
-    if rest
-        .rsplit('/')
-        .next()
-        .is_some_and(|file| file.starts_with("chunk-"))
-    {
-        return None;
-    }
-    let stem = rest
-        .strip_suffix(".js")
-        .or_else(|| rest.strip_suffix(".mjs"))?;
-    if stem.is_empty() {
-        return None;
-    }
-    Some(stem.to_owned())
+/// The island that the asset at `url_path` is. A file that islands share or load
+/// later has its `hash` in its name before it is built into the app.
+// [spec:frosh:req:islands.js-asset-urls]
+fn js_island_name<'a>(url_path: &'a str, hash: &str) -> Option<&'a str> {
+    let name = url_path.strip_prefix("/_frosh/js/")?.strip_suffix(".js")?;
+    (!name.is_empty() && !name.ends_with(&format!(".{hash}"))).then_some(name)
 }
 
 impl ClientBootConfig {
@@ -210,13 +201,14 @@ impl ClientBootConfig {
         let mut wasm_js = None;
         let mut wasm_bg = None;
         let mut js_islands = BTreeMap::new();
-        let mut keys: Vec<&String> = assets.iter().map(|(k, _)| k).collect();
+        let mut keys: Vec<(&String, &String)> = assets.iter().collect();
         keys.sort();
-        for key in keys {
+        for (key, hash) in keys {
             if key == "/_frosh/runtime.js" {
                 runtime_js = Some(assets.asset(key));
-            } else if let Some(name) = parse_js_island_asset_name(key) {
-                js_islands.insert(name, assets.asset(key));
+            } else if let Some(name) = js_island_name(key, hash) {
+                let url = assets.asset(key).replacen(key, &escape_path(key), 1);
+                js_islands.insert(name.to_owned(), url);
             } else if let Some(rest) = key.strip_prefix("/_frosh/")
                 && !rest.contains('/')
             {
@@ -271,10 +263,11 @@ impl ClientBootConfig {
             let Some(hashed) = entry.get("hashed_path").and_then(|v| v.as_str()) else {
                 continue;
             };
+            let hash = entry.get("hash").and_then(|v| v.as_str());
             if url_path == "/_frosh/runtime.js" {
                 runtime_js = hashed.to_owned();
-            } else if let Some(name) = parse_js_island_asset_name(url_path) {
-                js_islands.insert(name, hashed.to_owned());
+            } else if let Some(name) = js_island_name(url_path, hash.unwrap_or_default()) {
+                js_islands.insert(name.to_owned(), escape_path(hashed));
             } else if let Some(rest) = url_path.strip_prefix("/_frosh/")
                 && !rest.contains('/')
             {
@@ -764,6 +757,81 @@ mod tests {
                 {
                     return Err(format!("a swap may hydrate before the document: {script}"));
                 }
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:islands.js-asset-urls/test]
+    #[test]
+    fn js_islands_are_found_under_any_name() -> Result<(), String> {
+        use std::collections::BTreeMap;
+
+        struct Report {
+            built: BTreeMap<String, String>,
+            embedded: BTreeMap<String, String>,
+        }
+
+        const FILES: [(&str, &str, &str); 4] = [
+            ("/_frosh/js/C#.js", "/_frosh/js/C#.a1.js", "a1"),
+            (
+                "/_frosh/js/chunk-50%.js",
+                "/_frosh/js/chunk-50%.b2.js",
+                "b2",
+            ),
+            ("/_frosh/js/lazy-X.c3.js", "/_frosh/js/lazy-X.c3.js", "c3"),
+            (
+                "/_frosh/js/charts/Pie.js",
+                "/_frosh/js/charts/Pie.d4.js",
+                "d4",
+            ),
+        ];
+
+        fn produce() -> Report {
+            let mut assets = AssetManifest::default();
+            let mut entries = frosh_core::serde_json::Map::new();
+            for (url, hashed_path, hash) in FILES {
+                assets.insert(url, hash);
+                let entry = frosh_core::serde_json::json!({
+                    "hashed_path": hashed_path,
+                    "hash": hash,
+                });
+                entries.insert(url.to_owned(), entry);
+            }
+            let file = std::env::temp_dir().join(format!("frosh-boot-{}", std::process::id()));
+            let manifest = frosh_core::serde_json::json!({ "entries": entries });
+            std::fs::write(&file, manifest.to_string()).unwrap();
+            let built = ClientBootConfig::from_build_manifest(&file).unwrap();
+            let _ = std::fs::remove_file(&file);
+            Report {
+                built: built.js_islands,
+                embedded: ClientBootConfig::from_manifest(&assets).unwrap().js_islands,
+            }
+        }
+
+        fn assert_report(Report { built, embedded }: Report) -> Result<(), String> {
+            let built: Vec<_> = built
+                .iter()
+                .map(|(name, url)| format!("{name} {url}"))
+                .collect();
+            let expected = [
+                "C# /_frosh/js/C%23.a1.js",
+                "charts/Pie /_frosh/js/charts/Pie.d4.js",
+                "chunk-50% /_frosh/js/chunk-50%25.b2.js",
+            ];
+            if built != expected {
+                return Err(format!("expected the three islands: {built:?}"));
+            }
+            for (name, file) in [("C#", "C%23.js"), ("chunk-50%", "chunk-50%25.js")] {
+                let url = embedded.get(name).map(String::as_str).unwrap_or_default();
+                if !url.starts_with(&format!("/_frosh/js/{file}")) {
+                    return Err(format!("the browser cannot load {name}: {embedded:?}"));
+                }
+            }
+            if embedded.len() != expected.len() {
+                return Err(format!("a chunk is no island: {embedded:?}"));
             }
             Ok(())
         }

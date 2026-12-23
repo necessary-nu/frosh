@@ -23,3 +23,11 @@ export async function checkIslandsBesideRoutes(cdp, base) {
   }
   await clickThrough(cdp, '[data-frosh-js-island="marketing_islands/Ticker"]', ["FROSH: 0", "FROSH: 1"]);
 }
+
+export async function checkUnusualIslandName(cdp, base) {
+  await cdp.send("Page.navigate", { url: `${base}/about` });
+  await cdp.waitFor(
+    `document.querySelector('[data-frosh-js-island="marketing_islands/chunk C#"]')?.textContent === "Hello, C#"`,
+    "a JS island whose name is no URL",
+  );
+}

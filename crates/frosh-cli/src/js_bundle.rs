@@ -9,6 +9,7 @@ use frosh_build::{
 };
 
 use frosh_server::content_hash;
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 
 use crate::build::{CommandRunner, CommandSpec};
 
@@ -227,18 +228,16 @@ fn import_specifier(file: &Path, bundler: JsBundler) -> io::Result<String> {
     if bundler != JsBundler::Deno {
         return Ok(path);
     }
-    let mut url = String::from("file://");
-    if !path.starts_with('/') {
-        url.push('/');
-    }
-    for byte in path.bytes() {
-        if byte.is_ascii_alphanumeric() || b"/:-._~".contains(&byte) {
-            url.push(char::from(byte));
-        } else {
-            url.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    Ok(url)
+    const PATH_BYTES: &AsciiSet = &NON_ALPHANUMERIC
+        .remove(b'/')
+        .remove(b':')
+        .remove(b'-')
+        .remove(b'.')
+        .remove(b'_')
+        .remove(b'~');
+    let root = if path.starts_with('/') { "" } else { "/" };
+    let path = utf8_percent_encode(&path, PATH_BYTES);
+    Ok(format!("file://{root}{path}"))
 }
 
 fn prepare_entry_file(
@@ -328,6 +327,25 @@ fn collect_js_outputs(dir: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
             collect_js_outputs(&path, out)?;
         } else if path.is_file() {
             out.push(path);
+        }
+    }
+    Ok(())
+}
+
+/// Gives the files in `dir` back the names of their sources: Deno puts escapes in
+/// the names of what it splits, as in `C%23.js`.
+// [spec:frosh:req:islands.js-asset-urls]
+fn unescape_output_names(dir: &Path, sources: &[BundledJsFile]) -> io::Result<()> {
+    let mut emitted = Vec::new();
+    collect_js_outputs(dir, &mut emitted)?;
+    for path in emitted {
+        let escaped = path.strip_prefix(dir).unwrap_or(&path).to_string_lossy();
+        let source = dir.join(&*percent_decode_str(&escaped).decode_utf8_lossy());
+        if source != path && sources.iter().any(|file| file.path == source) {
+            if let Some(parent) = source.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            fs::rename(path, source)?;
         }
     }
     Ok(())
@@ -467,6 +485,9 @@ pub(crate) fn bundle_js_islands_detailed(
             plan_js_split_bundle_command(project_dir, &entries, &bundle_out_dir, bundler, release)
         {
             runner.run(&spec)?;
+        }
+        if bundler == JsBundler::Deno {
+            unescape_output_names(&js_out_dir, &bundled)?;
         }
 
         let mut emitted = Vec::new();
@@ -822,9 +843,10 @@ mod tests {
             let dir = std::env::temp_dir()
                 .join(format!("frosh 100% #{bundler:?} {}", std::process::id()));
             fs::create_dir_all(dir.join("js_islands"))?;
-            for island in ["One", "Two"] {
+            fs::create_dir_all(dir.join("js_islands/kart"))?;
+            for (file, island) in [("One", "One"), ("kart/søk [50%] #2?", "Two")] {
                 let source = format!("export function mount() {{ return 'from {island}'; }}");
-                fs::write(dir.join(format!("js_islands/{island}.js")), source)?;
+                fs::write(dir.join(format!("js_islands/{file}.js")), source)?;
             }
             // As `frosh build --project-dir` may, name it from the current directory.
             let up: PathBuf = std::env::current_dir()?

@@ -146,6 +146,12 @@ fn escape_segment(name: &str) -> String {
     out
 }
 
+/// The URL path of the file at `path`, as [`exact_segments`] wants it spelled.
+pub(crate) fn escape_path(path: &str) -> String {
+    let segments: Vec<String> = path.split('/').map(escape_segment).collect();
+    segments.join("/")
+}
+
 pub(crate) fn decode_segment(raw: &str) -> Cow<'_, str> {
     if !raw.contains('%') {
         return Cow::Borrowed(raw);

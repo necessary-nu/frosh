@@ -1097,6 +1097,7 @@ dependencies = [
  "frosh-build",
  "frosh-server",
  "notify",
+ "percent-encoding",
  "serde",
  "serde_json",
  "walkdir",

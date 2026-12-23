@@ -3536,12 +3536,27 @@ children (
                 id assets.js-island-url-escaping
                 title "Escape JS island names in their URLs"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-23T19:52:05.977575Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "From reading only: crates/frosh-server/src/boot.rs writes JS island URLs unescaped, so an island in C#.tsx would not load. Reproduce first."
+                    }
+
+                    {
+                        at 2026-12-23T20:18:45.949947Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-23T20:26:49.936256Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

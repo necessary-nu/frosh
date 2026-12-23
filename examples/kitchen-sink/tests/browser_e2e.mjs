@@ -456,7 +456,7 @@ try {
 
   // 11. Client navigation enabled by a boundary hydrates the next page's islands
   await cdp.send("Page.navigate", { url: `${BASE_URL}/stream-nav` });
-  await cdp.waitFor(`typeof window.__froshHydrateRoot === "function"`, "late client navigation");
+  await cdp.waitFor(`typeof window.__froshLoadWasm === "function"`, "late client navigation");
   await click("#late-nav");
   await cdp.waitFor(
     `document.querySelector('[data-frosh-key="inside-partial"][data-frosh-hydrated="1"]') !== null`,

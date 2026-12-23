@@ -181,7 +181,8 @@ async function showPage(env, page, { viewTransition, arrive }) {
     if (!page.swappable) replaceBody(env, page.html);
     const html = page.swappable ? page.html : withoutModes(page.html);
     // Never the window: an element's id is a property of it, and would be a hook.
-    applyPartialResponse(doc, html, {}, { isFragment: page.isFragment });
+    const policy = page.resp.headers.get("content-security-policy") ?? "";
+    applyPartialResponse(doc, html, {}, { isFragment: page.isFragment, policy });
     updateActiveLinks(doc, page.url);
     arrive?.();
   };

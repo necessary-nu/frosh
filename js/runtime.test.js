@@ -34,6 +34,7 @@ class MiniNode {
     this.childNodes = [];
     this.parentNode = null;
     this.textContent = opts.textContent || "";
+    this.getAttributeNames = () => [...this.attrs.keys()];
     this._listeners = new Map();
     this._removed = false;
   }
@@ -375,7 +376,9 @@ test("head elements go by the same names as on the server", () => {
 });
 
 const readHead = (doc) =>
-  doc.head.children.map((n) => n.childNodes[0]?.textContent ?? n.getAttribute("content") ?? n.getAttribute("href"));
+  doc.head.children.map(
+    (n) => n.childNodes[0]?.textContent ?? ["content", "href", "src"].map((name) => n.getAttribute(name)).find(Boolean),
+  );
 
 // A page as the server sends it. Its Heads replaced the shell's title.
 const createDocWithPageHead = () => {
@@ -463,7 +466,7 @@ test("islands keep their head elements over a page's", () => {
 
   navigate(doc, "<title>Two</title>");
   const kept = ["/logo.svg", "(3) One", "by a script {}", "theme {}"];
-  assert.deepEqual(readHead(doc), [...kept, "late {}"]);
+  assert.deepEqual(readHead(doc), [...kept, "late {}", "/late.js"]);
   assert.equal(title.__froshIslandHead.below.childNodes[0].textContent, "Two");
   assert.deepEqual(theme.__froshIslandHead, { users: 2, awaited: 1, below: null });
 

@@ -402,7 +402,7 @@ function replaceSlotTemplates(doc, slots, parseFragment) {
 }
 
 // [spec:frosh:req:partials.swap-modes-and-head+3]
-export function applyPartialResponse(doc, html, options = {}, { isFragment = false } = {}) {
+export function applyPartialResponse(doc, html, options = {}, { isFragment = false, policy = "" } = {}) {
   const parseFragment = options.parseFragment || defaultParseFragment;
   const parsed = parsePartialResponse(html);
   const ranges = findPartialRanges(doc);
@@ -433,7 +433,7 @@ export function applyPartialResponse(doc, html, options = {}, { isFragment = fal
 
   // Which islands go and come is known only now.
   const awaited = readAwaitedHeads(doc);
-  applyHeadDelta(doc, parsed, { awaited, parseFragment, isFragment });
+  applyHeadDelta(doc, parsed, { awaited, parseFragment, isFragment, policy });
 
   // A Rust island that shows a slot of this response in place of an old one
   // calls this.

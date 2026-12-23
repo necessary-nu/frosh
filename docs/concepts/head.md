@@ -57,4 +57,4 @@ The tags go into the page's own `<head>`. If the page has none, Frosh adds one a
 
 ## CSP Nonces
 
-When [CSP middleware](../advanced/security.md#content-security-policy-csp) is enabled with `{nonce}`, Frosh automatically attaches the per-request `nonce="..."` attribute to framework boot scripts and exposes `ctx.csp_nonce()` for any custom inline `<script>` tags you place inside `<Head>`.
+When [CSP middleware](../advanced/security.md#content-security-policy-csp) is enabled with `{nonce}`, Frosh automatically attaches the per-request `nonce="..."` attribute to framework boot scripts and exposes `ctx.csp_nonce()` for any custom inline `<script>` tags you place inside `<Head>`. The nonce also works for [scripts that arrive by a client navigation](partials.md#scripts-in-head).

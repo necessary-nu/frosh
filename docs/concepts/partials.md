@@ -95,6 +95,19 @@ After a navigation the head holds what it would after a full load of the new pag
 
 If the response appends or prepends to a `<Partial>`, the earlier page's stylesheets and other elements without a key stay too, because its content does. A response fetched through `f-partial` only adds and replaces elements.
 
+### Scripts in `<Head>`
+
+A script in the new page's `<Head>` runs after a navigation as it does on a full load, and in the same order. A script that is already in the head does not run again. Any other runs each time its page is shown, also when the visitor goes back to it. Put a script that should run once, such as a library, in your app wrapper's `<head>`.
+
+The document stays the same across navigations, which a script can notice:
+
+- `DOMContentLoaded` and `load` have fired long ago. The content is in place when a script of the head runs, so it can start right away.
+- What earlier scripts declared is still there. A classic script with a `const` at its top level fails the second time, so wrap it in a block.
+- The browser evaluates a module file only once. To run code on every visit, call a function of that file from an inline module.
+- `document.write` erases the page.
+
+With a `Content-Security-Policy` that names a nonce, give your scripts and styles `ctx.csp_nonce()` as usual. Frosh exchanges it for the nonce of the page that is open, which the browser goes by.
+
 ### When a Response Cannot Be Swapped
 
 A response is swapped when it is `text/html` and holds a `<Partial>` the current page also has. The status code does not matter, so an error page rendered in the same layout appears in place, and a form handler can answer `422` with the form and its messages. It has to come from one of `ctx`'s render methods, which write the [format](#detecting-partial-requests-on-the-server) that the browser reads.

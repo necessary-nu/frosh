@@ -7,6 +7,9 @@ pub mod routes;
 pub mod app;
 
 #[cfg(server)]
+pub mod head_scripts;
+
+#[cfg(server)]
 pub mod lab;
 
 #[cfg(server)]

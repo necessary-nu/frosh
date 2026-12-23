@@ -1,0 +1,144 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+// The runtime looks for the page's nonce as soon as it loads.
+globalThis.document = { querySelectorAll: () => [{ nonce: "" }, { nonce: "page" }] };
+const { applyHeadDelta } = await import("./page_head.js");
+delete globalThis.document;
+
+class Script {
+  constructor(attrs = {}, textContent = "") {
+    Object.assign(this, { nodeType: 1, localName: "script", tagName: "SCRIPT", attrs, textContent });
+    this.nonce = attrs.nonce ?? "";
+    this.outcomes = {};
+  }
+  getAttribute = (name) => this.attrs[name] ?? null;
+  getAttributeNames = () => Object.keys(this.attrs);
+  setAttribute = (name, value) => (this.attrs[name] = value);
+  removeAttribute = (name) => delete this.attrs[name];
+  addEventListener = (outcome, run) => (this.outcomes[outcome] = run);
+  cloneNode = () => new Script({ ...this.attrs }, this.textContent);
+  isEqualNode = (other) =>
+    JSON.stringify([this.attrs, this.textContent]) === JSON.stringify([other.attrs, other.textContent]);
+}
+
+const inline = (text, attrs) => new Script(attrs, text);
+const file = (src, attrs) => new Script({ src, ...attrs });
+
+// Records in `started` what the browser would start, and lets a test say when
+// a file has run.
+const openPage = () => {
+  const children = [];
+  const started = [];
+  const put = (el, index, removed) => {
+    children.splice(index, removed, el);
+    el.parentNode = head;
+    if (el.isNew) started.push(el);
+  };
+  const head = {
+    children,
+    childNodes: children,
+    appendChild: (el) => put(el, children.length, 0),
+    replaceChild: (next, el) => {
+      el.parentNode = null;
+      put(next, children.indexOf(el), 1);
+    },
+    removeChild: (el) => {
+      el.parentNode = null;
+      children.splice(children.indexOf(el), 1);
+    },
+  };
+  const doc = { head, createElement: () => Object.assign(new Script(), { isNew: true }) };
+  const named = (el) => el.getAttribute("src") ?? el.textContent;
+  return {
+    show: (headDelta, { policy = "", isFragment = false } = {}) =>
+      applyHeadDelta(
+        doc,
+        { headDelta, regions: [] },
+        { awaited: [], parseFragment: (_doc, elements) => [...elements], isFragment, policy },
+      ),
+    finish: (src, outcome = "load") => started.find((el) => named(el) === src).outcomes[outcome](),
+    started: () => started.map(named),
+    nonces: () => started.map((el) => el.nonce),
+    head: () => children.map(named),
+  };
+};
+
+// [spec:frosh:req:partials.head-scripts/test]
+test("a page's scripts take their turns", () => {
+  const page = openPage();
+  page.show([
+    file("deferred", { defer: "" }),
+    inline("module", { type: "module" }),
+    inline("first"),
+    file("a"),
+    file("b", { type: "text/JavaScript" }),
+    file("template", { type: "text/x-template" }),
+    inline("after b", { async: "" }),
+    file("async", { async: "", defer: "" }),
+    file("old", { nomodule: "" }),
+    file("c"),
+  ]);
+  assert.deepEqual(page.started(), ["first", "a", "b"]);
+  page.finish("a");
+  assert.deepEqual(page.started(), ["first", "a", "b"]);
+  page.finish("b", "error");
+  const rest = ["template", "after b", "async", "old", "c", "deferred", "module"];
+  assert.deepEqual(page.started(), ["first", "a", "b", ...rest]);
+});
+
+// [spec:frosh:req:partials.head-scripts/test]
+test("a script runs only while its page is there", () => {
+  const page = openPage();
+  page.show([file("slow"), inline("one")]);
+  page.show([inline("two")]);
+  assert.deepEqual(page.started(), ["slow", "two"], "a page does not wait for files of the last one");
+  page.finish("slow");
+  assert.deepEqual(page.started(), ["slow", "two"]);
+
+  page.show([file("next"), inline("two"), inline("three")]);
+  page.show([file("next"), inline("three"), inline("four")]);
+  assert.deepEqual(page.started(), ["slow", "two", "next"]);
+  page.finish("next");
+  assert.deepEqual(page.started(), ["slow", "two", "next", "three", "four"]);
+  page.show([inline("four")], { isFragment: true });
+  assert.equal(page.started().length, 5, "a script in the head does not run again");
+  page.show([]);
+  page.show([inline("four")]);
+  assert.deepEqual(page.started().slice(5), ["four"], "a page shown again runs its script again");
+  assert.deepEqual(page.head(), ["four"]);
+});
+
+// [spec:frosh:req:partials.head-scripts/test]
+// [spec:frosh:req:partials.page-head/test]
+test("a script of the shell runs when it returns", () => {
+  const page = openPage();
+  globalThis.__froshShellHead = [inline("shell", { id: "setup" })];
+  try {
+    page.show([inline("page", { id: "setup" })]);
+    page.show([]);
+    assert.deepEqual(page.started(), ["page", "shell"]);
+    assert.deepEqual(page.head(), ["shell"]);
+  } finally {
+    delete globalThis.__froshShellHead;
+  }
+});
+
+// [spec:frosh:req:partials.head-scripts/test]
+test("only the response's nonce earns the page's", () => {
+  const scripts = () => [
+    inline("trusted", { nonce: "response" }),
+    inline("guessed", { nonce: "guess" }),
+    file("plain"),
+    file("signed", { nonce: "response" }),
+  ];
+  const page = openPage();
+  page.show(scripts(), { policy: "script-src 'self' 'nonce-response'" });
+  assert.deepEqual(page.started(), ["trusted", "guessed", "plain", "signed"]);
+  assert.deepEqual(page.nonces(), ["page", "", "", "page"]);
+
+  const strict = openPage();
+  strict.show(scripts(), { policy: "script-src 'nonce-response' 'Strict-Dynamic'" });
+  assert.deepEqual(strict.started(), ["trusted", "guessed", "signed"]);
+  assert.deepEqual(strict.head(), ["trusted", "guessed", "plain", "signed"]);
+});

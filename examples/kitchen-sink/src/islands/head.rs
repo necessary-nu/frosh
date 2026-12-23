@@ -41,6 +41,15 @@ pub fn ThemeSheet() -> Element {
     }
 }
 
+#[island]
+pub fn HeadScript(nonce: String) -> Element {
+    rsx! {
+        Head {
+            script { nonce, "(window.ran ??= []).push('island');" }
+        }
+    }
+}
+
 #[cfg(test)]
 #[cfg(server)]
 mod tests {
@@ -71,6 +80,38 @@ mod tests {
             let head = "<head><!--frosh-island-head--><title>(0) Inbox</title>";
             if !page.starts_with(head) || page.contains("Panel</title>") {
                 return Err(format!("the head should name the inbox: {page}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    #[test]
+    fn head_script_tells_whose_it_is() -> Result<(), String> {
+        struct Report {
+            page: String,
+        }
+
+        fn produce() -> Report {
+            let page = frosh::island::collect_islands(|| {
+                let nonce = "n1".to_owned();
+                let props = HeadScriptProps {
+                    nonce,
+                    frosh_key: None,
+                };
+                frosh::render_element(HeadScript(props))
+            });
+            let html = format!("<head></head>{}", page.html);
+            Report {
+                page: frosh::inject_head_into_document(html, page.head),
+            }
+        }
+
+        fn assert_report(Report { page }: Report) -> Result<(), String> {
+            let head = "<head><!--frosh-island-head--><script nonce=\"n1\">(window.ran";
+            if !page.starts_with(head) {
+                return Err(format!("expected {head} in {page}"));
             }
             Ok(())
         }

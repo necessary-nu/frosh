@@ -3229,12 +3229,27 @@ children (
                 id partials.head-scripts
                 title "Run scripts in a page's Head after navigation"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-23T20:54:12.398912Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Elements of a new page's Head are parsed from HTML, and the browser does not run scripts made that way, so a script in <Head> runs on a full load but not after a client navigation (js/runtime.js defaultParseFragment, js/page_head.js). Recreate them with createElement and the page's nonce, once per script that is new to the page."
+                    }
+
+                    {
+                        at 2026-12-23T21:05:32.024268Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan worktree)"
+                    }
+
+                    {
+                        at 2026-12-23T21:23:18.061409Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

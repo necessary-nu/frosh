@@ -94,6 +94,8 @@ function readPageHead(doc, parseElements) {
   return {
     own: new Set(bases.filter(Boolean)),
     shell: new Map(shell.map((el) => [computeHeadKey(el), el])),
+    waiting: [],
+    loading: new Set(),
   };
 }
 
@@ -106,17 +108,94 @@ function holdForIsland(head, el) {
   return true;
 }
 
+// Read before any navigation: a response can put other scripts in the page, and
+// even replace its body.
+const pageNonce =
+  [...(globalThis.document?.querySelectorAll("script") ?? [])].find((script) => script.nonce)?.nonce ?? "";
+
+// The browser checks elements against the policy of the page it loaded. Those
+// whose nonce the policy of their own response names get the nonce that counts
+// here. The others go without: on a load the browser would refuse them.
+function exchangeNonce(el, policy) {
+  if (el.nonce === pageNonce) return;
+  el.nonce = el.nonce && policy.includes(`'nonce-${el.nonce}'`) ? pageNonce : "";
+}
+
+const CLASSIC_TYPE_RE =
+  /^(?:(?:application|text)\/(?:x-)?(?:ecma|java)script|text\/(?:javascript1\.[0-5]|jscript|livescript))$/i;
+
+// On a load the parser stops at a blocking script until it has run, and the
+// deferred ones run after the page. The browser starts any other when the
+// parser is there, if it is a script to the browser at all.
+function scriptKind(script) {
+  const has = (name) => script.getAttribute(name) !== null;
+  const type = script.getAttribute("type")?.trim();
+  const isModule = type?.toLowerCase() === "module";
+  const isFile = has("src") && !has("nomodule") && (!type || CLASSIC_TYPE_RE.test(type));
+  if (has("async") || !(isModule || isFile)) return "immediate";
+  return isModule || has("defer") ? "deferred" : "blocking";
+}
+
+// The browser never runs a script that was parsed from a response, so this puts
+// a new one in its place.
+function startScript(doc, page, parsed) {
+  const script = doc.createElement("script");
+  for (const name of parsed.getAttributeNames()) script.setAttribute(name, parsed.getAttribute(name));
+  script.nonce = parsed.nonce;
+  script.textContent = parsed.textContent;
+  // Otherwise files run in the order they arrive.
+  script.async = parsed.getAttribute("async") !== null;
+
+  if (page.own.delete(parsed)) page.own.add(script);
+  const record = parsed.__froshIslandHead;
+  if (record?.below === parsed) record.below = script;
+  if (record) script.__froshIslandHead = record;
+  if (scriptKind(parsed) === "blocking") {
+    page.loading.add(script);
+    for (const outcome of ["load", "error"]) {
+      script.addEventListener(outcome, () => {
+        page.loading.delete(script);
+        runScripts(doc, page);
+      });
+    }
+  }
+  doc.head.replaceChild(script, parsed);
+}
+
+// Runs the scripts whose turn it is. A page that is left takes along what is
+// still waiting, and nothing waits for its files.
+// [spec:frosh:req:partials.head-scripts]
+function runScripts(doc, page) {
+  const isInHead = (script) => script.parentNode === doc.head;
+  while (page.waiting.length > 0) {
+    const [script] = page.waiting;
+    // The browser itself keeps blocking and deferred scripts in order.
+    const isBehind = scriptKind(script) === "immediate" && [...page.loading].some(isInHead);
+    if (isInHead(script) && isBehind) return;
+    page.waiting.shift();
+    if (isInHead(script)) startScript(doc, page, script);
+  }
+}
+
 const pageHeads = new WeakMap();
 
-// `awaited` are the elements of islands that have yet to hydrate.
+// `awaited` are the elements of islands that have yet to hydrate, and `policy`
+// is the content security policy of the response.
 // [spec:frosh:req:partials.page-head]
-export function applyHeadDelta(doc, { headDelta, regions }, { awaited, parseFragment, isFragment }) {
+export function applyHeadDelta(
+  doc,
+  { headDelta, regions },
+  { awaited, parseFragment, isFragment, policy },
+) {
   const { head } = doc;
   if (!head) return;
   const parseElements = (html) => parseFragment(doc, html).filter((node) => node.nodeType === 1);
-  const { own: ownBefore, shell } = pageHeads.get(doc) ?? readPageHead(doc, parseElements);
+  const page = pageHeads.get(doc) ?? readPageHead(doc, parseElements);
+  pageHeads.set(doc, page);
+  const { own: ownBefore, shell } = page;
   const own = new Set(isFragment ? ownBefore : []);
-  pageHeads.set(doc, { own, shell });
+  page.own = own;
+  const before = new Set(head.children);
 
   for (const { __froshIslandHead: record } of head.children) {
     if (!record) continue;
@@ -125,6 +204,7 @@ export function applyHeadDelta(doc, { headDelta, regions }, { awaited, parseFrag
   }
   const missing = awaited.filter((el) => !holdForIsland(head, el));
   const incoming = parseElements(headDelta);
+  for (const el of [...awaited, ...incoming]) exchangeNonce(el, policy);
 
   if (!isFragment) {
     const keepsContent = regions.some(({ mode }) => mode !== "replace");
@@ -155,13 +235,25 @@ export function applyHeadDelta(doc, { headDelta, regions }, { awaited, parseFrag
     own.add(isPlaced ? existing : el);
   }
 
+  const placedForIslands = [];
   for (const el of missing) {
-    // The browser runs no script that came as HTML, so the island adds it.
-    if (el.localName === "script" || holdForIsland(head, el)) continue;
+    if (holdForIsland(head, el)) continue;
     const existing = findInHead(head, el);
     const placed = doc.importNode(el, true);
     placed.__froshIslandHead = { users: 1, awaited: 1, below: existing ?? null };
     if (existing) head.replaceChild(placed, existing);
     else head.appendChild(placed);
+    placedForIslands.push(placed);
   }
+
+  // Under 'strict-dynamic' the browser takes any file from a script that is
+  // trusted, also one it would refuse on a load for its missing nonce.
+  const isRefused = (script) =>
+    script.getAttribute("src") !== null && !script.nonce && /'strict-dynamic'/i.test(policy);
+  const isNew = (el) => el.localName === "script" && el.parentNode === head && !before.has(el);
+  const scripts = [...shell.values(), ...incoming, ...placedForIslands].filter(isNew);
+  page.waiting.push(...scripts.filter((script) => !isRefused(script)));
+  const isDeferred = (script) => scriptKind(script) === "deferred";
+  page.waiting.sort((a, b) => isDeferred(a) - isDeferred(b));
+  runScripts(doc, page);
 }

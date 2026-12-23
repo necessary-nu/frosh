@@ -326,3 +326,54 @@ export async function checkHeadsAcrossNavigation(cdp, base) {
     });
   }
 }
+
+export async function checkHeadScripts(cdp, base) {
+  const show = async (page, move = () => click(cdp, `#to-${page}`)) => {
+    await move();
+    await waitForText(cdp, "h1", page, "navigation");
+  };
+  const takeRun = async (count, label) => {
+    await cdp.waitFor(`window.ran?.length >= ${count}`, label).catch(async (err) => {
+      throw new Error(`${err.message}\nonly ran: ${await cdp.eval("window.ran")}`);
+    });
+    return cdp.eval("window.ran.splice(0)");
+  };
+  const assertOrder = (ran, wanted) => {
+    assert.deepEqual(ran.filter((name) => name !== "async"), wanted);
+    assert.ok(ran.indexOf("async") > ran.indexOf("quick"), `an earlier script comes first: ${ran}`);
+  };
+  const isStyled = () =>
+    cdp.eval(`getComputedStyle(document.documentElement).getPropertyValue("--signed") === "yes"`);
+  const inOrder = ["slow", "after slow", "quick", "deferred", "module"];
+
+  await open(cdp, `${base}/lab/scripts/all`);
+  assertOrder(await takeRun(6, "the scripts of a load"), inOrder);
+  assert.ok(await isStyled(), "a load takes a style with the nonce");
+
+  await open(cdp, `${base}/lab/scripts/start`);
+  await show("all");
+  assertOrder(await takeRun(6, "the scripts of a navigation"), inOrder);
+  assert.ok(await isStyled(), "a navigation takes a style with the nonce");
+  await show("later");
+  assert.deepEqual(await takeRun(1, "the script of a later page"), ["later"]);
+  await show("all", () => cdp.eval("history.back()"));
+  assertOrder(await takeRun(5, "the scripts of a page gone back to"), inOrder.slice(1));
+
+  await show("extra", () => click(cdp, "#add-extra"));
+  await cdp.eval(`document.querySelector("h1").textContent = ""`);
+  await show("extra", () => click(cdp, "#add-extra"));
+  assert.deepEqual(await takeRun(1, "the script of a fragment"), ["extra"]);
+
+  await show("left");
+  await show("start");
+  const late = await takeRun(1, "a file that was loading when its page was left");
+  assert.deepEqual(late, ["left"], "the script after it has no page to run in");
+  await show("island");
+  assert.deepEqual(await takeRun(1, "an island's script"), ["island"]);
+  await cdp.waitFor(`document.querySelector("[data-frosh-hydrated='1']") !== null`, "hydration", 15000);
+  await show("start");
+  assert.deepEqual(await cdp.eval("window.ran"), [], "the island must not run its script again");
+
+  const kept = cdp.errors.filter((error) => !error.includes("Content Security Policy"));
+  cdp.errors.splice(0, cdp.errors.length, ...kept);
+}

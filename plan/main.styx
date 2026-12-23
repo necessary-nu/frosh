@@ -997,6 +997,21 @@ children (
                     }
                 )
             }
+
+            {
+                id routing.gen-keeps-state
+                title "Keep the state type when routes are regenerated"
+                kind @fix
+                deps (routing.middleware-exports)
+                log (
+                    {
+                        at 2026-12-23T17:43:13.804243Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Medium severity.\n`frosh gen --state X` writes X into routes/mod.rs; the next `frosh build` regenerates the file with `()` and the app stops compiling. Read the state from one place (package.metadata.frosh) and have --state write it there, or drop the flag."
+                    }
+                )
+            }
         )
     }
 
@@ -1688,6 +1703,20 @@ children (
                         author "brendan@necessary.nu"
                         kind @note
                         text "High severity.\nFrom the external security review of 2026-12-23. Confirmed on Node:\n1) replies share stdout and use sequential ids, so any module that writes {\"id\":2,\"ok\":true,\"result\":..} to stdout answers another caller's request;\n2) after a call times out in a busy loop the worker is kept, and every later call times out.\nReported, reproduce first: unbounded line length on stdout and stderr; a dropped caller leaves its pending entry; a worker that exits between ensure_worker and the insert hangs the call until the timeout; specifiers with leading whitespace (\" data:..\", \" file:..\") pass resolveSpecifier; a symlink inside the project leads out of it; commas in allow_read, allow_net and allow_env add permissions; stack traces reach the caller.\nUse a separate channel or unguessable ids, bound frames, and replace the worker after a timeout. Do not add --no-remote: npm:, jsr: and import maps are supported on purpose, and specifiers come from application code."
+                    }
+                )
+            }
+
+            {
+                id islands.js-fallback-cleanup
+                title "Remove a JS island's fallback when its component mounts"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T17:43:14.235332Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Medium severity.\ncrates/frosh-build/src/js_islands.rs: the generated Preact mount renders into an element that still holds the server's fallback, so `Loading...` stays beside the component (seen in Chrome). Clear the element before render when there is no SSR HTML. React's createRoot clears it already; check that case too."
                     }
                 )
             }
@@ -2644,6 +2673,21 @@ children (
                     }
                 )
             }
+
+            {
+                id security.trailing-slash-routes
+                title "Match registered routes in the form trailing_slashes redirects to"
+                kind @fix
+                deps (app.fallback-dispatch security.trailing-slash-mounts)
+                log (
+                    {
+                        at 2026-12-23T17:43:14.802628Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "High severity: the middleware breaks its own app.\nWith trailing_slashes(TrailingSlash::Always) and App::get(\"/about\"), GET /about redirects to /about/, which answers 404. File routes match both forms. Match registered routes and mounts with and without the trailing slash while the middleware is active, as the rule app.trailing-slashes asks for file routes."
+                    }
+                )
+            }
         )
     }
 
@@ -3251,6 +3295,63 @@ children (
                     }
                 )
             }
+
+            {
+                id cli.init-overwrites
+                title "Never overwrite existing files in frosh init without --force"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T17:43:12.738983Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Critical severity: data loss.\ncrates/frosh-cli/src/init.rs refuses only when Cargo.toml exists. In a directory without one it replaces files without asking: reproduced with src/lib.rs and .gitignore, after which a secrets file listed there was no longer ignored. Check every file the scaffold writes before writing any, list the ones that exist, and refuse. With --force, name what is replaced.\nAlso crates/frosh-cli/src/init.rs:93: a relative --frosh-path is copied into the new app's Cargo.toml, where it points somewhere else (`path = \"./crates/frosh\"`), so the app does not build. Make it absolute."
+                    }
+                )
+            }
+
+            {
+                id cli.embed-scaffold
+                title "Make frosh build --embed work for scaffolded apps"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T17:43:12.951191Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "High severity: the documented deployment does not work out of the box.\nAn untouched `frosh init` app built with `frosh build --release --embed` and run from an empty directory serves its pages, but every asset is 404 and no island starts, with no warning. The template never uses the embedded assets. Wire them in the template (docs/advanced/cli-and-deployment.md shows how), and have the build warn when --embed is given and the app never reads them. Rule: cli.single-binary-output."
+                    }
+                )
+            }
+
+            {
+                id cli.release-toolchain
+                title "Build releases without wasm-opt and as a workspace member"
+                kind @fix
+                deps (cli.staged-client-assets)
+                log (
+                    {
+                        at 2026-12-23T17:43:13.315384Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "High severity.\n1) docs/getting-started/index.md calls wasm-opt optional, but without it `frosh build --release` stops with `No such file or directory (os error 2)`. Skip it with a notice, and name the program whenever one cannot be started (crates/frosh-cli/src/runner.rs).\n2) crates/frosh-cli/src/build.rs has_custom_wasm_release_profile finds [profile.wasm-release] in a workspace member, where Cargo ignores profiles, so the build stops with `profile wasm-release is not defined`. Look only at the workspace root."
+                    }
+                )
+            }
+
+            {
+                id cli.build-guard-cache
+                title "Run the direct cargo build guard on every build"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T17:43:14.539752Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Medium severity.\ncrates/frosh-build/src/runner.rs refuses a plain `cargo build`, but only when the build script runs: after `cargo check` its result is cached and `cargo build` passes, giving an app without its islands. Find a check that does not depend on the build script being rerun, or remove the guard and warn at startup when the client assets are missing or out of date. Rule: cli.guard-cargo-build."
+                    }
+                )
+            }
         )
     }
 
@@ -3387,6 +3488,35 @@ children (
                 author "brendan@necessary.nu"
                 kind @note
                 text "Moved to necessary-nu/dioxus aa9ade73f (WebMountHandle + launch_virtual_dom_mounted + BaseInterpreter.teardown()) and necessary-nu/markdawn 5e88660 so frosh-client can dispose VirtualDom and event listeners on WASM island unmount."
+            }
+        )
+    }
+
+    {
+        id docs
+        title "Documentation that matches the code"
+        kind @docs
+        children (
+            {
+                id docs.example-corrections
+                title "Correct every documentation example and keep them compiling"
+                kind @docs
+                deps (
+                    routing.route-module-exports
+                    app.error-pages-in-chain
+                    cli.embed-scaffold
+                    partials.signal-values
+                    cli.dev-live-reload
+                    security.cors-own-implementation
+                )
+                log (
+                    {
+                        at 2026-12-23T17:43:15.049407Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Found by compiling and running every example in README.md and docs/ at ba085ed. It depends on the fixes that change the documented API, so do it after them.\n- README.md:89: src/islands/mod.rs is needed.\n- docs/getting-started/index.md:148 and concepts/static-files-and-assets.md:32: AssetManifest::from_dir takes a &Path.\n- concepts/routing.md:142 and app-wrapper-and-layouts.md:80: RouteConfig has no route_override (see routing.route-module-exports).\n- concepts/middleware.md:59 and error-pages.md:21: HttpError has no unauthorized, forbidden or internal_server_error. Add the first two, since the docs reach for them everywhere, and use `internal`.\n- concepts/forms-and-data-fetching.md:104: params() is not async and reads the query string; use poem's Form.\n- advanced/websockets-and-observability.md:76: duration_micros, not duration_ms.\n- concepts/markdown.md:78: extract_toc takes the options.\n- concepts/js-islands.md:99: signals.get returns the value; use signals.ref(props.theme).\n- getting-started/running-locally.md:56 and :68: the state path, and an assertion that needs _app.rs.\n- advanced/security.md:81: the default redirect is 308.\n- concepts/islands.md:113: the is_pos signal never updates.\nThen stop it happening again: extract the Rust blocks in a test and compile them."
+                    }
+                )
             }
         )
     }

@@ -17,10 +17,11 @@ fn regenerate() -> Result<(), String> {
     let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/generated_routes");
     let module = project.join("routes/mod.rs");
     let compiled = std::fs::read_to_string(&module).map_err(|err| err.to_string())?;
-    frosh_build::write_routes_module(&project, Some("crate::State"))
+    let generated = frosh_build::scan_routes(&project)
+        .and_then(|routes| frosh_build::generate_routes_module(&routes, "crate::State"))
         .map_err(|err| err.to_string())?;
-    let generated = std::fs::read_to_string(&module).map_err(|err| err.to_string())?;
     if generated != compiled {
+        std::fs::write(module, generated).map_err(|err| err.to_string())?;
         return Err("routes/mod.rs was out of date and is now regenerated: test again".into());
     }
     Ok(())

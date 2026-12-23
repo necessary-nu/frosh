@@ -558,7 +558,7 @@ fn relative_path(routes_root: &Path, file_path: &Path) -> io::Result<String> {
     Ok(rel.to_string_lossy().replace(MAIN_SEPARATOR, "/"))
 }
 
-// [spec:frosh:req:routing.generated-module]
+// [spec:frosh:req:routing.generated-module+1]
 // [spec:frosh:req:cli.generated-names]
 pub fn detect_frosh_state_type(project_root: &Path) -> io::Result<Option<String>> {
     let manifest_path = project_root.join("Cargo.toml");
@@ -696,7 +696,7 @@ impl RouteModules {
     }
 }
 
-// [spec:frosh:req:routing.generated-module]
+// [spec:frosh:req:routing.generated-module+1]
 // [spec:frosh:req:routing.auto-router-codegen]
 // [spec:frosh:req:cli.generated-cfgs]
 pub fn generate_routes_module(tree: &RouteTree, state_type: &str) -> io::Result<String> {
@@ -736,19 +736,13 @@ pub fn generate_routes_module(tree: &RouteTree, state_type: &str) -> io::Result<
     ))
 }
 
-// [spec:frosh:req:routing.generated-module]
-pub fn write_routes_module(
-    project_root: &Path,
-    state_type: Option<&str>,
-) -> io::Result<Option<PathBuf>> {
+// [spec:frosh:req:routing.generated-module+1]
+pub fn write_routes_module(project_root: &Path) -> io::Result<Option<PathBuf>> {
     let tree = scan_routes(project_root)?;
     if !tree.routes_root.is_dir() {
         return Ok(None);
     }
-    let resolved_state = match state_type {
-        Some(s) => s.to_owned(),
-        None => detect_frosh_state_type(project_root)?.unwrap_or_else(|| "()".to_owned()),
-    };
+    let state = detect_frosh_state_type(project_root)?.unwrap_or_else(|| "()".to_owned());
     let target = tree.routes_root.join("mod.rs");
     if target.is_file() {
         let existing = fs::read_to_string(&target)?;
@@ -761,7 +755,7 @@ pub fn write_routes_module(
                 ),
             ));
         }
-        let generated = generate_routes_module(&tree, &resolved_state)?;
+        let generated = generate_routes_module(&tree, &state)?;
         if existing == generated {
             return Ok(Some(target));
         }
@@ -777,7 +771,7 @@ pub fn write_routes_module(
             ),
         ));
     }
-    let generated = generate_routes_module(&tree, &resolved_state)?;
+    let generated = generate_routes_module(&tree, &state)?;
     fs::write(&target, generated)?;
     Ok(Some(target))
 }
@@ -808,7 +802,9 @@ mod tests {
                 fs::create_dir_all(file.parent().unwrap_or(&root))?;
                 fs::write(file, source)?;
             }
-            write_routes_module(&root, Some("crate::State"))?;
+            let manifest = "[package.metadata.frosh]\nstate = \"crate::State\"\n";
+            fs::write(root.join("Cargo.toml"), manifest)?;
+            write_routes_module(&root)?;
             fs::read_to_string(root.join("routes/mod.rs"))
         })();
         let _ = fs::remove_dir_all(&root);
@@ -1375,7 +1371,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    // [spec:frosh:req:routing.generated-module/test]
+    // [spec:frosh:req:routing.generated-module+1/test]
     // [spec:frosh:req:cli.generated-cfgs/test]
     #[test]
     fn generated_routes_module_uses_relative_paths() {
@@ -1424,7 +1420,7 @@ mod tests {
             Some("crate::state::AppState")
         );
 
-        let written = write_routes_module(&dir, None).unwrap().unwrap();
+        let written = write_routes_module(&dir).unwrap().unwrap();
         assert_eq!(written, dir.join("src/routes/mod.rs"));
         let code = fs::read_to_string(&written).unwrap();
 
@@ -1453,13 +1449,10 @@ mod tests {
         let tree = scan_routes(&dir).unwrap();
         let regenerated = generate_routes_module(&tree, "crate::state::AppState").unwrap();
         assert_eq!(code, regenerated);
-        assert_eq!(
-            write_routes_module(&dir, None).unwrap(),
-            Some(written.clone())
-        );
+        assert_eq!(write_routes_module(&dir).unwrap(), Some(written.clone()));
 
         fs::write(&written, "// hand-written routes module\n").unwrap();
-        assert!(write_routes_module(&dir, None).is_err());
+        assert!(write_routes_module(&dir).is_err());
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -1480,7 +1473,7 @@ mod tests {
             fs::write(dir.join("src/routes/index.rs"), "pub async fn page() {}\n").unwrap();
             let outside = dir.join("outside.rs");
             std::os::unix::fs::symlink(&outside, dir.join("src/routes/mod.rs")).unwrap();
-            let refused = write_routes_module(&dir, None).is_err();
+            let refused = write_routes_module(&dir).is_err();
             let wrote_outside = outside.exists();
             let _ = fs::remove_dir_all(&dir);
             Report {

@@ -26,11 +26,9 @@ Running `frosh gen` (also run automatically by `frosh dev` and `frosh build`) sc
 
 ```bash
 frosh gen
-# Or override the state type without Cargo.toml metadata:
-frosh gen --state crate::state::AppState
 ```
 
-Configure the default state type in `Cargo.toml`:
+The state type `S` comes from `Cargo.toml`, and is `()` when it is not set there:
 
 ```toml
 [package.metadata.frosh]

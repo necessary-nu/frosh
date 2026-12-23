@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-23T19:39:03.279793Z
+last_sync_at 2026-12-23T19:43:44.620295Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -88,7 +88,7 @@ rule_versions (
     {id frosh:req:routing.auto-get-and-methods, version 0}
     {id frosh:req:routing.auto-router-codegen, version 0}
     {id frosh:req:routing.codegen-determinism, version 0}
-    {id frosh:req:routing.generated-module, version 0}
+    {id frosh:req:routing.generated-module, version 1}
     {id frosh:req:routing.middleware-forms, version 1}
     {id frosh:req:routing.optional-segments, version 0}
     {id frosh:req:routing.typed-params, version 0}
@@ -383,6 +383,7 @@ assertions (
     {id partials.wasm-island-unmount, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:08:13.420436Z}
     {id routing.catch-all-suffix, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:18:37.72503Z}
     {id routing.fs-router-fast-path, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:02:22.542833Z}
+    {id routing.gen-keeps-state, kind @complete, author "brendan@necessary.nu", at 2026-12-23T19:43:44.33864Z}
     {id routing.generated-names, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:26:24.975474Z}
     {id routing.middleware-exports, kind @complete, author "brendan@necessary.nu", at 2026-12-23T17:48:09.029041Z}
     {id routing.multiple-routers, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:05:40.031333Z}

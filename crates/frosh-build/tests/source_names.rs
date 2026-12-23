@@ -35,7 +35,7 @@ impl Project {
     }
 
     fn routes_module(&self) -> io::Result<String> {
-        write_routes_module(&self.0, None)?;
+        write_routes_module(&self.0)?;
         fs::read_to_string(self.0.join("routes/mod.rs"))
     }
 

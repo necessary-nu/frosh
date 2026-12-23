@@ -17,7 +17,6 @@ pub enum CliCommand {
     },
     Gen {
         project_dir: PathBuf,
-        state: Option<String>,
     },
     Build {
         project_dir: PathBuf,
@@ -89,7 +88,6 @@ where
         }
         "gen" => {
             let mut project_dir = PathBuf::from(".");
-            let mut state = None;
 
             while let Some(flag) = iter.next() {
                 match flag.as_str() {
@@ -99,18 +97,12 @@ where
                             .ok_or_else(|| "--project-dir requires a path".to_owned())?;
                         project_dir = PathBuf::from(val);
                     }
-                    "--state" => {
-                        let val = iter
-                            .next()
-                            .ok_or_else(|| "--state requires a Rust type path".to_owned())?;
-                        state = Some(val);
-                    }
                     "-h" | "--help" => return Ok(CliCommand::Help),
                     other => return Err(format!("unknown gen flag `{other}`")),
                 }
             }
 
-            Ok(CliCommand::Gen { project_dir, state })
+            Ok(CliCommand::Gen { project_dir })
         }
         "build" => {
             let mut project_dir = PathBuf::from(".");
@@ -193,7 +185,7 @@ where
 pub fn dispatch(command: CliCommand, runner: &dyn CommandRunner) -> io::Result<String> {
     match command {
         CliCommand::Help => Ok(
-            "frosh — Fresh 2 islands framework CLI\n\nUsage:\n  frosh init [dir] [--name <pkg>] [--force] [--frosh-path <path>]\n  frosh gen [--project-dir <dir>] [--state <type>]\n  frosh build [--release] [--embed] [--project-dir <dir>] [--out-dir <dir>]\n  frosh dev [--project-dir <dir>] [--reload-port <port>] [--poll-ms <ms>]\n"
+            "frosh — Fresh 2 islands framework CLI\n\nUsage:\n  frosh init [dir] [--name <pkg>] [--force] [--frosh-path <path>]\n  frosh gen [--project-dir <dir>]\n  frosh build [--release] [--embed] [--project-dir <dir>] [--out-dir <dir>]\n  frosh dev [--project-dir <dir>] [--reload-port <port>] [--poll-ms <ms>]\n"
                 .to_owned(),
         ),
         // [spec:frosh:req:cli.init+1]
@@ -244,9 +236,9 @@ pub fn dispatch(command: CliCommand, runner: &dyn CommandRunner) -> io::Result<S
             ));
             Ok(summary)
         }
-        // [spec:frosh:req:routing.generated-module]
-        CliCommand::Gen { project_dir, state } => {
-            match frosh_build::write_routes_module(&project_dir, state.as_deref())? {
+        // [spec:frosh:req:routing.generated-module+1]
+        CliCommand::Gen { project_dir } => {
+            match frosh_build::write_routes_module(&project_dir)? {
                 Some(path) => Ok(format!("Generated routes module at {}", path.display())),
                 None => Ok(format!(
                     "No routes directory found in {}",
@@ -297,7 +289,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::{CliCommand, dispatch, parse_args};
-    use crate::build::{CommandRunner, CommandSpec};
+    use crate::build::{CommandRunner, CommandSpec, sync_generated_routes_module};
 
     struct NoopRunner;
     impl CommandRunner for NoopRunner {
@@ -338,17 +330,9 @@ mod tests {
             }
         );
         assert_eq!(
-            parse_args([
-                "gen",
-                "--project-dir",
-                "/tmp/web",
-                "--state",
-                "crate::State"
-            ])
-            .unwrap(),
+            parse_args(["gen", "--project-dir", "/tmp/web"]).unwrap(),
             CliCommand::Gen {
                 project_dir: PathBuf::from("/tmp/web"),
-                state: Some("crate::State".to_owned()),
             }
         );
         assert!(parse_args(["unknown"]).is_err());
@@ -380,40 +364,72 @@ mod tests {
         assert!(help.contains("frosh dev"));
     }
 
-    // [spec:frosh:req:routing.generated-module/test]
+    // [spec:frosh:req:routing.generated-module+1/test]
     #[test]
-    fn gen_command_writes_relative_routes_module() {
-        let unique = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let dir = std::env::temp_dir().join(format!("frosh-cli-gen-{unique}"));
-        std::fs::create_dir_all(dir.join("src/routes/[[lang]]")).unwrap();
-        std::fs::write(
-            dir.join("Cargo.toml"),
-            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[package.metadata.frosh]\nstate = \"crate::State\"\n",
-        )
-        .unwrap();
-        std::fs::write(
-            dir.join("src/routes/[[lang]]/index.rs"),
-            "pub async fn page() {}\n",
-        )
-        .unwrap();
+    fn gen_and_build_agree_on_the_state() -> Result<(), String> {
+        struct Report {
+            message: String,
+            generated: String,
+            rebuilt: String,
+            help: String,
+            state_flag: Result<CliCommand, String>,
+        }
 
-        let msg = dispatch(
-            CliCommand::Gen {
-                project_dir: dir.clone(),
-                state: None,
-            },
-            &NoopRunner,
-        )
-        .unwrap();
-        assert!(msg.contains("Generated routes module"));
-        let generated = std::fs::read_to_string(dir.join("src/routes/mod.rs")).unwrap();
-        assert!(generated.contains("#[path = \"[[lang]]/index.rs\"]\npub mod lang_opt_index;"));
-        assert!(generated.contains("pub fn build_fs_router() -> ::frosh::FsRouter<crate::State>"));
+        fn produce() -> Report {
+            let dir = std::env::temp_dir().join(format!("frosh-cli-gen-{}", std::process::id()));
+            std::fs::create_dir_all(dir.join("src/routes/[[lang]]")).unwrap();
+            let manifest = "[package]\nmetadata.frosh.state = \"crate::State\"\n";
+            std::fs::write(dir.join("Cargo.toml"), manifest).unwrap();
+            let page = dir.join("src/routes/[[lang]]/index.rs");
+            std::fs::write(page, "pub async fn page() {}\n").unwrap();
 
-        let _ = std::fs::remove_dir_all(&dir);
+            let module = || std::fs::read_to_string(dir.join("src/routes/mod.rs")).unwrap();
+            let gen_args = ["gen", "--project-dir", &dir.to_string_lossy()];
+            let message = dispatch(parse_args(gen_args).unwrap(), &NoopRunner).unwrap();
+            let generated = module();
+            sync_generated_routes_module(&dir).unwrap();
+            let rebuilt = module();
+            let _ = std::fs::remove_dir_all(&dir);
+            Report {
+                message,
+                generated,
+                rebuilt,
+                help: dispatch(CliCommand::Help, &NoopRunner).unwrap(),
+                state_flag: parse_args(["gen", "--state", "crate::Other"]),
+            }
+        }
+
+        fn assert_report(
+            Report {
+                message,
+                generated,
+                rebuilt,
+                help,
+                state_flag,
+            }: Report,
+        ) -> Result<(), String> {
+            if !message.contains("Generated routes module") {
+                return Err(format!("frosh gen said {message:?}"));
+            }
+            for line in [
+                "#[path = \"[[lang]]/index.rs\"]\npub mod lang_opt_index;",
+                "pub fn build_fs_router() -> ::frosh::FsRouter<crate::State>",
+            ] {
+                if !generated.contains(line) {
+                    return Err(format!("expected {line} in {generated}"));
+                }
+            }
+            if generated != rebuilt {
+                return Err(format!("frosh build changed the module: {rebuilt}"));
+            }
+            // A state that only `frosh gen` knows is lost in the next build.
+            if state_flag.is_ok() || help.contains("--state") {
+                return Err(format!("the state has a second source: {state_flag:?}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 
     // [spec:frosh:req:cli.init+1/test]

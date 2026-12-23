@@ -311,9 +311,9 @@ fn write_asset(
     Ok(dest)
 }
 
-// [spec:frosh:req:routing.generated-module]
+// [spec:frosh:req:routing.generated-module+1]
 pub(crate) fn sync_generated_routes_module(project_dir: &Path) -> io::Result<()> {
-    match frosh_build::write_routes_module(project_dir, None) {
+    match frosh_build::write_routes_module(project_dir) {
         Ok(_) => Ok(()),
         Err(err) if err.kind() == io::ErrorKind::AlreadyExists => Ok(()),
         Err(err) => Err(err),

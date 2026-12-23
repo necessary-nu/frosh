@@ -1320,12 +1320,27 @@ children (
                 title "Keep the state type when routes are regenerated"
                 kind @fix
                 deps (routing.middleware-exports)
+                sealed true
                 log (
                     {
                         at 2026-12-23T17:43:13.804243Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Medium severity.\n`frosh gen --state X` writes X into routes/mod.rs; the next `frosh build` regenerates the file with `()` and the app stops compiling. Read the state from one place (package.metadata.frosh) and have --state write it there, or drop the flag."
+                    }
+
+                    {
+                        at 2026-12-23T19:40:36.127364Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-23T19:43:44.33864Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

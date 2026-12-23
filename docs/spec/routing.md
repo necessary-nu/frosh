@@ -121,11 +121,12 @@
 
 ## Generated Routes Module
 
-> [spec:frosh:req:routing.generated-module]
+> [spec:frosh:req:routing.generated-module+1]
 > `frosh-build` and the `frosh` CLI (`frosh gen`, `frosh dev`, `frosh build`)
 > MUST generate a portable `routes/mod.rs` (under `src/routes/` or `routes/`)
 > using strictly relative `#[path = "..."]` declarations, deterministic
 > readable Rust module identifiers, `ROUTE_MANIFEST`, and `build_fs_router()`
-> configured from `[package.metadata.frosh]` `state` (defaulting to `()`),
-> writing the file only when contents change so `rust-analyzer` resolves every
-> route file with zero absolute paths.
+> configured from `[package.metadata.frosh]` `state` (defaulting to `()`) and
+> from nowhere else, so that all of these commands write the same module. They
+> MUST write the file only when contents change, so that `rust-analyzer`
+> resolves every route file with zero absolute paths.

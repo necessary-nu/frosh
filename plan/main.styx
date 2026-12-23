@@ -5031,6 +5031,9 @@ children (
                 id cli.release-toolchain
                 title "Build releases without wasm-opt and as a workspace member"
                 kind @fix
+                implements {
+                    main ([spec:frosh:req:cli.wasm-release-profile])
+                }
                 deps (cli.staged-client-assets)
                 log (
                     {
@@ -5038,6 +5041,13 @@ children (
                         author "brendan@necessary.nu"
                         kind @note
                         text "High severity.\n1) docs/getting-started/index.md calls wasm-opt optional, but without it `frosh build --release` stops with `No such file or directory (os error 2)`. Skip it with a notice, and name the program whenever one cannot be started (crates/frosh-cli/src/runner.rs).\n2) crates/frosh-cli/src/build.rs has_custom_wasm_release_profile finds [profile.wasm-release] in a workspace member, where Cargo ignores profiles, so the build stops with `profile wasm-release is not defined`. Look only at the workspace root."
+                    }
+
+                    {
+                        at 2026-12-23T20:37:59.270345Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan worktree)"
                     }
                 )
             }

@@ -40,7 +40,7 @@ rule_versions (
     {id frosh:req:assets.static-serving, version 1}
     {id frosh:req:assets.url-helpers, version 0}
     {id frosh:req:cli.build-helper, version 0}
-    {id frosh:req:cli.dual-target-build, version 0}
+    {id frosh:req:cli.dual-target-build, version 1}
     {id frosh:req:cli.embedded-assets-cfg, version 0}
     {id frosh:req:cli.generated-cfgs, version 0}
     {id frosh:req:cli.guard-cargo-build, version 1}
@@ -54,6 +54,7 @@ rule_versions (
     {id frosh:req:cli.smart-dev-watcher, version 3}
     {id frosh:req:cli.staged-output, version 0}
     {id frosh:req:cli.stale-assets-warning, version 0}
+    {id frosh:req:cli.wasm-release-profile, version 0}
     {id frosh:req:islands.client-boot, version 0}
     {id frosh:req:islands.client-head, version 2}
     {id frosh:req:islands.discovery, version 1}
@@ -709,6 +710,13 @@ impl_evidence (
         {impl_name main, rule frosh:req:cli.output-dir}
     ), rule_versions_seen (
         {id frosh:req:cli.output-dir, version 0}
+    )}
+    {id cli.release-toolchain, covered_rules (
+        frosh:req:cli.wasm-release-profile
+    ), covered_claims (
+        {impl_name main, rule frosh:req:cli.wasm-release-profile}
+    ), rule_versions_seen (
+        {id frosh:req:cli.wasm-release-profile, version 0}
     )}
     {id cli.staged-client-assets, covered_rules (
         frosh:req:cli.output-dir-guard

@@ -8,6 +8,7 @@ use std::time::SystemTime;
 use frosh_build::{FROSH_EMBEDDED_ASSETS_ENV, JsFrameworkAdapter};
 use frosh_server::{client_runtime_js, content_hash};
 use serde::{Deserialize, Serialize};
+use toml_edit::DocumentMut;
 
 use crate::js_bundle::{JsBundler, bundle_js_islands_detailed};
 pub use crate::precompress::generate_embedded_module;
@@ -89,6 +90,8 @@ pub struct BuildOutput {
     pub manifest: BuildManifest,
     pub embedded_module_path: Option<PathBuf>,
     pub server_binary: PathBuf,
+    /// A release build was left larger than `wasm-opt` would have made it.
+    pub is_missing_wasm_opt: bool,
 }
 
 pub fn detect_package_name(project_dir: &Path) -> io::Result<String> {
@@ -125,41 +128,35 @@ pub(crate) fn cargo_metadata(project_dir: &Path) -> Command {
     command
 }
 
-/// Where Cargo puts a project's builds. Its manifests do not settle that:
-/// `.cargo/config.toml` files and the environment have a say.
-pub(crate) fn read_target_dir(metadata: &mut Command) -> io::Result<PathBuf> {
-    #[derive(Deserialize)]
-    struct Metadata {
-        target_directory: PathBuf,
-    }
-
-    let output = metadata.output()?;
-    if !output.status.success() {
-        return Err(io::Error::other(format!(
-            "`cargo metadata` failed: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        )));
-    }
-    let metadata: Metadata = serde_json::from_slice(&output.stdout).map_err(io::Error::other)?;
-    Ok(metadata.target_directory)
+/// What a project's own manifest does not settle. `.cargo/config.toml` files
+/// and the environment have a say in where its builds go.
+#[derive(Debug, Deserialize)]
+pub(crate) struct Workspace {
+    #[serde(rename = "workspace_root")]
+    pub(crate) root: PathBuf,
+    #[serde(rename = "target_directory")]
+    pub(crate) target_dir: PathBuf,
 }
 
-fn has_custom_wasm_release_profile(project_dir: &Path) -> bool {
-    let abs = fs::canonicalize(project_dir).unwrap_or_else(|_| project_dir.to_path_buf());
-    let mut cursor = Some(abs.as_path());
-    while let Some(dir) = cursor {
-        let manifest = dir.join("Cargo.toml");
-        if let Ok(text) = fs::read_to_string(&manifest) {
-            if text.contains("[profile.wasm-release]") {
-                return true;
-            }
-            if text.contains("[workspace]") {
-                break;
-            }
+impl Workspace {
+    pub(crate) fn read(metadata: &mut Command) -> io::Result<Self> {
+        let output = metadata.output()?;
+        if !output.status.success() {
+            return Err(io::Error::other(format!(
+                "`cargo metadata` failed: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            )));
         }
-        cursor = dir.parent();
+        serde_json::from_slice(&output.stdout).map_err(io::Error::other)
     }
-    false
+
+    /// Cargo ignores the profiles of every other manifest.
+    fn has_wasm_release_profile(&self) -> bool {
+        let manifest = fs::read_to_string(self.root.join("Cargo.toml")).unwrap_or_default();
+        let manifest: DocumentMut = manifest.parse().unwrap_or_default();
+        let profile = manifest.get("profile");
+        profile.is_some_and(|profiles| profiles.get("wasm-release").is_some())
+    }
 }
 
 /// The steps of a build that run a command, in order.
@@ -168,12 +165,14 @@ pub struct BuildPlan {
     pub compile_wasm: CommandSpec,
     /// What `compile_wasm` makes, for `package_wasm` to work on.
     pub wasm: PathBuf,
-    pub package_wasm: Vec<CommandSpec>,
+    pub package_wasm: CommandSpec,
+    pub optimize_wasm: Option<CommandSpec>,
     pub compile_server: CommandSpec,
     pub server_binary: PathBuf,
 }
 
-// [spec:frosh:req:cli.dual-target-build]
+// [spec:frosh:req:cli.dual-target-build+1]
+// [spec:frosh:req:cli.wasm-release-profile]
 pub fn plan_build_commands(
     config: &BuildConfig,
     package_name: &str,
@@ -185,8 +184,9 @@ pub fn plan_build_commands(
         "debug"
     };
     let lib_name = package_name.replace('-', "_");
-    let target_dir = read_target_dir(&mut cargo_metadata(&config.project_dir))?;
-    let wasm_input = target_dir
+    let workspace = Workspace::read(&mut cargo_metadata(&config.project_dir))?;
+    let wasm_input = workspace
+        .target_dir
         .join("wasm32-unknown-unknown")
         .join(wasm_profile)
         .join(format!("{lib_name}.wasm"));
@@ -201,14 +201,13 @@ pub fn plan_build_commands(
     if config.release {
         wasm_args.push("--profile".to_owned());
         wasm_args.push("wasm-release".to_owned());
-        if !has_custom_wasm_release_profile(&config.project_dir) {
+        if !workspace.has_wasm_release_profile() {
             for cfg in [
                 "profile.wasm-release.inherits=\"release\"",
                 "profile.wasm-release.opt-level=\"z\"",
                 "profile.wasm-release.lto=true",
                 "profile.wasm-release.codegen-units=1",
                 "profile.wasm-release.panic=\"abort\"",
-                "profile.wasm-release.strip=true",
             ] {
                 wasm_args.push("--config".to_owned());
                 wasm_args.push(cfg.to_owned());
@@ -225,23 +224,30 @@ pub fn plan_build_commands(
         cwd: config.project_dir.clone(),
         env: wasm_env,
     };
-    let mut package_wasm = vec![CommandSpec {
+    let mut bindgen_args = vec![
+        wasm_input.to_string_lossy().into_owned(),
+        "--target".to_owned(),
+        "web".to_owned(),
+        "--out-dir".to_owned(),
+        pkg_dir.to_string_lossy().into_owned(),
+        "--no-typescript".to_owned(),
+    ];
+    if config.release {
+        // Not `strip = true` in the Cargo profile: that also removes the list
+        // of WebAssembly features, by which wasm-bindgen decides what to write.
+        bindgen_args.push("--remove-name-section".to_owned());
+        bindgen_args.push("--remove-producers-section".to_owned());
+    }
+    let package_wasm = CommandSpec {
         program: "wasm-bindgen".to_owned(),
-        args: vec![
-            wasm_input.to_string_lossy().into_owned(),
-            "--target".to_owned(),
-            "web".to_owned(),
-            "--out-dir".to_owned(),
-            pkg_dir.to_string_lossy().into_owned(),
-            "--no-typescript".to_owned(),
-        ],
+        args: bindgen_args,
         cwd: config.project_dir.clone(),
         env: BTreeMap::new(),
-    }];
+    };
 
-    if config.release {
+    let optimize_wasm = config.release.then(|| {
         let bg_wasm = pkg_dir.join(format!("{lib_name}_bg.wasm"));
-        package_wasm.push(CommandSpec {
+        CommandSpec {
             program: "wasm-opt".to_owned(),
             args: vec![
                 "-Oz".to_owned(),
@@ -259,8 +265,8 @@ pub fn plan_build_commands(
             ],
             cwd: config.project_dir.clone(),
             env: BTreeMap::new(),
-        });
-    }
+        }
+    });
 
     let mut native_args = vec!["build".to_owned()];
     if config.release {
@@ -286,8 +292,9 @@ pub fn plan_build_commands(
         compile_wasm,
         wasm: wasm_input,
         package_wasm,
+        optimize_wasm,
         compile_server,
-        server_binary: target_dir.join(profile).join(package_name),
+        server_binary: workspace.target_dir.join(profile).join(package_name),
     })
 }
 
@@ -433,13 +440,18 @@ pub(crate) fn sync_generated_routes_module(project_dir: &Path) -> io::Result<()>
     }
 }
 
+pub(crate) struct PackagedClient {
+    pub(crate) manifest: BuildManifest,
+    pub(crate) is_missing_wasm_opt: bool,
+}
+
 /// Expects `plan.compile_wasm` to have run.
 // [spec:frosh:req:cli.staged-output]
 pub(crate) fn package_client(
     config: &BuildConfig,
     plan: &BuildPlan,
     runner: &dyn CommandRunner,
-) -> io::Result<BuildManifest> {
+) -> io::Result<PackagedClient> {
     let work_dir = work_dir(&config.out_dir);
     let pkg_dir = work_dir.join("pkg");
     // A server may be serving the previous assets, so the new ones are
@@ -448,9 +460,15 @@ pub(crate) fn package_client(
     remove_dir_if_present(&work_dir)?;
     fs::create_dir_all(&pkg_dir)?;
     fs::create_dir_all(&staged_dir)?;
-    for spec in &plan.package_wasm {
-        runner.run(spec)?;
-    }
+    runner.run(&plan.package_wasm)?;
+    let optimized = match &plan.optimize_wasm {
+        Some(spec) => runner.run(spec),
+        None => Ok(()),
+    };
+    let is_missing_wasm_opt = match optimized {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => true,
+        outcome => outcome.map(|()| false)?,
+    };
 
     let mut manifest = BuildManifest::default();
 
@@ -553,7 +571,10 @@ pub(crate) fn package_client(
 
     let manifest_json = serde_json::to_string_pretty(&manifest).map_err(io::Error::other)?;
     fs::write(config.out_dir.join(MANIFEST_FILE), manifest_json)?;
-    Ok(manifest)
+    Ok(PackagedClient {
+        manifest,
+        is_missing_wasm_opt,
+    })
 }
 
 /// Renews the date of the manifest. An app that starts takes any island edited
@@ -565,7 +586,7 @@ pub(crate) fn confirm_client(config: &BuildConfig) -> io::Result<()> {
     manifest.set_modified(SystemTime::now())
 }
 
-// [spec:frosh:req:cli.dual-target-build]
+// [spec:frosh:req:cli.dual-target-build+1]
 // [spec:frosh:req:cli.single-binary-output+1]
 // [spec:frosh:req:cli.output-dir]
 pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result<BuildOutput> {
@@ -583,7 +604,10 @@ pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result
     let plan = plan_build_commands(config, &package_name, embedded_module_path.as_deref())?;
 
     runner.run(&plan.compile_wasm)?;
-    let manifest = package_client(config, &plan, runner)?;
+    let PackagedClient {
+        manifest,
+        is_missing_wasm_opt,
+    } = package_client(config, &plan, runner)?;
 
     let assets_dir = config.out_dir.join(ASSETS_DIR);
     if let Some(ref module_path) = embedded_module_path {
@@ -600,6 +624,7 @@ pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result
         manifest,
         embedded_module_path,
         server_binary: plan.server_binary,
+        is_missing_wasm_opt,
     })
 }
 
@@ -612,8 +637,8 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::{
-        BuildConfig, BuildManifest, CommandRunner, CommandSpec, cargo_metadata,
-        detect_package_name, plan_build_commands, read_target_dir, run_build,
+        BuildConfig, BuildManifest, CommandRunner, CommandSpec, Workspace, cargo_metadata,
+        detect_package_name, plan_build_commands, run_build,
     };
 
     static TEMP_SEQ: AtomicUsize = AtomicUsize::new(0);
@@ -670,7 +695,7 @@ mod tests {
         }
     }
 
-    // [spec:frosh:req:cli.dual-target-build/test]
+    // [spec:frosh:req:cli.dual-target-build+1/test]
     #[test]
     fn dual_target_build_runs_pipeline_and_manifest() {
         let root = temp_project("demo-app");
@@ -803,12 +828,7 @@ mod tests {
 
         let dev_plan =
             plan_build_commands(&BuildConfig::for_project(&root), "demo-app", None).unwrap();
-        assert!(
-            !dev_plan
-                .package_wasm
-                .iter()
-                .any(|c| c.program == "wasm-opt")
-        );
+        assert!(dev_plan.optimize_wasm.is_none());
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -964,7 +984,7 @@ mod tests {
                 metadata
                     .env_remove("CARGO_TARGET_DIR")
                     .env_remove("CARGO_BUILD_TARGET_DIR");
-                read_target_dir(&mut metadata).unwrap()
+                Workspace::read(&mut metadata).unwrap().target_dir
             });
             let _ = fs::remove_dir_all(&root);
             Report { root, found }
@@ -1165,26 +1185,58 @@ mod tests {
         assert_report(produce())
     }
 
+    // [spec:frosh:req:cli.wasm-release-profile/test]
     #[test]
-    fn custom_wasm_release_profile_skips_cli_config_overrides() {
-        let root = temp_project("custom-profile");
-        fs::write(
-            root.join("Cargo.toml"),
-            "[package]\nname = \"custom-profile\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
-             [profile.wasm-release]\ninherits = \"release\"\nopt-level = \"s\"\n",
-        )
-        .unwrap();
+    fn only_the_workspace_root_sets_the_wasm_profile() -> Result<(), String> {
+        struct Report {
+            gets_defaults: [bool; 2],
+            defaults: String,
+        }
 
-        let mut cfg = BuildConfig::for_project(&root);
-        cfg.release = true;
-        let compile_wasm = plan_build_commands(&cfg, "custom-profile", None)
-            .unwrap()
-            .compile_wasm;
-        assert!(compile_wasm.args.contains(&"--profile".to_owned()));
-        assert!(compile_wasm.args.contains(&"wasm-release".to_owned()));
-        assert!(!compile_wasm.args.contains(&"--config".to_owned()));
+        fn produce() -> Report {
+            let root = temp_project("profiles");
+            let member = root.join("member");
+            write_package(&member, "member");
+            let manifest = fs::read_to_string(member.join("Cargo.toml")).unwrap();
+            let profile = "profile.wasm-release.inherits = \"release\"\n";
+            fs::write(member.join("Cargo.toml"), format!("{profile}{manifest}")).unwrap();
 
-        let _ = fs::remove_dir_all(&root);
+            let mut config = BuildConfig::for_project(&member);
+            config.release = true;
+            let args = |workspace: &str| {
+                fs::write(root.join("Cargo.toml"), workspace).unwrap();
+                let plan = plan_build_commands(&config, "member", None).unwrap();
+                plan.compile_wasm.args.join(" ")
+            };
+            let workspace = "workspace.members = [\"member\"]\n";
+            let without = args(workspace);
+            let with = args(&format!("{profile}{workspace}"));
+            let _ = fs::remove_dir_all(&root);
+            Report {
+                gets_defaults: [&without, &with].map(|args| args.contains("--config")),
+                defaults: without,
+            }
+        }
+
+        fn assert_report(
+            Report {
+                gets_defaults: [without, with],
+                defaults,
+            }: Report,
+        ) -> Result<(), String> {
+            if !without {
+                return Err("a member's own profile, which Cargo ignores, was relied on".to_owned());
+            }
+            if with {
+                return Err("the profile of the workspace was overridden".to_owned());
+            }
+            if defaults.contains("strip") {
+                return Err(format!("wasm-bindgen cannot do with {defaults}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 
     #[test]

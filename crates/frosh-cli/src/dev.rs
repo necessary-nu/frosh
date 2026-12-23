@@ -463,7 +463,7 @@ mod tests {
         classify_batch, classify_path, run_dev_loop,
     };
     use crate::build::{
-        BuildConfig, BuildManifest, CommandRunner, CommandSpec, cargo_metadata, read_target_dir,
+        BuildConfig, BuildManifest, CommandRunner, CommandSpec, Workspace, cargo_metadata,
         run_build,
     };
 
@@ -616,7 +616,9 @@ mod tests {
             let server = session.server.running;
             let commands = runner.cmds.into_inner();
             let bindgen = commands.iter().rfind(|cmd| cmd.program == "wasm-bindgen");
-            let target = read_target_dir(&mut cargo_metadata(&member)).unwrap();
+            let target = Workspace::read(&mut cargo_metadata(&member))
+                .unwrap()
+                .target_dir;
             let _ = fs::remove_dir_all(&root);
             Report {
                 target,

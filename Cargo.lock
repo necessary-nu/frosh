@@ -1100,6 +1100,7 @@ dependencies = [
  "percent-encoding",
  "serde",
  "serde_json",
+ "toml_edit",
  "walkdir",
 ]
 

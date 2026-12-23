@@ -2,11 +2,21 @@
 
 ## Dual-Target Release Build
 
-> [spec:frosh:req:cli.dual-target-build]
+> [spec:frosh:req:cli.dual-target-build+1]
 > `frosh build` MUST compile a single-crate user application for both the
 > `wasm32-unknown-unknown` client islands target (invoking `wasm-bindgen`
 > and, under `--release`, `wasm-opt`) and the native server binary,
-> outputting content-hashed client artifacts and an asset manifest.
+> outputting content-hashed client artifacts and an asset manifest. When
+> `wasm-opt` is not installed, it MUST finish without it and say so. A
+> build that cannot start any other program MUST fail and name it.
+
+> [spec:frosh:req:cli.wasm-release-profile]
+> `frosh build --release` MUST compile the client with the
+> `wasm-release` profile of the workspace root's `Cargo.toml`, or with
+> defaults of its own when that manifest has none. A profile in any other
+> manifest MUST NOT count, since Cargo ignores it. The defaults, and the
+> profile that `frosh init` writes, MUST leave in the module what
+> `wasm-bindgen` reads from it.
 
 > [spec:frosh:req:cli.output-dir]
 > `frosh build` MUST resolve a relative output directory against the

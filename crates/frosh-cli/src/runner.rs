@@ -31,7 +31,14 @@ impl CommandRunner for SystemRunner {
     fn run(&self, spec: &CommandSpec) -> io::Result<()> {
         let mut cmd = Command::new(&spec.program);
         cmd.args(&spec.args).current_dir(&spec.cwd).envs(&spec.env);
-        let status = cmd.status()?;
+        let status = cmd.status().map_err(|err| {
+            let problem = match err.kind() {
+                io::ErrorKind::NotFound if spec.cwd.is_dir() => "it is not on the PATH".to_owned(),
+                _ => err.to_string(),
+            };
+            let problem = format!("cannot start `{}`: {problem}", spec.program);
+            io::Error::new(err.kind(), problem)
+        })?;
         if status.success() {
             Ok(())
         } else {
@@ -88,14 +95,16 @@ impl CommandRunner for SystemRunner {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
+    use std::io;
 
     use super::{CommandRunner, CommandSpec, SystemRunner};
 
     #[test]
-    fn system_runner_executes_batch_commands() -> Result<(), String> {
+    fn system_runner_reports_what_went_wrong() -> Result<(), String> {
         struct Report {
             ok_batch: bool,
             err_batch: bool,
+            missing_program: io::Error,
         }
 
         fn produce() -> Report {
@@ -108,9 +117,14 @@ mod tests {
             };
             let ok_specs = vec![make(&["-c", "exit 0"]), make(&["-c", "exit 0"])];
             let err_specs = vec![make(&["-c", "exit 1"]), make(&["-c", "exit 0"])];
+            let missing = CommandSpec {
+                program: "frosh-no-such-program".to_owned(),
+                ..make(&[])
+            };
             Report {
                 ok_batch: SystemRunner.run_batch(&ok_specs).is_ok(),
                 err_batch: SystemRunner.run_batch(&err_specs).is_err(),
+                missing_program: SystemRunner.run(&missing).unwrap_err(),
             }
         }
 
@@ -118,6 +132,7 @@ mod tests {
             Report {
                 ok_batch,
                 err_batch,
+                missing_program,
             }: Report,
         ) -> Result<(), String> {
             if !ok_batch {
@@ -125,6 +140,13 @@ mod tests {
             }
             if !err_batch {
                 return Err("failing command batch should return error".to_owned());
+            }
+            if missing_program.kind() != io::ErrorKind::NotFound
+                || !missing_program
+                    .to_string()
+                    .contains("frosh-no-such-program")
+            {
+                return Err(format!("a missing program gave {missing_program:?}"));
             }
             Ok(())
         }

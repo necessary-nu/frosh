@@ -266,6 +266,12 @@ pub fn dispatch(command: CliCommand, runner: &dyn CommandRunner) -> io::Result<S
             if let Some(warning) = unused_embed_warning(&output) {
                 summary.push_str(&format!("\n\n{warning}"));
             }
+            if output.is_missing_wasm_opt {
+                summary.push_str(
+                    "\n\nnote: wasm-opt is not installed, so the WASM bundle is larger than it \
+                     has to be. It\ncomes with Binaryen, for example `brew install binaryen`",
+                );
+            }
             Ok(summary)
         }
     }
@@ -561,6 +567,76 @@ mod tests {
                 if summary.contains("warning") {
                     return Err(format!("a false warning: {summary}"));
                 }
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:cli.dual-target-build+1/test]
+    #[test]
+    fn releases_do_without_wasm_opt_only() -> Result<(), String> {
+        /// Has every program but one.
+        struct ToolboxRunner {
+            missing: &'static str,
+        }
+
+        impl CommandRunner for ToolboxRunner {
+            fn run(&self, spec: &CommandSpec) -> std::io::Result<()> {
+                if spec.program == self.missing {
+                    return Err(std::io::ErrorKind::NotFound.into());
+                }
+                Ok(())
+            }
+        }
+
+        struct Report {
+            without_wasm_opt: Result<String, String>,
+            without_wasm_bindgen: Result<String, String>,
+            debug_without_wasm_opt: Result<String, String>,
+        }
+
+        fn produce() -> Report {
+            let dir = std::env::temp_dir().join(format!("frosh-cli-tools-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(dir.join("src")).unwrap();
+            std::fs::write(dir.join("src/main.rs"), "fn main() {}\n").unwrap();
+            std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"demo\"\n").unwrap();
+            let build = |release: bool, missing: &'static str| {
+                let command = CliCommand::Build {
+                    project_dir: dir.clone(),
+                    out_dir: None,
+                    release,
+                    embed: false,
+                };
+                dispatch(command, &ToolboxRunner { missing }).map_err(|err| err.to_string())
+            };
+            let report = Report {
+                without_wasm_opt: build(true, "wasm-opt"),
+                without_wasm_bindgen: build(true, "wasm-bindgen"),
+                debug_without_wasm_opt: build(false, "wasm-opt"),
+            };
+            let _ = std::fs::remove_dir_all(&dir);
+            report
+        }
+
+        fn assert_report(
+            Report {
+                without_wasm_opt,
+                without_wasm_bindgen,
+                debug_without_wasm_opt,
+            }: Report,
+        ) -> Result<(), String> {
+            if !without_wasm_opt?.contains("note: wasm-opt is not installed") {
+                return Err("nothing says that wasm-opt was left out".to_owned());
+            }
+            if without_wasm_bindgen.is_ok() {
+                return Err("a build without wasm-bindgen succeeded".to_owned());
+            }
+            let debug = debug_without_wasm_opt?;
+            if debug.contains("wasm-opt") {
+                return Err(format!("a debug build misses wasm-opt: {debug}"));
             }
             Ok(())
         }

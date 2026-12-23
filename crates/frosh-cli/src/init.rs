@@ -183,7 +183,6 @@ opt-level = "z"
 lto = true
 codegen-units = 1
 panic = "abort"
-strip = true
 
 [dependencies]
 frosh = {frosh_dep}
@@ -761,6 +760,7 @@ mod tests {
         let cargo_toml = fs::read_to_string(dir.join("Cargo.toml")).unwrap();
         assert!(cargo_toml.contains("[package.metadata.frosh]"));
         assert!(cargo_toml.contains("[profile.wasm-release]"));
+        assert!(!cargo_toml.contains("strip"));
         assert!(cargo_toml.contains("crate-type = [\"cdylib\", \"rlib\"]"));
         assert!(
             !cargo_toml.contains("dioxus"),

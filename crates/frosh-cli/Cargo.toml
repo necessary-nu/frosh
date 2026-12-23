@@ -19,6 +19,7 @@ notify = { workspace = true }
 percent-encoding = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+toml_edit = { workspace = true }
 walkdir = { workspace = true }
 
 [lints.rust]

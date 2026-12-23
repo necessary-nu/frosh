@@ -11,9 +11,9 @@
 
 ## WASM Release Size Optimization
 
-In `--release` mode, `frosh build --release` automatically builds the WASM crate with a dedicated **`wasm-release`** Cargo profile (`opt-level = "z"`, `lto = true`, `codegen-units = 1`, `panic = "abort"`, `strip = true`) while keeping the native server binary on standard `--release` (`opt-level = 3`), then runs `wasm-opt -Oz --strip-debug --strip-producers` (with WebAssembly 2.0 feature flags enabled) and removes stale hashed assets from previous builds.
+In `--release` mode, `frosh build --release` automatically builds the WASM crate with a dedicated **`wasm-release`** Cargo profile (`opt-level = "z"`, `lto = true`, `codegen-units = 1`, `panic = "abort"`) while keeping the native server binary on standard `--release` (`opt-level = 3`), then runs `wasm-opt -Oz --strip-debug --strip-producers` (with WebAssembly 2.0 feature flags enabled), if `wasm-opt` is installed, and removes stale hashed assets from previous builds.
 
-If you want to customize WASM release settings explicitly, define `[profile.wasm-release]` in your `Cargo.toml` and `frosh build --release` will use your profile as-is:
+If you want to customize WASM release settings explicitly, define `[profile.wasm-release]` in your `Cargo.toml` and `frosh build --release` will use your profile as-is. For an app in a workspace that has to be the `Cargo.toml` of the workspace root, because Cargo ignores the profiles of its members:
 
 ```toml
 [profile.wasm-release]
@@ -22,8 +22,9 @@ opt-level = "z"
 lto = true
 codegen-units = 1
 panic = "abort"
-strip = true
 ```
+
+Leave out `strip = true`, which also removes the information `wasm-bindgen` needs to use newer WebAssembly features. `frosh build --release` strips the finished module.
 
 ## Single-Binary Deployment (`--embed`)
 

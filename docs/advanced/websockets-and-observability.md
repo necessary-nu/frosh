@@ -24,6 +24,23 @@ let app = App::<AppState>::new().get("/ws", |ctx| async move {
 });
 ```
 
+`ctx.upgrade` rejects a handshake whose `Origin` is not the request's own host with `403`. To accept other origins, add them with `CsrfConfig::allow_origin` and register the [`csrf` middleware](security.md#csrf-protection-csrf). Upgrading through `poem`'s own `WebSocket` extractor skips this check.
+
+### Subprotocols (`ctx.upgrade_with_protocols`)
+
+When a client offers subprotocols (`new WebSocket(url, ["chat.v2", "chat.v1"])`), browsers close the connection unless the server picks one. Pass the ones your handler supports:
+
+```rust
+let app = App::<AppState>::new().get("/chat", |ctx| async move {
+    ctx.upgrade_with_protocols(["chat.v1", "chat.v2"], |socket| async move {
+        serve_chat(socket).await;
+    })
+    .await
+});
+```
+
+Frosh answers with the first subprotocol the client lists that your handler supports. If none match, the socket still opens on the server, without a `Sec-WebSocket-Protocol` header.
+
 ## OpenTelemetry (`opentelemetry` / `opentelemetry_with`)
 
 Frosh includes OpenTelemetry-compatible HTTP tracing middleware with W3C `traceparent` propagation, configurable sampling, and span recording.

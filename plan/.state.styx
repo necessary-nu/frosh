@@ -585,6 +585,13 @@ impl_evidence (
     ), rule_versions_seen (
         {id frosh:req:runtime-net.websocket-upgrade, version 0}
     )}
+    {id runtime-net.ws-subprotocols, covered_rules (
+        frosh:req:runtime-net.websocket-subprotocols
+    ), covered_claims (
+        {impl_name main, rule frosh:req:runtime-net.websocket-subprotocols}
+    ), rule_versions_seen (
+        {id frosh:req:runtime-net.websocket-subprotocols, version 0}
+    )}
     {id security.middleware, covered_rules (
         frosh:req:security.cors
         frosh:req:security.csp

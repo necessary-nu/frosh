@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::future::Future;
 
 pub use futures_util::{SinkExt, StreamExt};
@@ -15,6 +16,26 @@ impl<S: Clone + Send + Sync + 'static> Context<S> {
         F: FnOnce(WebSocketStream) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = ()> + Send + 'static,
     {
+        self.upgrade_with_protocols(std::iter::empty::<&'static str>(), on_upgrade)
+            .await
+    }
+
+    /// Like [`Context::upgrade`], but answers with the first subprotocol the
+    /// client offers that is in `protocols`. Browsers close a socket whose
+    /// offered subprotocols all go unanswered.
+    // [spec:frosh:req:runtime-net.websocket-subprotocols]
+    pub async fn upgrade_with_protocols<P, F, Fut>(
+        &self,
+        protocols: P,
+        on_upgrade: F,
+    ) -> RouteResult
+    where
+        P: IntoIterator,
+        P::Item: Into<Cow<'static, str>>,
+        F: FnOnce(WebSocketStream) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = ()> + Send + 'static,
+    {
+        let protocols: Vec<Cow<'static, str>> = protocols.into_iter().map(Into::into).collect();
         if self
             .req()
             .extensions()
@@ -38,7 +59,10 @@ impl<S: Clone + Send + Sync + 'static> Context<S> {
             }
         }
         let ws = WebSocket::from_request_without_body(self.req()).await?;
-        Ok(ws.on_upgrade(on_upgrade).into_response())
+        Ok(ws
+            .protocols(protocols)
+            .on_upgrade(on_upgrade)
+            .into_response())
     }
 }
 
@@ -204,6 +228,66 @@ mod tests {
                 if !head.starts_with("HTTP/1.1 101 ") {
                     return Err(format!("{label}: expected an upgrade, got {head}"));
                 }
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    // [spec:frosh:req:runtime-net.websocket-subprotocols/test]
+    #[tokio::test]
+    async fn upgrade_negotiates_subprotocols_and_checks_origin() -> Result<(), String> {
+        struct Report {
+            preferred: String,
+            unsupported: String,
+            unoffered: String,
+            cross_origin: String,
+        }
+
+        async fn produce() -> Report {
+            let app = || {
+                App::new().get("/live", |ctx| async move {
+                    ctx.upgrade_with_protocols(["chat.v1", "chat.v2"], |_socket| async {})
+                        .await
+                })
+            };
+            let offer = |value| ("Sec-WebSocket-Protocol", value);
+            Report {
+                preferred: handshake(app(), "/live", &[offer("chat.v3, chat.v2, chat.v1")]).await,
+                unsupported: handshake(app(), "/live", &[offer("chat.v3")]).await,
+                unoffered: handshake(app(), "/live", &[]).await,
+                cross_origin: handshake(
+                    app(),
+                    "/live",
+                    &[offer("chat.v1"), ("Origin", "https://evil.example")],
+                )
+                .await,
+            }
+        }
+
+        fn assert_report(
+            Report {
+                preferred,
+                unsupported,
+                unoffered,
+                cross_origin,
+            }: Report,
+        ) -> Result<(), String> {
+            let preferred = preferred.to_ascii_lowercase();
+            if !preferred.contains("\r\nsec-websocket-protocol: chat.v2\r\n") {
+                return Err(format!("expected chat.v2 to be selected, got {preferred}"));
+            }
+            for head in [unsupported, unoffered] {
+                let head = head.to_ascii_lowercase();
+                if !head.starts_with("http/1.1 101 ") || head.contains("sec-websocket-protocol") {
+                    return Err(format!(
+                        "expected an upgrade without a protocol, got {head}"
+                    ));
+                }
+            }
+            if !cross_origin.starts_with("HTTP/1.1 403 ") {
+                return Err(format!("expected a cross-origin 403, got {cross_origin}"));
             }
             Ok(())
         }

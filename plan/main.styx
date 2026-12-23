@@ -1920,6 +1920,14 @@ children (
                     main ([spec:frosh:req:runtime-net.websocket-subprotocols])
                 }
                 deps (runtime-net.ws security.csrf-and-ws-origin-hardening)
+                log (
+                    {
+                        at 2026-12-23T15:35:52.067592Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
 
             {

@@ -4,6 +4,7 @@ use poem::Response;
 use poem::http::{StatusCode, header};
 
 use crate::context::{BoxFuture, Context, Middleware, RouteResult};
+use crate::request_path::normalized;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrailingSlash {
@@ -94,8 +95,8 @@ impl<S: Clone + Send + Sync + 'static> Middleware<S> for TrailingSlashesMiddlewa
 
                 // A mounted app sees the path without its prefix, which the browser
                 // needs back.
-                let sent_path = ctx.req().original_uri().path();
-                let prefix = sent_path.strip_suffix(path).unwrap_or_default();
+                let full_path = normalized(ctx.req().original_uri().path());
+                let prefix = full_path.strip_suffix(path).unwrap_or_default();
                 if let Some(new_path) = target_path.map(|path| format!("{prefix}{path}"))
                     && !new_path.starts_with("//")
                     && !new_path.starts_with("/\\")
@@ -235,6 +236,11 @@ mod tests {
                     mounted("/admin", Always),
                     "/admin/logo.svg",
                     Some("/admin/logo.svg/"),
+                ),
+                (
+                    mounted("/admin", Never),
+                    "/admin/%75sers/s%c3%b8k/",
+                    Some("/admin/users/s%C3%B8k"),
                 ),
                 (mounted("/", Never), "/users/", Some("/users")),
                 (mounted("/", Always), "//evil.example/users", None),

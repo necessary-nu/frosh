@@ -265,6 +265,34 @@ children (
                     }
                 )
             }
+
+            {
+                id app.base-path-scope
+                title "Apply base_path to middleware as well as routes"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T17:38:45.566312Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Medium severity.\nFrom the external security review of 2026-12-23. Confirmed: App::base_path(\"/app\").with(static_files(dir)) serves dir's files at /a.txt, outside the prefix, although the rule app.base-path asks for 404 there. Middleware runs before the prefix is checked. Check the prefix first."
+                    }
+                )
+            }
+
+            {
+                id app.test-client-feature
+                title "Keep Poem's test client out of production builds"
+                kind @chore
+                log (
+                    {
+                        at 2026-12-23T17:38:46.501301Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Low severity.\nFrom the external security review of 2026-12-23. The workspace enables poem's `test` feature for everyone because App::test_client is part of the public API. Move test_client behind a `test-client` feature, and turn it on in frosh init's dev-dependencies and the docs."
+                    }
+                )
+            }
         )
     }
 
@@ -716,6 +744,34 @@ children (
                         author "brendan@necessary.nu"
                         kind @note
                         text "Regression introduced by dc58475, not pushed when this was filed.\nMedium severity.\n1) crates/frosh-server/src/streaming.rs format_boundary_chunk swaps the boundary in the page but not in the slot's <template>. When a boundary inside an island Slot arrives before WASM hydrates, hydration clones the stale template and the fallback stays for good.\n2) crates/frosh-server/src/boot.rs render_boundary_script: when f-client-nav appears only in a boundary, __froshHydrateRoot is never set, so islands on the next page stay dead. Emit the lazy WASM start.\n3) A Slot built in the shell but used in a boundary leaves its nested island unhydrated, because the boundary's state lacks it.\n4) In a partial response, a boundary that panics leaves an empty <template> instead of its fallback.\nSuspected: a shell island that throws rejects the shared __froshWasm promise and blocks every boundary."
+                    }
+                )
+            }
+
+            {
+                id ssr.html-scanning
+                title "Scan rendered HTML with a tokenizer that knows quotes, raw text and comments"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T17:38:41.119239Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "High severity: escaped text can become markup.\nFrom the external security review of 2026-12-23. The passes that rewrite rendered HTML look for literal substrings. Confirmed:\n1) crates/frosh-server/src/active_links.rs ends an <a> at the first `>`, quoted or not. An active link with title=\"a > b <img src=q onerror=alert(1)>\", valid HTML from a JS island's SSR, a string layout or raw HTML, has its attributes spliced into the title, which closes the tag and makes the img live.\n2) crates/frosh-core/src/head.rs takes <header> for <head>, so on a page without a head the tags land before <html>.\nReported, reproduce first: <template data-frosh-head> inside a comment, <style> or raw HTML is promoted into the head; a tag's closing search is case-sensitive; crates/frosh-server/src/fingerprint.rs rewrites <img inside <script> and <style>; document.rs matches <frosh-html-demo>; </body> is matched case-sensitively; ssr.rs treats prose containing `f-client-nav` as an opt-in and sends the runtime and full island manifest.\nWrite one small tokenizer in frosh-core and use it in every pass. Keep the no-change fast paths (test noop_ssr_passes_reuse_input_buffer)."
+                    }
+                )
+            }
+
+            {
+                id ssr.markdown-limits
+                title "Replace serde_yaml and bound frontmatter"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T17:38:45.787911Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Medium severity.\nFrom the external security review of 2026-12-23. The default markdown feature depends on serde_yaml, which is deprecated and unmaintained, and parses frontmatter of any size. Move to a maintained YAML parser and cap the frontmatter's size and nesting. Check the reported per-call Highlighter::new against ssr.markdown-highlighter-cache, which was meant to remove it."
                     }
                 )
             }
@@ -1593,6 +1649,48 @@ children (
                     }
                 )
             }
+
+            {
+                id islands.wrapper-tag-names
+                title "Validate the wrapper tag of islands and JsIsland"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T17:38:43.343883Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "High severity.\nFrom the external security review of 2026-12-23. Confirmed: JsIsland's wrapper prop is written into the page as it is, so wrapper \"div onclick=alert(1)\" adds a live handler. Accept only a lowercase element or custom element name, and refuse raw-text and active elements (script, style, iframe, object, embed, svg, math, textarea, title, template, noscript, base, link, meta). Check #[island(wrapper = ..)] when compiling and JsIsland when rendering."
+                    }
+                )
+            }
+
+            {
+                id islands.prop-serialize-errors
+                title "Report island props that do not serialise instead of panicking"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T17:38:43.814292Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Low severity.\nFrom the external security review of 2026-12-23. crates/frosh-macros/src/lib.rs calls expect on the props' serialisation, so a failing Serialize panics the request. Render the island without hydration and log the island's name, or answer 500 through the error page."
+                    }
+                )
+            }
+
+            {
+                id islands.js-bridge-hardening
+                title "Keep JsBridge calls apart and recover a stuck worker"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T17:38:44.072126Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "High severity.\nFrom the external security review of 2026-12-23. Confirmed on Node:\n1) replies share stdout and use sequential ids, so any module that writes {\"id\":2,\"ok\":true,\"result\":..} to stdout answers another caller's request;\n2) after a call times out in a busy loop the worker is kept, and every later call times out.\nReported, reproduce first: unbounded line length on stdout and stderr; a dropped caller leaves its pending entry; a worker that exits between ensure_worker and the insert hangs the call until the timeout; specifiers with leading whitespace (\" data:..\", \" file:..\") pass resolveSpecifier; a symlink inside the project leads out of it; commas in allow_read, allow_net and allow_env add permissions; stack traces reach the caller.\nUse a separate channel or unguessable ids, bound frames, and replace the worker after a timeout. Do not add --no-remote: npm:, jsr: and import maps are supported on purpose, and specifiers come from application code."
+                    }
+                )
+            }
         )
     }
 
@@ -1978,6 +2076,34 @@ children (
                     }
                 )
             }
+
+            {
+                id partials.trusted-protocol-data
+                title "Read page state and templates only from the server's own elements"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T17:38:41.886165Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "High severity.\nFrom the external security review of 2026-12-23. The browser finds frosh's data by first match, so sanitised user HTML that may carry ids or templates can stand in for it. Not confirmed when filed: reproduce it before fixing.\n1) js/runtime.js parsePartialResponse takes the first <script id=\"__FROSH_STATE__\"> in the text and the server appends the real one last; registry.rs and readDocumentFroshState use getElementById, which matches any element.\n2) slot_reviver.rs takes the first template[data-frosh-slot] in the document.\n3) performPartialNavigation passes window as the options object, so an element with id parseFragment, importer, jsManifest or __froshWasm replaces a hook or stops WASM from starting.\n4) crates/frosh-server/src/ssr.rs filter_state_to_html keeps an island's props when the text data-frosh-id=\"0\" appears anywhere in the region.\n5) render_streamed_partial_response replaces markers in map order, so one boundary's content can contain another's marker.\n6) Confirmed: resolveJsIslandUrl accepts \"/<tab>/evil.example/m.js\" as a local module; require the manifest.\nParse responses structurally, pass an explicit options object, and keep internal handles off window names."
+                    }
+                )
+            }
+
+            {
+                id partials.name-validation
+                title "Reject Partial names the marker format cannot carry"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T17:38:42.707346Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Medium severity.\nFrom the external security review of 2026-12-23. A Partial name with a colon never swaps (seen in Chrome); `--` ends the comment marker. Refuse such names when rendering, with a message. Also reported, not confirmed: unchecked id arithmetic in island.rs and `</template>` inside slot content cutting a template short."
+                    }
+                )
+            }
         )
     }
 
@@ -2228,6 +2354,20 @@ children (
                         author "brendan@necessary.nu"
                         kind @note
                         text "Low severity.\ndocs/concepts/static-files-and-assets.md promises `immutable` for a matching __frosh query or a content-hashed filename. Only the query works: frosh build output such as /_frosh/app.<hash>.js is served without Cache-Control and revalidated on every load. Recognise hashed names from the build manifest rather than by guessing from the filename."
+                    }
+                )
+            }
+
+            {
+                id assets.disk-serving-limits
+                title "Bound the work static_files does per request"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T17:38:44.728429Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Medium severity.\nFrom the external security review of 2026-12-23. Not confirmed when filed: reproduce it before fixing.\ncrates/frosh-server/src/assets.rs: concurrent requests for an uncached large file each read all of it to hash it; reaching 4096 entries clears the whole cache; a file replaced between the metadata, hash and open steps is served under the wrong hash; the .br and .gz siblings are not checked against the original. crates/frosh-server/src/compression.rs: 4 KiB chunks never reach the 16 KiB threshold for the blocking pool, so large streams compress on async workers. Share one hash computation per file, evict instead of clearing, and read everything from one open file."
                     }
                 )
             }
@@ -2490,6 +2630,20 @@ children (
                     }
                 )
             }
+
+            {
+                id security.csrf-token-masking
+                title "Mask the CSRF token in rendered pages"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T17:38:44.405816Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Medium severity.\nFrom the external security review of 2026-12-23. The token is the same in every response and responses are compressed by default, so a page that also reflects request input can leak it through its compressed length (BREACH). Send a freshly masked token each time and unmask it when checking. Consider the __Host- cookie prefix on HTTPS."
+                    }
+                )
+            }
         )
     }
 
@@ -2660,6 +2814,34 @@ children (
                         author "brendan@necessary.nu"
                         kind @note
                         text "Low severity.\ncrates/frosh-server/src/otel.rs:71 treats parentbased_traceidratio as always-on, so a ratio of 0.1 samples every request. OTEL_EXPORTER_OTLP_ENDPOINT is parsed into otlp_endpoint and never read, so nothing is exported. Implement the ratio; export spans or drop the setting and say so in the docs. Rule: runtime-net.opentelemetry."
+                    }
+                )
+            }
+
+            {
+                id runtime-net.ws-limits
+                title "Set and expose WebSocket size limits"
+                kind @feat
+                log (
+                    {
+                        at 2026-12-23T17:38:44.986589Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Medium severity.\nFrom the external security review of 2026-12-23. crates/frosh-server/src/ws.rs uses tungstenite's defaults: 64 MiB messages and an unbounded write buffer, so one slow reader can exhaust memory. Choose conservative defaults and let the handler set its own."
+                    }
+                )
+            }
+
+            {
+                id runtime-net.otel-route-names
+                title "Record the matched route pattern in spans, not the raw path"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T17:38:45.332755Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Medium severity.\nFrom the external security review of 2026-12-23. crates/frosh-server/src/otel.rs records the raw request path as http.route and in the span name, so random URLs create unlimited series and paths can carry tokens. Record the matched pattern and a constant for unmatched requests. Validate tracestate members, and do not ignore a failing random source. Not taken over from the review: a parent-based sampler following a sampled parent is what the OpenTelemetry specification asks for."
                     }
                 )
             }
@@ -3038,6 +3220,34 @@ children (
                         author "brendan@necessary.nu"
                         kind @note
                         text "Low severity.\ncrates/frosh-cli/src/build.rs resolve_target_dir walks up to the first Cargo.toml containing `[workspace]`. An app listed in a parent workspace's `exclude` gets the wrong directory and frosh dev does not start; a target-dir set in .cargo/config.toml is ignored. Use `cargo metadata`. The test workspace_members_run_from_the_workspace_target (423156f) fails whenever CARGO_TARGET_DIR is set; make it independent of the environment."
+                    }
+                )
+            }
+
+            {
+                id cli.codegen-escaping
+                title "Generate correct code for unusual file names"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T17:38:45.976038Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Low severity: it takes write access to the project's source, so this is about correctness more than attack.\nFrom the external security review of 2026-12-23. Not confirmed when filed: reproduce it before fixing.\ncrates/frosh-build islands.rs and runner.rs and crates/frosh-cli build.rs write path components into Rust source without checking that they are identifiers, escape quotes but not backslashes in embedded asset names, and print paths with newlines into cargo directives. replace('\\\\', \"/\") turns a literal backslash in a Unix file name into a separator. The directory walkers follow symlinks, so a loop never ends and static/ can publish files from outside it. The state type from Cargo.toml goes into generated code unchecked. Paths starting with `-` reach bundlers as flags."
+                    }
+                )
+            }
+
+            {
+                id cli.init-defaults
+                title "Scaffold apps with safer defaults"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T17:38:46.186759Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Medium severity.\nFrom the external security review of 2026-12-23. crates/frosh-cli/src/init.rs:\n1) dependencies, frosh-build included, point at the git repository without a revision, so any push to main runs in every new project's build; pin the revision the CLI was built from;\n2) the app binds 0.0.0.0 while its log says 127.0.0.1 (seen in a scaffolded app); bind 127.0.0.1 unless HOST is set.\nAlso reported, not confirmed: Ctrl-C on frosh dev leaves the server running; init and the routes generator write through dangling symlinks."
                     }
                 )
             }

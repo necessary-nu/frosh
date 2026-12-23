@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-23T22:05:20.172379Z
+last_sync_at 2026-12-23T22:05:46.604342Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -639,7 +639,7 @@ impl_evidence (
     ), covered_claims (
         {impl_name main, rule frosh:req:cli.stale-assets-warning}
     ), rule_versions_seen (
-        {id frosh:req:cli.stale-assets-warning, version 0}
+        {id frosh:req:cli.stale-assets-warning, version 1}
     )}
     {id cli.build-helper, covered_rules (
         frosh:req:cli.build-helper

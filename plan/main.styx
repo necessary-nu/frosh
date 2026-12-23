@@ -5343,6 +5343,7 @@ children (
                     cli.dev-live-reload
                     security.cors-own-implementation
                 )
+                sealed true
                 log (
                     {
                         at 2026-12-23T17:43:15.049407Z
@@ -5356,6 +5357,13 @@ children (
                         author "brendan@necessary.nu"
                         kind @status
                         text "Todo → Doing (nplan worktree)"
+                    }
+
+                    {
+                        at 2026-12-23T22:28:34.441721Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

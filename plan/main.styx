@@ -3117,6 +3117,7 @@ children (
                 id security.trailing-slash-mounts
                 title "Keep the mount prefix in trailing_slashes redirects"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-23T16:57:58.376649Z
@@ -3130,6 +3131,13 @@ children (
                         author "brendan@necessary.nu"
                         kind @status
                         text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-23T18:25:58.798416Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

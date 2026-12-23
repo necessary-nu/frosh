@@ -97,7 +97,7 @@ With `trust_proxy(true)`, `ctx.info()` takes the client's address and scheme fro
 
 ## Trailing-Slash Canonicalization (`trailing_slashes`)
 
-Enforce consistent URLs with permanent (`301`) or custom redirects:
+Enforce consistent URLs with permanent (`308`) or custom redirects:
 
 ```rust
 let app = App::<AppState>::new().with(
@@ -107,4 +107,4 @@ let app = App::<AppState>::new().with(
 );
 ```
 
-Choose `TrailingSlash::Always` (`/about/`), `TrailingSlash::Never` (`/about`), or `.with_status(StatusCode::PERMANENT_REDIRECT)`.
+Choose `TrailingSlash::Always` (`/about/`), `TrailingSlash::Never` (`/about`), and another status with `.with_status(StatusCode::MOVED_PERMANENTLY)`. In a mounted sub-app, prefixes are matched against the path inside the mount, and redirects keep the mount prefix.

@@ -24,13 +24,13 @@ impl TrailingSlashesMiddleware {
         self
     }
 
-    // [spec:frosh:req:app.trailing-slashes]
+    // [spec:frosh:req:app.trailing-slashes+1]
     pub fn skip_files(mut self, skip: bool) -> Self {
         self.skip_files = skip;
         self
     }
 
-    // [spec:frosh:req:app.trailing-slashes]
+    // [spec:frosh:req:app.trailing-slashes+1]
     pub fn exclude_prefix(mut self, prefix: impl Into<String>) -> Self {
         let mut prefixes = self.excluded_prefixes.to_vec();
         prefixes.push(prefix.into());
@@ -61,7 +61,7 @@ fn matches_excluded_prefix(path: &str, prefixes: &[String]) -> bool {
 }
 
 // [spec:frosh:req:security.trailing-slashes]
-// [spec:frosh:req:app.trailing-slashes]
+// [spec:frosh:req:app.trailing-slashes+1]
 impl<S: Clone + Send + Sync + 'static> Middleware<S> for TrailingSlashesMiddleware {
     fn call(&self, ctx: Context<S>) -> BoxFuture<'static, RouteResult> {
         let mode = self.mode;
@@ -71,7 +71,9 @@ impl<S: Clone + Send + Sync + 'static> Middleware<S> for TrailingSlashesMiddlewa
         Box::pin(async move {
             let uri = ctx.url();
             let path = uri.path();
-            if path != "/"
+            // `OPTIONS *` and `CONNECT` name no path.
+            if path.starts_with('/')
+                && path != "/"
                 && !path.starts_with("//")
                 && !path.starts_with("/\\")
                 && !(skip_files && is_file_path(path))
@@ -90,7 +92,11 @@ impl<S: Clone + Send + Sync + 'static> Middleware<S> for TrailingSlashesMiddlewa
                     _ => None,
                 };
 
-                if let Some(new_path) = target_path
+                // A mounted app sees the path without its prefix, which the browser
+                // needs back.
+                let sent_path = ctx.req().original_uri().path();
+                let prefix = sent_path.strip_suffix(path).unwrap_or_default();
+                if let Some(new_path) = target_path.map(|path| format!("{prefix}{path}"))
                     && !new_path.starts_with("//")
                     && !new_path.starts_with("/\\")
                 {
@@ -120,8 +126,10 @@ pub fn trailing_slashes(mode: TrailingSlash) -> TrailingSlashesMiddleware {
 
 #[cfg(test)]
 mod tests {
+    use poem::Endpoint;
     use poem::http::header;
 
+    use crate::security::received_request;
     use crate::{App, TrailingSlash, trailing_slashes};
 
     #[test]
@@ -189,5 +197,88 @@ mod tests {
         }
 
         assert_report(produce())
+    }
+
+    // [spec:frosh:req:app.trailing-slashes+1/test]
+    #[tokio::test]
+    async fn redirects_keep_the_prefix_of_a_mount() -> Result<(), String> {
+        struct Report {
+            cases: Vec<(&'static str, Option<&'static str>, Option<String>)>,
+        }
+
+        async fn produce() -> Report {
+            use TrailingSlash::{Always, Never};
+
+            let slashes = |mode| {
+                trailing_slashes(mode)
+                    .skip_files(false)
+                    .exclude_prefix("/api")
+            };
+            let mounted = |prefix, mode| {
+                App::<()>::new().mount_app(prefix, App::<()>::new().with(slashes(mode)))
+            };
+            let whole = |mode| App::<()>::new().with(slashes(mode));
+            let requests = [
+                (
+                    mounted("/admin", Never),
+                    "/admin/users/?q=1",
+                    Some("/admin/users?q=1"),
+                ),
+                (
+                    mounted("/admin", Always),
+                    "/admin/users",
+                    Some("/admin/users/"),
+                ),
+                (mounted("/admin", Never), "/admin/", None),
+                (mounted("/admin", Always), "/admin/api/users", None),
+                (
+                    mounted("/admin", Always),
+                    "/admin/logo.svg",
+                    Some("/admin/logo.svg/"),
+                ),
+                (mounted("/", Never), "/users/", Some("/users")),
+                (mounted("/", Always), "//evil.example/users", None),
+                (
+                    mounted("/admin", Never).base_path("/app"),
+                    "/app/admin/users/",
+                    Some("/app/admin/users"),
+                ),
+                (
+                    App::new().mount_app("/a", mounted("/b", Always)),
+                    "/a/b/c",
+                    Some("/a/b/c/"),
+                ),
+                (
+                    whole(Never).base_path("/app"),
+                    "/app/users/",
+                    Some("/app/users"),
+                ),
+                (whole(Always), "/users/users", Some("/users/users/")),
+                (whole(Always), "*", None),
+                (whole(Always), "example.com:443", None),
+            ];
+
+            let mut cases = Vec::new();
+            for (app, path, expected) in requests {
+                let head = poem::http::Request::options(path);
+                let request = received_request(head, None, ());
+                let response = app.into_endpoint().get_response(request).await;
+                let location = response.headers().get(header::LOCATION);
+                let location = location.map(|v| v.to_str().unwrap().to_owned());
+                cases.push((path, expected, location));
+            }
+            Report { cases }
+        }
+
+        fn assert_report(Report { cases }: Report) -> Result<(), String> {
+            for (path, expected, location) in cases {
+                if location.as_deref() != expected {
+                    return Err(format!("{path}: expected {expected:?}, got {location:?}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
     }
 }

@@ -664,6 +664,8 @@ mod tests {
 mod wasm_tests {
     use std::cell::{Cell, RefCell};
 
+    use wasm_bindgen_test::wasm_bindgen_test as test;
+
     use super::SlotMount;
 
     #[test]

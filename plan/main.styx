@@ -2299,12 +2299,27 @@ children (
                 id islands.wasm-unit-tests
                 title "Run the browser crates' unit tests"
                 kind @test
+                sealed true
                 log (
                     {
                         at 2026-12-23T19:17:22.073939Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "WASM unit tests in frosh-client are never run, and frosh-core's tests do not compile for wasm32 (crates/frosh-core/src/lib.rs). Run them in the project checks if it stays fast, or remove tests that cannot run."
+                    }
+
+                    {
+                        at 2026-12-23T20:05:08.085213Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-23T20:14:11.833997Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

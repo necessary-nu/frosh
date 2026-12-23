@@ -577,7 +577,7 @@ pub fn shell_ends(html: &str) -> ShellEnds {
     ends
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::{Token, Tokens, is_wrapper_name, shell_ends};
 

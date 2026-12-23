@@ -861,6 +861,7 @@ mod wasm_tests {
 
     use dioxus::prelude::*;
     use serde_json::json;
+    use wasm_bindgen_test::wasm_bindgen_test as test;
 
     use super::{
         IslandRegistry, PAGE_SOURCE, hydrate_document_global, hydrate_root_with_json, hydrate_slot,

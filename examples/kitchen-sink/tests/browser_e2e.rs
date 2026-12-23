@@ -2,9 +2,10 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use frosh::poem::listener::{Acceptor, Listener, TcpListener};
+use frosh::serde_json::Value;
 use frosh_cli::{BuildConfig, SystemRunner, run_build};
 use kitchen_sink::app::build_kitchen_sink_app;
 
@@ -30,6 +31,45 @@ fn write_silent_wav(path: &Path) -> std::io::Result<()> {
     fs::write(path, &header)?;
     let file = fs::File::options().write(true).open(path)?;
     file.set_len(header.len() as u64 + u64::from(DATA_LEN))
+}
+
+/// A crate that gets a module `wasm_tests` must be added, or its tests never run.
+const WASM_TESTED: [&str; 2] = ["frosh-core", "frosh-client"];
+
+fn build_wasm_tests(out_dir: &Path) {
+    let output = Command::new(env!("CARGO"))
+        .args(["test", "--no-run", "--lib"])
+        .args(["--target", "wasm32-unknown-unknown"])
+        .args(["--message-format", "json-render-diagnostics"])
+        .args(WASM_TESTED.map(|name| format!("--package={name}")))
+        .current_dir(manifest_dir())
+        .stderr(Stdio::inherit())
+        .output()
+        .expect("spawn cargo");
+    assert!(output.status.success(), "the WASM tests must compile");
+    let messages = String::from_utf8(output.stdout).unwrap();
+    let messages = messages
+        .lines()
+        .map(|line| frosh::serde_json::from_str::<Value>(line).unwrap());
+    let binaries: Vec<_> = messages
+        .filter_map(|message| message["executable"].as_str().map(PathBuf::from))
+        .collect();
+    assert_eq!(binaries.len(), WASM_TESTED.len(), "{binaries:?}");
+    for name in WASM_TESTED {
+        let file_name = format!("{}-", name.replace('-', "_"));
+        let is_of_crate = |path: &&PathBuf| {
+            let file = path.file_name().unwrap().to_string_lossy();
+            file.starts_with(&file_name)
+        };
+        let status = Command::new("wasm-bindgen")
+            .arg(binaries.iter().find(is_of_crate).unwrap())
+            .args(["--target", "web", "--no-typescript", "--out-name", "tests"])
+            .arg("--out-dir")
+            .arg(out_dir.join(name))
+            .status()
+            .expect("spawn wasm-bindgen");
+        assert!(status.success(), "wasm-bindgen failed for {name}");
+    }
 }
 
 // [spec:frosh:req:kitchen-sink.browser-e2e/test]
@@ -73,6 +113,7 @@ async fn live_frosh_build_and_headless_chrome_e2e() {
     );
 
     write_silent_wav(&dist_dir.join("assets/silence.wav")).unwrap();
+    build_wasm_tests(&dist_dir.join("assets/wasm-tests"));
 
     let acceptor = TcpListener::bind("127.0.0.1:0")
         .into_acceptor()
@@ -97,8 +138,9 @@ async fn live_frosh_build_and_headless_chrome_e2e() {
         Command::new("node")
             .arg(&script)
             .arg(&base_url)
+            .args(WASM_TESTED)
             .output()
-            .expect("spawn node browser.test.mjs")
+            .expect("spawn node browser_e2e.mjs")
     })
     .await
     .unwrap();

@@ -221,6 +221,7 @@ mod wasm_tests {
     use frosh_core::slot::SlotHost;
     use wasm_bindgen::JsCast;
     use wasm_bindgen::closure::Closure;
+    use wasm_bindgen_test::wasm_bindgen_test as test;
     use web_sys::{Document, Element, Event, EventInit};
 
     use super::{IslandSlots, IslandSource, retarget_slot_events};

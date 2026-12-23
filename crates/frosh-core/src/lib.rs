@@ -53,7 +53,7 @@ pub fn CsrfInput(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::island::{FroshPageState, escape_json_for_script};
     use super::{CsrfInput, IS_BROWSER};

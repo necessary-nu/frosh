@@ -252,7 +252,7 @@ pub fn inject_head_into_document(html: String) -> String {
     edits.finish().unwrap_or(page)
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use dioxus::prelude::*;
     use serde_json::json;

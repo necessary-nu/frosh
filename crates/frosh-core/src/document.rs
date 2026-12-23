@@ -44,7 +44,7 @@ pub fn unwrap_document_element(html: String) -> String {
     edits.finish().unwrap_or(html)
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::unwrap_document_element;
 

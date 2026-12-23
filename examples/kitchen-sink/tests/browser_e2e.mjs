@@ -6,9 +6,10 @@ import path from "node:path";
 
 import * as labChecks from "./lab_e2e.mjs";
 import { checkNavigation } from "./navigation.mjs";
+import { checkWasmTests } from "./wasm_tests.mjs";
 
-const BASE_URL = process.argv[2];
-assert.ok(BASE_URL, "usage: node browser.test.mjs <base_url>");
+const [BASE_URL, ...WASM_TESTED] = process.argv.slice(2);
+assert.ok(BASE_URL, "usage: node browser_e2e.mjs <base_url> [<crate with WASM tests> ...]");
 
 const CHROME_BIN =
   process.env.CHROME_BIN ||
@@ -152,6 +153,8 @@ try {
       errors.push(`LogError: ${ev.entry.text}`);
     }
   });
+
+  await checkWasmTests(cdp, BASE_URL, WASM_TESTED);
 
   await cdp.send("Page.navigate", { url: `${BASE_URL}/` });
 

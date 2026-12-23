@@ -192,6 +192,7 @@ mod wasm_tests {
     use dioxus::html::RenderedElementBacking;
     use dioxus::prelude::MountedData;
     use frosh_core::head::HeadHost;
+    use wasm_bindgen_test::wasm_bindgen_test as test;
     use web_sys::Element;
 
     use super::{DocumentHead, HeadMirror};

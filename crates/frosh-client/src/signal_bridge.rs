@@ -69,8 +69,9 @@ pub(crate) fn install_signal_bridge() {
 }
 
 #[cfg(test)]
-mod tests {
+mod wasm_tests {
     use frosh_core::island::FroshPageState;
+    use wasm_bindgen_test::wasm_bindgen_test as test;
 
     use crate::registry::{IslandRegistry, install_global_registry};
 

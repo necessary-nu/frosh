@@ -352,6 +352,7 @@ assertions (
     {id app.no-fallback-body-buffer, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:02:22.344247Z}
     {id app.redirect-encoding, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:33:50.097927Z}
     {id assets.disk-hash-cache, kind @complete, author "brendan@necessary.nu", at 2026-12-21T16:55:56.641504Z}
+    {id assets.manifest-link-circles, kind @complete, author "brendan@necessary.nu", at 2026-12-23T20:18:40.1576Z}
     {id assets.mime-types, kind @complete, author "brendan@necessary.nu", at 2026-12-23T17:43:10.772867Z}
     {id assets.shared-manifest-boot, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:04:36.674852Z}
     {id assets.static-fallthrough, kind @complete, author "brendan@necessary.nu", at 2026-12-23T17:37:20.378552Z}

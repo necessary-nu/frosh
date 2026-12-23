@@ -79,6 +79,12 @@
 > the response MUST include
 > `Cache-Control: public, max-age=31536000, immutable`.
 
+> [spec:frosh:req:assets.locked-files]
+> `AssetManifest::from_dir` MUST hash the files that `static_files()` serves
+> from the directory, under the paths they have there. It MUST leave out
+> symbolic links that lead out of the directory, to nothing, or to a
+> directory they lie in, without failing for the other files.
+
 > [spec:frosh:req:assets.hashed-names]
 > When the file name in a request to `static_files()` has the content hash
 > of the served file as one of its dot-separated parts, as in the

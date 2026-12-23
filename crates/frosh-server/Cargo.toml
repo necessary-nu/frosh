@@ -33,6 +33,7 @@ tokio-stream.workspace = true
 tracing.workspace = true
 unicode-normalization = { workspace = true, optional = true }
 url.workspace = true
+walkdir.workspace = true
 
 [dev-dependencies]
 poem = { workspace = true, features = ["test"] }

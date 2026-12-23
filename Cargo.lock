@@ -1163,6 +1163,7 @@ dependencies = [
  "tracing",
  "unicode-normalization",
  "url",
+ "walkdir",
 ]
 
 [[package]]

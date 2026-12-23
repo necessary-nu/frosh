@@ -3,10 +3,11 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{MAIN_SEPARATOR, Path};
 use std::sync::Arc;
 
 use frosh_core::html_scan::{Edits, Token, Tokens};
+use walkdir::WalkDir;
 
 use crate::assets::{EmbeddedAssets, content_hash};
 use crate::base_path::BasePath;
@@ -219,17 +220,28 @@ fn srcset_descriptors_len(text: &str) -> usize {
     end.unwrap_or(text.len())
 }
 
+// [spec:frosh:req:assets.locked-files]
 fn collect_hashes(root: &Path, dir: &Path, out: &mut HashMap<String, String>) -> io::Result<()> {
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
+    let real_root = fs::canonicalize(root)?;
+    let mut entries = WalkDir::new(dir).follow_links(true).into_iter();
+    while let Some(entry) = entries.next() {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(err) => match err.io_error().map(io::Error::kind) {
+                // A link in a circle, or to nothing.
+                None | Some(io::ErrorKind::NotFound) => continue,
+                Some(_) => return Err(err.into()),
+            },
+        };
         let path = entry.path();
-        if path.is_dir() {
-            collect_hashes(root, &path, out)?;
-        } else if path.is_file() {
-            let bytes = fs::read(&path)?;
-            let rel = path.strip_prefix(root).unwrap_or(&path);
-            let url = format!("/{}", rel.to_string_lossy().replace('\\', "/"));
-            out.insert(url, content_hash(&bytes));
+        if entry.path_is_symlink() && !fs::canonicalize(path)?.starts_with(&real_root) {
+            if entry.file_type().is_dir() {
+                entries.skip_current_dir();
+            }
+        } else if entry.file_type().is_file() {
+            let rel = path.strip_prefix(root).unwrap_or(path).to_string_lossy();
+            let url = format!("/{}", rel.replace(MAIN_SEPARATOR, "/"));
+            out.insert(url, content_hash(&fs::read(path)?));
         }
     }
     Ok(())
@@ -599,6 +611,47 @@ mod tests {
                 if found != expected {
                     return Err(format!("expected {expected}\n     got {found}"));
                 }
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:assets.locked-files/test]
+    #[cfg(unix)]
+    #[test]
+    fn only_servable_files_are_locked() -> Result<(), String> {
+        struct Report {
+            locked: Vec<String>,
+        }
+
+        fn produce() -> Report {
+            use std::os::unix::fs::symlink;
+
+            let dir = std::env::temp_dir().join(format!("frosh-locks-{}", std::process::id()));
+            std::fs::create_dir_all(dir.join("static/icons")).unwrap();
+            std::fs::write(dir.join("static/icons/logo.svg"), "<svg/>").unwrap();
+            std::fs::write(dir.join("secret.txt"), "secret").unwrap();
+            for (target, link) in [
+                (".", "icons/circle"),
+                ("icons", "images"),
+                ("../secret.txt", "secret.txt"),
+                ("..", "outside"),
+                ("me@host.1:2", ".#logo.svg"),
+            ] {
+                symlink(target, dir.join("static").join(link)).unwrap();
+            }
+            let manifest = AssetManifest::from_dir(&dir.join("static")).unwrap();
+            let _ = std::fs::remove_dir_all(&dir);
+            let mut locked: Vec<String> = manifest.iter().map(|(url, _)| url.clone()).collect();
+            locked.sort();
+            Report { locked }
+        }
+
+        fn assert_report(Report { locked }: Report) -> Result<(), String> {
+            if locked != ["/icons/logo.svg", "/images/logo.svg"] {
+                return Err(format!("expected one file under two names: {locked:?}"));
             }
             Ok(())
         }

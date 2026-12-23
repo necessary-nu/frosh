@@ -3507,12 +3507,27 @@ children (
                 id assets.manifest-link-circles
                 title "Ignore link circles when locking static files"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-23T19:52:05.742619Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "AssetManifest::from_dir (crates/frosh-server/src/fingerprint.rs) follows symbolic link circles: one link gave 32 URLs for one file. Walk static/ as frosh_build::published_files does."
+                    }
+
+                    {
+                        at 2026-12-23T20:13:33.153518Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-23T20:18:40.1576Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

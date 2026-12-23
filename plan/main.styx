@@ -2914,12 +2914,27 @@ children (
                 id security.ip-filter-mapped-v4
                 title "Match IPv4 rules against IPv4-mapped IPv6 peers in ip_filter"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-23T16:57:56.911062Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "High severity: deny list bypass.\ncrates/frosh-server/src/security/ip_filter.rs IpNet::contains compares address families as they arrive. On a `[::]` listener an IPv4 client is ::ffff:a.b.c.d, so `deny 127.0.0.1/32` answered 200 (403 on a 127.0.0.1 listener). Canonicalise both the peer and the rule with IpAddr::to_canonical."
+                    }
+
+                    {
+                        at 2026-12-23T17:10:56.996606Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan worktree)"
+                    }
+
+                    {
+                        at 2026-12-23T17:38:28.168206Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

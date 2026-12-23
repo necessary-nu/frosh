@@ -14,7 +14,7 @@ impl ConnectionInfo {
         let peer_ip = req
             .remote_addr()
             .as_socket_addr()
-            .map(|addr| addr.ip().to_string());
+            .map(|addr| addr.ip().to_canonical().to_string());
         let direct_scheme = {
             let s = req.scheme().as_str();
             if s.is_empty() { "http" } else { s }.to_owned()
@@ -65,7 +65,7 @@ fn select_forwarded_ip<'a>(entries: impl DoubleEndedIterator<Item = &'a str>) ->
     let mut rightmost_valid: Option<IpAddr> = None;
     for raw in entries.rev() {
         let candidate = strip_ip_port(raw.trim());
-        let Ok(ip) = candidate.parse::<IpAddr>() else {
+        let Ok(ip) = candidate.parse::<IpAddr>().map(|ip| ip.to_canonical()) else {
             continue;
         };
         if rightmost_valid.is_none() {
@@ -275,6 +275,52 @@ mod tests {
             if direct_forwarded_ip != "2001:db8::1" {
                 return Err(format!(
                     "expected 2001:db8::1 from Forwarded header, got {direct_forwarded_ip}"
+                ));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:security.ip-filter+1/test]
+    #[test]
+    fn mapped_addresses_resolve_to_their_ipv4_form() -> Result<(), String> {
+        struct Report {
+            direct_peer: Option<String>,
+            behind_mapped_proxy: Option<String>,
+        }
+
+        fn produce() -> Report {
+            let peer = Some("::ffff:192.0.2.7".parse().unwrap());
+            let resolve = |head, trust_proxy| {
+                let request = crate::security::received_request(head, peer, ());
+                super::ConnectionInfo::from_request(&request, trust_proxy).remote_addr
+            };
+            Report {
+                direct_peer: resolve(poem::http::Request::get("/"), false),
+                behind_mapped_proxy: resolve(
+                    poem::http::Request::get("/")
+                        .header("x-forwarded-for", "203.0.113.9, ::ffff:10.0.0.1"),
+                    true,
+                ),
+            }
+        }
+
+        fn assert_report(
+            Report {
+                direct_peer,
+                behind_mapped_proxy,
+            }: Report,
+        ) -> Result<(), String> {
+            if direct_peer.as_deref() != Some("192.0.2.7") {
+                return Err(format!(
+                    "expected the peer's IPv4 form, got {direct_peer:?}"
+                ));
+            }
+            if behind_mapped_proxy.as_deref() != Some("203.0.113.9") {
+                return Err(format!(
+                    "a mapped private proxy must not pass for the client, got {behind_mapped_proxy:?}"
                 ));
             }
             Ok(())

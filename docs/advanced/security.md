@@ -76,6 +76,9 @@ let app = App::<AppState>::new()
     .with(ip_filter(filter));
 ```
 
+- IPv4 rules also cover IPv4 clients of a dual-stack listener such as `[::]:8000`, which arrive as `::ffff:a.b.c.d`. IPv6 rules, `::/0` included, match IPv6 clients only.
+- A client whose address is unknown gets `403`, even from a filter that only denies. That happens on a Unix socket without `trust_proxy`, and in `test_client()` requests that send no `X-Forwarded-For`.
+
 ## Trailing-Slash Canonicalization (`trailing_slashes`)
 
 Enforce consistent URLs with permanent (`301`) or custom redirects:

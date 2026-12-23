@@ -16,10 +16,13 @@
 > `Content-Security-Policy-Report-Only`) headers and support per-request
 > cryptographic nonces exposed via `ctx.csp_nonce()`.
 
-> [spec:frosh:req:security.ip-filter]
+> [spec:frosh:req:security.ip-filter+1]
 > `ip_filter(IpFilterConfig)` MUST enforce IP and CIDR allowlist and
 > denylist rules against the client IP resolved by `Context::info`,
-> respecting `App::trust_proxy`.
+> respecting `App::trust_proxy`. An IPv4-mapped IPv6 address
+> (`::ffff:a.b.c.d`), in a rule or as the client, MUST be judged as the
+> IPv4 address it carries, and a client whose address is unknown MUST be
+> refused by an allowlist and by a denylist.
 
 > [spec:frosh:req:security.trailing-slashes]
 > `trailing_slashes(TrailingSlash::Always | TrailingSlash::Never)` MUST

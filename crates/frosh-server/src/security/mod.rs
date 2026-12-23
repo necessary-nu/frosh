@@ -47,6 +47,25 @@ pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
+/// A request as the server hands it over: `TestClient` leaves the peer
+/// address and the original URI unset.
+#[cfg(test)]
+pub(crate) fn received_request(
+    head: poem::http::request::Builder,
+    peer: Option<std::net::IpAddr>,
+    body: impl Into<poem::Body>,
+) -> poem::Request {
+    use poem::http::uri::Scheme;
+    use poem::web::{LocalAddr, RemoteAddr};
+
+    let (parts, ()) = head.body(()).unwrap().into_parts();
+    let remote = peer.map_or_else(RemoteAddr::default, |ip| {
+        RemoteAddr(std::net::SocketAddr::new(ip, 40_000).into())
+    });
+    let parts = poem::RequestParts::from((parts, LocalAddr::default(), remote, Scheme::HTTP));
+    poem::Request::from_parts(parts, body.into())
+}
+
 #[cfg(test)]
 mod tests {
     use poem::http::{Method, StatusCode, header};
@@ -180,7 +199,7 @@ mod tests {
         );
     }
 
-    // [spec:frosh:req:security.ip-filter/test]
+    // [spec:frosh:req:security.ip-filter+1/test]
     #[tokio::test]
     async fn ip_filter_enforces_cidr_allow_and_deny() {
         let cfg = IpFilterConfig::default()

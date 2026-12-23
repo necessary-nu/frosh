@@ -127,13 +127,15 @@
 > other signal shares: not one inside a `Slot`, in another boundary of a
 > streamed page, or in another response.
 
-> [spec:frosh:req:islands.signal-lifetime]
-> A signal that an island has MUST keep its value for as long as the island
-> is on the page, even while none of its components is bound to the signal.
-> When a client navigation has removed the last island that has an unnamed
-> signal, the Rust and the JS signal hub MUST drop it. A signal inside the
-> value of another counts as belonging to whatever has the other. Named
-> signals MUST stay.
+> [spec:frosh:req:islands.signal-lifetime+1]
+> A signal that an island or the content of its slots has MUST keep its value
+> for as long as the island is on the page, even while no component is bound
+> to the signal or the slot is closed. When a client navigation has removed
+> the last such island of an unnamed signal, the Rust and the JS signal hub
+> MUST drop it. The JS hub MAY drop one that no JS island on the page has, and
+> MUST then take the live value from the Rust hub when a slot opens. A signal
+> inside the value of another counts as belonging to whatever has the other.
+> Named signals MUST stay.
 
 > [spec:frosh:def:islands.control-flow-helpers]
 > `<If>` and `<Each>` are built-in reactive helper islands that subscribe

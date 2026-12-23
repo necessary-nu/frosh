@@ -29,9 +29,9 @@ pub use signal::{Each, If, IslandSignal};
 #[cfg(not(target_arch = "wasm32"))]
 pub use signal_hub::with_live_signals;
 pub use signal_hub::{
-    hold_signal, read_hub_signal, replace_signals_from_state, seed_signals_from_state,
+    SignalHold, read_hub_signal, replace_signals_from_state, seed_signals_from_state,
     set_external_signal_notifier, subscribe_hub_signal, subscribe_hub_signal_with_id,
-    unsubscribe_hub_signal, write_hub_signal, write_hub_signal_from_external,
+    unsubscribe_hub_signal, with_live_values, write_hub_signal, write_hub_signal_from_external,
 };
 pub use slot::{Slot, SlotView};
 

@@ -115,6 +115,26 @@ export async function checkSlotsAcrossNavigation(cdp, base) {
   await waitForText(cdp, "aside p", "aside one", "a slot of an island that outlived its page");
 }
 
+export async function checkSignalsOfClosedSlots(cdp, base) {
+  await open(cdp, `${base}/lab/pages/one`);
+  const trigger = "aside [data-frosh-island=SignalTrigger]";
+  const probe = "aside [data-frosh-js-island] button";
+  await click(cdp, "aside button");
+  await waitForText(cdp, probe, "JS: 1", "a signal in an opened slot");
+  await click(cdp, `${trigger} button`);
+  await waitForText(cdp, probe, "JS: 2", "a write in a slot");
+  await click(cdp, "aside button");
+  await cdp.waitFor(`document.querySelector("aside p") === null`, "the slot to close");
+
+  await click(cdp, "#to-two");
+  await waitForText(cdp, "#region h1", "two", "navigation with a closed slot");
+  await click(cdp, "aside button");
+  await waitForText(cdp, trigger, "Bump (2)", "the signal in a slot closed during a navigation");
+  await waitForText(cdp, probe, "JS: 2", "the same signal in a JS island");
+  await click(cdp, probe);
+  await waitForText(cdp, trigger, "Bump (3)", "a JS write in the reopened slot");
+}
+
 export async function checkFailingIslands(cdp, base) {
   await cdp.send("Page.navigate", { url: `${base}/lab/failures` });
   const gauge = "#sound [data-frosh-island=Gauge]";

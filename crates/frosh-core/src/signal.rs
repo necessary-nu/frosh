@@ -476,7 +476,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:islands.signal-lifetime/test]
+    // [spec:frosh:req:islands.signal-lifetime+1/test]
     #[test]
     fn a_kept_island_keeps_unbound_signals() -> Result<(), String> {
         struct Report {

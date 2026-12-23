@@ -11,6 +11,7 @@ use std::rc::Rc;
 use dioxus::prelude::MountedData;
 use frosh_core::island::FroshPageState;
 use frosh_core::slot::SlotHost;
+use frosh_core::{SignalHold, with_live_values};
 use wasm_bindgen::JsCast;
 use web_sys::{Document, Element, HtmlTemplateElement, NodeList};
 
@@ -152,7 +153,23 @@ fn find_templates(templates: Option<NodeList>) -> SlotTemplates {
     found
 }
 
-pub(crate) struct IslandSlots(pub(crate) Rc<IslandSource>);
+/// It holds the signals of the whole response, because the islands in a closed
+/// slot, which are not on the page, may have any of them.
+pub(crate) struct IslandSlots {
+    source: Rc<IslandSource>,
+    signals: RefCell<SignalHold>,
+}
+
+impl IslandSlots {
+    pub(crate) fn new(source: Rc<IslandSource>) -> Self {
+        let signals = RefCell::new(SignalHold::new(source.state().signals.keys()));
+        Self { source, signals }
+    }
+
+    pub(crate) fn release_signals(&self) {
+        self.signals.replace(SignalHold::default());
+    }
+}
 
 // [spec:frosh:req:islands.slot-reviver+1]
 impl SlotHost for IslandSlots {
@@ -163,7 +180,7 @@ impl SlotHost for IslandSlots {
         if target.has_child_nodes() {
             return;
         }
-        let Some(template) = self.0.slots.borrow().get(&slot_id).cloned() else {
+        let Some(template) = self.source.slots.borrow().get(&slot_id).cloned() else {
             return;
         };
         let Ok(content) = template.content().clone_node_with_deep(true) else {
@@ -172,9 +189,13 @@ impl SlotHost for IslandSlots {
         if target.append_child(&content).is_err() {
             return;
         }
-        crate::registry::hydrate_slot(target, &self.0);
+        crate::registry::hydrate_slot(target, &self.source);
+        // A boundary may have brought more signals since the last time.
+        let signals = SignalHold::new(self.source.state().signals.keys());
+        self.signals.replace(signals);
         if let Ok(Some(_)) = target.query_selector("[data-frosh-js-island]")
-            && let Ok(state) = frosh_core::serde_json::to_string(&*self.0.state())
+            && let Ok(state) =
+                frosh_core::serde_json::to_string(&with_live_values(&self.source.state()))
         {
             hydrate_js_islands(target, &state);
         }
@@ -231,7 +252,7 @@ mod wasm_tests {
         fn produce() -> Report {
             let (document, holder) = page();
             holder.set_inner_html("<template data-frosh-slot=\"3\"><p>mine</p></template>");
-            let slots = IslandSlots(IslandSource::read(&document, FroshPageState::default()));
+            let slots = IslandSlots::new(IslandSource::read(&document, FroshPageState::default()));
             holder.set_inner_html("<template data-frosh-slot=\"3\"><p>other</p></template>");
 
             let element = document.create_element("div").unwrap();
@@ -267,6 +288,54 @@ mod wasm_tests {
         assert_report(produce())
     }
 
+    // [spec:frosh:req:islands.signal-lifetime+1/test]
+    #[test]
+    fn slots_hold_signals_until_the_island_goes() -> Result<(), String> {
+        struct Report {
+            while_mounted: Option<i32>,
+            after_unmount: Option<i32>,
+        }
+
+        fn produce() -> Report {
+            let (document, holder) = page();
+            holder.set_inner_html("<template data-frosh-slot=\"0\"></template>");
+            let id = frosh_core::IslandSignal::new(1).id().to_owned();
+            let mut state = FroshPageState::default();
+            state.signals.insert(id.clone(), 1.into());
+            frosh_core::seed_signals_from_state(&state);
+
+            let slots = IslandSlots::new(IslandSource::read(&document, state));
+            let element = document.create_element("div").unwrap();
+            slots.fill(0, &MountedData::new(Target(element)));
+            frosh_core::replace_signals_from_state(&FroshPageState::default());
+            let while_mounted = frosh_core::read_hub_signal(&id);
+            slots.release_signals();
+            frosh_core::replace_signals_from_state(&FroshPageState::default());
+            holder.remove();
+            Report {
+                while_mounted,
+                after_unmount: frosh_core::read_hub_signal(&id),
+            }
+        }
+
+        fn assert_report(
+            Report {
+                while_mounted,
+                after_unmount,
+            }: Report,
+        ) -> Result<(), String> {
+            if while_mounted != Some(1) {
+                return Err(format!("a closed slot lost its signal: {while_mounted:?}"));
+            }
+            if let Some(value) = after_unmount {
+                return Err(format!("nothing has this signal: {value}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
     // [spec:frosh:req:ssr.streaming-late-content/test]
     #[test]
     fn closed_slots_take_late_content() -> Result<(), String> {
@@ -291,7 +360,7 @@ mod wasm_tests {
             });
             source.extend(&document, state);
 
-            let slots = IslandSlots(Rc::clone(&source));
+            let slots = IslandSlots::new(Rc::clone(&source));
             let filled = [0, 1].map(|id| {
                 let element = document.create_element("div").unwrap();
                 slots.fill(id, &MountedData::new(Target(element.clone())));

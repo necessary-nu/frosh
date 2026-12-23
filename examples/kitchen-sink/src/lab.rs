@@ -86,6 +86,7 @@ fn failures_page() -> Element {
 
 fn slot_navigation_page(name: &str) -> Element {
     let first = if name == "one" { 100 } else { 200 };
+    let count = IslandSignal::new(1);
     rsx! {
         nav { "f-client-nav": "true",
             a { id: "to-two", href: "/lab/pages/two", "Two" }
@@ -93,7 +94,11 @@ fn slot_navigation_page(name: &str) -> Element {
         aside {
             Disclosure {
                 start_open: false,
-                body: Slot::from_element(rsx! { p { "aside {name}" } }),
+                body: Slot::from_element(rsx! {
+                    p { "aside {name}" }
+                    JsIsland { module: "/signal-probe.js", props: json!({ "signal": count }) }
+                    SignalTrigger { shared: count }
+                }),
             }
         }
         section { id: "region",
@@ -375,6 +380,38 @@ mod tests {
                 return Err(format!(
                     "{waiting} placeholders, {in_templates} of them in templates, {arrived} arrivals"
                 ));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    // [spec:frosh:req:islands.signal-sync+1/test]
+    #[tokio::test]
+    async fn closed_slots_send_their_signals() -> Result<(), String> {
+        struct Report {
+            page: String,
+        }
+
+        async fn produce() -> Report {
+            let client = build_kitchen_sink_app(Path::new("static"), None, None).test_client();
+            let body = client.get("/lab/pages/one").send().await.0.into_body();
+            Report {
+                page: body.into_string().await.unwrap(),
+            }
+        }
+
+        fn assert_report(Report { page }: Report) -> Result<(), String> {
+            let shown = page.split("<template").next().unwrap_or_default();
+            if shown.contains("Bump (1)") || !page.contains("Bump (1)") {
+                return Err(format!(
+                    "the slot must be closed, and in a template: {page}"
+                ));
+            }
+            let signals = page.split(r#""signals":{"sig_"#).nth(1);
+            if !signals.is_some_and(|signals| signals[16..].starts_with("\":1}")) {
+                return Err(format!("the page lacks the closed slot's signal: {page}"));
             }
             Ok(())
         }

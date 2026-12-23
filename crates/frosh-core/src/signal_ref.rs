@@ -124,7 +124,7 @@ pub fn from_wire(value: &mut Value) {
     }
 }
 
-pub fn collect_signal_ids(value: &Value, ids: &mut HashSet<String>) {
+pub(crate) fn collect_signal_ids(value: &Value, ids: &mut HashSet<String>) {
     match value {
         Value::Array(items) => {
             for item in items {

@@ -585,9 +585,9 @@ function createSignalHub(env = globalThis) {
     }
   };
 
-  // No later response can ask for an unnamed signal of this page again, so it
-  // stays only while something on the page can still reach it.
-  // [spec:frosh:req:islands.signal-lifetime]
+  // No later response can ask for an unnamed signal of this page again. If a
+  // closed slot still needs one, WASM sends its value when the slot opens.
+  // [spec:frosh:req:islands.signal-lifetime+1]
   const dropUnusedSignals = (sentIds) => {
     const used = new Set(sentIds);
     for (const id of values.keys()) {

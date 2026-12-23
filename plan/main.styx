@@ -2438,6 +2438,27 @@ children (
                         kind @note
                         text "Medium severity.\nFrom the external security review of 2026-12-23. Not confirmed when filed: reproduce it before fixing.\ncrates/frosh-server/src/assets.rs: concurrent requests for an uncached large file each read all of it to hash it; reaching 4096 entries clears the whole cache; a file replaced between the metadata, hash and open steps is served under the wrong hash; the .br and .gz siblings are not checked against the original. crates/frosh-server/src/compression.rs: 4 KiB chunks never reach the 16 KiB threshold for the blocking pool, so large streams compress on async workers. Share one hash computation per file, evict instead of clearing, and read everything from one open file."
                     }
+
+                    {
+                        at 2026-12-23T17:59:02.923254Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Also found while fixing assets.hashed-filename-cache: a stale app.js.br left beside a changed app.js is served as immutable for a matching __frosh hash, because siblings are never compared with the original. Hashed bundler chunks (chunk-*.js) and wasm-bindgen snippets are still revalidated on every load; give them immutable caching where their name carries their hash."
+                    }
+                )
+            }
+
+            {
+                id assets.range-requests
+                title "Answer Range requests for static files"
+                kind @feat
+                log (
+                    {
+                        at 2026-12-23T17:59:02.809601Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Medium severity. static_files ignores Range and always sends the whole file with 200. Safari needs byte ranges to play audio and video at all, and seeking in other browsers restarts the download. Support single ranges with 206, Content-Range and Accept-Ranges, 416 for a range outside the file, and If-Range with the ETag; a request for several ranges may get the whole file. Never combine a range with a compressed sibling: the range refers to the encoded bytes."
+                    }
                 )
             }
         )

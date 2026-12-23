@@ -113,6 +113,7 @@ derived_priorities (
     {id assets.hashed-filename-cache, priority 0, derived_at 2026-12-23T16:58:23.46441Z}
     {id assets.mime-types, priority 0, derived_at 2026-12-23T16:58:23.46441Z}
     {id assets.precompressed, priority 0, derived_at 2026-12-10T11:20:04.33965Z}
+    {id assets.range-requests, priority 0, derived_at 2026-12-23T17:59:17.242519Z}
     {id assets.scss, priority 6, derived_at 2026-12-06T19:25:38.471705Z}
     {id assets.shared-manifest-boot, priority 6, derived_at 2026-12-21T16:05:56.056638Z}
     {id assets.static-fallthrough, priority 0, derived_at 2026-12-23T16:58:23.46441Z}

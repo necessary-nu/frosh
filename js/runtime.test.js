@@ -686,12 +686,58 @@ async function postIsSentOnce(navigationApi, t) {
   detach();
 }
 
+// [spec:frosh:req:partials.navigation-order/test]
+async function lateResponseIsIgnored(navigationApi) {
+  const { doc, frame, link: slowLink } = createInnerFrameDoc();
+  const fastLink = el("a", { href: "/fast" });
+  frame.appendChild(fastLink);
+  const answers = new Map();
+  const browser = createBrowser(doc, {
+    url: "/ledger",
+    navigationApi,
+    parseFragment: parseMiniFragment,
+    respond: (url) => new Promise((resolve) => answers.set(url, resolve)),
+  });
+  const detach = installClientNav(browser.env);
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const answer = async (url) => {
+    answers.get(url)(htmlResponse(region(`<p>${url}</p>`)));
+    await settle();
+  };
+  const shown = () => [browser.address(), regionText(frame), _froshIndicator.value];
+
+  void browser.click(slowLink);
+  void browser.click(fastLink);
+  await answer("/ledger/drafts/7");
+  assert.deepEqual(shown(), ["/ledger", "/ledger", true], "still waiting for /fast");
+  await answer("/fast");
+  assert.deepEqual(shown(), ["/fast", "/fast", false]);
+
+  void browser.traverse(-1);
+  await settle();
+  void browser.traverse(1);
+  await settle();
+  await answer("/fast");
+  await answer("/ledger");
+  assert.deepEqual(shown(), ["/fast", "/fast", false], "a traversal's late response");
+
+  void browser.click(slowLink);
+  void browser.traverse(-1);
+  await settle();
+  await answer("/ledger");
+  await answer("/ledger/drafts/7");
+  assert.deepEqual(shown(), ["/ledger", "/ledger", false], "a traversal cancels a navigation");
+  assert.deepEqual([browser.pageLoads, browser.errors], [[], []]);
+  detach();
+}
+
 const eitherWay = {
   "a traversal swaps the page when f-client-nav is set below body": traversalSwapsBelowBody,
   "a page without client navigation leaves traversals alone": traversalIsLeftAlone,
   "a region whose name contains a colon is swapped": colonNamedRegionIsSwapped,
   "a response that cannot be swapped loads as a page": unswappableResponseLoads,
   "a POST is sent once whatever its answer": postIsSentOnce,
+  "a late response does not replace a newer page": lateResponseIsIgnored,
 };
 for (const [name, run] of Object.entries(eitherWay)) {
   test(`${name}, by the Navigation API`, (t) => run(true, t));

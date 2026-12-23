@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use frosh::poem::http::StatusCode;
 use frosh::prelude::*;
 
@@ -11,6 +13,8 @@ fn page(title: &str, body: Element) -> Element {
             a { id: "to-gone", href: "/nav/gone", "Gone" }
             a { id: "to-notes", href: "/nav/notes.txt", "Notes" }
             a { id: "to-bare", href: "/nav/bare", "Bare" }
+            a { id: "to-slow", href: "/nav/slow", "Slow" }
+            a { id: "to-fast", href: "/nav/fast", "Fast" }
         }
         main { "f-client-nav": "true",
             Partial { name: "nav:main", {body} }
@@ -42,6 +46,13 @@ pub fn add_navigation_routes(app: App<AppState>) -> App<AppState> {
         ctx.render(rsx! { h1 { "bare" } })
     })
     .post("/nav/refuse", |_ctx| async { "<refused>" })
+    .get("/nav/slow", |ctx| async move {
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        ctx.render(page("Slow", rsx! { h1 { "slow" } }))
+    })
+    .get("/nav/fast", |ctx| async move {
+        ctx.render(page("Fast", rsx! { h1 { "fast" } }))
+    })
 }
 
 #[cfg(test)]
@@ -51,29 +62,31 @@ mod tests {
     use crate::app::build_kitchen_sink_app;
 
     #[tokio::test]
-    async fn error_page_answers_with_its_region() -> Result<(), String> {
+    async fn navigation_pages_answer_with_their_region() -> Result<(), String> {
         struct Report {
-            status: u16,
-            html: String,
+            answers: Vec<(&'static str, u16, String)>,
         }
 
         async fn produce() -> Report {
             let client = build_kitchen_sink_app(Path::new("static"), None, None).test_client();
-            let request = client.get("/nav/error").header("frosh-partial", "true");
-            let response = request.send().await.0;
-            Report {
-                status: response.status().as_u16(),
-                html: response.into_body().into_string().await.unwrap(),
+            let mut answers = Vec::new();
+            for name in ["error", "slow", "fast"] {
+                let request = client.get(format!("/nav/{name}"));
+                let response = request.header("frosh-partial", "true").send().await.0;
+                let status = response.status().as_u16();
+                let html = response.into_body().into_string().await.unwrap();
+                answers.push((name, status, html));
             }
+            Report { answers }
         }
 
-        fn assert_report(Report { status, html }: Report) -> Result<(), String> {
-            if status != 500
-                || !html.contains("<!--frosh-partial:nav:main:replace--><h1>error</h1>")
-            {
-                return Err(format!(
-                    "expected a swappable error page, got {status}: {html}"
-                ));
+        fn assert_report(Report { answers }: Report) -> Result<(), String> {
+            for (name, status, html) in answers {
+                let region = format!("<!--frosh-partial:nav:main:replace--><h1>{name}</h1>");
+                let expected = if name == "error" { 500 } else { 200 };
+                if status != expected || !html.contains(&region) {
+                    return Err(format!("/nav/{name} cannot be swapped: {status} {html}"));
+                }
             }
             Ok(())
         }

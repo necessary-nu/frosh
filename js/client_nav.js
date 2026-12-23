@@ -22,8 +22,12 @@ function localUrl(raw, env) {
   }
 }
 
+let loadsInFlight = 0;
+
 // [spec:frosh:req:partials.indicator-and-active-links]
-function setLoading(doc, loading) {
+function countLoad(doc, change) {
+  loadsInFlight += change;
+  const loading = loadsInFlight > 0;
   _froshIndicator.value = loading;
   if (loading) doc.documentElement.setAttribute("data-frosh-loading", "true");
   else doc.documentElement.removeAttribute("data-frosh-loading");
@@ -48,17 +52,19 @@ function loadInFull(env, url) {
   }
 }
 
-async function requestPage(env, { targetUrl, partialUrl, method = "GET", body }) {
+async function requestPage(env, { targetUrl, partialUrl, method = "GET", body, signal }) {
   const { document: doc } = env;
-  setLoading(doc, true);
+  countLoad(doc, 1);
   try {
     const resp = await env.fetch(partialUrl || targetUrl, {
       method,
       body,
+      signal,
       headers: { "Frosh-Partial": "true" },
     });
     const isHtml = /^text\/html\s*(;|$)/i.test(resp.headers.get("content-type") || "");
     const html = isHtml ? await resp.text() : null;
+    signal?.throwIfAborted();
     const ownSite = localUrl(resp.url, env) !== null;
     return {
       resp,
@@ -67,7 +73,7 @@ async function requestPage(env, { targetUrl, partialUrl, method = "GET", body })
       swappable: isHtml && ownSite && hasMatchingRegion(doc, html),
     };
   } finally {
-    setLoading(doc, false);
+    countLoad(doc, -1);
   }
 }
 
@@ -78,22 +84,12 @@ function saveAsFile(env, blob, disposition) {
   link.click();
 }
 
-// Answers the page to show in place, or null when the browser has taken over.
-// [spec:frosh:req:partials.unswappable-responses]
-async function requestNavigation(env, request) {
-  const repeatable = request.method !== "POST";
-  let page;
-  try {
-    page = await requestPage(env, request);
-  } catch (err) {
-    if (repeatable) loadInFull(env, request.targetUrl);
-    else console.error("frosh: the form got no answer", err);
-    return null;
-  }
-  if (page.swappable) return page;
-
+// A page of its own for a response that has no region here, or null when the
+// browser shows it instead.
+async function openResponse(env, request, page) {
   const { resp } = page;
   if (resp.status === 204 || resp.status === 205) return null;
+  const repeatable = request.method !== "POST";
   if (repeatable || resp.redirected) {
     if (page.html === null) void resp.body?.cancel();
     // A redirected `f-partial` fetch says where the fragment went, not the page.
@@ -108,8 +104,26 @@ async function requestNavigation(env, request) {
     saveAsFile(env, await resp.blob(), disposition);
     return null;
   }
-  page.html ??= `<pre>${(await resp.text()).replace(/&/g, "&amp;").replace(/</g, "&lt;")}</pre>`;
-  return page;
+  const html =
+    page.html ??
+    `<pre>${(await resp.text()).replace(/&/g, "&amp;").replace(/</g, "&lt;")}</pre>`;
+  return { ...page, html };
+}
+
+// Answers the page to show in place, or null when there is none: the browser
+// has taken over, or `request.signal` was aborted by a newer navigation.
+// [spec:frosh:req:partials.unswappable-responses]
+// [spec:frosh:req:partials.navigation-order]
+async function requestNavigation(env, request) {
+  try {
+    const page = await requestPage(env, request);
+    return page.swappable ? page : await openResponse(env, request, page);
+  } catch (err) {
+    if (request.signal.aborted) return null;
+    if (request.method === "POST") console.error("frosh: the form got no answer", err);
+    else loadInFull(env, request.targetUrl);
+    return null;
+  }
 }
 
 // What `append` and `prepend` add to is gone with the old body.
@@ -126,10 +140,9 @@ function replaceBody(env, html) {
 }
 
 // [spec:frosh:req:partials.f-partial-and-transitions]
-async function showPage(env, page, { viewTransition, commit }) {
+async function showPage(env, page, viewTransition) {
   const { document: doc } = env;
   const swap = () => {
-    commit?.(page);
     if (!page.swappable) replaceBody(env, page.html);
     applyPartialResponse(doc, page.swappable ? page.html : withoutModes(page.html), env);
     updateActiveLinks(doc, page.url);
@@ -139,24 +152,6 @@ async function showPage(env, page, { viewTransition, commit }) {
   } else {
     swap();
   }
-}
-
-export async function performPartialNavigation(env, request) {
-  const page = await requestNavigation(env, request);
-  if (!page) return;
-  const commit = ({ url }) => env.history.pushState({ frosh: true }, "", url);
-  await showPage(env, page, { viewTransition: request.viewTransition, commit });
-}
-
-// The entry is already current when a traversal is seen, so a page that cannot
-// be swapped in is reloaded.
-async function restorePage(env, targetUrl) {
-  const page = await requestPage(env, { targetUrl }).catch(() => null);
-  if (!page?.swappable) {
-    loadInFull(env, null);
-    return;
-  }
-  await showPage(env, page, { viewTransition: isViewTransitionEnabled(env.document.body) });
 }
 
 // A traversal has no source element to read `f-client-nav` from, so the
@@ -191,6 +186,19 @@ export function installClientNav(env = globalThis) {
   const cleanups = [];
   const clientNavOnLoad = opensClientNav(doc);
 
+  // Counts the address changes. A traversal's comes before its response, which
+  // is stale once another has followed.
+  let visit = 0;
+
+  const restorePage = async (targetUrl) => {
+    visit += 1;
+    const mine = visit;
+    const page = await requestPage(env, { targetUrl }).catch(() => null);
+    if (mine !== visit) return;
+    if (page?.swappable) await showPage(env, page, isViewTransitionEnabled(doc.body));
+    else loadInFull(env, null);
+  };
+
   // Without a precommit handler the address changes before the response is
   // known to be usable; the events below do better.
   if (env.navigation && typeof env.NavigationPrecommitController === "function") {
@@ -206,7 +214,7 @@ export function installClientNav(env = globalThis) {
       if (event.navigationType === "traverse") {
         if (!isFroshEntry(event.destination.getState())) return;
         const { url } = event.destination;
-        event.intercept({ handler: () => restorePage(env, url) });
+        event.intercept({ handler: () => restorePage(url) });
         return;
       }
       // Another script's history.pushState or replaceState.
@@ -225,12 +233,14 @@ export function installClientNav(env = globalThis) {
             partialUrl,
             method: event.formData ? "POST" : "GET",
             body: event.formData || undefined,
+            signal: event.signal,
           });
-          if (!page) throw new DOMException("The browser loads this page itself", "AbortError");
+          if (!page) throw new DOMException("There is no page to swap in", "AbortError");
         },
         async handler() {
+          visit += 1;
           markCurrentEntry();
-          await showPage(env, page, { viewTransition });
+          await showPage(env, page, viewTransition);
         },
       });
     };
@@ -245,6 +255,17 @@ export function installClientNav(env = globalThis) {
     if (state) history.replaceState(state, "");
   }
 
+  let inFlight = null;
+  const navigate = async (request) => {
+    inFlight?.abort();
+    inFlight = new AbortController();
+    const page = await requestNavigation(env, { ...request, signal: inFlight.signal });
+    if (!page) return;
+    visit += 1;
+    history.pushState({ frosh: true }, "", page.url);
+    await showPage(env, page, request.viewTransition);
+  };
+
   const onClick = (event) => {
     if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
       return;
@@ -258,7 +279,7 @@ export function installClientNav(env = globalThis) {
     if (link.getAttribute("href").trim().startsWith("#")) return;
     if (link.getAttribute("target") === "_blank") return;
     event.preventDefault();
-    void performPartialNavigation(env, {
+    void navigate({
       targetUrl,
       partialUrl,
       viewTransition: isViewTransitionEnabled(link),
@@ -273,7 +294,7 @@ export function installClientNav(env = globalThis) {
     const partialUrl = partial ? localUrl(partial, env) : undefined;
     if (!targetUrl || partialUrl === null) return;
     event.preventDefault();
-    void performPartialNavigation(env, {
+    void navigate({
       targetUrl,
       partialUrl,
       method: (form.getAttribute("method") || "GET").toUpperCase(),
@@ -283,8 +304,8 @@ export function installClientNav(env = globalThis) {
   };
 
   const onPopState = (event) => {
-    if (!isFroshEntry(event.state)) return;
-    void restorePage(env, env.location.href);
+    inFlight?.abort();
+    if (isFroshEntry(event.state)) void restorePage(env.location.href);
   };
 
   doc.addEventListener("click", onClick);

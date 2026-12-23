@@ -39,6 +39,15 @@ async function walk(cdp, baseUrl) {
   await click("#refuse");
   await arrived("/nav/refuse", "<refused>", "a POST's plain text answer");
   assert.equal(await inPlace(), true, "a POST is not sent again to show its answer");
+
+  // The slow page answers after the fast one it was given up for.
+  await start();
+  await click("#to-slow");
+  await click("#to-fast");
+  await arrived("/nav/fast", "fast", "the newer of two navigations");
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  await arrived("/nav/fast", "fast", "a late response leaves the page alone");
+  assert.equal(await cdp.eval(`document.documentElement.hasAttribute("data-frosh-loading")`), false);
 }
 
 export async function checkNavigation(cdp, baseUrl) {

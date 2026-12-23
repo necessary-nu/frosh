@@ -36,6 +36,12 @@
 > the browser has already changed it, and the runtime reloads the page
 > instead.
 
+> [spec:frosh:req:partials.navigation-order]
+> Starting a navigation MUST cancel the one in progress, and a response
+> that arrives after a newer navigation has taken its place MUST NOT
+> change the page or the address. The loading state MUST last until no
+> request is in flight.
+
 > [spec:frosh:req:partials.swap-modes-and-head+3]
 > Upon receiving a partial response, `js/runtime.js` MUST update every
 > matching `<Partial>` region according to its `replace`, `append`, or

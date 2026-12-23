@@ -2225,12 +2225,22 @@ children (
                 id partials.navigation-order
                 title "Ignore a navigation's response once a newer one has started"
                 kind @fix
+                implements {
+                    runtime ([spec:frosh:req:partials.navigation-order])
+                }
                 log (
                     {
                         at 2026-12-23T17:07:02.664842Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "High severity.\njs/runtime.js performPartialNavigation does not abort. Click a slow link and then a fast one: the slow page replaces the fast one while the URL names the fast one. Pass the navigate event's signal to fetch, and check it before swapping."
+                    }
+
+                    {
+                        at 2026-12-23T18:00:48.712505Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
                     }
                 )
             }

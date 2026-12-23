@@ -5140,6 +5140,13 @@ children (
                         kind @note
                         text "The stale-assets warning looks only at island folders, so an edit to code that islands import from elsewhere in the crate is missed."
                     }
+
+                    {
+                        at 2026-12-23T21:43:43.87502Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
                 )
             }
         )

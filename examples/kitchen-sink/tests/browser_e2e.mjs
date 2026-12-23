@@ -180,6 +180,9 @@ try {
   const errors = cdp.errors;
 
   await cdp.send("Page.enable");
+  // A display that goes to sleep hides every page, and a hidden page neither
+  // reloads nor animates.
+  await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true });
   await cdp.send("Runtime.enable");
   await cdp.send("Log.enable");
 

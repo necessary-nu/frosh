@@ -118,6 +118,18 @@
 > middleware outside that point. An error they raise themselves MUST go
 > to the outer app's handlers, if any, and MUST NOT come back to them.
 
+> [spec:frosh:req:app.panics]
+> A panic in a handler, a middleware, a page, a layout or an error handler
+> MUST become a `500` error at the point of the middleware chain where it
+> happened, and be answered as any other error is: by the handlers of that
+> route or app, then by the outer app's, and by a plain `500` if none is
+> left. Neither the error nor the response may hold the panic's message,
+> which the panic hook prints. The log MUST name the method and path of the
+> request and MUST NOT repeat the message. A panic MUST NOT change how later
+> requests are answered, nor keep values of a request in memory. A boundary
+> of a streamed page whose future panics MUST keep its fallback. None of
+> this holds for a server built with `panic = "abort"`.
+
 > [spec:frosh:sem:app.layout-hooks]
 > Programmatic `App::app_wrapper` and `App::layout` hooks wrap rendered
 > page output from outermost (`app_wrapper`) through registered `layout`

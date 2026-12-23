@@ -111,7 +111,7 @@ pub async fn page(_ctx: Context<AppState>) -> Element {
 
 ### JS Islands Inside Rust Islands
 
-A Rust `#[island]` cannot render a `<JsIsland>` itself: the render panics with a message naming the module. Pass the JS island in a [`Slot`](islands.md#passing-server-rendered-children-slot--slotview) instead. It mounts when the Rust island shows the slot, and unmounts when the island hides it:
+A Rust `#[island]` cannot render a `<JsIsland>` itself: the page fails with a `500` error, and the server's output names the module. Pass the JS island in a [`Slot`](islands.md#passing-server-rendered-children-slot--slotview) instead. It mounts when the Rust island shows the slot, and unmounts when the island hides it:
 
 ```rust
 // src/islands/panel.rs

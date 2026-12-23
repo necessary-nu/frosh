@@ -110,6 +110,14 @@
 > it suspends in a boundary, the boundary MUST fail. Inside an island a
 > component MAY suspend: its fallback is sent and the browser resolves it.
 
+> [spec:frosh:req:ssr.failed-components]
+> A page MUST NOT be sent with a gap where a component panicked or returned
+> an error, in an island or outside of one. Unless an `ErrorBoundary` takes
+> the error, the request MUST fail with a `500` error, or with the status
+> and message of the component's `HttpError`, that reaches the app's error
+> handlers and is logged. If the component is in a boundary of a streamed
+> page, the boundary MUST fail.
+
 ## Context-Aware RSX Layouts & Handler-Page Pairing
 
 > [spec:frosh:req:ssr.context-layouts]

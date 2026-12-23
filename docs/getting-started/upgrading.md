@@ -55,6 +55,7 @@ frosh build
 - **An island with a key keeps its state and takes the new page's props.** It used to keep the old props, or to start over if it stood directly in the `<Partial>`. If new props should make a new island, [put them into the key](../concepts/partials.md#new-props-for-a-preserved-island). Islands in a slot that such an island shows need keys of their own to keep their state.
 - **The `<head>` follows the page.** What an earlier page put there goes away, and a script in the new page's `<Head>` [runs](../concepts/partials.md#scripts-in-head). Use `data-frosh-key` where you used `key` to replace an element.
 - **A page whose component suspends answers `500`** instead of showing its fallback for good. Await the data in the handler, or [stream it](../concepts/forms-and-data-fetching.md#streaming-ssr-ctxrender_stream).
+- **A page with a component that fails is an error.** A component or island that panics or returns an error on the server used to leave a gap in a page with status 200. The request now answers `500`, or with the status of the component's `HttpError`, and [your error handlers](../concepts/error-pages.md#panics-and-failing-components) run. Usual causes are an island that calls the browser while it renders, which has to check `IS_BROWSER` first, and a Rust island with a `JsIsland` in it, which needs a [slot](../concepts/js-islands.md#js-islands-inside-rust-islands) for that.
 - **Only a link with the full path is marked as current** below a base path or a mount prefix: `/app/blog`, not `/blog`.
 
 ## Worth Taking Over

@@ -17,10 +17,11 @@ use tokio_stream::wrappers::ReceiverStream;
 
 use crate::fingerprint::{AssetManifest, with_asset_manifest};
 use crate::layout::LayoutChain;
+use crate::panics::{self, Panicked};
 use crate::ssr::{
-    PreparedClientBoot, RenderOptions, ScriptTiming, compose_page, html_response,
+    BrokenPage, PreparedClientBoot, RenderOptions, ScriptTiming, compose_page, html_response,
     opts_into_client_nav, render_element, render_page_fragment, render_page_with_assets,
-    render_partial_html, resolve_client_boot, scope_to_html, suspended_response,
+    render_partial_html, resolve_client_boot, scope_to_html,
 };
 
 type BoundaryFuture = Pin<Box<dyn Future<Output = Element> + Send>>;
@@ -140,7 +141,7 @@ where
 /// boundary's content follow it. Dropping it aborts the ones still running.
 struct BoundaryRenders {
     collector: SuspenseCollector,
-    tasks: JoinSet<(usize, CollectedRender)>,
+    tasks: JoinSet<(usize, Result<CollectedRender, Panicked>)>,
     next_ids: Arc<Mutex<IslandIds>>,
     assets: AssetManifest,
     current_path: Option<String>,
@@ -175,28 +176,46 @@ impl BoundaryRenders {
             let assets = self.assets.clone();
             let current_path = self.current_path.clone();
             self.tasks.spawn(async move {
-                let element = boundary.future.await;
-                let mut next_ids = next_ids.lock().unwrap_or_else(|e| e.into_inner());
-                let rendered =
-                    render_page_fragment(element, *next_ids, &assets, current_path.as_deref());
-                *next_ids = rendered.next_ids;
-                (boundary.id, rendered)
+                let rendered = panics::catch(async {
+                    let element = boundary.future.await;
+                    let mut next_ids = next_ids.lock().unwrap_or_else(|e| e.into_inner());
+                    let rendered =
+                        render_page_fragment(element, *next_ids, &assets, current_path.as_deref());
+                    *next_ids = rendered.next_ids;
+                    rendered
+                });
+                (boundary.id, rendered.await)
             });
         }
     }
 
+    // [spec:frosh:req:app.panics]
+    // [spec:frosh:req:ssr.suspended-components]
+    // [spec:frosh:req:ssr.failed-components]
     async fn next(&mut self) -> Option<(usize, CollectedRender)> {
         loop {
-            match self.tasks.join_next().await? {
-                Ok((_, rendered)) if rendered.suspended => tracing::error!(
+            let Ok((id, rendered)) = self.tasks.join_next().await? else {
+                continue;
+            };
+            let rendered = match rendered {
+                Ok(rendered) => rendered,
+                Err(Panicked { hint }) => {
+                    tracing::error!(hint, "a streamed boundary panicked, and keeps its fallback");
+                    continue;
+                }
+            };
+            match BrokenPage::from_render(&rendered) {
+                Some(BrokenPage::Suspended) => tracing::error!(
                     "a component in a streamed boundary suspended, so the boundary keeps its \
                      fallback: await the data in the boundary's future"
                 ),
-                Ok((id, rendered)) => {
+                Some(BrokenPage::Failed(_)) => tracing::error!(
+                    "a component in a streamed boundary failed, so the boundary keeps its fallback"
+                ),
+                None => {
                     self.start_placed(html_parts(&rendered));
                     return Some((id, rendered));
                 }
-                Err(err) => tracing::error!("a streamed boundary failed to render: {err}"),
             }
         }
     }
@@ -322,8 +341,8 @@ where
     let mut renders = BoundaryRenders::new(assets, options.current_path.as_deref());
     let build_shell = || build_shell(&renders.collector);
     let shell = compose_page(build_shell, layouts, assets, &options);
-    if shell.suspended {
-        return suspended_response(&options);
+    if let Some(broken) = shell.broken {
+        return broken.into_response(&options);
     }
     renders.start([shell.html.as_str()], shell.next_ids);
     if renders.tasks.is_empty() {
@@ -427,8 +446,8 @@ where
     let shell = with_asset_manifest(assets, || {
         collect_islands(|| render_element(build_shell(&renders.collector)))
     });
-    if shell.suspended {
-        return suspended_response(&options);
+    if let Some(broken) = BrokenPage::from_render(&shell) {
+        return broken.into_response(&options);
     }
     renders.start(html_parts(&shell), shell.next_ids);
     let layouts = layouts.clone();

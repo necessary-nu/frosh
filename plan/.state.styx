@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-23T22:21:38.413705Z
+last_sync_at 2026-12-23T22:54:46.878298Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -17,6 +17,7 @@ rule_versions (
     {id frosh:req:app.middleware-chain, version 0}
     {id frosh:req:app.mount-app, version 0}
     {id frosh:req:app.mount-fallthrough, version 0}
+    {id frosh:req:app.panics, version 0}
     {id frosh:req:app.redirect-safety, version 1}
     {id frosh:req:app.response-compression, version 0}
     {id frosh:req:app.route-ownership, version 1}
@@ -122,6 +123,7 @@ rule_versions (
     {id frosh:req:ssr.async-pages, version 0}
     {id frosh:req:ssr.balanced-templates, version 0}
     {id frosh:req:ssr.context-layouts, version 0}
+    {id frosh:req:ssr.failed-components, version 0}
     {id frosh:req:ssr.head-dedup, version 1}
     {id frosh:req:ssr.head-placement, version 0}
     {id frosh:req:ssr.html-scanning, version 0}
@@ -518,6 +520,16 @@ impl_evidence (
     ), rule_versions_seen (
         {id frosh:req:app.mount-fallthrough, version 0}
         {id frosh:req:app.route-ownership, version 1}
+    )}
+    {id app.panicking-handlers, covered_rules (
+        frosh:req:app.panics
+        frosh:req:ssr.failed-components
+    ), covered_claims (
+        {impl_name main, rule frosh:req:app.panics}
+        {impl_name main, rule frosh:req:ssr.failed-components}
+    ), rule_versions_seen (
+        {id frosh:req:app.panics, version 0}
+        {id frosh:req:ssr.failed-components, version 0}
     )}
     {id app.registered-path-decoding, covered_rules (
         frosh:req:routing.path-matching

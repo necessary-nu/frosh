@@ -104,6 +104,36 @@ let app = App::<AppState>::new()
 
 A file route's error goes to its nearest `_error.rs` first. If there is none, or if it returns an error itself, the error goes on to the app's `.on_error(...)`. A mounted app's errors go to that app's handlers, then to the outer app's.
 
+## Panics and Failing Components
+
+A panic in a handler, middleware, page, component or layout is a `500` error, and goes through the same error handlers. The error only says `Internal Server Error`, so an error page that shows it gives nothing away. The message of the panic is in the server's output, where Rust prints it, and Frosh logs the method and path of the request after it. If an error handler panics too, its error goes on like any other, and in the end the visitor gets a plain `500`.
+
+A page function or a component that returns an error fails the page in the same way. An `HttpError` keeps its status and message:
+
+```rust
+// src/routes/orders/index.rs
+use frosh::prelude::*;
+
+use crate::state::AppState;
+
+#[component]
+fn LatestOrder(numbers: Vec<u32>) -> Element {
+    let Some(number) = numbers.last() else {
+        Err(HttpError::not_found("No orders yet"))?
+    };
+    rsx! { p { "Order {number}" } }
+}
+
+pub async fn page(_ctx: Context<AppState>) -> Element {
+    rsx! { LatestOrder { numbers: Vec::new() } }
+}
+```
+
+There are two limits:
+
+- The status of a streamed page is sent with its shell. A [boundary](forms-and-data-fetching.md#streaming-ssr-ctxrender_stream) that panics later keeps its fallback.
+- With `panic = "abort"` in the Cargo profile of the server, a panic ends the process, and nothing can answer the request. Set it for `wasm-release` only.
+
 ## Error Pages and Middleware
 
 An error handler runs where the error leaves the middleware chain, so its page passes back through the middleware outside that point like any other response. It carries the CSP, CORS and other headers they add, and `ctx.csp_nonce()` and `ctx.state()` return what they set.

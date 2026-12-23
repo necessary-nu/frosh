@@ -22,6 +22,7 @@ use crate::fingerprint::AssetManifest;
 use crate::fs_routes::{FsRouter, MatchedParams};
 use crate::info::{ConnectionInfo, ProxyTrust};
 use crate::layout::{LayoutChain, RsxLayoutChain};
+use crate::panics::{self, Asked};
 use crate::partial_redirects::AskedFor;
 use crate::registered::RouteTable;
 use crate::request_path::{RequestedUri, below, normalize_uri};
@@ -486,7 +487,8 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
             .into_uncompressed_endpoint(None)
             .around(|app, req| async move {
                 let asked = AskedFor::by(&req);
-                let response = app.call(req).await.or_else(answer_cors_error)?;
+                let outcome = panics::answer(Asked::by(&req), app.call(req)).await;
+                let response = outcome.or_else(answer_cors_error)?;
                 Ok(asked.answer_with(response))
             })
             .boxed();

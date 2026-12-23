@@ -40,6 +40,41 @@ pub async fn page(_ctx: Context<AppState>) -> Element {
 
 The build finds islands by reading these files, so the name of each must be written out. A macro may contain `#[island] pub fn Counter`, but an island that a macro names (`fn $name`) is not found and stays static HTML. Islands under `#[cfg(test)]` are left out.
 
+### Event Handlers and Closures
+
+Write event handlers in islands, and other closures inside a component. In the `rsx!` of a page function, a layout or a handler, `onclick: move |_| { ... }` and closures passed as props panic, and the request ends with a `500` error, because Dioxus creates them only while a component runs.
+
+What a visitor can click needs code in the browser, so make it an island, like `Counter` above. If the closure is for the server only, for example to tell a table how to show each row, move the markup into a component of its own:
+
+```rust
+// src/routes/team.rs
+use frosh::prelude::*;
+
+use crate::state::AppState;
+
+#[component]
+fn List(items: Vec<String>, show: Callback<String, Element>) -> Element {
+    rsx! {
+        ul {
+            for item in items {
+                li { {show.call(item)} }
+            }
+        }
+    }
+}
+
+#[component]
+fn Members(names: Vec<String>) -> Element {
+    rsx! { List { items: names, show: |name| rsx! { strong { "{name}" } } } }
+}
+
+pub async fn page(_ctx: Context<AppState>) -> Element {
+    rsx! { Members { names: vec!["Ada".to_owned(), "Grace".to_owned()] } }
+}
+```
+
+An `onclick` in a component that is not an island renders, but nothing happens on a click: the server sends HTML only.
+
 ### Islands Beside Their Routes (`_islands/`)
 
 An island that only one part of the site uses can live beside its routes, in a folder called `_islands`. `frosh gen`, `frosh dev` and `frosh build` declare the folder in `routes/mod.rs`, as a module named after the folder around it, and export every island from there:
@@ -66,6 +101,8 @@ Pages refer to a Rust island by the name of its component, so the build fails if
 Props must serialize to JSON. If an island's props fail to, for example because they contain a map whose keys are tuples, the page still shows the island's HTML, but the island is not interactive and the server logs an error that names it.
 
 If an island fails in the browser, because its props do not decode or its first render panics, Frosh logs an error that names the island and leaves its server HTML in place. The other islands keep working. A common cause is a component that renders different elements on the server and in the browser: hydration needs the first render to be the same on both. An infinite `f64` does not decode either, because JSON turns it into `null`.
+
+An island that fails on the server fails the page, like [any other component](error-pages.md#panics-and-failing-components).
 
 ## Island Options
 

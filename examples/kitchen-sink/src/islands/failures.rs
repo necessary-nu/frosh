@@ -21,12 +21,15 @@ pub fn BrowserOnly(shared: IslandSignal<i32>) -> Element {
     }
 }
 
-/// Breaks a rule: only a slot can bring a JS island into a Rust one.
+/// Breaks a rule in the browser: only a slot can bring a JS island into a Rust
+/// one. On the server that would fail the whole page.
 #[island]
 pub fn HostsWidget() -> Element {
     rsx! {
         b { "host" }
-        JsIsland { module: "/lab/widget.js" }
+        if IS_BROWSER {
+            JsIsland { module: "/lab/widget.js" }
+        }
     }
 }
 
@@ -38,39 +41,33 @@ mod tests {
     #[test]
     fn failing_islands_still_render_on_the_server() -> Result<(), String> {
         struct Report {
-            gauge: String,
-            browser_only: String,
-            hosts_widget: String,
+            html: String,
+            error: Option<String>,
         }
 
         fn produce() -> Report {
+            let render = frosh::island::collect_islands(|| {
+                let host = HostsWidget(HostsWidgetProps { frosh_key: None });
+                frosh::render_element(rsx! {
+                    Gauge { level: f64::INFINITY }
+                    BrowserOnly { shared: IslandSignal::named("failures_test", 4) }
+                    {host}
+                })
+            });
             Report {
-                gauge: frosh::render_element(Gauge(GaugeProps {
-                    level: f64::INFINITY,
-                    frosh_key: None,
-                })),
-                browser_only: frosh::render_element(BrowserOnly(BrowserOnlyProps {
-                    shared: IslandSignal::named("failures_test", 4),
-                    frosh_key: None,
-                })),
-                hosts_widget: frosh::render_element(HostsWidget(HostsWidgetProps {
-                    frosh_key: None,
-                })),
+                html: render.html,
+                error: render.error.map(|error| error.to_string()),
             }
         }
 
-        fn assert_report(
-            Report {
-                gauge,
-                browser_only,
-                hosts_widget,
-            }: Report,
-        ) -> Result<(), String> {
-            if !hosts_widget.contains("<b>host</b>") {
-                return Err(format!("the host should render without it: {hosts_widget}"));
+        fn assert_report(Report { html, error }: Report) -> Result<(), String> {
+            if let Some(error) = error {
+                return Err(format!("an island fails on the server already: {error}"));
             }
-            if !gauge.contains("level=inf presses=0") || !browser_only.contains("<b>server 4</b>") {
-                return Err(format!("unexpected server HTML: {gauge} {browser_only}"));
+            for part in ["level=inf presses=0", "<b>server 4</b>", "<b>host</b>"] {
+                if !html.contains(part) {
+                    return Err(format!("{part} is missing: {html}"));
+                }
             }
             Ok(())
         }

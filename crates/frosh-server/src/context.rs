@@ -20,7 +20,7 @@ use crate::partial_redirects::wants_partial;
 use crate::request_path::RequestedUri;
 use crate::security::{CspNonce, CsrfToken, LazyCspNonce};
 use crate::ssr::{
-    ClientBootConfig, PreparedClientBoot, RenderOptions, SuspendedPage, html_response,
+    BrokenPage, ClientBootConfig, PreparedClientBoot, RenderOptions, html_response,
     render_page_with_assets, write_partial_body,
 };
 use crate::streaming::{
@@ -43,8 +43,8 @@ pub trait IntoRouteResult<M> {
 impl<T: IntoResponse> IntoRouteResult<PlainResponse> for T {
     fn into_route_result(self) -> RouteResult {
         let mut response = self.into_response();
-        match response.extensions_mut().remove::<SuspendedPage>() {
-            Some(suspended) => Err(suspended.into_error().into()),
+        match response.extensions_mut().remove::<BrokenPage>() {
+            Some(broken) => Err(broken.into_error().into()),
             None => Ok(response),
         }
     }

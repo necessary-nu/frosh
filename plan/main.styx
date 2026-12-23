@@ -432,12 +432,22 @@ children (
                 id app.panicking-handlers
                 title "Answer 500 when a handler panics"
                 kind @fix
+                implements {
+                    main ([spec:frosh:req:app.panics] [spec:frosh:req:ssr.failed-components])
+                }
                 log (
                     {
                         at 2026-12-23T22:29:47.901173Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "High. A panic in a handler, a page or a middleware drops the connection: the browser gets no answer at all, and neither on_error nor _error.rs runs. Reproduced: a plain panic!, and also button { onclick: |_| {} } or SuspenseBoundary with a fallback closure written directly in a page, because Dioxus creates closures only inside a running component. Fresh answers 500 for an exception. Catch the panic where the error handlers can see it, log it, and answer 500 without its text. Also say in docs/concepts/islands.md what a closure outside a component does and how to write it."
+                    }
+
+                    {
+                        at 2026-12-23T22:29:51.196732Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan worktree)"
                     }
                 )
             }

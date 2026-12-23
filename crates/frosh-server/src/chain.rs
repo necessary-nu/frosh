@@ -8,6 +8,7 @@ use crate::context::{Context, IntoRouteResult, Middleware, PlainResponse, RouteR
 use crate::error::{ErrorPages, FailedRequest};
 use crate::info::ConnectionInfo;
 use crate::layout::{LayoutChain, RsxLayoutChain};
+use crate::panics::{self, Asked};
 
 /// The latest state a request's middleware has passed on, for its error pages.
 #[derive(Clone)]
@@ -70,6 +71,7 @@ impl<S: Clone + Send + Sync + 'static> Next<S> {
     /// Runs the rest of the chain. An error is answered here, where it left the
     /// chain, so that the middleware outside still sees its page as a response.
     // [spec:frosh:req:app.error-and-not-found+1]
+    // [spec:frosh:req:app.panics]
     // [spec:frosh:req:ssr.context-layouts]
     pub(crate) async fn run(
         self,
@@ -79,13 +81,17 @@ impl<S: Clone + Send + Sync + 'static> Next<S> {
         layouts: LayoutChain,
         rsx_layouts: RsxLayoutChain<S>,
     ) -> RouteResult {
-        let Some(error_pages) = self.error_pages.clone() else {
-            return self.step(req, state, info, layouts, rsx_layouts).await;
-        };
-        let failed = FailedRequest::capture(&mut req, &state, &info, &layouts, &rsx_layouts);
-        match self.step(req, state, info, layouts, rsx_layouts).await {
-            Ok(resp) => Ok(resp),
-            Err(err) => error_pages.answer(failed, err).await,
+        let asked = Asked::by(&req);
+        let on_failure = self.error_pages.clone().map(|pages| {
+            let failed = FailedRequest::capture(&mut req, &state, &info, &layouts, &rsx_layouts);
+            (pages, failed)
+        });
+        // In boxes, or each layer of middleware would take some 100 KiB of stack in
+        // a debug build, and a thread of the server has 2 MiB.
+        let step = Box::pin(self.step(req, state, info, layouts, rsx_layouts));
+        match (panics::answer(asked, step).await, on_failure) {
+            (Err(err), Some((pages, failed))) => Box::pin(pages.answer(failed, err)).await,
+            (outcome, _) => outcome,
         }
     }
 
@@ -118,7 +124,7 @@ impl<S: Clone + Send + Sync + 'static> Next<S> {
             self.terminal.call(req).await
         };
         // The page of a route without a handler, or of a `Middleware` that renders
-        // for itself, has not been checked for suspended components yet.
+        // for itself, has not been checked for broken components yet.
         outcome.and_then(IntoRouteResult::<PlainResponse>::into_route_result)
     }
 }
@@ -134,6 +140,38 @@ mod tests {
     fn Suspended() -> Element {
         let _query = use_resource(std::future::pending::<()>).suspend()?;
         rsx! { "settled" }
+    }
+
+    // [spec:frosh:req:app.middleware-chain/test]
+    #[tokio::test]
+    async fn many_middlewares_fit_on_the_stack() -> Result<(), String> {
+        struct Report {
+            body: String,
+        }
+
+        /// On a test thread, whose stack is as large as that of a server thread.
+        /// If they do not fit, the process aborts.
+        async fn produce() -> Report {
+            let app = (0..24).fold(App::<()>::new(), |app, _| {
+                app.use_middleware(|ctx| async move { ctx.next().await })
+            });
+            let app = app
+                .on_error(|_ctx, err| async move { err.to_string() })
+                .get("/", |_ctx| async { "through" });
+            let answer = app.test_client().get("/").send().await.0;
+            Report {
+                body: answer.into_body().into_string().await.unwrap(),
+            }
+        }
+
+        fn assert_report(Report { body }: Report) -> Result<(), String> {
+            match body.as_str() {
+                "through" => Ok(()),
+                _ => Err(format!("a middleware stopped the request: {body}")),
+            }
+        }
+
+        assert_report(produce().await)
     }
 
     /// Hands back a rendered page as it is, unlike a `middleware_fn`.

@@ -11,6 +11,7 @@ use crate::chain::ErrorStateSlot;
 use crate::context::{Context, ErrorHandler, Handler, RouteResult};
 use crate::info::ConnectionInfo;
 use crate::layout::{LayoutChain, RsxLayoutChain};
+use crate::panics::{self, Asked};
 use crate::security::ErrorHeaders;
 
 // [spec:frosh:def:ssr.http-errors]
@@ -253,16 +254,25 @@ impl<S: Clone + Send + Sync + 'static> FailedRequest<S> {
         }
     }
 
-    fn context(&self) -> Context<S> {
+    /// Runs an error handler on a context like that of the request.
+    // [spec:frosh:req:app.panics]
+    async fn answer_with<Fut>(&self, handler: impl FnOnce(Context<S>) -> Fut) -> RouteResult
+    where
+        Fut: Future<Output = RouteResult>,
+    {
         let mut req = self.head.clone().into_request();
         self.extensions.clone().apply_to(&mut req);
-        Context::new_with_rsx(
-            req,
-            self.state.latest(),
-            self.info.clone(),
-            self.layouts.clone(),
-            self.rsx_layouts.clone(),
-        )
+        panics::answer(Asked::by(&req), async {
+            let ctx = Context::new_with_rsx(
+                req,
+                self.state.latest(),
+                self.info.clone(),
+                self.layouts.clone(),
+                self.rsx_layouts.clone(),
+            );
+            handler(ctx).await
+        })
+        .await
     }
 }
 
@@ -323,13 +333,13 @@ impl<S: Clone + Send + Sync + 'static> ErrorPages<S> {
         if let Some(not_found) = &self.not_found
             && err.is::<poem::error::NotFoundError>()
         {
-            match not_found.call(failed.context()).await {
+            match failed.answer_with(|ctx| not_found.call(ctx)).await {
                 Ok(page) => return Ok(page),
                 Err(raised) => err = raised,
             }
         }
         match &self.on_error {
-            Some(on_error) => on_error.call(failed.context(), err).await,
+            Some(on_error) => failed.answer_with(|ctx| on_error.call(ctx, err)).await,
             None => Err(err),
         }
     }

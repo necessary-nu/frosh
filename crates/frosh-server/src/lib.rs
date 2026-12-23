@@ -24,6 +24,7 @@ mod layout_export;
 pub mod markdown;
 mod middleware_list;
 pub mod otel;
+mod panics;
 mod partial_redirects;
 mod registered;
 mod request_path;

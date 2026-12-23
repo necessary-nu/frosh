@@ -66,7 +66,7 @@ mod ssr_support {
     use std::sync::LazyLock;
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    use dioxus::dioxus_vdom::ComponentFunction;
+    use dioxus::dioxus_vdom::{CapturedError, ComponentFunction, with_owner};
     use dioxus::prelude::*;
     use serde::Serialize;
     use serde_json::Value;
@@ -118,6 +118,7 @@ mod ssr_support {
         slot_heads: Vec<HeadElement>,
         slot_ids: HashMap<u64, usize>,
         suspended: bool,
+        error: Option<CapturedError>,
     }
 
     thread_local! {
@@ -142,6 +143,9 @@ mod ssr_support {
         pub next_ids: IslandIds,
         /// Whether a component suspended where no island can finish it.
         pub suspended: bool,
+        /// Why a component failed, unless an `ErrorBoundary` took the error. That
+        /// of a panic does not hold its message.
+        pub error: Option<CapturedError>,
     }
 
     /// Renders server components to HTML. The server does not run what a
@@ -149,24 +153,39 @@ mod ssr_support {
     // [spec:frosh:req:ssr.render-html+1]
     // [spec:frosh:req:ssr.suspended-components]
     pub fn render_element(element: Element) -> String {
-        let mut vdom = VirtualDom::new_with_props(|element: Element| element, element);
-        vdom.rebuild_in_place();
-        if vdom.suspended_tasks_remaining() {
-            mark_suspended();
-        }
-        dioxus_ssr::render(&vdom)
+        render_vdom(VirtualDom::new_with_props(
+            |element: Element| element,
+            element,
+        ))
     }
 
-    /// Marks the current render as suspended, except inside an island, which
-    /// carries on in the browser.
-    fn mark_suspended() {
+    /// Tells the current render what became of the components. One that suspends
+    /// inside an island carries on in the browser.
+    // [spec:frosh:req:ssr.failed-components]
+    fn render_vdom(mut vdom: VirtualDom) -> String {
+        // Dioxus keeps the owner of new signals in a thread-local, and a panic in
+        // the making of a prop leaves the prop's owner there. Without owners of
+        // their own, the signals of all later requests would stay in memory.
+        let sync_owner = SyncStorage::owner();
+        let owner = UnsyncStorage::owner();
+        with_owner(sync_owner.clone(), || {
+            with_owner(owner.clone(), || vdom.rebuild_in_place());
+        });
+        let errors = vdom.in_scope(ScopeId::ROOT_ERROR_BOUNDARY, || {
+            try_consume_context::<ErrorContext>()
+        });
         COLLECTOR.with(|cell| {
-            if let Some(collector) = cell.borrow_mut().as_mut()
-                && collector.depth == 0
-            {
-                collector.suspended = true;
+            if let Some(collector) = cell.borrow_mut().as_mut() {
+                collector.suspended |= vdom.suspended_tasks_remaining() && collector.depth == 0;
+                if collector.error.is_none() {
+                    collector.error = errors.and_then(|errors| errors.error());
+                }
             }
         });
+        let html = dioxus_ssr::render(&vdom);
+        // What a component does when it is dropped may still read its signals.
+        drop(vdom);
+        html
     }
 
     /// A browser page can hold the output of many renders, and of more than one
@@ -295,6 +314,9 @@ mod ssr_support {
                 });
             }
             collector.suspended |= content.suspended;
+            if collector.error.is_none() {
+                collector.error.clone_from(&content.error);
+            }
             collector.slot_heads.extend(content.head.iter().cloned());
             collector.next.islands += content.next_ids.islands;
             collector.next.js_islands += content.next_ids.js_islands;
@@ -410,9 +432,7 @@ mod ssr_support {
         });
         let depth_guard = IslandDepthGuard;
 
-        let mut vdom = VirtualDom::new_with_props(component, props);
-        vdom.rebuild_in_place();
-        let inner_html = dioxus_ssr::render(&vdom);
+        let inner_html = render_vdom(VirtualDom::new_with_props(component, props));
         drop(depth_guard);
 
         let outcome: Result<usize, String> = COLLECTOR.with(|cell| {
@@ -768,6 +788,7 @@ mod ssr_support {
             head,
             next_ids: collector.next,
             suspended: collector.suspended,
+            error: collector.error,
         }
     }
 
@@ -1067,6 +1088,88 @@ mod tests {
                 return Err(format!(
                     "a render was marked by mistake: island {island}, settled {settled}"
                 ));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:ssr.failed-components/test]
+    #[test]
+    fn failed_components_are_reported_wherever_they_are() -> Result<(), String> {
+        #[component]
+        fn Failing() -> Element {
+            Err(std::io::Error::other("no stock"))?
+        }
+
+        struct Report {
+            errors: Vec<(&'static str, Option<String>)>,
+        }
+
+        fn error_of(element: impl FnOnce() -> Element) -> Option<String> {
+            let render = collect_islands(|| render_element(element()));
+            render.error.map(|error| error.to_string())
+        }
+
+        fn produce() -> Report {
+            let slot = Slot::from_element(rsx! { Failing {} });
+            Report {
+                errors: vec![
+                    ("page", error_of(|| rsx! { main { Failing {} } })),
+                    (
+                        "element",
+                        error_of(|| Err(std::io::Error::other("no stock"))?),
+                    ),
+                    ("slot", error_of(|| rsx! { SlotView { slot } })),
+                    (
+                        "island",
+                        error_of(|| {
+                            render_island_boundary("Box", None, None, json!({}), (), |_: ()| {
+                                rsx! { Failing {} }
+                            })
+                        }),
+                    ),
+                    (
+                        "JS island",
+                        error_of(|| {
+                            JsIsland(JsIslandProps {
+                                module: "Chart".to_owned(),
+                                export: None,
+                                props: json!({}),
+                                wrapper: None,
+                                island_key: None,
+                                ssr_html: None,
+                                children: rsx! { Failing {} },
+                            })
+                        }),
+                    ),
+                    (
+                        "panic",
+                        error_of(|| {
+                            render_island_boundary("Box", None, None, json!({}), (), |_: ()| {
+                                panic!("the password is hunter2")
+                            })
+                        }),
+                    ),
+                    (
+                        "sound",
+                        error_of(|| rsx! { SlotView { slot: Slot::placeholder(0) } }),
+                    ),
+                ],
+            }
+        }
+
+        fn assert_report(Report { errors }: Report) -> Result<(), String> {
+            for (place, error) in errors {
+                let is_right = match (place, error.as_deref()) {
+                    ("sound", error) => error.is_none(),
+                    ("panic", error) => error.is_some_and(|error| !error.contains("hunter2")),
+                    (_, error) => error == Some("no stock"),
+                };
+                if !is_right {
+                    return Err(format!("{place}: {error:?}"));
+                }
             }
             Ok(())
         }

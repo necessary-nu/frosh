@@ -74,7 +74,7 @@ A streamed page gets the same `_app.rs`, `_layout.rs`, partials and asset handli
 - Islands in a boundary hydrate when it arrives. If they share an `IslandSignal` with the shell, they pick up its current value.
 - Client navigation (`f-client-nav`) to a streamed page waits for every boundary, then swaps in the finished content.
 - A boundary's content can hold further boundaries: move `suspense.clone()` into the future and call `boundary` on it. They stream after the content that holds them.
-- A boundary whose future panics keeps its fallback, so write a fallback that also makes sense as a final state.
+- A boundary whose future panics, or that holds a component that fails, keeps its fallback, so write a fallback that also makes sense as a final state.
 
 Await data in the handler or in the boundary's future, not in a component. The server does not wait for a component that suspends, such as one that calls `use_resource(...).suspend()?`, so a page or a shell with one fails with a `500` error, and a boundary with one keeps its fallback. Inside an island a component may suspend: the server sends its fallback, and the browser loads the data.
 

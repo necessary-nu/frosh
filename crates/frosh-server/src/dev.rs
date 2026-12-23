@@ -8,11 +8,12 @@ use std::time::Duration;
 
 use futures_util::{StreamExt, stream};
 use poem::endpoint::BoxEndpoint;
-use poem::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
+use poem::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 use poem::{Body, Endpoint, EndpointExt, Request, Response};
 
 use crate::compression::declared_length;
 use crate::fingerprint::hash_dir;
+use crate::security::LazyCspNonce;
 
 /// Names the file in which `frosh dev` keeps the page version. It is set for
 /// the server that `frosh dev` runs, and for nothing else.
@@ -74,7 +75,6 @@ impl LiveDir {
     }
 }
 
-const SCRIPT_PATH: &str = "/_frosh/live-reload.js";
 const EVENTS_PATH: &str = "/_frosh/live-reload";
 const SCRIPT: &str = include_str!("../../../js/live-reload.js");
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
@@ -100,10 +100,8 @@ impl Endpoint for LiveReload {
 
     // [spec:frosh:req:cli.live-reload]
     async fn call(&self, req: Request) -> poem::Result<Self::Output> {
-        match req.uri().path() {
-            SCRIPT_PATH => return Ok(script_response()),
-            EVENTS_PATH => return Ok(version_events(self.version.clone())),
-            _ => {}
+        if req.uri().path() == EVENTS_PATH {
+            return Ok(version_events(self.version.clone()));
         }
         if !loads_page(&req) {
             return self.app.call(req).await;
@@ -118,13 +116,6 @@ impl Endpoint for LiveReload {
             _ => Ok(response),
         }
     }
-}
-
-fn script_response() -> Response {
-    Response::builder()
-        .content_type("application/javascript; charset=utf-8")
-        .header(header::CACHE_CONTROL, "no-cache")
-        .body(SCRIPT)
 }
 
 fn version_events(version: PageVersion) -> Response {
@@ -176,8 +167,8 @@ fn add_script(mut page: Response, version: &str, host: &str) -> Response {
     let nonce = admit_live_reload(headers, host)
         .map(|nonce| format!(" nonce=\"{nonce}\""))
         .unwrap_or_default();
-    let script =
-        format!("<script async src=\"{SCRIPT_PATH}\" data-version=\"{version}\"{nonce}></script>");
+    // Inline, because the server may restart before the page can ask for more.
+    let script = format!("<script data-version=\"{version}\"{nonce}>{SCRIPT}</script>");
     if let Some(length) = declared_length(headers) {
         headers.insert(
             header::CONTENT_LENGTH,
@@ -213,92 +204,120 @@ fn insert_script(body: Body, script: String) -> Body {
     Body::from_bytes_stream(page)
 }
 
-/// The directives that govern a kind of request. The first one that a policy
-/// has decides.
-const SCRIPT_DIRECTIVES: [&str; 3] = ["script-src-elem", "script-src", "default-src"];
-const CONNECT_DIRECTIVES: [&str; 2] = ["connect-src", "default-src"];
+const POLICY_HEADERS: [HeaderName; 2] = [
+    header::CONTENT_SECURITY_POLICY,
+    header::CONTENT_SECURITY_POLICY_REPORT_ONLY,
+];
 
 /// Lets live reload past the page's policies, and nothing else: a page that
 /// production would block has to be blocked under `frosh dev`. Returns the
-/// nonce for the script.
+/// nonce for the script, if the page has a policy.
 fn admit_live_reload(headers: &mut HeaderMap, host: &str) -> Option<String> {
-    let script_url = format!("{host}{SCRIPT_PATH}");
-    let events_url = format!("{host}{EVENTS_PATH}");
-    let mut nonce = None;
-    let mut admit_both = |policy: &str| {
-        let mut policy = parse_policy(policy);
-        nonce = nonce.take().or_else(|| script_nonce(&policy));
-        admit(&mut policy, &SCRIPT_DIRECTIVES, &script_url);
-        admit(&mut policy, &CONNECT_DIRECTIVES, &events_url);
-        let directives: Vec<String> = policy.iter().map(|words| words.join(" ")).collect();
-        directives.join("; ")
+    let policies: Vec<Policy> = POLICY_HEADERS
+        .iter()
+        .flat_map(|name| headers.get_all(name))
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(',').map(Policy::parse))
+        .collect();
+    if policies.is_empty() {
+        return None;
+    }
+    let nonce = policies.iter().find_map(Policy::script_nonce);
+    let nonce = nonce.unwrap_or_else(|| LazyCspNonce::default().get().to_owned());
+
+    let admitted = |policy: &str| {
+        let mut policy = Policy::parse(policy);
+        policy.admit_inline_script(&format!("'nonce-{nonce}'"));
+        policy.admit_connection(&format!("{host}{EVENTS_PATH}"));
+        policy.write()
     };
-    for name in [
-        header::CONTENT_SECURITY_POLICY,
-        header::CONTENT_SECURITY_POLICY_REPORT_ONLY,
-    ] {
+    for name in POLICY_HEADERS {
         let values: Vec<HeaderValue> = headers.get_all(&name).iter().cloned().collect();
         headers.remove(&name);
         for value in values {
-            let admitted = value.to_str().ok().and_then(|policies| {
-                let admitted: Vec<String> = policies.split(',').map(&mut admit_both).collect();
-                HeaderValue::from_str(&admitted.join(", ")).ok()
+            let policies = value.to_str().ok().and_then(|policies| {
+                let policies: Vec<String> = policies.split(',').map(admitted).collect();
+                HeaderValue::from_str(&policies.join(", ")).ok()
             });
-            headers.append(&name, admitted.unwrap_or(value));
+            headers.append(&name, policies.unwrap_or(value));
         }
     }
-    nonce
+    Some(nonce)
 }
 
-/// The words of each directive.
-type Policy = Vec<Vec<String>>;
+/// A content security policy: the words of each directive, its name first.
+struct Policy(Vec<Vec<String>>);
 
-fn parse_policy(policy: &str) -> Policy {
-    let directives = policy.split(';').map(|directive| {
-        let words = directive.split_ascii_whitespace();
-        words.map(ToOwned::to_owned).collect::<Vec<_>>()
-    });
-    directives.filter(|words| !words.is_empty()).collect()
-}
-
-fn governing(policy: &Policy, directives: &[&str]) -> Option<usize> {
-    directives.iter().find_map(|name| {
-        policy
-            .iter()
-            .position(|words| words[0].eq_ignore_ascii_case(name))
-    })
-}
-
-fn script_nonce(policy: &Policy) -> Option<String> {
-    let sources = &policy[governing(policy, &SCRIPT_DIRECTIVES)?];
-    let nonce = sources
-        .iter()
-        .find_map(|source| source.strip_prefix("'nonce-")?.strip_suffix('\''))?;
-    let is_base64 = |b: u8| b.is_ascii_alphanumeric() || b"+/-_=".contains(&b);
-    nonce.bytes().all(is_base64).then(|| nonce.to_owned())
-}
-
-fn admit(policy: &mut Policy, directives: &[&str], url: &str) {
-    let Some(at) = governing(policy, directives) else {
-        return;
-    };
-    let sources = &policy[at][1..];
-    if sources
-        .iter()
-        .any(|source| matches!(source.as_str(), "'self'" | "*") || source.starts_with("'nonce-"))
-    {
-        return;
+impl Policy {
+    fn parse(policy: &str) -> Self {
+        let directives = policy.split(';').map(|directive| {
+            let words = directive.split_ascii_whitespace();
+            words.map(ToOwned::to_owned).collect::<Vec<_>>()
+        });
+        Self(directives.filter(|words| !words.is_empty()).collect())
     }
-    let mut admitted = vec![directives[0].to_owned()];
-    let sources = sources
-        .iter()
-        .filter(|source| !source.eq_ignore_ascii_case("'none'"));
-    admitted.extend(sources.cloned());
-    admitted.push(url.to_owned());
-    if policy[at][0].eq_ignore_ascii_case(directives[0]) {
-        policy[at] = admitted;
-    } else {
-        policy.push(admitted);
+
+    fn write(&self) -> String {
+        let directives: Vec<String> = self.0.iter().map(|words| words.join(" ")).collect();
+        directives.join("; ")
+    }
+
+    /// The first directive present decides, and the others count for nothing.
+    fn governing(&self, directives: &[&str]) -> Option<usize> {
+        directives.iter().find_map(|name| {
+            self.0
+                .iter()
+                .position(|words| words[0].eq_ignore_ascii_case(name))
+        })
+    }
+
+    fn governing_script(&self) -> Option<usize> {
+        self.governing(&["script-src-elem", "script-src", "default-src"])
+    }
+
+    fn script_nonce(&self) -> Option<String> {
+        let sources = &self.0[self.governing_script()?];
+        let nonce = sources
+            .iter()
+            .find_map(|source| source.strip_prefix("'nonce-")?.strip_suffix('\''))?;
+        let is_base64 = |b: u8| b.is_ascii_alphanumeric() || b"+/-_=".contains(&b);
+        nonce.bytes().all(is_base64).then(|| nonce.to_owned())
+    }
+
+    fn admit_inline_script(&mut self, nonce: &str) {
+        let Some(at) = self.governing_script() else {
+            return;
+        };
+        let has = |prefix: &str| self.0[at].iter().any(|source| source.starts_with(prefix));
+        // Any of these makes a browser ignore 'unsafe-inline', the nonce too.
+        let is_strict = ["'nonce-", "'sha", "'strict-dynamic'"].into_iter().any(has);
+        if !has(nonce) && (is_strict || !has("'unsafe-inline'")) {
+            self.admit(at, "script-src", nonce);
+        }
+    }
+
+    fn admit_connection(&mut self, url: &str) {
+        if let Some(at) = self.governing(&["connect-src", "default-src"])
+            && !self.0[at]
+                .iter()
+                .any(|source| source == "'self'" || source == "*")
+        {
+            self.admit(at, "connect-src", url);
+        }
+    }
+
+    /// Adds `source` to the directive at `at`, or to a `name` that takes its
+    /// place when that is the one all others fall back to.
+    fn admit(&mut self, at: usize, name: &str, source: &str) {
+        let mut words = self.0[at].clone();
+        words.retain(|word| !word.eq_ignore_ascii_case("'none'"));
+        words.push(source.to_owned());
+        if words[0].eq_ignore_ascii_case("default-src") {
+            words[0] = name.to_owned();
+            self.0.push(words);
+        } else {
+            self.0[at] = words;
+        }
     }
 }
 
@@ -314,7 +333,7 @@ mod tests {
     use poem::http::{StatusCode, header};
     use poem::{Endpoint, Request, Response};
 
-    use super::{EVENTS_PATH, PageVersion, SCRIPT_PATH, with_live_reload};
+    use super::{EVENTS_PATH, PageVersion, SCRIPT, with_live_reload};
     use crate::compression::CompressionEndpoint;
     use crate::{App, AssetManifest, EmbeddedAssets, content_hash};
 
@@ -425,8 +444,10 @@ mod tests {
                 stream_starts_with,
             }: Report,
         ) -> Result<(), String> {
-            let script =
-                "<script async src=\"/_frosh/live-reload.js\" data-version=\"7\"></script>";
+            if !SCRIPT.contains(EVENTS_PATH) {
+                return Err("the script does not open the event stream".to_owned());
+            }
+            let script = format!("<script data-version=\"7\">{SCRIPT}</script>");
             let page = PAGE.replace("</head>", &format!("{script}</head>"));
             let fragment = format!("<p>Fragment</p>{script}");
             let expected = [&page, &page, &page, &fragment, PAGE, PAGE, PAGE, "</head>"];
@@ -460,30 +481,36 @@ mod tests {
             found: Vec<(String, String)>,
         }
 
-        const CASES: [(&str, &str, &str); 6] = [
+        const CASES: [(&str, &str); 8] = [
             (
                 "default-src 'self'; script-src 'nonce-{nonce}'",
                 "default-src 'self'; script-src 'nonce-N'",
-                " nonce=\"N\"",
             ),
             (
                 "default-src 'none'; script-src 'nonce-{nonce}'",
                 "default-src 'none'; script-src 'nonce-N'; connect-src app.test/_frosh/live-reload",
-                " nonce=\"N\"",
             ),
             (
                 "script-src https://cdn.test; connect-src 'none'",
-                "script-src https://cdn.test; connect-src app.test/_frosh/live-reload; \
-                 script-src-elem https://cdn.test app.test/_frosh/live-reload.js",
-                "",
+                "script-src https://cdn.test 'nonce-N'; connect-src app.test/_frosh/live-reload",
             ),
             (
-                "Connect-Src https://api.test;",
-                "connect-src https://api.test app.test/_frosh/live-reload",
-                "",
+                "Default-Src 'self'",
+                "Default-Src 'self'; script-src 'self' 'nonce-N'",
             ),
-            ("default-src *", "default-src *", ""),
-            ("img-src 'none'", "img-src 'none'", ""),
+            (
+                "script-src 'unsafe-inline'; Connect-Src https://api.test;",
+                "script-src 'unsafe-inline'; Connect-Src https://api.test app.test/_frosh/live-reload",
+            ),
+            (
+                "script-src 'unsafe-inline' 'sha256-x'",
+                "script-src 'unsafe-inline' 'sha256-x' 'nonce-N'",
+            ),
+            (
+                "script-src 'nonce-{nonce}', script-src 'self'",
+                "script-src 'nonce-N', script-src 'self' 'nonce-N'",
+            ),
+            ("img-src 'none'", "img-src 'none'"),
         ];
 
         async fn produce() -> Report {
@@ -494,9 +521,8 @@ mod tests {
             for (policy, ..) in CASES {
                 let app = App::<()>::new()
                     .with(crate::csp(crate::CspConfig::new(policy)))
-                    .get("/", |ctx| async move {
-                        let nonce = ctx.csp_nonce().unwrap_or_default().to_owned();
-                        Response::builder().content_type("text/html").body(nonce)
+                    .get("/", |_| async {
+                        Response::builder().content_type("text/html").body("Page")
                     });
                 let request = Request::builder().header(header::HOST, "app.test").finish();
                 let mut page = live_reload(app, &version_file).call(request).await.unwrap();
@@ -505,21 +531,21 @@ mod tests {
                     .unwrap()
                     .to_owned();
                 let body = page.take_body().into_string().await.unwrap();
-                let (nonce, script) = body.split_once('<').unwrap();
-                let hide = |text: &str| text.replace(nonce, "N");
-                found.push((hide(&policy), hide(script)));
+                let nonce = body.split("nonce=\"").nth(1);
+                let nonce = nonce.and_then(|rest| rest.split('"').next());
+                found.push((policy.replace(nonce.unwrap_or("no nonce"), "N"), body));
             }
             let _ = fs::remove_dir_all(&dir);
             Report { found }
         }
 
         fn assert_report(Report { found }: Report) -> Result<(), String> {
-            for ((policy, script), (original, admitted, nonce)) in found.iter().zip(CASES) {
+            for ((policy, page), (original, admitted)) in found.iter().zip(CASES) {
                 if policy != admitted {
                     return Err(format!("{original} became {policy}"));
                 }
-                if !script.contains(&format!("data-version=\"7\"{nonce}>")) {
-                    return Err(format!("under {original} the script is <{script}"));
+                if !page.starts_with("Page<script data-version=\"7\" nonce=\"") {
+                    return Err(format!("under {original} the page is {page}"));
                 }
             }
             Ok(())
@@ -533,7 +559,6 @@ mod tests {
     async fn live_reload_events_follow_the_page_version() -> Result<(), String> {
         struct Report {
             events: [String; 3],
-            script: String,
             outside_dev: StatusCode,
         }
 
@@ -553,12 +578,10 @@ mod tests {
             fs::write(&version_file, "8").unwrap();
             let second = next_event().await;
             let heartbeat = next_event().await;
-            let mut script = endpoint.call(get(SCRIPT_PATH)).await.unwrap();
             let production = App::<()>::new().test_client();
             let _ = fs::remove_dir_all(&dir);
             Report {
                 events: [first, second, heartbeat],
-                script: script.take_body().into_string().await.unwrap(),
                 outside_dev: production.get(EVENTS_PATH).send().await.0.status(),
             }
         }
@@ -566,15 +589,11 @@ mod tests {
         fn assert_report(
             Report {
                 events,
-                script,
                 outside_dev,
             }: Report,
         ) -> Result<(), String> {
             if events != ["data: 7\n\n", "data: 8\n\n", ":\n\n"] {
                 return Err(format!("the events are {events:?}"));
-            }
-            if !script.contains(EVENTS_PATH) {
-                return Err("the script does not open the event stream".to_owned());
             }
             if outside_dev != StatusCode::NOT_FOUND {
                 return Err(format!("outside dev the event stream is {outside_dev}"));

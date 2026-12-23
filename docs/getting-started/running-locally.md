@@ -26,7 +26,7 @@ An edit that does not build is reported, and the last version that did keeps run
 
 Open pages reload when the app can show the edit: at once for a static file, and after a rebuild when the restarted server answers. A tab in the background catches up when you return to it.
 
-Under `frosh dev`, and nowhere else, the app adds a small script to its HTML pages and serves the event stream that the script follows at `/_frosh/live-reload`. A `Content-Security-Policy` needs no change for it: the script uses the page's nonce, and the app admits the two URLs, and nothing else, where the policy would block them. Only HTML pages can reload themselves, so a plain-text error page needs a manual refresh.
+Under `frosh dev`, and nowhere else, the app adds a small script to its HTML pages and serves the event stream that the script follows at `/_frosh/live-reload`. A `Content-Security-Policy` needs no change for it: the script uses the page's nonce, and where the policy would block it or the stream, the app admits those two and nothing else. Only HTML pages can reload themselves, so a plain-text error page needs a manual refresh.
 
 ## Manual Builds (`frosh build`)
 

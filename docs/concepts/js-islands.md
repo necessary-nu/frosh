@@ -69,6 +69,23 @@ pub async fn page(_ctx: Context<AppState>) -> Element {
 | `ssr_html` | `Option<String>` | Optional server-rendered HTML inserted inside the island boundary |
 | `children` | `Element` | Fallback RSX shown until the island mounts, when `ssr_html` is `None`. A Preact or React component replaces it; your own `mount` function has to clear it |
 
+### JS Islands Inside Rust Islands
+
+A Rust `#[island]` cannot render a `<JsIsland>` itself: the render panics with a message naming the module. Pass the JS island in a [`Slot`](islands.md#passing-server-rendered-children-slot--slotview) instead. It mounts when the Rust island shows the slot, and its cleanup function runs when the island hides it:
+
+```rust
+Card {
+    heading: "Traffic".to_owned(),
+    body: Slot::from_element(rsx! {
+        JsIsland { module: "Chart", props: json!({ "values": [1, 2, 3] }) }
+    }),
+}
+```
+
+### When an Island Fails
+
+Each island mounts as soon as its own module has loaded. If a module does not load or its mount function throws, Frosh logs an error naming the island, leaves its server HTML in place, and mounts the others.
+
 ### Zero-WASM Guarantee
 
 If a page renders **only** `<JsIsland>` components and zero Rust `#[island]` components, Frosh emits a lightweight JS-only boot script and downloads **0 KB of WASM**. Each JS island module is lazily fetched via `import()` only on pages that use it.

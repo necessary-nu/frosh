@@ -909,10 +909,7 @@ mod tests {
                     .suspended,
                 island: suspends(|| {
                     render_island_boundary("Box", None, None, json!({}), (), |_: ()| {
-                        rsx! {
-                            SuspendedBox {}
-                            JsIsland { module: "Chart", SuspendedBox {} }
-                        }
+                        rsx! { SuspendedBox {} }
                     })
                 }),
                 js_island: suspends(|| {

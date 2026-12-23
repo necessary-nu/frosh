@@ -4,6 +4,7 @@ use frosh::prelude::*;
 use frosh::serde_json::json;
 
 use crate::app::AppState;
+use crate::islands::failures::{BrowserOnly, Gauge, HostsWidget};
 use crate::islands::slots::{Disclosure, SearchBox, SelectableCard, Tabs, ThemeToggle};
 use crate::islands::{Counter, SignalDisplay, SignalTrigger, SlotShell};
 
@@ -15,6 +16,26 @@ pub fn add_lab_routes(app: App<AppState>) -> App<AppState> {
             let name = ctx.param("name").unwrap_or_default().to_owned();
             ctx.render(slot_navigation_page(&name))
         })
+        .get(
+            "/lab/failures",
+            |ctx| async move { ctx.render(failures_page()) },
+        )
+}
+
+fn failures_page() -> Element {
+    let shared = IslandSignal::named("lab_failures", 1i32);
+    rsx! {
+        Gauge { level: f64::INFINITY }
+        BrowserOnly { shared: shared.clone() }
+        HostsWidget {}
+        JsIsland { module: "/lab/throws.js" }
+        JsIsland { module: "/lab/missing.js" }
+        section { id: "sound",
+            Gauge { level: 1.5 }
+            SignalTrigger { shared }
+            JsIsland { module: "/lab/widget.js", props: json!({ "label": "widget" }) }
+        }
+    }
 }
 
 fn slot_navigation_page(name: &str) -> Element {
@@ -201,6 +222,34 @@ mod tests {
         fn assert_report(Report { texts }: Report) -> Result<(), String> {
             if texts != [2, 1, 0] {
                 return Err(format!("open, closed and outside slots sent: {texts:?}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    #[tokio::test]
+    async fn lab_failures_break_props_not_the_page() -> Result<(), String> {
+        struct Report {
+            levels: Vec<usize>,
+            js_islands: usize,
+        }
+
+        async fn produce() -> Report {
+            let client = build_kitchen_sink_app(Path::new("static"), None, None).test_client();
+            let page = client.get("/lab/failures").send().await;
+            let html = page.0.into_body().into_string().await.unwrap();
+            let levels = [r#"{"level":null}"#, r#"{"level":1.5}"#];
+            Report {
+                levels: levels.map(|props| html.matches(props).count()).to_vec(),
+                js_islands: html.matches("<frosh-js-island ").count(),
+            }
+        }
+
+        fn assert_report(Report { levels, js_islands }: Report) -> Result<(), String> {
+            if levels != [1, 1] || js_islands != 3 {
+                return Err(format!("unexpected islands: {levels:?} {js_islands}"));
             }
             Ok(())
         }

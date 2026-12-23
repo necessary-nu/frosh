@@ -2,6 +2,7 @@ use dioxus::prelude::*;
 use serde_json::Value;
 
 // [spec:frosh:req:islands.js-island]
+// [spec:frosh:req:islands.js-in-rust]
 #[component]
 pub fn JsIsland(
     module: String,
@@ -14,6 +15,7 @@ pub fn JsIsland(
 ) -> Element {
     #[cfg(not(target_arch = "wasm32"))]
     {
+        assert!(!crate::island::is_inside_island(), "{}", nested(&module));
         let (inner_html, has_ssr) = match ssr_html {
             Some(html) => (html, true),
             None => (crate::island::render_element(children), false),
@@ -24,27 +26,30 @@ pub fn JsIsland(
     }
     #[cfg(target_arch = "wasm32")]
     {
-        let _ = (export, props, wrapper, island_key, ssr_html);
-        rsx! {
-            div {
-                "data-frosh-js-island": "{module}",
-                style: "display:contents",
-                {children}
-            }
-        }
+        let _ = (export, props, wrapper, island_key, ssr_html, children);
+        panic!("{}", nested(&module));
     }
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+fn nested(module: &str) -> String {
+    format!(
+        "a Rust island cannot render JsIsland {{ module: \"{module}\" }}. \
+         Give the island a Slot that holds the JsIsland instead."
+    )
+}
+
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
 mod tests {
     use dioxus::prelude::*;
     use serde::Serialize;
     use serde_json::json;
 
     use crate::island::{
-        collect_islands, inject_state_script, render_island_boundary, render_js_island_boundary,
+        CollectedRender, collect_islands, inject_state_script, render_island_boundary,
+        render_js_island_boundary,
     };
-    use crate::js_island::JsIsland;
+    use crate::js_island::{JsIsland, JsIslandProps};
     use crate::signal::IslandSignal;
 
     // [spec:frosh:req:islands.js-island/test]
@@ -210,6 +215,72 @@ mod tests {
                 if html != expected {
                     return Err(format!("wrapper {name:?}: expected {expected}, got {html}"));
                 }
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:islands.js-in-rust/test]
+    #[test]
+    fn rust_islands_reject_js_islands_and_take_slots() -> Result<(), String> {
+        struct Report {
+            nested: Vec<String>,
+            nested_html: String,
+            in_slot: Vec<String>,
+        }
+
+        fn page(content: fn() -> Element) -> CollectedRender {
+            collect_islands(|| {
+                let island = render_island_boundary("Host", None, None, json!({}), (), content);
+                dioxus_ssr::render_element(rsx! { {island} p { "after" } })
+            })
+        }
+
+        fn produce() -> Report {
+            fn direct() -> Element {
+                JsIsland(JsIslandProps {
+                    module: "Chart".to_owned(),
+                    export: None,
+                    props: json!({}),
+                    wrapper: None,
+                    island_key: None,
+                    ssr_html: None,
+                    children: rsx! {},
+                })
+            }
+            fn through_slot() -> Element {
+                let slot = crate::Slot::from_element(rsx! { JsIsland { module: "Chart" } });
+                rsx! { crate::SlotView { slot } }
+            }
+            let modules = |page: &CollectedRender| -> Vec<String> {
+                let islands = page.state.js_islands.iter();
+                islands.map(|island| island.module.clone()).collect()
+            };
+            let nested = page(direct);
+            Report {
+                nested: modules(&nested),
+                nested_html: nested.html,
+                in_slot: modules(&page(through_slot)),
+            }
+        }
+
+        fn assert_report(
+            Report {
+                nested,
+                nested_html,
+                in_slot,
+            }: Report,
+        ) -> Result<(), String> {
+            if !nested.is_empty() || nested_html.contains("data-frosh-raw-js-island") {
+                return Err(format!("{nested:?} left a placeholder: {nested_html}"));
+            }
+            if !nested_html.ends_with("<p>after</p>") {
+                return Err(format!("the rest of the page is gone: {nested_html}"));
+            }
+            if in_slot != ["Chart"] {
+                return Err(format!("a slot should carry the JS island: {in_slot:?}"));
             }
             Ok(())
         }

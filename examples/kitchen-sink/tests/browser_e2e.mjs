@@ -502,8 +502,8 @@ try {
   await cdp.send("Page.addScriptToEvaluateOnNewDocument", {
     source: `new MutationObserver((_, observer) => {
       const shell = document.querySelector('[data-frosh-island="SlotShell"]');
-      if (!shell) return;
-      shell.setAttribute("data-frosh-island", "Unregistered");
+      if (!shell?.nextSibling) return;
+      shell.querySelector("h3").remove();
       observer.disconnect();
     }).observe(document, { childList: true, subtree: true });`,
   });
@@ -512,8 +512,9 @@ try {
     `document.querySelector('[data-frosh-key="shell-slot-counter"][data-frosh-hydrated="1"]') !== null`,
     "boundary hydration beside a broken shell island",
   );
-  const [broken, ...others] = errors.splice(0);
-  assert.match(broken, /unregistered island `Unregistered`/);
+  const [broken, panic, ...others] = errors.splice(0);
+  assert.match(broken, /island `SlotShell` failed to hydrate: .*\n.*HydrationMismatch/);
+  assert.match(panic, /^RuntimeException: RuntimeError: unreachable/);
   assert.deepEqual(others, [], `Browser reported errors:\n${others.join("\n")}`);
 
   // 9. Media seeks ahead of what has loaded, which takes range requests

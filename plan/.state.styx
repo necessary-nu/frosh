@@ -343,6 +343,7 @@ assertions (
     {id islands.boot-manifest-and-preload, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:53:44.824098Z}
     {id islands.boot-url-escaping, kind @complete, author "brendan@necessary.nu", at 2026-12-22T01:29:26.678857Z}
     {id islands.empty-registry, kind @complete, author "brendan@necessary.nu", at 2026-12-10T11:39:12.809793Z}
+    {id islands.hydration-isolation, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:32:09.794697Z}
     {id islands.js-bridge-docs, kind @complete, author "brendan@necessary.nu", at 2026-12-23T15:55:36.335063Z}
     {id islands.js-bridge-perf, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:21:03.863122Z}
     {id islands.js-bridge-runtime-regressions, kind @complete, author "brendan@necessary.nu", at 2026-12-23T17:44:50.362133Z}

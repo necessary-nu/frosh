@@ -1889,12 +1889,27 @@ children (
                 id islands.hydration-isolation
                 title "Keep other islands working when one fails to hydrate"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-23T17:07:03.720126Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "High severity.\ncrates/frosh-client/src/registry.rs:269 and js/runtime.js:872 stop at the first failure: a prop that does not deserialise (an infinite f64 becomes null), or a JS mount that throws, leaves every later island dead. JS islands also wait for the slowest module before any mounts. A JsIsland rendered inside a Rust island leaves its placeholder and aborts the WASM module. Isolate each island, log which one failed, and support or reject the nested case at render time."
+                    }
+
+                    {
+                        at 2026-12-23T18:23:17.552679Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-23T18:32:09.794697Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

@@ -702,63 +702,61 @@ export async function hydrateJsIslands(root, state = null, manifest = null, opti
   const byId = new Map(instances.map((item) => [Number(item.id), item]));
   const importer = options.importer || ((url) => import(url));
   const useCache = !options.importer;
-  const pending = [];
+  const mounts = [];
   const inflight = new Map();
 
   for (const el of collectJsIslandElements(root)) {
     const hydrateState = el.getAttribute("data-frosh-js-hydrated");
     if (hydrateState === "1" || hydrateState === "pending") continue;
     const instance = byId.get(Number(el.getAttribute("data-frosh-js-id")));
-    if (!instance) continue;
-    const url = resolveJsIslandUrl(instance.module, manifest, env);
-    if (!url) continue;
+    if (!instance || instance.module !== el.getAttribute("data-frosh-js-island")) continue;
     el.setAttribute("data-frosh-js-hydrated", "pending");
-    pending.push({ el, instance, modPromise: loadJsIslandModule(url, importer, useCache, inflight) });
+    const url = resolveJsIslandUrl(instance.module, manifest, env);
+    const modPromise = url
+      ? loadJsIslandModule(url, importer, useCache, inflight)
+      : Promise.reject(new Error("no module of that name"));
+    mounts.push(
+      mountJsIsland(el, instance, modPromise, hub).then(
+        (isMounted) => (isMounted ? 1 : 0),
+        (err) => {
+          el.removeAttribute("data-frosh-js-hydrated");
+          console.error(`frosh: JS island \`${instance.module}\` (${instance.id}) failed to mount:`, err);
+          return 0;
+        },
+      ),
+    );
   }
-  if (pending.length === 0) return 0;
+  const mounted = await Promise.all(mounts);
+  return mounted.reduce((total, count) => total + count, 0);
+}
 
-  const modules = await Promise.all(
-    pending.map(({ el, modPromise }) =>
-      modPromise.catch((err) => {
-        el.removeAttribute("data-frosh-js-hydrated");
-        throw err;
-      }),
-    ),
-  );
-
-  let mountedCount = 0;
-  for (let i = 0; i < pending.length; i += 1) {
-    const { el, instance } = pending[i];
-    if (el.isConnected === false) continue;
-    const mod = modules[i];
-    const exportName = instance.export || el.getAttribute("data-frosh-js-export") || "default";
-    const ownMount = Object.hasOwn(mod, "mount") ? mod.mount : undefined;
-    const ownNamed = Object.hasOwn(mod, exportName) ? mod[exportName] : undefined;
-    const ownDefault = Object.hasOwn(mod, "default") ? mod.default : undefined;
-    const entryFn =
-      [ownMount, ownNamed, ownDefault].find((fn) => typeof fn === "function") || null;
-    if (!entryFn) {
-      el.removeAttribute("data-frosh-js-hydrated");
-      continue;
-    }
-    const ctx = {
-      id: instance.id,
-      module: instance.module,
-      exportName,
-      hasSsr: el.getAttribute("data-frosh-js-ssr") === "true",
-      signals: hub,
-      signal: (refOrId) => hub.ref(refOrId),
-      resolveSignals: (props) => hub.resolveProps(props),
-    };
-    const cleanup = await entryFn(el, instance.props || {}, ctx);
-    // A swap that dropped the element while it was mounting found no cleanup to run.
-    if (el.isConnected === false) {
-      if (typeof cleanup === "function") cleanup();
-      continue;
-    }
-    if (typeof cleanup === "function") el.__froshCleanup = cleanup;
-    el.setAttribute("data-frosh-js-hydrated", "1");
-    mountedCount += 1;
+// Answers whether the island is mounted.
+async function mountJsIsland(el, instance, modPromise, hub) {
+  const mod = await modPromise;
+  // A swap or a closing slot may have dropped the element in the meantime.
+  if (el.isConnected === false) return false;
+  const exportName = instance.export || el.getAttribute("data-frosh-js-export") || "default";
+  const ownMount = Object.hasOwn(mod, "mount") ? mod.mount : undefined;
+  const ownNamed = Object.hasOwn(mod, exportName) ? mod[exportName] : undefined;
+  const ownDefault = Object.hasOwn(mod, "default") ? mod.default : undefined;
+  const entryFn = [ownMount, ownNamed, ownDefault].find((fn) => typeof fn === "function");
+  if (!entryFn) throw new Error(`it exports no function named mount or ${exportName}`);
+  const ctx = {
+    id: instance.id,
+    module: instance.module,
+    exportName,
+    hasSsr: el.getAttribute("data-frosh-js-ssr") === "true",
+    signals: hub,
+    signal: (refOrId) => hub.ref(refOrId),
+    resolveSignals: (props) => hub.resolveProps(props),
+  };
+  const cleanup = await entryFn(el, instance.props || {}, ctx);
+  // What dropped the element while it was mounting found no cleanup to run.
+  if (el.isConnected === false) {
+    if (typeof cleanup === "function") cleanup();
+    return false;
   }
-  return mountedCount;
+  if (typeof cleanup === "function") el.__froshCleanup = cleanup;
+  el.setAttribute("data-frosh-js-hydrated", "1");
+  return true;
 }

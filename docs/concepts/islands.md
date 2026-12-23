@@ -41,6 +41,8 @@ pub async fn page(_ctx: Context<AppState>) -> Element {
 
 Props must serialize to JSON. If an island's props fail to, for example because they contain a map whose keys are tuples, the page still shows the island's HTML, but the island is not interactive and the server logs an error that names it.
 
+If an island fails in the browser, because its props do not decode or its first render panics, Frosh logs an error that names the island and leaves its server HTML in place. The other islands keep working. A common cause is a component that renders different elements on the server and in the browser: hydration needs the first render to be the same on both. An infinite `f64` does not decode either, because JSON turns it into `null`.
+
 ## Island Options
 
 ### Custom Wrapper Element (`wrapper = "..."`)

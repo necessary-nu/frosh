@@ -41,6 +41,7 @@ export function retarget_slot_events(root) {
         let wrapper = wrappers.get(handler);
         if (!wrapper) {
             wrapper = (event) => {
+                if (root.__froshAbandoned) return;
                 const slot = slot_around_other_island(event, root);
                 if (!slot) return handler.call(root, event);
                 Object.defineProperty(event, "target", { value: slot, configurable: true });

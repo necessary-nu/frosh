@@ -49,6 +49,15 @@
 
 ## Client Hydration & Runtime Head
 
+> [spec:frosh:req:islands.hydration-isolation]
+> A Rust or JS island that fails to hydrate, whether its props do not
+> decode, its module does not load, or its code panics or throws, MUST NOT
+> keep other islands on the page from hydrating or working. The client MUST
+> log an error that names the island and MUST leave the island's server
+> HTML in place. A JS island MUST NOT wait for another island's module. An
+> element whose component or module differs from the state entry with its
+> id belongs to another response, and MUST be skipped.
+
 > [spec:frosh:req:islands.real-hydration]
 > On `wasm32` client targets, `frosh-client` MUST locate every
 > `<frosh-island>` mount element in the DOM, deserialize its props from
@@ -134,6 +143,11 @@
 > island modules present in the rendered root (initial load and partial
 > swaps), invoke their mount/cleanup lifecycle, and expose a
 > bi-directional signal bridge synchronized with `IslandSignal`.
+
+> [spec:frosh:req:islands.js-in-rust]
+> `<JsIsland>` rendered by a Rust island's own component MUST be rejected
+> with a message that names the module and points to `Slot`. A `<JsIsland>`
+> inside a `Slot` MUST mount whenever the slot is shown.
 
 > [spec:frosh:req:islands.js-bundle]
 > `frosh-build` MUST discover JS/TS/JSX/TSX island modules under

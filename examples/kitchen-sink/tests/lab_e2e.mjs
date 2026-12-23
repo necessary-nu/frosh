@@ -114,3 +114,25 @@ export async function checkSlotsAcrossNavigation(cdp, base) {
   await click(cdp, "aside button");
   await waitForText(cdp, "aside p", "aside one", "a slot of an island that outlived its page");
 }
+
+export async function checkFailingIslands(cdp, base) {
+  await cdp.send("Page.navigate", { url: `${base}/lab/failures` });
+  const gauge = "#sound [data-frosh-island=Gauge]";
+  const trigger = "#sound [data-frosh-island=SignalTrigger]";
+  await cdp.waitFor(`document.querySelectorAll("#sound [data-frosh-hydrated]").length === 2`, "sound islands", 15000);
+  await click(cdp, `${gauge} button`);
+  await waitForText(cdp, gauge, "level=1.5 presses=1", "island after two that failed");
+  for (const bumped of [2, 3]) {
+    await click(cdp, `${trigger} button`);
+    await waitForText(cdp, trigger, `Bump (${bumped})`, "signal shared with an island that failed");
+  }
+  await waitForText(cdp, "#sound [data-frosh-js-island] button", "widget: 0", "JS island after two that failed");
+  assert.equal(await textOf(cdp, "[data-frosh-island=BrowserOnly] b"), "server 1");
+
+  await cdp.waitFor(`document.querySelectorAll("[data-frosh-hydrated]").length === 2`, "failed islands left alone");
+  const reported = cdp.errors.splice(0).filter((error) => error.includes("frosh:"));
+  assert.equal(reported.length, 5, reported.join("\n"));
+  for (const name of ["Gauge", "BrowserOnly", "HostsWidget", "/lab/throws.js", "/lab/missing.js"]) {
+    assert.ok(reported.some((error) => error.includes(name)), `${name} must be named in ${reported.join("\n")}`);
+  }
+}

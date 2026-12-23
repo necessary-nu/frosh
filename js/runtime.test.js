@@ -1263,6 +1263,50 @@ test("hydrateJsIslands fetches unique modules concurrently and batches wasm boot
   }
 });
 
+// [spec:frosh:req:islands.hydration-isolation/test]
+test("JS islands mount on their own and survive each other's failures", async (t) => {
+  const errors = t.mock.method(console, "error", () => {});
+  const modules = {
+    Throws: async () => ({ mount: () => { throw new Error("mount failed"); } }),
+    Missing: async () => { throw new Error("404"); },
+    Empty: async () => ({}),
+    Good: async () => ({ mount: (el) => el.setAttribute("mounted", "yes") }),
+  };
+  let finishSlow;
+  modules.Slow = () => new Promise((resolve) => { finishSlow = () => resolve({ mount() {} }); });
+  const names = ["Slow", "Throws", "Missing", "Empty", "Unlisted", "Good", "Renamed"];
+  const manifest = Object.fromEntries(names.map((name) => [name, `/${name}.js`]));
+  delete manifest.Unlisted;
+  const elements = names.map((name, id) =>
+    el("frosh-js-island", { "data-frosh-js-island": name, "data-frosh-js-id": String(id) }),
+  );
+  const js_islands = names.map((name, id) => ({
+    id,
+    module: name === "Renamed" ? "Good" : name,
+    props: {},
+  }));
+
+  const done = hydrateJsIslands(el("div", {}, elements), { js_islands }, manifest, {
+    env: {},
+    importer: (url) => modules[url.slice(1, -3)](),
+  });
+  const good = elements[names.indexOf("Good")];
+  for (let i = 0; i < 20 && !good.getAttribute("data-frosh-js-hydrated")?.includes("1"); i += 1) {
+    await Promise.resolve();
+  }
+  assert.equal(good.getAttribute("mounted"), "yes", "a slow module must not hold back the others");
+
+  finishSlow();
+  assert.equal(await done, 2);
+  const hydrated = elements.map((e) => e.getAttribute("data-frosh-js-hydrated"));
+  assert.deepEqual(hydrated, ["1", null, null, null, null, "1", null]);
+  const reports = errors.mock.calls.map((call) => call.arguments[0]);
+  assert.equal(reports.length, 4);
+  for (const name of ["Throws", "Missing", "Empty", "Unlisted"]) {
+    assert.ok(reports.some((report) => report.includes(name)), `${name} must be named: ${reports}`);
+  }
+});
+
 test("a Rust island hydrates the JS islands of a slot it opens", async () => {
   const env = {};
   const state = { js_islands: [{ id: 4, module: "Chart", props: { label: "late" } }] };

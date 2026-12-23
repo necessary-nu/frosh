@@ -550,16 +550,19 @@ mod tests {
             scripts.extend(
                 PreparedClientBoot::new(config).render_boundary_script(&state, false, true, None),
             );
-            let used = [
-                include_str!("../../../js/runtime.js"),
-                include_str!("../../../js/client_nav.js"),
-                include_str!("../../frosh-client/src/registry.rs"),
-                include_str!("../../frosh-client/src/slot_reviver.rs"),
-                include_str!("boot.rs"),
-            ]
-            .into_iter()
-            .flat_map(window_handles)
-            .collect();
+            let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+            let used = ["../../js", "../frosh-client/src", "src"]
+                .iter()
+                .flat_map(|dir| std::fs::read_dir(crates.join(dir)).unwrap())
+                .map(|file| file.unwrap().path())
+                .filter(|path| {
+                    let name = path.to_string_lossy();
+                    name.ends_with(".rs") || name.ends_with(".js") && !name.ends_with(".test.js")
+                })
+                .flat_map(|path| {
+                    window_handles(&std::fs::read_to_string(path).unwrap()).collect::<Vec<_>>()
+                })
+                .collect();
             Report { scripts, used }
         }
 

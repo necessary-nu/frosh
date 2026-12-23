@@ -33,7 +33,9 @@ fn signal_probe(signal: IslandSignal<i32>) -> Element {
 /// Sanitised HTML from a user, with every id and template Frosh looks for.
 fn user_html(page: i32) -> String {
     let ids = "parseFragment bootIslands importer env jsManifest __froshWasm __froshLoadWasm \
-               __froshHydrateRoot __froshSignals __froshJsManifest __froshShellTitle"
+               __froshHydrateRoot __froshHydrateJsRoot __froshSignals __froshSignalValues \
+               __froshHeldSignals __froshWasmWriteSignal __froshWasmReplaceSignals \
+               __froshUnmountWasmIsland __froshJsManifest __froshShellTitle"
         .split_whitespace()
         .map(|id| format!("<a id=\"{id}\" href=\"mailto:<img class=forged src=x>\">{id}</a>"))
         .collect::<String>();

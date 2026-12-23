@@ -740,7 +740,7 @@ try {
     "scripts and styles must load from below the base path",
   );
 
-  // 19. Under `frosh dev` a page reloads for an edited static file, and once a
+  // 20. Under `frosh dev` a page reloads for an edited static file, and once a
   // restarted server answers
   const until = async (probe, label) => {
     const deadline = Date.now() + 20000;

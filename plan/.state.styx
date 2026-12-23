@@ -275,6 +275,7 @@ derived_priorities (
     {id partials.redirected-post-method, priority 0, derived_at 2026-12-23T19:17:26.70334Z}
     {id partials.server, priority 3, derived_at 2026-12-06T16:43:30.950911Z}
     {id partials.signal-values, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
+    {id partials.slot-active-links, priority 0, derived_at 2026-12-23T21:21:08.244765Z}
     {id partials.slot-templates, priority 0, derived_at 2026-12-23T16:58:23.46441Z}
     {id partials.state-precision, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
     {id partials.traversal-swap, priority 5, derived_at 2026-12-10T06:41:28.995377557Z}

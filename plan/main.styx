@@ -3238,6 +3238,20 @@ children (
                     }
                 )
             }
+
+            {
+                id partials.slot-active-links
+                title "Mark links in slots that open after a navigation"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T21:20:53.738543Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "From reading only, reproduce first. updateActiveLinks in js/runtime.js marks the links on the page, not those in the templates of closed slots, so a menu in an island's slot that opens after a client navigation shows the marks of the page it came with. Mark the links when the slot is filled, against the address at that time. Also: neither the server nor the runtime honours <base href> when it marks relative links, though client navigation does (js/client_nav.js); make them agree or say in the docs that it is not supported."
+                    }
+                )
+            }
         )
     }
 

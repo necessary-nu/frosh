@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-23T18:59:02.859779Z
+last_sync_at 2026-12-23T19:04:04.869642Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -555,7 +555,7 @@ impl_evidence (
     ), covered_claims (
         {impl_name main, rule frosh:req:cli.guard-cargo-build}
     ), rule_versions_seen (
-        {id frosh:req:cli.guard-cargo-build, version 0}
+        {id frosh:req:cli.guard-cargo-build, version 1}
     )}
     {id cli.init, covered_rules (
         frosh:req:cli.init

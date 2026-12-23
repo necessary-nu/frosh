@@ -107,27 +107,47 @@ impl AssetManifest {
     }
 
     // [spec:frosh:req:assets.url-helpers]
+    // [spec:frosh:req:assets.srcset-candidates]
     pub fn asset_srcset(&self, srcset: &str) -> String {
-        srcset
-            .split(',')
-            .map(|candidate| {
-                let trimmed = candidate.trim();
-                if trimmed.is_empty() {
-                    return String::new();
-                }
-                let mut parts = trimmed.split_whitespace();
-                let url = parts.next().unwrap_or("");
-                let rest: Vec<&str> = parts.collect();
-                let rewritten = self.asset(url);
-                if rest.is_empty() {
-                    rewritten
-                } else {
-                    format!("{rewritten} {}", rest.join(" "))
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(", ")
+        let mut out = String::with_capacity(srcset.len());
+        let mut rest = srcset;
+        while let Some(start) = rest.find(|c: char| c != ',' && !c.is_ascii_whitespace()) {
+            let (separators, candidate) = rest.split_at(start);
+            let url_end = candidate.find(|c: char| c.is_ascii_whitespace());
+            let (url, after) = candidate.split_at(url_end.unwrap_or(candidate.len()));
+            // A comma inside a URL is part of it. One at the end closes the
+            // candidate, before any descriptor.
+            let bare_url = url.trim_end_matches(',');
+            let is_closed = bare_url.len() < url.len();
+            let (descriptors, next) = after.split_at(if is_closed {
+                0
+            } else {
+                srcset_descriptors_len(after)
+            });
+            out.push_str(separators);
+            out.push_str(&self.asset(bare_url));
+            out.push_str(&url[bare_url.len()..]);
+            out.push_str(descriptors);
+            rest = next;
+        }
+        out.push_str(rest);
+        out
     }
+}
+
+/// The length of what precedes the comma that ends a `srcset` candidate. The
+/// HTML standard reserves commas in parentheses for descriptors to come.
+fn srcset_descriptors_len(text: &str) -> usize {
+    let mut in_parentheses = false;
+    let end = text.find(|c| {
+        match c {
+            '(' => in_parentheses = true,
+            ')' => in_parentheses = false,
+            _ => {}
+        }
+        c == ',' && !in_parentheses
+    });
+    end.unwrap_or(text.len())
 }
 
 fn collect_hashes(root: &Path, dir: &Path, out: &mut HashMap<String, String>) -> io::Result<()> {
@@ -263,6 +283,77 @@ mod tests {
     use poem::http::header;
 
     use crate::{App, AssetManifest, asset, asset_srcset, content_hash, static_files};
+
+    // [spec:frosh:req:assets.srcset-candidates/test]
+    #[test]
+    fn srcset_urls_may_contain_commas() -> Result<(), String> {
+        const LOCKED: [(&str, &str); 11] = [
+            ("/a.png 1x, /b.png 2x", "/a.png# 1x, /b.png# 2x"),
+            ("/a.png 1x,/b.png 2x", "/a.png# 1x,/b.png# 2x"),
+            ("/a.png, /b.png 2x", "/a.png#, /b.png# 2x"),
+            ("/a.png", "/a.png#"),
+            (
+                " ,\n/a.png\t100w ,, /b.png,",
+                " ,\n/a.png#\t100w ,, /b.png#,",
+            ),
+            (
+                "/w=1,h=2/c.png 1x, /a.png 2x",
+                "/w=1,h=2/c.png# 1x, /a.png# 2x",
+            ),
+            (
+                "https://img.example/w=1,h=2/a.png 1x, /a.png 2x",
+                "https://img.example/w=1,h=2/a.png 1x, /a.png# 2x",
+            ),
+            (
+                "data:image/png;base64,iVBOR,/a.png 1x, /a.png 2x",
+                "data:image/png;base64,iVBOR,/a.png 1x, /a.png# 2x",
+            ),
+            ("/a.png,/b.png", "/a.png,/b.png"),
+            (
+                "/a.png size(1,/b.png 2), /b.png",
+                "/a.png# size(1,/b.png 2), /b.png#",
+            ),
+            (" , ", " , "),
+        ];
+
+        struct Report {
+            helper: Vec<String>,
+            img: Vec<String>,
+        }
+
+        fn produce() -> Report {
+            let mut manifest = AssetManifest::default();
+            for path in ["/a.png", "/b.png", "/w=1,h=2/c.png"] {
+                manifest.insert(path, "0");
+            }
+            let shorten = |locked: String| locked.replace("?__frosh=0", "#");
+            let lock_img = |srcset: &str| {
+                let html = format!("<img srcset=\"{srcset}\">");
+                let html = shorten(crate::rewrite_img_locks(&html, &manifest));
+                let srcset = html.trim_start_matches("<img srcset=\"");
+                srcset.trim_end_matches("\">").to_owned()
+            };
+            Report {
+                helper: LOCKED
+                    .map(|(s, _)| shorten(manifest.asset_srcset(s)))
+                    .to_vec(),
+                img: LOCKED.map(|(srcset, _)| lock_img(srcset)).to_vec(),
+            }
+        }
+
+        fn assert_report(Report { helper, img }: Report) -> Result<(), String> {
+            for (index, (srcset, expected)) in LOCKED.iter().enumerate() {
+                for locked in [&helper[index], &img[index]] {
+                    if locked != expected {
+                        return Err(format!("{srcset:?} became {locked:?}, not {expected:?}"));
+                    }
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
 
     // [spec:frosh:req:assets.url-helpers/test]
     // [spec:frosh:req:assets.auto-img-lock/test]
@@ -412,8 +503,8 @@ mod tests {
                     "<IMG SRC='/a.png?__frosh=h' srcset='/a.png?__frosh=h 2x'>",
                 ),
                 (
-                    "<img src=/a.png srcset=/a.png,/b.png>",
-                    "<img src=\"/a.png?__frosh=h\" srcset=\"/a.png?__frosh=h, /b.png\">",
+                    "<img src=/a.png srcset=/a.png,>",
+                    "<img src=\"/a.png?__frosh=h\" srcset=\"/a.png?__frosh=h,\">",
                 ),
                 (
                     "<img src=\"/a.png?w=1&#38;h=2#f\">",

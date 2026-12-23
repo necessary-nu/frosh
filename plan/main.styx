@@ -3114,6 +3114,9 @@ children (
                 id assets.srcset-commas
                 title "Parse srcset as HTML does"
                 kind @fix
+                implements {
+                    main ([spec:frosh:req:assets.srcset-candidates])
+                }
                 deps (ssr.html-scanning)
                 log (
                     {
@@ -3121,6 +3124,13 @@ children (
                         author "brendan@necessary.nu"
                         kind @note
                         text "Low severity. asset_srcset (crates/frosh-server/src/fingerprint.rs) splits on every comma, which breaks URLs that contain one, such as image services and data: URLs. Split candidates as the HTML standard describes."
+                    }
+
+                    {
+                        at 2026-12-23T19:25:26.674943Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
                     }
                 )
             }

@@ -87,6 +87,12 @@
 > file that bundled islands share or load later, and MUST update the
 > modules that import it, so that `assets.hashed-names` applies to it.
 
+> [spec:frosh:req:assets.srcset-candidates]
+> `asset_srcset(srcset)` and the rewriting of `srcset` attributes MUST find
+> the URLs of the candidates as the HTML standard does, in which a comma
+> inside a URL is part of it, and MUST leave everything else in the value
+> as it was.
+
 > [spec:frosh:req:assets.auto-img-lock]
 > During SSR, Frosh MUST rewrite `<img src>` and `srcset` attributes
 > targeting `static/` files to their fingerprinted asset URLs unless the

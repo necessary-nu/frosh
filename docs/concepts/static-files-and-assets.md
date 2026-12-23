@@ -71,6 +71,8 @@ rsx! {
 }
 ```
 
+`asset_srcset` reads its argument as a browser reads `srcset`: URLs may contain commas, so separate candidates with a comma and a space.
+
 ### Automatic `<img>` Asset Locking
 
 During SSR, Frosh automatically rewrites local `<img src="/...">` attributes to include `?__frosh=<hash>` when the file is present in `AssetManifest`. To opt a specific image out, add `data-frosh-disable-lock="true"`:

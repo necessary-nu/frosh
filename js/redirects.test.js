@@ -83,8 +83,40 @@ async function otherSiteIsTheBrowsers(navigationApi, t) {
   assert.deepEqual(await loadedAfter(submit, foreign), ["https://cdn.example/x"]);
 }
 
+// [spec:frosh:req:partials.redirected-post-method/test]
+async function keptPostEndsOnItsAnswer(navigationApi) {
+  let answer;
+  const browser = openPage(navigationApi, () => answer);
+  const saved = [];
+  browser.env.document.createElement = () => ({
+    click() {
+      saved.push(this.download);
+    },
+  });
+  const form = element("FORM", { ...clientNav, action: "/report/", method: "POST" });
+  const endingAt = (url, headers) => {
+    const disposition = { "content-disposition": "attachment; filename=report.csv" };
+    const resp = new Response("a,b", { headers: { ...disposition, ...headers } });
+    Object.defineProperty(resp, "url", { value: url });
+    Object.defineProperty(resp, "redirected", { value: true });
+    return resp;
+  };
+
+  answer = endingAt("https://app.example/report", { "Frosh-Method": "POST" });
+  await browser.submit(form);
+  assert.deepEqual([saved, browser.pageLoads], [["report.csv"], []], "the answer after a 308");
+  answer = endingAt("https://app.example/reports/7", {});
+  await browser.submit(form);
+  assert.deepEqual(browser.pageLoads, ["/reports/7"], "the page after a 303");
+  answer = endingAt("https://cdn.example/x", { "Frosh-Method": "POST" });
+  await browser.submit(form);
+  assert.deepEqual(browser.pageLoads.slice(1), ["https://cdn.example/x"], "another site's word");
+  assert.deepEqual(saved, ["report.csv"]);
+}
+
 const eitherWay = {
   "a redirect to another site is the browser's to follow": otherSiteIsTheBrowsers,
+  "a redirect that keeps the method ends on the form's answer": keptPostEndsOnItsAnswer,
 };
 for (const [name, run] of Object.entries(eitherWay)) {
   test(`${name}, by the Navigation API`, (t) => run(true, t));

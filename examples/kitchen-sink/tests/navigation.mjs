@@ -40,6 +40,15 @@ async function walk(cdp, baseUrl, askedOtherSite) {
   await arrived("/nav/refuse", "<refused>", "a POST's plain text answer");
   assert.equal(await inPlace(), true, "a POST is not sent again to show its answer");
 
+  // trailing_slashes answers these two with 308, which sends the form again.
+  await start();
+  await click("#refuse-moved");
+  await arrived("/nav/refuse", "<refused>", "the answer of a form sent on with 308");
+  assert.equal(await inPlace(), true, "the final address is not requested with GET");
+  await start();
+  await click("#greet-moved");
+  await arrived("/nav/welcome", 'greet {"who": "Bo"}', "an f-partial that moved leaves the address alone");
+
   // Forms reach the server as the browser would send them.
   await start();
   await click("#greet");

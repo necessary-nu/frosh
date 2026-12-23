@@ -922,7 +922,7 @@ async function partialLoadsWithoutAddress(navigationApi, t) {
   detach();
 }
 
-// [spec:frosh:req:partials.history-entries/test]
+// [spec:frosh:req:partials.history-entries+1/test]
 async function traversalReplacesAppendedItems(navigationApi) {
   const doc = createMockDoc();
   const feed = el("ul", {}, [
@@ -949,7 +949,7 @@ async function traversalReplacesAppendedItems(navigationApi) {
   detach();
 }
 
-// [spec:frosh:req:partials.history-entries/test]
+// [spec:frosh:req:partials.history-entries+1/test]
 async function redirectNamesTheAddress(navigationApi) {
   const { doc, frame, link } = createInnerFrameDoc();
   const form = el("form", { action: "/notes", method: "POST" });
@@ -984,7 +984,7 @@ async function redirectNamesTheAddress(navigationApi) {
   detach();
 }
 
-// [spec:frosh:req:partials.history-entries/test]
+// [spec:frosh:req:partials.history-entries+1/test]
 async function fragmentEntryBelongsToItsPage(navigationApi) {
   const { doc, frame, link } = createInnerFrameDoc();
   const jump = el("a", { href: "#total" });

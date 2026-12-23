@@ -66,6 +66,9 @@ pub fn add_navigation_routes(app: App<AppState>) -> App<AppState> {
                 form { method: "post", action: "/nav/refuse/",
                     button { id: "refuse-moved", "Refuse at the old address" }
                 }
+                form { method: "post", action: "/nav/welcome", "f-partial": "/nav/greet/",
+                    button { id: "greet-moved", name: "who", value: "Bo", "Greet at the old address" }
+                }
                 form { action: "/nav/search", "f-partial": "/nav/results?view=list",
                     input { name: "q", value: "rust islands" }
                     button { id: "search", "Search" }
@@ -273,6 +276,47 @@ mod tests {
             ];
             if named != expected || paid != "paid, partial: false" {
                 return Err(format!("unexpected payment flow: {named:?}, {paid}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    #[tokio::test]
+    async fn moved_form_is_sent_on_and_answered() -> Result<(), String> {
+        struct Report {
+            moved: (u16, Option<String>),
+            answer: (Option<String>, String),
+        }
+
+        async fn produce() -> Report {
+            let client = build_kitchen_sink_app(Path::new("static"), None, None).test_client();
+            let send = |path: &'static str| {
+                let request = client.post(path).header("frosh-partial", "true");
+                async move { request.send().await.0 }
+            };
+            let read = |response: &frosh::poem::Response, name: &str| {
+                let value = response.headers().get(name)?.to_str().ok()?;
+                Some(value.to_owned())
+            };
+            let moved = send("/nav/refuse/").await;
+            let answer = send("/nav/refuse").await;
+            Report {
+                moved: (moved.status().as_u16(), read(&moved, "location")),
+                answer: (
+                    read(&answer, "frosh-method"),
+                    answer.into_body().into_string().await.unwrap(),
+                ),
+            }
+        }
+
+        fn assert_report(Report { moved, answer }: Report) -> Result<(), String> {
+            if moved != (308, Some("/nav/refuse".to_owned())) {
+                return Err(format!("the slash should be redirected away: {moved:?}"));
+            }
+            if answer != (Some("POST".to_owned()), "<refused>".to_owned()) {
+                return Err(format!("the answer does not name its method: {answer:?}"));
             }
             Ok(())
         }

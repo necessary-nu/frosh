@@ -8,6 +8,10 @@ use crate::security::{own_host, single_value};
 /// follow such a redirect, so the client runtime takes the visitor there.
 const LOCATION_FOR_RUNTIME: HeaderName = HeaderName::from_static("frosh-location");
 
+/// The method of the request that a response answers. After a redirect a script
+/// cannot tell whether that was its own or the `GET` a `303` led to.
+const METHOD_FOR_RUNTIME: HeaderName = HeaderName::from_static("frosh-method");
+
 pub(crate) fn wants_partial(headers: &HeaderMap) -> bool {
     headers
         .get("frosh-partial")
@@ -37,22 +41,31 @@ impl AskedFor {
     }
 
     // [spec:frosh:req:partials.cross-site-redirects]
+    // [spec:frosh:req:partials.redirected-post-method]
     pub(crate) fn answer_with(&self, mut response: Response) -> Response {
         let status = response.status();
         let headers = response.headers_mut();
         // A handler may pass on the headers of a server that is not trusted.
         headers.remove(LOCATION_FOR_RUNTIME);
+        headers.remove(METHOD_FOR_RUNTIME);
+        let sends_form = !matches!(self.method, Method::GET | Method::HEAD);
+        if self.partial
+            && sends_form
+            && let Ok(method) = HeaderValue::from_str(self.method.as_str())
+        {
+            headers.insert(METHOD_FOR_RUNTIME, method);
+        }
         let Some(target) = self.other_site(status, headers) else {
             return response;
         };
         headers.append(header::VARY, HeaderValue::from_static("Frosh-Partial"));
         if self.partial {
             headers.remove(header::LOCATION);
-            let sends_form_on = matches!(
+            let keeps_method = matches!(
                 status,
                 StatusCode::TEMPORARY_REDIRECT | StatusCode::PERMANENT_REDIRECT
-            ) && !matches!(self.method, Method::GET | Method::HEAD);
-            if !sends_form_on {
+            );
+            if !(sends_form && keeps_method) {
                 headers.insert(LOCATION_FOR_RUNTIME, target);
             }
         }
@@ -296,6 +309,52 @@ mod tests {
             ] {
                 if answer != expected {
                     return Err(format!("{name}: expected {expected}, got {answer}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    // [spec:frosh:req:partials.redirected-post-method/test]
+    #[tokio::test]
+    async fn answers_name_the_method_that_sent_a_form() -> Result<(), String> {
+        struct Report {
+            methods: Vec<(&'static str, Option<String>)>,
+        }
+
+        async fn produce() -> Report {
+            let client = App::<()>::new()
+                .mount_app("/shop", obedient_app())
+                .test_client();
+            let mut methods = Vec::new();
+            for (name, method, headers) in [
+                ("a form", Method::POST, &[("frosh-partial", "true")][..]),
+                ("a page", Method::GET, &[("frosh-partial", "true")]),
+                ("a form without the runtime", Method::POST, &[]),
+                (
+                    "a page from a handler that says otherwise",
+                    Method::GET,
+                    &[("frosh-partial", "true"), ("x-answer-frosh-method", "POST")],
+                ),
+            ] {
+                let mut request = client.request(method, "/shop/go");
+                for (header, value) in headers {
+                    request = request.header(*header, *value);
+                }
+                let response = request.send().await.0;
+                let named = response.headers().get("frosh-method");
+                methods.push((name, named.map(|m| m.to_str().unwrap().to_owned())));
+            }
+            Report { methods }
+        }
+
+        fn assert_report(Report { methods }: Report) -> Result<(), String> {
+            for (name, method) in methods {
+                let expected = (name == "a form").then_some("POST");
+                if method.as_deref() != expected {
+                    return Err(format!("{name}: expected {expected:?}, got {method:?}"));
                 }
             }
             Ok(())

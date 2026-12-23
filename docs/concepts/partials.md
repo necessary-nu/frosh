@@ -75,7 +75,7 @@ nav { "f-client-nav": "true", "f-view-transition": "true",
 
 ### History and Redirects
 
-When a request is redirected, the address becomes the page the redirect led to. After a `POST` answered with `303`, reloading requests that page and not the form's handler.
+When a request is redirected, the address becomes the page the redirect led to. After a `POST` answered with `303`, reloading requests that page and not the form's handler. A `307` or `308`, such as the ones from `trailing_slashes`, sends the form on to the new URL, and the answer from there is shown.
 
 A redirect to another site, such as a payment page, works too. JavaScript cannot follow one, so Frosh answers a partial request with the target in a `Frosh-Location` header, and the browser loads it as an ordinary page. Your handler returns the same `ctx.redirect(...)` either way. The exception is a form answered with `307` or `308`, which ask the browser to send the form itself to the other site: set `f-client-nav="false"` on such a form.
 

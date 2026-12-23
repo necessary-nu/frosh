@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-23T19:53:43.577661Z
+last_sync_at 2026-12-23T20:20:31.746652Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -78,12 +78,13 @@ rule_versions (
     {id frosh:req:partials.f-partial-and-transitions, version 0}
     {id frosh:req:partials.f-partial-without-address, version 0}
     {id frosh:req:partials.form-submission, version 0}
-    {id frosh:req:partials.history-entries, version 0}
+    {id frosh:req:partials.history-entries, version 1}
     {id frosh:req:partials.indicator-and-active-links, version 0}
     {id frosh:req:partials.island-reconciliation, version 1}
     {id frosh:req:partials.landing, version 0}
     {id frosh:req:partials.layout-regions, version 0}
     {id frosh:req:partials.navigation-order, version 0}
+    {id frosh:req:partials.redirected-post-method, version 0}
     {id frosh:req:partials.scroll-and-focus, version 0}
     {id frosh:req:partials.server-protocol, version 0}
     {id frosh:req:partials.signal-values, version 0}
@@ -900,6 +901,14 @@ impl_evidence (
         {impl_name runtime, rule frosh:req:partials.scroll-and-focus}
     ), rule_versions_seen (
         {id frosh:req:partials.scroll-and-focus, version 0}
+    )}
+    {id partials.redirected-post-method, covered_rules (
+        frosh:req:partials.redirected-post-method
+    ), covered_claims (
+        {impl_name main, rule frosh:req:partials.redirected-post-method}
+        {impl_name runtime, rule frosh:req:partials.redirected-post-method}
+    ), rule_versions_seen (
+        {id frosh:req:partials.redirected-post-method, version 0}
     )}
     {id partials.server, covered_rules (
         frosh:req:partials.server-protocol

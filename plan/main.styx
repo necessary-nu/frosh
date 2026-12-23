@@ -3045,12 +3045,23 @@ children (
                 id partials.redirected-post-method
                 title "Show the page a redirected POST ended on"
                 kind @fix
+                implements {
+                    main ([spec:frosh:req:partials.redirected-post-method])
+                    runtime ([spec:frosh:req:partials.redirected-post-method])
+                }
                 log (
                     {
                         at 2026-12-23T19:17:22.434658Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Client-side form POST answered with 308 (method kept) may show a GET of the final URL after the swap. Reproduce first, by reading only so far."
+                    }
+
+                    {
+                        at 2026-12-23T20:19:17.41622Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
                     }
                 )
             }

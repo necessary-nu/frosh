@@ -64,11 +64,11 @@ function otherSite(resp, env) {
 // The address after a response. A redirect leads to its end, and drops the
 // fragment from the URL a script sees though the browser would keep it. A
 // redirected `f-partial` fetch says where the regions went, not the page.
-// [spec:frosh:req:partials.history-entries]
-function landingUrl(resp, { targetUrl, partialUrl, method }, elsewhere) {
+// [spec:frosh:req:partials.history-entries+1]
+function landingUrl(resp, { targetUrl, partialUrl, method }, { elsewhere, answersForm }) {
   if (partialUrl && method !== "POST") return targetUrl;
   if (elsewhere) return elsewhere;
-  if (!resp.redirected) return targetUrl;
+  if (!resp.redirected || (partialUrl && answersForm)) return targetUrl;
   const url = new URL(resp.url);
   url.hash = new URL(targetUrl).hash;
   return url.href;
@@ -90,12 +90,14 @@ async function requestPage(env, request) {
     signal?.throwIfAborted();
     const ownSite = localUrl(resp.url, env) !== null;
     const elsewhere = otherSite(resp, env);
+    const answersForm = ownSite && resp.headers.get("Frosh-Method") !== null;
     return {
       resp,
       html,
       isFragment: Boolean(partialUrl),
       elsewhere,
-      url: landingUrl(resp, request, elsewhere),
+      answersForm,
+      url: landingUrl(resp, request, { elsewhere, answersForm }),
       swappable: isHtml && ownSite && !elsewhere && hasMatchingRegion(doc, html),
     };
   } finally {
@@ -112,11 +114,14 @@ function saveAsFile(env, blob, disposition) {
 
 // A page of its own for a response that has no region here, or null when the
 // browser shows it instead.
+// [spec:frosh:req:partials.redirected-post-method]
 async function openResponse(env, request, page) {
   const { resp } = page;
   if (resp.status === 204 || resp.status === 205) return null;
   const repeatable = request.method !== "POST";
-  if (repeatable || resp.redirected || page.elsewhere) {
+  // A 307 or 308 took the form along, so what it led to is still the answer.
+  const isNextPage = resp.redirected && !page.answersForm;
+  if (repeatable || isNextPage || page.elsewhere) {
     if (page.html === null) void resp.body?.cancel();
     loadInFull(env, page.url);
     return null;

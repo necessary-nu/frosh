@@ -29,6 +29,14 @@
 > form on to the other site MUST NOT be followed: the page stays, and the
 > console says so.
 
+> [spec:frosh:req:partials.redirected-post-method]
+> The response to a `Frosh-Partial` request that is neither `GET` nor
+> `HEAD` MUST name the request's method in `Frosh-Method`; one set by a
+> handler MUST be removed. When a form is redirected and the final
+> response carries that header, as after a `307` or `308`, the client
+> runtime MUST treat it as the form's own answer and MUST NOT request its
+> URL with `GET`. Without the header it is the page that a `303` led to.
+
 > [spec:frosh:req:partials.slot-snapshots]
 > A partial response MUST carry the slot snapshots that islands in its
 > regions can show, including slots nested in a slot that is still closed,
@@ -86,14 +94,15 @@
 > clicks MUST be swapped in the order of the clicks, and dropped once the
 > page has changed.
 
-> [spec:frosh:req:partials.history-entries]
+> [spec:frosh:req:partials.history-entries+1]
 > After a redirect the address MUST be the one the redirect led to, with
-> the fragment asked for, unless a GET through `f-partial` was
-> redirected. A traversal MUST show the regions as a load of the entry's
-> URL would: `append` and `prepend` regions are replaced, and an entry
-> whose URL now redirects is reloaded. An entry made by following a
-> fragment link on a page belongs to that page; moving between the two
-> MUST NOT request it again.
+> the fragment asked for. An `f-partial` request is an exception when it
+> is a `GET`, or a form sent on with `307` or `308`: the address MUST
+> stay that of the link or form. A traversal MUST show the regions as a
+> load of the entry's URL would: `append` and `prepend` regions are
+> replaced, and an entry whose URL now redirects is reloaded. An entry
+> made by following a fragment link on a page belongs to that page;
+> moving between the two MUST NOT request it again.
 
 > [spec:frosh:req:partials.scroll-and-focus]
 > Once a navigation's page is in place, and inside its view transition if

@@ -3073,12 +3073,27 @@ children (
                 id security.csp-invalid-policy
                 title "Refuse a CSP policy that cannot be sent as a header"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-23T16:57:57.613918Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "High severity: the protection is dropped silently.\ncrates/frosh-server/src/security/csp.rs:94 keeps HeaderValue::from_str(..).ok(), so a policy written across several lines sends no Content-Security-Policy at all. Collapse whitespace in CspConfig::new, and fail when the app is built if the policy is still not a valid header value."
+                    }
+
+                    {
+                        at 2026-12-23T18:16:58.048457Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-23T18:18:29.18647Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

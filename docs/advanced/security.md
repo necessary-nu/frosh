@@ -39,6 +39,7 @@ let app = App::<AppState>::new().with(csp(
 ));
 ```
 
+- The policy may span several lines; it is sent on one. `csp` panics while the app is being built if the policy contains a character that headers cannot carry, such as a curly quote.
 - Every request receives a fresh nonce accessible via `ctx.csp_nonce()`.
 - Frosh automatically injects `nonce="..."` into its own WASM/JS boot scripts and streaming SSR swap scripts.
 - Include `'wasm-unsafe-eval'` in `script-src` when serving pages with Rust/WASM islands.

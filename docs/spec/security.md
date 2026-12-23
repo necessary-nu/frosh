@@ -30,10 +30,12 @@
 > refused, not taken for absent. `Context::upgrade` MUST judge the
 > `Origin` of a WebSocket handshake in the same way.
 
-> [spec:frosh:req:security.csp]
+> [spec:frosh:req:security.csp+1]
 > `csp(CspConfig)` MUST emit configured `Content-Security-Policy` (or
 > `Content-Security-Policy-Report-Only`) headers and support per-request
-> cryptographic nonces exposed via `ctx.csp_nonce()`.
+> cryptographic nonces exposed via `ctx.csp_nonce()`. A policy written
+> over several lines MUST be sent as one, and building the middleware
+> MUST fail when a policy cannot be sent as a header value.
 
 > [spec:frosh:req:security.ip-filter+1]
 > `ip_filter(IpFilterConfig)` MUST enforce IP and CIDR allowlist and

@@ -128,6 +128,7 @@ impl Part {
 
 #[cfg(test)]
 mod tests {
+    use dioxus::prelude::*;
     use poem::http::StatusCode;
 
     use crate::{App, Context, FsRoute, FsRouter};
@@ -514,5 +515,45 @@ mod tests {
         }
 
         assert_report(produce())
+    }
+
+    // [spec:frosh:req:routing.path-matching+1/test]
+    #[tokio::test]
+    async fn layouts_see_the_parameters_of_a_registered_page() -> Result<(), String> {
+        struct Report {
+            answers: Vec<(&'static str, u16, String)>,
+        }
+
+        async fn produce() -> Report {
+            let app = App::<()>::new()
+                .rsx_layout(|ctx, children| {
+                    let id = ctx.param("id").unwrap_or("none").to_owned();
+                    rsx! { main { title: id, {children} } }
+                })
+                .page("/users/:id", |_ctx| async {
+                    rsx! { "user" }
+                })
+                .page("/about", |_ctx| async {
+                    rsx! { "about" }
+                });
+            Report {
+                answers: visit(app, &["/users/s%C3%B8k", "/about"]).await,
+            }
+        }
+
+        fn assert_report(Report { answers }: Report) -> Result<(), String> {
+            let expected = [
+                r#"<main title="søk">user</main>"#,
+                r#"<main title="none">about</main>"#,
+            ];
+            for ((path, status, body), expected) in answers.iter().zip(expected) {
+                if *status != 200 || !body.contains(expected) {
+                    return Err(format!("{path}: expected {expected}: {status} {body}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
     }
 }

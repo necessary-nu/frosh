@@ -293,6 +293,21 @@ children (
                     }
                 )
             }
+
+            {
+                id app.registered-path-decoding
+                title "Show middleware the path that registered catch-all routes match"
+                kind @fix
+                deps (routing.path-normalisation app.fallback-dispatch)
+                log (
+                    {
+                        at 2026-12-23T18:48:28.349903Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "High severity: a path check in middleware can be bypassed. Registered routes go through Poem, which decodes %2F in a catch-all and accepts // and .. in the path. With App::get(\"/files/*path\") and a middleware refusing /files/private/, GET /files/private%2Fkey reaches the handler with path = private/key. File routes were fixed by routing.path-normalisation; static registered routes and mounts are not affected. Hand handlers a param that keeps %2F apart from /, and refuse what stays ambiguous."
+                    }
+                )
+            }
         )
     }
 
@@ -837,6 +852,21 @@ children (
                         author "brendan@necessary.nu"
                         kind @note
                         text "Low severity. The first highlighted Markdown render of a process took 9.4 s in a debug build; later ones about a microsecond. Measure a release build first. If it matters there, compile a grammar when its language is first used, or offer a warm-up call for startup."
+                    }
+                )
+            }
+
+            {
+                id ssr.unforgeable-markers
+                title "Tell frosh's own markers from the same markup in raw HTML"
+                kind @fix
+                deps (ssr.html-scanning)
+                log (
+                    {
+                        at 2026-12-23T18:48:28.896368Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Medium severity. The server finds its markers by their fixed attributes (<template data-frosh-head>, data-frosh-boundary, data-frosh-id, partial comments), so raw HTML an app inserts, for example from a CMS, can carry one: a template is promoted into <head>, an id brings in another island's props. The tokenizer from ssr.html-scanning cannot know who wrote an element. Tag markers with a random value per render, strip the tag before sending, and ignore markers without it. Still matching plain text: extract_usize_attrs in ssr.rs, the boundary markers in streaming.rs, rebase_attr_ids in island.rs."
                     }
                 )
             }
@@ -2717,6 +2747,21 @@ children (
                     }
                 )
             }
+
+            {
+                id assets.srcset-commas
+                title "Parse srcset as HTML does"
+                kind @fix
+                deps (ssr.html-scanning)
+                log (
+                    {
+                        at 2026-12-23T18:48:29.056805Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Low severity. asset_srcset (crates/frosh-server/src/fingerprint.rs) splits on every comma, which breaks URLs that contain one, such as image services and data: URLs. Split candidates as the HTML standard describes."
+                    }
+                )
+            }
         )
     }
 
@@ -3002,6 +3047,35 @@ children (
                         author "brendan@necessary.nu"
                         kind @note
                         text "High severity: the middleware breaks its own app.\nWith trailing_slashes(TrailingSlash::Always) and App::get(\"/about\"), GET /about redirects to /about/, which answers 404. File routes match both forms. Match registered routes and mounts with and without the trailing slash while the middleware is active, as the rule app.trailing-slashes asks for file routes."
+                    }
+                )
+            }
+
+            {
+                id security.nested-csp-nonces
+                title "Use one CSP nonce for an app and its mounted sub-apps"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T18:47:49.665734Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Medium severity. With csp(..) and {nonce} on both an app and a mounted sub-app, the page is rendered with the inner nonce while the outer header names another, so the browser blocks every script. Reuse the nonce the outer app put on the request (crates/frosh-server/src/security/csp.rs, CspPolicy::Nonce)."
+                    }
+                )
+            }
+
+            {
+                id security.trusted-proxies
+                title "Let an app name the proxies it trusts"
+                kind @feat
+                deps (app.mounted-trust-proxy security.forwarded-header-lines)
+                log (
+                    {
+                        at 2026-12-23T18:48:28.585141Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Medium severity. trust_proxy(true) believes forwarded headers from any peer and takes private addresses for proxies, so a client on the private network can still claim any address. Offer trust_proxies([IpNet]) and believe the headers only from those peers; keep trust_proxy(true) as it is."
                     }
                 )
             }

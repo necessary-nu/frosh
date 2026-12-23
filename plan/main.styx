@@ -3129,12 +3129,22 @@ children (
                 id assets.static-path-bypass
                 title "Refuse static paths a middleware sees under another name"
                 kind @fix
+                implements {
+                    main ([spec:frosh:req:assets.one-path])
+                }
                 log (
                     {
                         at 2026-12-23T19:17:21.563214Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "High. static_files decodes %2F and ignores // and /./ (crates/frosh-server/src/assets.rs, static file lookup), so /private%2Fkey.txt is served past a middleware that refuses /private/. Serve a file only under the one path middleware saw; treat an encoded slash as no match. Same class as app.registered-path-decoding."
+                    }
+
+                    {
+                        at 2026-12-23T19:17:35.193874Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan worktree)"
                     }
                 )
             }

@@ -45,16 +45,17 @@ impl StaticDir {
         self.canonical_root.get().map(PathBuf::as_path)
     }
 
-    pub(crate) fn open(&self, rel: &Path, directory_index: bool) -> io::Result<Option<DiskAsset>> {
+    /// Opens the file at `rel`, or the `index.html` of the directory there.
+    pub(crate) fn open(&self, rel: &Path) -> io::Result<Option<DiskAsset>> {
         let Some(root) = self.canonical_root() else {
             return Ok(None);
         };
         let path = root.join(rel);
-        let mut file = DiskFile::open(root, &path)?;
-        if file.is_none() && directory_index {
-            file = DiskFile::open(root, &path.join("index.html"))?;
-        }
-        let Some(file) = file else {
+        let file = match DiskFile::open(root, &path)? {
+            None => DiskFile::open(root, &path.join("index.html"))?,
+            found => found,
+        };
+        let Some(file) = file.filter(|_| is_spelled_as_on_disk(root, rel)) else {
             return Ok(None);
         };
 
@@ -91,6 +92,35 @@ impl StaticDir {
         }
         Ok(None)
     }
+}
+
+/// macOS and Windows open `private` as `PRIVATE` too, a path that middleware
+/// takes for another one.
+// [spec:frosh:req:assets.one-path]
+fn is_spelled_as_on_disk(root: &Path, rel: &Path) -> bool {
+    if !cfg!(any(windows, target_vendor = "apple")) {
+        return true;
+    }
+    let path = root.join(rel);
+    if std::fs::canonicalize(&path).is_ok_and(|canonical| canonical == path) {
+        return true;
+    }
+    // Resolving a symbolic link loses its own name, which only the directory
+    // it is in can tell.
+    let mut dir = root.to_owned();
+    rel.iter().all(|name| {
+        let path = dir.join(name);
+        let Ok(canonical) = std::fs::canonicalize(&path) else {
+            return false;
+        };
+        let is_spelled = canonical == path
+            || path.is_symlink()
+                && std::fs::read_dir(&dir).is_ok_and(|mut entries| {
+                    entries.any(|e| e.is_ok_and(|e| e.file_name() == name))
+                });
+        dir = canonical;
+        is_spelled
+    })
 }
 
 /// Tells one content of a file from another without reading it.

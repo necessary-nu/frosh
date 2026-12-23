@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-23T19:23:04.067414Z
+last_sync_at 2026-12-23T19:25:10.968887Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -27,6 +27,7 @@ rule_versions (
     {id frosh:req:assets.disk-reads, version 0}
     {id frosh:req:assets.hashed-names, version 0}
     {id frosh:req:assets.matching-siblings, version 0}
+    {id frosh:req:assets.one-path, version 0}
     {id frosh:req:assets.precompressed, version 0}
     {id frosh:req:assets.range-requests, version 0}
     {id frosh:req:assets.scss-compile, version 0}
@@ -530,6 +531,13 @@ impl_evidence (
     ), rule_versions_seen (
         {id frosh:req:assets.single-binary-embed, version 0}
         {id frosh:req:assets.static-serving, version 1}
+    )}
+    {id assets.static-path-bypass, covered_rules (
+        frosh:req:assets.one-path
+    ), covered_claims (
+        {impl_name main, rule frosh:req:assets.one-path}
+    ), rule_versions_seen (
+        {id frosh:req:assets.one-path, version 0}
     )}
     {id cli.build, covered_rules (
         frosh:req:cli.dual-target-build

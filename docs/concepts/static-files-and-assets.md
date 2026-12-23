@@ -22,6 +22,27 @@ A file at `static/images/logo.svg` is served at `/images/logo.svg` with:
 
 Anything `static_files` cannot serve goes on to your other middleware and routes. That includes paths that try to leave the directory (`/../secret`, `/%2e%2e/secret`, a symbolic link to a file outside it): no file is opened for them, and unless a route matches they end in a `404`.
 
+### One path per file
+
+A file has exactly one path, so a middleware registered before `static_files` can guard files by comparing `ctx.url().path()`:
+
+```rust
+use frosh::poem::http::StatusCode;
+use frosh::prelude::*;
+
+let app = App::<AppState>::new()
+    .use_middleware(|ctx| async move {
+        let path = ctx.url().path();
+        if path == "/private" || path.starts_with("/private/") {
+            return Err(HttpError::new(StatusCode::UNAUTHORIZED, "Authentication required").into());
+        }
+        ctx.next().await
+    })
+    .with(static_files("static"));
+```
+
+`/private%2Fkey.txt`, `//private/key.txt`, `/PRIVATE/key.txt` and `/private/key.txt/` find no file. Names are escaped only where a URL requires it: `a b.txt` is `/a%20b.txt` and `100%.txt` is `/100%25.txt`, but `logo@2x.png` is `/logo@2x.png` and not `/logo%402x.png`. Links made with JavaScript's `encodeURI` fit, while `encodeURIComponent` escapes too much. The `index.html` of a directory is the one file with two paths, its own and that of the directory.
+
 ## Compression
 
 Like Deno, an `App` compresses compressible responses (HTML, CSS, JavaScript, JSON, WASM, SVG, ...) with brotli or gzip, whichever the browser prefers. `frosh build --release` also writes maximum-quality brotli and gzip siblings for every compressible asset of 1 KiB or more, embedded too under `--embed`, so the island bundle is served at its smallest without compressing it per request.

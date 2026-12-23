@@ -11,6 +11,16 @@
 > symbolic link. It MUST pass such a path on to the next handler, as it
 > does any other path that names no file it can serve.
 
+> [spec:frosh:req:assets.one-path]
+> `static_files()` MUST serve a file under one path only, so that nothing
+> gets past a middleware that compares paths: its name on disk or in the
+> embedded assets, in the spelling of `routing.path-matching`, with no
+> escape of a character that needs none, no empty, `.` or `..` segment and
+> no trailing slash. An escaped slash or backslash MUST match no file, and
+> neither MUST a name in another case, whatever the file system accepts.
+> Apart from that, `assets.directory-index` gives an `index.html` the path
+> of its directory.
+
 > [spec:frosh:req:assets.single-binary-embed]
 > When built with embedded assets enabled, `static_files()` MUST serve
 > `static/` files and compiled client island and runtime assets directly

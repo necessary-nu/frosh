@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::io::{self, Read};
 use std::ops::Range;
@@ -14,6 +15,7 @@ use crate::compression::{
 };
 use crate::context::{BoxFuture, Context, Middleware, RouteResult};
 use crate::disk_files::{DiskAsset, DiskFile, StaticDir};
+use crate::request_path::exact_segments;
 
 const HASH_READ_BUFFER_BYTES: usize = 64 * 1024;
 const IMMUTABLE: &str = "public, max-age=31536000, immutable";
@@ -127,44 +129,18 @@ fn extract_frosh_query_hash(query: Option<&str>) -> Option<&str> {
     None
 }
 
-fn decode_percent(input: &str) -> Option<String> {
-    let bytes = input.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' {
-            if i + 2 >= bytes.len() {
-                return None;
-            }
-            let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).ok()?;
-            let val = u8::from_str_radix(hex, 16).ok()?;
-            out.push(val);
-            i += 3;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8(out).ok()
-}
-
 /// The path under the static root that a URL path names. `None` when it names
-/// none, because it is undecodable or could leave the root; it may still be
-/// the path of a route.
-fn relative_file_path(raw_url_path: &str) -> Option<PathBuf> {
-    let decoded = decode_percent(raw_url_path)?;
-    if decoded.contains(['\0', '\\']) {
-        return None;
-    }
-    let mut rel = PathBuf::new();
-    for comp in Path::new(decoded.trim_start_matches('/')).components() {
-        match comp {
-            Component::Normal(part) => rel.push(part),
-            Component::CurDir => {}
-            Component::ParentDir | Component::RootDir | Component::Prefix(_) => return None,
-        }
-    }
-    (!rel.as_os_str().is_empty()).then_some(rel)
+/// none, or not in its only spelling; it may still be the path of a route.
+fn relative_file_path(url_path: &str) -> Option<PathBuf> {
+    let names = exact_segments(url_path)?;
+    let is_file_name = |name: &Cow<'_, str>| {
+        let mut parts = Path::new(name.as_ref()).components();
+        let first = parts.next();
+        // On Windows a drive letter would replace the root instead.
+        first == Some(Component::Normal(name.as_ref().as_ref())) && parts.next().is_none()
+    };
+    (!names.is_empty() && names.iter().all(is_file_name))
+        .then(|| names.iter().map(Cow::as_ref).collect())
 }
 
 #[derive(Clone, Debug)]
@@ -376,7 +352,6 @@ struct StaticRequestMeta {
     range: Option<String>,
     query_hash: Option<String>,
     accepted: Vec<ContentEncoding>,
-    directory_index: bool,
 }
 
 impl StaticRequestMeta {
@@ -410,19 +385,14 @@ impl StaticRequestMeta {
 
 fn serve_embedded(assets: &PreparedEmbeddedAssets, meta: &StaticRequestMeta) -> Option<Response> {
     let key = meta.rel.to_string_lossy();
-    let normalized = if key.contains('\\') {
-        std::borrow::Cow::Owned(key.replace('\\', "/"))
+    let key = if key.contains('\\') {
+        Cow::Owned(key.replace('\\', "/"))
     } else {
         key
     };
-    let entry = if let Some(found) = assets.get(&normalized) {
-        found
-    } else if meta.directory_index {
-        let index_key = format!("{normalized}/index.html");
-        assets.get(&index_key)?
-    } else {
-        return None;
-    };
+    let entry = assets
+        .get(&key)
+        .or_else(|| assets.get(&format!("{key}/index.html")))?;
 
     let etag = entry.etag.to_str().unwrap_or_default();
     let part = meta.requested_part(etag, entry.bytes.len() as u64);
@@ -454,8 +424,7 @@ async fn serve_disk(
     meta: &StaticRequestMeta,
 ) -> io::Result<Option<Response>> {
     let (opener, rel) = (Arc::clone(&disk), meta.rel.clone());
-    let directory_index = meta.directory_index;
-    let opened = spawn_blocking(move || opener.open(&rel, directory_index))
+    let opened = spawn_blocking(move || opener.open(&rel))
         .await
         .map_err(io::Error::other)??;
     let Some(DiskAsset { file, siblings }) = opened else {
@@ -518,8 +487,6 @@ impl<S: Clone + Send + Sync + 'static> Middleware<S> for StaticFilesMiddleware {
                 range: ctx.req().header(header::RANGE).map(str::to_owned),
                 query_hash: extract_frosh_query_hash(ctx.url().query()).map(ToOwned::to_owned),
                 accepted: accepted_encodings(ctx.req().headers()),
-                // As in Fresh, `/dir` (never `/dir/`) serves `dir/index.html`.
-                directory_index: !ctx.url().path().ends_with('/'),
             };
 
             let served = match source {

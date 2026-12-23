@@ -24,6 +24,8 @@ mod route_name;
 mod runtime_js;
 pub mod security;
 pub mod ssr;
+#[cfg(test)]
+mod static_paths;
 pub mod streaming;
 pub mod ws;
 

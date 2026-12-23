@@ -80,6 +80,38 @@ pub(crate) fn segments(path: &str) -> Option<Vec<&str>> {
     named.then_some(segments)
 }
 
+/// The decoded segments of `path`, or `None` unless it is the only spelling of
+/// them. What is found under the names this returns has one address, so no
+/// request reaches it past a middleware that compares paths.
+///
+/// Refused on top of what [`segments`] refuses: a trailing slash, an escape of
+/// a character that needs none, one that is not UTF-8, and a segment that a
+/// file system would split in two.
+// [spec:frosh:req:assets.one-path]
+pub(crate) fn exact_segments(path: &str) -> Option<Vec<Cow<'_, str>>> {
+    if path.ends_with('/') && path != "/" {
+        return None;
+    }
+    let exact = |raw| {
+        let name = decode_segment(raw);
+        let is_exact = escape_segment(&name) == raw && !name.contains(['/', '\\', '\0']);
+        is_exact.then_some(name)
+    };
+    segments(path)?.into_iter().map(exact).collect()
+}
+
+fn escape_segment(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    for byte in name.bytes() {
+        if is_path_byte(byte) && byte != b'/' {
+            out.push(char::from(byte));
+        } else {
+            let _ = write!(out, "%{byte:02X}");
+        }
+    }
+    out
+}
+
 pub(crate) fn decode_segment(raw: &str) -> Cow<'_, str> {
     if !raw.contains('%') {
         return Cow::Borrowed(raw);

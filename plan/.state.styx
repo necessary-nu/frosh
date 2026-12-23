@@ -184,14 +184,17 @@ derived_priorities (
     {id islands.wrapper-tag-names, priority 0, derived_at 2026-12-23T17:39:03.126388Z}
     {id islands.zero-clone-wire-props, priority 3, derived_at 2026-12-21T18:58:04.27038Z}
     {id kitchen-sink.browser-e2e, priority 8, derived_at 2026-12-06T18:40:22.968512Z}
+    {id kitchen-sink.runtime-tests-in-checks, priority 0, derived_at 2026-12-23T18:10:40.833428Z}
     {id kitchen-sink.suite, priority 7, derived_at 2026-12-06T16:43:30.950911Z}
     {id partials.ancestor-aria-current, priority 0, derived_at 2026-12-10T11:01:04.00757Z}
     {id partials.client, priority 4, derived_at 2026-12-06T16:43:30.950911Z}
+    {id partials.client-head-dedupe, priority 1, derived_at 2026-12-23T18:10:40.833428Z}
     {id partials.client-runtime-hardening, priority 0, derived_at 2026-12-22T01:05:24.773192Z}
     {id partials.client-runtime-perf, priority 7, derived_at 2026-12-21T16:05:56.056638Z}
     {id partials.form-submission, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
     {id partials.head-delta, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
     {id partials.history-entries, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
+    {id partials.kept-island-props, priority 0, derived_at 2026-12-23T18:10:40.833428Z}
     {id partials.keyed-islands, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
     {id partials.landing, priority 5, derived_at 2026-12-23T18:25:06.47783476Z}
     {id partials.layout-regions, priority 0, derived_at 2026-12-23T17:07:13.202759Z}

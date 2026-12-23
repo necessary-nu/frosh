@@ -2193,6 +2193,35 @@ children (
                     }
                 )
             }
+
+            {
+                id partials.kept-island-props
+                title "Give kept islands the new page's props"
+                kind @feat
+                log (
+                    {
+                        at 2026-12-23T18:09:52.441086Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Medium severity. A keyed island that survives a navigation keeps its state and also its old props and slot content, so a kept Cart does not notice that the server now sends another currency. documented as it is in docs/concepts/partials.md. Proposed, and put to the user on 2026-12-23 without an objection so far: keep the state and pass the new props in, as a parent re-rendering a component would; a prop used only to initialise a signal changes nothing. Covers Rust islands, JS islands (a second call with the new props, or an update hook) and slot content."
+                    }
+                )
+            }
+
+            {
+                id partials.client-head-dedupe
+                title "Deduplicate head elements added by islands and by key"
+                kind @fix
+                deps (islands.head-in-islands)
+                log (
+                    {
+                        at 2026-12-23T18:10:17.793886Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Medium severity. Not confirmed: reproduce first. crates/frosh-client/src/client_head.rs:132 appends elements without a key each time, as js/runtime.js did before partials.head-delta. Also found there: key: on an element in <Head> does not deduplicate it although the rule ssr.head-dedup names an explicit key, and unkeyed elements from earlier pages stay after navigation."
+                    }
+                )
+            }
         )
     }
 
@@ -3556,6 +3585,20 @@ children (
                         author "brendan@necessary.nu"
                         kind @status
                         text "Todo → Doing (nplan start)"
+                    }
+                )
+            }
+
+            {
+                id kitchen-sink.runtime-tests-in-checks
+                title "Run the runtime's JavaScript tests in the project checks"
+                kind @ci
+                log (
+                    {
+                        at 2026-12-23T18:09:52.774043Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Low severity. js/runtime.test.js holds the unit tests of js/runtime.js, but no check in .config/nplan/config.styx runs it, so a broken runtime can land. Add a javascript platform over js/** with node --test js/runtime.test.js, and make a missing node a clear failure."
                     }
                 )
             }

@@ -47,8 +47,10 @@ rule_versions (
     {id frosh:req:cli.init-loopback, version 0}
     {id frosh:req:cli.init-pinned-source, version 0}
     {id frosh:req:cli.output-dir, version 0}
+    {id frosh:req:cli.output-dir-guard, version 0}
     {id frosh:req:cli.single-binary-output, version 1}
     {id frosh:req:cli.smart-dev-watcher, version 1}
+    {id frosh:req:cli.staged-output, version 0}
     {id frosh:req:cli.stale-assets-warning, version 0}
     {id frosh:req:islands.client-boot, version 0}
     {id frosh:req:islands.client-head, version 1}
@@ -672,6 +674,16 @@ impl_evidence (
         {impl_name main, rule frosh:req:cli.output-dir}
     ), rule_versions_seen (
         {id frosh:req:cli.output-dir, version 0}
+    )}
+    {id cli.staged-client-assets, covered_rules (
+        frosh:req:cli.output-dir-guard
+        frosh:req:cli.staged-output
+    ), covered_claims (
+        {impl_name main, rule frosh:req:cli.output-dir-guard}
+        {impl_name main, rule frosh:req:cli.staged-output}
+    ), rule_versions_seen (
+        {id frosh:req:cli.output-dir-guard, version 0}
+        {id frosh:req:cli.staged-output, version 0}
     )}
     {id islands.client-boot, covered_rules (
         frosh:req:islands.client-boot

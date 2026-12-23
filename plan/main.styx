@@ -4589,12 +4589,22 @@ children (
                 id cli.staged-client-assets
                 title "Replace dist/assets only after the whole client build succeeds"
                 kind @fix
+                implements {
+                    main ([spec:frosh:req:cli.staged-output] [spec:frosh:req:cli.output-dir-guard])
+                }
                 log (
                     {
                         at 2026-12-23T17:07:01.957439Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Regression introduced by ba085ed, not pushed when this was filed.\nMedium severity.\ncrates/frosh-cli/src/build.rs run_build empties dist/assets once the WASM has compiled, before the JS islands are bundled. A syntax error in a JS island under frosh dev therefore leaves the running app without its assets (404) until an island builds again, even after a route edit restarts the server. Build into a temporary directory and swap it in at the end."
+                    }
+
+                    {
+                        at 2026-12-23T17:10:57.558541Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan worktree)"
                     }
                 )
             }
@@ -4609,6 +4619,13 @@ children (
                         author "brendan@necessary.nu"
                         kind @note
                         text "Medium severity.\ncrates/frosh-cli/src/dev.rs handle_changes forgets a failed island rebuild. Add a prop to an island, which does not compile until the route passes it, then edit the route: the server is rebuilt with the new prop but the served WASM stays old. Remember that client assets are out of date until a client build succeeds."
+                    }
+
+                    {
+                        at 2026-12-23T17:44:24.878571Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Three more bugs in the same rebuild logic, reproduced and added to this node.\n1) classify_batch: saving an island and a route together counts as a server change, so the browser's WASM stays old. The same happens when a shared module that an island uses is edited (src/ outside islands/). Work out what is out of date instead of picking one kind per batch: anything compiled into the WASM crate makes the client stale, and asking Cargo is better than guessing from paths.\n2) Edits made during the initial build are never noticed: start watching before building.\n3) Errors from handle_changes are dropped (`let _ =`), so a route file with an invalid name, such as routes/[post-id].rs, prints nothing and blocks every later server edit. Print the error, keep watching, and recover once it is fixed."
                     }
                 )
             }

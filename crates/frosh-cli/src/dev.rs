@@ -717,8 +717,11 @@ mod tests {
                 if source.starts_with(b"broken") && spec.program == "cargo" {
                     return Err(io::Error::other("does not compile"));
                 }
-                if spec.program == "wasm-bindgen" {
-                    fs::write(self.root.join("dist/pkg/live_demo_bg.wasm"), source)?;
+                if spec.program == "wasm-bindgen"
+                    && let Some(flag) = spec.args.iter().position(|arg| arg == "--out-dir")
+                {
+                    let pkg_dir = Path::new(&spec.args[flag + 1]);
+                    fs::write(pkg_dir.join("live_demo_bg.wasm"), source)?;
                 }
                 Ok(())
             }

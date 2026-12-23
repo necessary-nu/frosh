@@ -12,6 +12,14 @@ pub use crate::precompress::generate_embedded_module;
 use crate::precompress::precompress_assets;
 pub use crate::runner::{CommandRunner, CommandSpec, SystemRunner};
 
+const ASSETS_DIR: &str = "assets";
+const MANIFEST_FILE: &str = "frosh-assets.json";
+
+/// Holds everything of a build that nothing reads once it is over.
+fn work_dir(out_dir: &Path) -> PathBuf {
+    out_dir.join(".frosh")
+}
+
 #[derive(Clone, Debug)]
 pub struct BuildConfig {
     pub project_dir: PathBuf,
@@ -152,7 +160,7 @@ pub fn plan_build_commands(
         .join("wasm32-unknown-unknown")
         .join(wasm_profile)
         .join(format!("{lib_name}.wasm"));
-    let pkg_dir = config.out_dir.join("pkg");
+    let pkg_dir = work_dir(&config.out_dir).join("pkg");
 
     let mut wasm_args = vec![
         "build".to_owned(),
@@ -311,6 +319,76 @@ fn write_asset(
     Ok(dest)
 }
 
+fn remove_dir_if_present(dir: &Path) -> io::Result<()> {
+    match fs::remove_dir_all(dir) {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        outcome => outcome,
+    }
+}
+
+/// Puts `replacement` in the place of `dir`, which goes to `previous`. Only
+/// the two renames leave `dir` missing, so a server reading from it has no
+/// time to notice.
+fn replace_dir(dir: &Path, replacement: &Path, previous: &Path) -> io::Result<()> {
+    if dir.exists() {
+        fs::rename(dir, previous)?;
+    }
+    fs::rename(replacement, dir)?;
+    remove_dir_if_present(previous)
+}
+
+/// As `fs::canonicalize`, for a path that need not exist.
+fn resolve_path(path: &Path) -> io::Result<PathBuf> {
+    let missing = match fs::canonicalize(path) {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => err,
+        outcome => return outcome,
+    };
+    let mut resolved = resolve_path(path.parent().ok_or(missing)?)?;
+    match path.file_name() {
+        Some(name) => resolved.push(name),
+        // The path ends in `..`.
+        None => {
+            resolved.pop();
+        }
+    }
+    Ok(resolved)
+}
+
+/// A build replaces what is in its output directory.
+// [spec:frosh:req:cli.output-dir-guard]
+fn check_out_dir(config: &BuildConfig) -> io::Result<()> {
+    let refuse = |why: String| {
+        Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!(
+                "cannot build into {}: {why}. Choose another --out-dir",
+                config.out_dir.display()
+            ),
+        ))
+    };
+    let out_dir = resolve_path(&config.out_dir)?;
+    if resolve_path(&config.project_dir)?.starts_with(&out_dir) {
+        return refuse("the project is in it".to_owned());
+    }
+    let sources =
+        ["src", "routes", "islands", "js_islands"].map(|dir| config.project_dir.join(dir));
+    for dir in sources
+        .iter()
+        .chain([&config.assets_dir, &config.static_dir])
+    {
+        let source = resolve_path(&std::path::absolute(dir)?)?;
+        if out_dir.starts_with(&source) || source.starts_with(&out_dir) {
+            return refuse(format!("{} holds the project's own files", dir.display()));
+        }
+    }
+    if out_dir.join(ASSETS_DIR).exists() && !out_dir.join(MANIFEST_FILE).is_file() {
+        return refuse(format!(
+            "it has an `{ASSETS_DIR}` directory that no finished frosh build wrote"
+        ));
+    }
+    Ok(())
+}
+
 // [spec:frosh:req:routing.generated-module+1]
 pub(crate) fn sync_generated_routes_module(project_dir: &Path) -> io::Result<()> {
     match frosh_build::write_routes_module(project_dir) {
@@ -323,6 +401,7 @@ pub(crate) fn sync_generated_routes_module(project_dir: &Path) -> io::Result<()>
 // [spec:frosh:req:cli.dual-target-build]
 // [spec:frosh:req:cli.single-binary-output+1]
 // [spec:frosh:req:cli.output-dir]
+// [spec:frosh:req:cli.staged-output]
 pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result<BuildOutput> {
     // Build steps run in the project directory, so a relative path handed to
     // one of them would name a different place than it does here.
@@ -331,6 +410,7 @@ pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result
         out_dir: std::path::absolute(&config.out_dir)?,
         ..config.clone()
     };
+    check_out_dir(config)?;
     sync_generated_routes_module(&config.project_dir)?;
 
     let package_name = match &config.package_name {
@@ -338,8 +418,9 @@ pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result
         None => detect_package_name(&config.project_dir)?,
     };
 
-    let pkg_dir = config.out_dir.join("pkg");
-    let assets_dir = config.out_dir.join("assets");
+    let work_dir = work_dir(&config.out_dir);
+    let pkg_dir = work_dir.join("pkg");
+    let assets_dir = config.out_dir.join(ASSETS_DIR);
     let embedded_module_path = config
         .embed
         .then(|| config.out_dir.join("embedded_assets.rs"));
@@ -349,20 +430,13 @@ pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result
         return Err(io::Error::other("build plan missing native command"));
     };
 
-    let Some((compile_wasm, package_wasm)) = commands.split_first() else {
-        return Err(io::Error::other("build plan missing WASM command"));
-    };
-    runner.run(compile_wasm)?;
-
-    // A dev server may be serving the previous output, so nothing is removed
-    // until the new code has compiled.
-    for dir in [&pkg_dir, &assets_dir] {
-        if dir.exists() {
-            fs::remove_dir_all(dir)?;
-        }
-        fs::create_dir_all(dir)?;
-    }
-    for spec in package_wasm {
+    // A server may be serving the previous assets, so the new ones are
+    // gathered elsewhere until they are complete.
+    let staged_dir = work_dir.join(ASSETS_DIR);
+    remove_dir_if_present(&work_dir)?;
+    fs::create_dir_all(&pkg_dir)?;
+    fs::create_dir_all(&staged_dir)?;
+    for spec in &commands {
         runner.run(spec)?;
     }
 
@@ -373,7 +447,7 @@ pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result
         None => client_runtime_js().into_bytes(),
     };
     write_asset(
-        &assets_dir,
+        &staged_dir,
         "/_frosh/runtime.js",
         &runtime_bytes,
         false,
@@ -391,7 +465,7 @@ pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result
         let bytes = fs::read(&file)?;
         let preserve = rel.starts_with("snippets/");
         write_asset(
-            &assets_dir,
+            &staged_dir,
             &format!("/_frosh/{rel}"),
             &bytes,
             preserve,
@@ -402,7 +476,7 @@ pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result
     for (rel, file) in frosh_build::published_files(&config.static_dir)? {
         let bytes = fs::read(&file)?;
         write_asset(
-            &assets_dir,
+            &staged_dir,
             &format!("/{rel}"),
             &bytes,
             false,
@@ -428,7 +502,7 @@ pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result
             .and_then(|s| s.to_str())
             .unwrap_or("styles");
         write_asset(
-            &assets_dir,
+            &staged_dir,
             &format!("/{stem}.css"),
             compiled.css.as_bytes(),
             false,
@@ -439,7 +513,7 @@ pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result
     // [spec:frosh:req:islands.js-bundle]
     let bundled_js = bundle_js_islands_detailed(
         &config.project_dir,
-        &config.out_dir,
+        &work_dir,
         config.js_bundler,
         config.js_adapter,
         config.release,
@@ -448,7 +522,7 @@ pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result
     for item in &bundled_js {
         let bytes = fs::read(&item.path)?;
         write_asset(
-            &assets_dir,
+            &staged_dir,
             &item.url_path,
             &bytes,
             item.is_chunk,
@@ -457,10 +531,11 @@ pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result
     }
 
     if config.release {
-        precompress_assets(&assets_dir, &mut manifest)?;
+        precompress_assets(&staged_dir, &mut manifest)?;
     }
+    replace_dir(&assets_dir, &staged_dir, &work_dir.join("previous"))?;
 
-    let manifest_path = config.out_dir.join("frosh-assets.json");
+    let manifest_path = config.out_dir.join(MANIFEST_FILE);
     let manifest_json = serde_json::to_string_pretty(&manifest).map_err(io::Error::other)?;
     fs::write(&manifest_path, manifest_json)?;
 
@@ -495,8 +570,8 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::{
-        BuildConfig, CommandRunner, CommandSpec, detect_package_name, plan_build_commands,
-        run_build,
+        BuildConfig, BuildManifest, CommandRunner, CommandSpec, detect_package_name,
+        plan_build_commands, run_build,
     };
 
     static TEMP_SEQ: AtomicUsize = AtomicUsize::new(0);
@@ -808,6 +883,188 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    // [spec:frosh:req:cli.output-dir-guard/test]
+    #[test]
+    fn builds_never_delete_files_they_did_not_write() -> Result<(), String> {
+        struct Attempt {
+            out_dir: &'static str,
+            error: String,
+            ran: usize,
+            lost: Vec<&'static str>,
+        }
+
+        struct Report {
+            refused: Vec<Attempt>,
+            default_error: Option<String>,
+        }
+
+        const FILES: [&str; 5] = [
+            "site/assets/styles.scss",
+            "site/src/lib.rs",
+            "assets/parent.css",
+            "other/assets/theirs.css",
+            "other/js/theirs.js",
+        ];
+
+        fn produce() -> Report {
+            let root = temp_project("out-dirs");
+            let project = root.join("site");
+            fs::create_dir_all(project.join("static")).unwrap();
+            fs::copy(root.join("Cargo.toml"), project.join("Cargo.toml")).unwrap();
+            let build = |out_dir: Option<&str>| {
+                for file in FILES {
+                    fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
+                    fs::write(root.join(file), "").unwrap();
+                }
+                let mut config = BuildConfig::for_project(&project);
+                if let Some(out_dir) = out_dir {
+                    config.out_dir = project.join(out_dir);
+                }
+                let runner = StubRunner::new();
+                let error = run_build(&config, &runner).err();
+                (
+                    error.map(|err| err.to_string()),
+                    runner.recorded.into_inner().len(),
+                )
+            };
+            let attempt = |out_dir| {
+                let (error, ran) = build(Some(out_dir));
+                Attempt {
+                    out_dir,
+                    error: error.unwrap_or_default(),
+                    ran,
+                    lost: FILES
+                        .into_iter()
+                        .filter(|file| !root.join(file).is_file())
+                        .collect(),
+                }
+            };
+            let report = Report {
+                refused: [
+                    ".",
+                    "..",
+                    "assets",
+                    "src",
+                    "src/out",
+                    "static/out",
+                    "js_islands",
+                    "dist/../../site",
+                    "../other",
+                ]
+                .map(attempt)
+                .into(),
+                default_error: build(None).0,
+            };
+            let _ = fs::remove_dir_all(&root);
+            report
+        }
+
+        fn assert_report(
+            Report {
+                refused,
+                default_error,
+            }: Report,
+        ) -> Result<(), String> {
+            for Attempt {
+                out_dir,
+                error,
+                ran,
+                lost,
+            } in refused
+            {
+                if !error.contains("--out-dir") || ran != 0 || !lost.is_empty() {
+                    return Err(format!(
+                        "building into {out_dir} ran {ran} commands and lost {lost:?}: {error}"
+                    ));
+                }
+            }
+            match default_error {
+                Some(error) => Err(format!("building into dist failed: {error}")),
+                None => Ok(()),
+            }
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:cli.staged-output/test]
+    #[test]
+    fn a_failed_build_keeps_the_previous_assets() -> Result<(), String> {
+        struct Report {
+            failed: bool,
+            missing_after_failure: Vec<String>,
+            leftovers: Vec<String>,
+        }
+
+        fn missing_assets(out_dir: &Path) -> Vec<String> {
+            let manifest = fs::read(out_dir.join("frosh-assets.json")).unwrap();
+            let manifest: BuildManifest = serde_json::from_slice(&manifest).unwrap();
+            let paths = manifest
+                .entries
+                .into_values()
+                .map(|entry| entry.hashed_path);
+            paths
+                .filter(|path| !out_dir.join(format!("assets{path}")).is_file())
+                .collect()
+        }
+
+        fn produce() -> Report {
+            let root = temp_project("half-built");
+            fs::create_dir_all(root.join("js_islands")).unwrap();
+            fs::write(
+                root.join("js_islands/Chart.js"),
+                "export function mount() {}\n",
+            )
+            .unwrap();
+            let mut cfg = BuildConfig::for_project(&root);
+            cfg.js_bundler = crate::js_bundle::JsBundler::CopyEsm;
+            run_build(&cfg, &StubRunner::new()).unwrap();
+
+            // Without a bundler TSX cannot be built, which only comes to
+            // light after the WASM and the static files have been written.
+            let island = root.join("js_islands/Table.tsx");
+            fs::write(&island, "export function mount() {}\n").unwrap();
+            let failed = run_build(&cfg, &StubRunner::new()).is_err();
+            let missing_after_failure = missing_assets(&cfg.out_dir);
+
+            fs::remove_file(island).unwrap();
+            run_build(&cfg, &StubRunner::new()).unwrap();
+            let leftovers = fs::read_dir(&cfg.out_dir)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .filter(|name| ![".frosh", "assets", "frosh-assets.json"].contains(&name.as_str()))
+                .chain(missing_assets(&cfg.out_dir))
+                .collect();
+            let _ = fs::remove_dir_all(&root);
+            Report {
+                failed,
+                missing_after_failure,
+                leftovers,
+            }
+        }
+
+        fn assert_report(
+            Report {
+                failed,
+                missing_after_failure,
+                leftovers,
+            }: Report,
+        ) -> Result<(), String> {
+            if !failed {
+                return Err("the broken JS island was accepted".to_owned());
+            }
+            if !missing_after_failure.is_empty() {
+                return Err(format!("a failed build deleted {missing_after_failure:?}"));
+            }
+            if !leftovers.is_empty() {
+                return Err(format!("a repaired build left {leftovers:?} behind"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 
     #[test]

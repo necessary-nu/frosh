@@ -13,6 +13,17 @@
 > directory it was invoked from, for every build step, whatever
 > `--project-dir` names.
 
+> [spec:frosh:req:cli.output-dir-guard]
+> `frosh build` MUST NOT delete a directory it did not create. Before it
+> runs anything it MUST refuse an output directory that contains the
+> project, that contains or lies inside one of the project's source
+> directories, or whose `assets/` no finished build wrote.
+
+> [spec:frosh:req:cli.staged-output]
+> `frosh build` MUST replace the served client assets and their manifest
+> only once every client asset has been built, so that a build that fails
+> leaves the previous ones complete.
+
 > [spec:frosh:req:cli.single-binary-output+1]
 > `frosh build --release --embed` MUST package compiled client WASM/JS
 > bundles and `static/` files inside the native server executable so the

@@ -32,6 +32,9 @@ fn signal_probe(signal: IslandSignal<i32>) -> Element {
 fn build_admin_subapp() -> App<AppState> {
     App::<AppState>::new()
         .app_wrapper(|inner| format!("<div class=\"admin-shell\">{inner}</div>"))
+        .with(csp(CspConfig::new(
+            "script-src 'self' 'wasm-unsafe-eval' 'nonce-{nonce}'; frame-ancestors 'none'",
+        )))
         .with(csrf(CsrfConfig::default().require_token(true)))
         .get("/status", |ctx| async move { ctx.render_html("admin-ok") })
         .get("/settings", |ctx| async move {
@@ -42,6 +45,7 @@ fn build_admin_subapp() -> App<AppState> {
                     input { name: "title", value: "Frosh" }
                     button { r#type: "submit", "Save" }
                 }
+                Counter { initial: 7, frosh_key: "admin-counter".to_owned() }
             })
         })
         .post("/settings", |mut ctx| async move {

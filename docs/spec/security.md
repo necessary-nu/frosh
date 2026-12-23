@@ -32,12 +32,14 @@
 > NOT be set on a response whose `Cache-Control` offers it to shared
 > caches (`public` or `s-maxage`).
 
-> [spec:frosh:req:security.csp+1]
+> [spec:frosh:req:security.csp+2]
 > `csp(CspConfig)` MUST emit configured `Content-Security-Policy` (or
 > `Content-Security-Policy-Report-Only`) headers and support per-request
 > cryptographic nonces exposed via `ctx.csp_nonce()`. A policy written
 > over several lines MUST be sent as one, and building the middleware
-> MUST fail when a policy cannot be sent as a header value.
+> MUST fail when a policy cannot be sent as a header value. When several
+> policies meet on one response, as with a mounted sub-app that has its
+> own, all of them MUST be sent and name the same nonce.
 
 > [spec:frosh:req:security.ip-filter+1]
 > `ip_filter(IpFilterConfig)` MUST enforce IP and CIDR allowlist and

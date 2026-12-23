@@ -3350,12 +3350,27 @@ children (
                 id security.nested-csp-nonces
                 title "Use one CSP nonce for an app and its mounted sub-apps"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-23T18:47:49.665734Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Medium severity. With csp(..) and {nonce} on both an app and a mounted sub-app, the page is rendered with the inner nonce while the outer header names another, so the browser blocks every script. Reuse the nonce the outer app put on the request (crates/frosh-server/src/security/csp.rs, CspPolicy::Nonce)."
+                    }
+
+                    {
+                        at 2026-12-23T18:52:58.512211Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan worktree)"
+                    }
+
+                    {
+                        at 2026-12-23T19:01:50.268543Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

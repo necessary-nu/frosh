@@ -51,32 +51,33 @@ pub struct CspMiddleware {
     header_name: HeaderName,
 }
 
-// [spec:frosh:req:security.csp+1]
+// [spec:frosh:req:security.csp+2]
 impl<S: Clone + Send + Sync + 'static> Middleware<S> for CspMiddleware {
     fn call(&self, mut ctx: Context<S>) -> BoxFuture<'static, RouteResult> {
         let policy = self.policy.clone();
         let header_name = self.header_name.clone();
         Box::pin(async move {
-            match policy {
+            let policy = match policy {
                 CspPolicy::Static(policy) => {
-                    ctx.req_mut()
-                        .extensions_mut()
-                        .insert(LazyCspNonce::default());
-                    let mut resp = ctx.next().await?;
-                    resp.headers_mut().insert(header_name, policy);
-                    Ok(resp)
+                    let extensions = ctx.req_mut().extensions_mut();
+                    extensions.get_or_insert_default::<LazyCspNonce>();
+                    policy
                 }
                 CspPolicy::Nonce(template) => {
-                    let nonce = random_hex(16);
-                    ctx.req_mut()
-                        .extensions_mut()
-                        .insert(CspNonce(nonce.clone()));
-                    let mut resp = ctx.next().await?;
+                    // A page's scripts carry one nonce, so a policy outside
+                    // this one may have settled it already.
+                    let nonce = ctx.csp_nonce().map(ToOwned::to_owned);
+                    let nonce = nonce.unwrap_or_else(|| random_hex(16));
                     let policy = header_value(&template.replace("{nonce}", &nonce));
-                    resp.headers_mut().insert(header_name, policy);
-                    Ok(resp)
+                    ctx.req_mut().extensions_mut().insert(CspNonce(nonce));
+                    policy
                 }
-            }
+            };
+            let mut resp = ctx.next().await?;
+            // Browsers enforce every policy sent, so replacing one from further
+            // in would lift what it forbids.
+            resp.headers_mut().append(header_name, policy);
+            Ok(resp)
         })
     }
 }
@@ -115,11 +116,12 @@ pub fn csp(config: CspConfig) -> CspMiddleware {
 
 #[cfg(test)]
 mod tests {
+    use poem::IntoResponse;
     use poem::http::header;
 
-    use crate::{App, CspConfig, csp};
+    use crate::{App, Context, CspConfig, csp};
 
-    // [spec:frosh:req:security.csp+1/test]
+    // [spec:frosh:req:security.csp+2/test]
     #[tokio::test]
     async fn csp_sends_or_refuses_every_policy() -> Result<(), String> {
         struct Report {
@@ -184,6 +186,114 @@ mod tests {
                     other => {
                         return Err(format!("expected a panic naming the quote, got {other:?}"));
                     }
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    // [spec:frosh:req:security.csp+2/test]
+    #[tokio::test]
+    async fn stacked_policies_admit_the_pages_nonce() -> Result<(), String> {
+        const NONCE: &str = "script-src 'nonce-{nonce}'";
+        const STATIC: &str = "default-src 'self'";
+
+        struct Report {
+            cases: Vec<(&'static str, String, String)>,
+        }
+
+        async fn produce() -> Report {
+            let nonce_page =
+                |ctx: Context<()>| async move { ctx.csp_nonce().unwrap_or_default().to_owned() };
+            let enforced = |policy| csp(CspConfig::new(policy));
+            let reported = |policy| csp(CspConfig::new(policy).report_only(true));
+            let mount = |outer, inner| {
+                let inner = App::<()>::new().with(inner).get("/", nonce_page);
+                App::<()>::new().with(outer).mount_app("/sub", inner)
+            };
+            let one_app = App::<()>::new()
+                .with(enforced(NONCE))
+                .with(reported(NONCE))
+                .get("/sub", nonce_page);
+            let own_header = App::<()>::new()
+                .with(enforced(NONCE))
+                .get("/sub", |ctx| async move {
+                    let nonce = ctx.csp_nonce().unwrap_or_default().to_owned();
+                    nonce.with_header(header::CONTENT_SECURITY_POLICY, "frame-ancestors 'none'")
+                });
+            let read_between = App::<()>::new()
+                .with(enforced(STATIC))
+                .use_middleware(|ctx| async move {
+                    let nonce = ctx.csp_nonce().unwrap_or_default().to_owned();
+                    let mut response = ctx.next().await?;
+                    let seen = nonce.parse().unwrap();
+                    response.headers_mut().insert("x-nonce", seen);
+                    Ok::<_, poem::Error>(response)
+                })
+                .with(enforced(STATIC))
+                .get("/sub", nonce_page);
+
+            let mut cases = Vec::new();
+            for (label, app, expected) in [
+                (
+                    "both with a nonce",
+                    mount(enforced(NONCE), enforced(NONCE)),
+                    "script-src 'nonce-N' | script-src 'nonce-N' | ",
+                ),
+                (
+                    "a reported policy over an enforced one",
+                    mount(reported(NONCE), enforced(NONCE)),
+                    "script-src 'nonce-N' | script-src 'nonce-N' | ",
+                ),
+                (
+                    "a nonce over none",
+                    mount(enforced(NONCE), enforced(STATIC)),
+                    "default-src 'self' | script-src 'nonce-N' | ",
+                ),
+                (
+                    "a nonce under none",
+                    mount(enforced(STATIC), enforced(NONCE)),
+                    "script-src 'nonce-N' | default-src 'self' | ",
+                ),
+                (
+                    "two on one app",
+                    one_app,
+                    "script-src 'nonce-N' | script-src 'nonce-N' | ",
+                ),
+                (
+                    "a handler's own policy",
+                    own_header,
+                    "frame-ancestors 'none' | script-src 'nonce-N' | ",
+                ),
+                (
+                    "a middleware between two",
+                    read_between,
+                    "default-src 'self' | default-src 'self' | N",
+                ),
+            ] {
+                let mut response = app.test_client().get("/sub").send().await.0;
+                let nonce = response.take_body().into_string().await.unwrap();
+                let headers = response.headers();
+                let mut policies: Vec<&str> = Vec::new();
+                for name in [
+                    header::CONTENT_SECURITY_POLICY,
+                    header::CONTENT_SECURITY_POLICY_REPORT_ONLY,
+                ] {
+                    policies.extend(headers.get_all(name).iter().map(|v| v.to_str().unwrap()));
+                }
+                let seen = headers.get("x-nonce").map_or("", |v| v.to_str().unwrap());
+                let got = format!("{} | {seen}", policies.join(" | ")).replace(&nonce, "N");
+                cases.push((label, expected.to_owned(), got));
+            }
+            Report { cases }
+        }
+
+        fn assert_report(Report { cases }: Report) -> Result<(), String> {
+            for (label, expected, got) in cases {
+                if got != expected {
+                    return Err(format!("{label}: expected `{expected}`, got `{got}`"));
                 }
             }
             Ok(())

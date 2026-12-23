@@ -308,6 +308,7 @@ async fn kitchen_sink_guards_its_forms_and_responses() -> Result<(), String> {
         stranger: Option<String>,
         without_token: u16,
         with_token: u16,
+        admin_policies: Vec<String>,
     }
 
     async fn produce() -> Report {
@@ -328,7 +329,13 @@ async fn kitchen_sink_guards_its_forms_and_responses() -> Result<(), String> {
                 .header(header::COOKIE, format!("_frosh_csrf={}", "0f".repeat(16)));
             request.body(body).send().await.0.status().as_u16()
         };
+        let admin = client.get("/admin/settings").send().await.0;
+        let admin_policies = admin.headers().get_all(header::CONTENT_SECURITY_POLICY);
+        let admin_policies = admin_policies
+            .iter()
+            .map(|v| v.to_str().unwrap().to_owned());
         Report {
+            admin_policies: admin_policies.collect(),
             partner: allowed_origin("https://partner.example").await,
             stranger: allowed_origin("https://evil.example").await,
             without_token: submit(String::new()).await,
@@ -342,6 +349,7 @@ async fn kitchen_sink_guards_its_forms_and_responses() -> Result<(), String> {
             stranger,
             without_token,
             with_token,
+            admin_policies,
         }: Report,
     ) -> Result<(), String> {
         if partner.as_deref() != Some("https://partner.example") {
@@ -353,6 +361,14 @@ async fn kitchen_sink_guards_its_forms_and_responses() -> Result<(), String> {
         if (without_token, with_token) != (403, 200) {
             return Err(format!(
                 "a form needs its token: {without_token} without, {with_token} with"
+            ));
+        }
+        let mut nonces = admin_policies
+            .iter()
+            .filter_map(|policy| policy.split_once("'nonce-")?.1.split('\'').next());
+        if admin_policies.len() != 2 || nonces.next() != nonces.next() {
+            return Err(format!(
+                "expected two policies with one nonce: {admin_policies:?}"
             ));
         }
         Ok(())

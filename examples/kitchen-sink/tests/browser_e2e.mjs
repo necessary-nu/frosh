@@ -527,8 +527,20 @@ try {
 
   assert.deepEqual(errors, [], `Browser reported errors:\n${errors.join("\n")}`);
 
-  // 13. A form with <CsrfInput> passes a required token, whatever its encoding.
-  // It comes last because Chrome logs a missing favicon.ico for the plain-text answer.
+  // The error checks end here: the pages below name no icon, and Chrome logs the
+  // missing favicon.ico.
+
+  // 13. Scripts run under the policies of both an app and its mounted sub-app
+  await cdp.send("Page.navigate", { url: `${BASE_URL}/admin/settings` });
+  const adminCounter = '[data-frosh-key="admin-counter"]';
+  await cdp.waitFor(
+    `document.querySelector('${adminCounter}[data-frosh-hydrated="1"]') !== null`,
+    "island hydration under two policies",
+  );
+  await click(`${adminCounter} button`);
+  await waitForText(`${adminCounter} button`, "Count: 8", "island under two policies");
+
+  // 14. A form with <CsrfInput> passes a required token, whatever its encoding
   for (const enctype of ["application/x-www-form-urlencoded", "multipart/form-data"]) {
     await cdp.send("Page.navigate", { url: `${BASE_URL}/admin/settings` });
     await cdp.waitFor(`document.forms.length === 1`, "form page");

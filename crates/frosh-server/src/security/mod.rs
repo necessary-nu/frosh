@@ -162,7 +162,7 @@ mod tests {
         ok.assert_text("saved").await;
     }
 
-    // [spec:frosh:req:security.csp+1/test]
+    // [spec:frosh:req:security.csp+2/test]
     #[tokio::test]
     async fn csp_emits_header_and_per_request_nonce() {
         let client = App::<()>::new()

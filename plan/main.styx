@@ -2271,6 +2271,36 @@ children (
                     }
                 )
             }
+
+            {
+                id cli.dev-workspace-target
+                title "Start frosh dev for an app inside a Cargo workspace by using the workspace target directory"
+                kind @fix
+                deps (cli.dev cli.relative-out-dir)
+                sealed true
+                log (
+                    {
+                        at 2026-12-23T16:16:09.497265Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-23T16:16:37.68812Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
+                    }
+                )
+            }
+
+            {
+                id cli.dev-island-reload
+                title "Serve edited Rust and JS islands under frosh dev by rebuilding the hashed assets and the server"
+                kind @fix
+                deps (cli.dev-workspace-target)
+            }
         )
     }
 

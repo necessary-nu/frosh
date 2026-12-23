@@ -99,7 +99,7 @@ pub fn detect_package_name(project_dir: &Path) -> io::Result<String> {
     ))
 }
 
-fn resolve_target_dir(project_dir: &Path) -> PathBuf {
+pub(crate) fn resolve_target_dir(project_dir: &Path) -> PathBuf {
     if let Ok(explicit) = std::env::var("CARGO_TARGET_DIR")
         && !explicit.trim().is_empty()
     {

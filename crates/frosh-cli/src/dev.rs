@@ -317,19 +317,14 @@ impl<'a, P: ServerProcess, B: ReloadBroadcaster> DevSession<'a, P, B> {
     }
 
     fn server_binary(&self) -> PathBuf {
-        self.config
-            .project_dir
-            .join("target")
+        crate::build::resolve_target_dir(&self.config.project_dir)
             .join("debug")
             .join(&self.package_name)
     }
 
     fn wasm_rebuild_commands(&self) -> Vec<CommandSpec> {
         let lib_name = self.package_name.replace('-', "_");
-        let wasm_input = self
-            .config
-            .project_dir
-            .join("target")
+        let wasm_input = crate::build::resolve_target_dir(&self.config.project_dir)
             .join("wasm32-unknown-unknown")
             .join("debug")
             .join(format!("{lib_name}.wasm"));
@@ -557,17 +552,20 @@ mod tests {
 
     #[derive(Default)]
     struct FakeServer {
+        binary: Option<PathBuf>,
         starts: usize,
         restarts: usize,
         stops: usize,
     }
 
     impl ServerProcess for FakeServer {
-        fn start(&mut self, _binary: &Path, _cwd: &Path) -> io::Result<()> {
+        fn start(&mut self, binary: &Path, _cwd: &Path) -> io::Result<()> {
+            self.binary = Some(binary.to_path_buf());
             self.starts += 1;
             Ok(())
         }
-        fn restart(&mut self, _binary: &Path, _cwd: &Path) -> io::Result<()> {
+        fn restart(&mut self, binary: &Path, _cwd: &Path) -> io::Result<()> {
+            self.binary = Some(binary.to_path_buf());
             self.restarts += 1;
             Ok(())
         }
@@ -670,6 +668,71 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn workspace_members_run_from_the_workspace_target() -> Result<(), String> {
+        struct Report {
+            target: PathBuf,
+            binary: Option<PathBuf>,
+            wasm: PathBuf,
+        }
+
+        fn produce() -> Report {
+            let root = temp_dev_project();
+            fs::write(
+                root.join("Cargo.toml"),
+                "[workspace]\nmembers = [\"apps/site\"]\n",
+            )
+            .unwrap();
+            let member = root.join("apps/site");
+            fs::create_dir_all(member.join("src")).unwrap();
+            fs::write(
+                member.join("Cargo.toml"),
+                "[package]\nname = \"site\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+            )
+            .unwrap();
+            let runner = RecordingRunner::default();
+            let mut session = DevSession::new(
+                DevConfig::for_project(&member),
+                &runner,
+                FakeServer::default(),
+                RecordingBroadcaster::default(),
+            )
+            .unwrap();
+            session.initial_start().unwrap();
+            session
+                .handle_changes(&[PathBuf::from("islands/counter.rs")])
+                .unwrap();
+            let binary = session.into_parts().0.binary;
+            let commands = runner.cmds.into_inner();
+            let bindgen = commands.iter().rfind(|cmd| cmd.program == "wasm-bindgen");
+            let target = fs::canonicalize(&root).unwrap().join("target");
+            let _ = fs::remove_dir_all(&root);
+            Report {
+                target,
+                binary,
+                wasm: PathBuf::from(&bindgen.unwrap().args[0]),
+            }
+        }
+
+        fn assert_report(
+            Report {
+                target,
+                binary,
+                wasm,
+            }: Report,
+        ) -> Result<(), String> {
+            if binary != Some(target.join("debug/site")) {
+                return Err(format!("started {binary:?}, not the one in {target:?}"));
+            }
+            if wasm != target.join("wasm32-unknown-unknown/debug/site.wasm") {
+                return Err(format!("bundled {wasm:?}, not the one in {target:?}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 
     #[test]

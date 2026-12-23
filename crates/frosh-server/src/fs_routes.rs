@@ -18,6 +18,7 @@ use crate::info::ConnectionInfo;
 use crate::layout::{LayoutChain, RsxLayoutChain};
 use crate::layout_export::LayoutExport;
 use crate::middleware_list::{IntoMiddlewareStack, SharedMiddleware};
+use crate::request_path;
 use crate::route_name::RouteName;
 
 #[derive(Clone, Debug, Default)]
@@ -52,7 +53,7 @@ fn parse_pattern(pattern: &str) -> Vec<PatternSegment> {
             } else if let Some(name) = part.strip_prefix(':') {
                 PatternSegment::Dynamic(name.to_owned())
             } else {
-                PatternSegment::Static(part.to_owned())
+                PatternSegment::Static(request_path::normalized(part))
             }
         })
         .collect()
@@ -99,49 +100,6 @@ impl Ord for MatchScore {
 impl PartialOrd for MatchScore {
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
         Some(self.cmp(other))
-    }
-}
-
-fn hex_val(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
-}
-
-fn percent_decode_segment(raw: &str) -> Cow<'_, str> {
-    if !raw.contains('%') {
-        return Cow::Borrowed(raw);
-    }
-    let bytes = raw.as_bytes();
-    let mut decoded = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%'
-            && i + 2 < bytes.len()
-            && let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2]))
-        {
-            decoded.push((hi << 4) | lo);
-            i += 3;
-            continue;
-        }
-        decoded.push(bytes[i]);
-        i += 1;
-    }
-    match String::from_utf8(decoded) {
-        Ok(s) => Cow::Owned(s),
-        Err(_) => Cow::Borrowed(raw),
-    }
-}
-
-fn decode_path_segments(path: &str) -> Vec<Cow<'_, str>> {
-    let trimmed = path.trim_matches('/');
-    if trimmed.is_empty() {
-        Vec::new()
-    } else {
-        trimmed.split('/').map(percent_decode_segment).collect()
     }
 }
 
@@ -233,7 +191,7 @@ fn match_pattern_parts<'a>(
             }
             PatternSegment::Dynamic(name) => {
                 let val = *req_parts.get(r_idx)?;
-                params.push((name.as_str(), Cow::Borrowed(val)));
+                params.push((name.as_str(), request_path::decode_segment(val)));
                 trace.push(1);
                 let res = recurse(
                     pattern,
@@ -264,7 +222,7 @@ fn match_pattern_parts<'a>(
                 }
 
                 if let Some(&val) = req_parts.get(r_idx) {
-                    params.push((name.as_str(), Cow::Borrowed(val)));
+                    params.push((name.as_str(), request_path::decode_segment(val)));
                     trace.push(2);
                     if let Some(cand) = recurse(
                         pattern,
@@ -293,7 +251,8 @@ fn match_pattern_parts<'a>(
                 if r_idx >= req_parts.len() {
                     return None;
                 }
-                params.push((name.as_str(), Cow::Owned(req_parts[r_idx..].join("/"))));
+                let rest = request_path::decode_rest(&req_parts[r_idx..]);
+                params.push((name.as_str(), Cow::Owned(rest)));
                 let added = req_parts.len() - r_idx;
                 for _ in 0..added {
                     trace.push(3);
@@ -642,21 +601,11 @@ pub(crate) struct FsRouterEndpoint<S> {
 }
 
 impl<S> FsRouterEndpoint<S> {
+    // [spec:frosh:req:routing.path-matching]
     fn match_route(&self, path: &str) -> Option<(usize, HashMap<String, String>)> {
-        let decoded = decode_path_segments(path);
-        let req_parts: Vec<&str> = decoded.iter().map(AsRef::as_ref).collect();
-
-        if !self.static_routes.is_empty() {
-            let lookup: Cow<'_, str> = if req_parts.is_empty() {
-                Cow::Borrowed("")
-            } else if !path.contains('%') {
-                Cow::Borrowed(path.trim_matches('/'))
-            } else {
-                Cow::Owned(req_parts.join("/"))
-            };
-            if let Some(&idx) = self.static_routes.get(lookup.as_ref()) {
-                return Some((idx, HashMap::new()));
-            }
+        let req_parts = request_path::segments(path)?;
+        if let Some(&idx) = self.static_routes.get(path.trim_matches('/')) {
+            return Some((idx, HashMap::new()));
         }
 
         let seg_count = req_parts.len();

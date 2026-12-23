@@ -17,6 +17,7 @@ use crate::fingerprint::AssetManifest;
 use crate::fs_routes::{FsRouter, FsRouterEndpoint, MatchedParams};
 use crate::info::ConnectionInfo;
 use crate::layout::{LayoutChain, RsxLayoutChain};
+use crate::request_path::normalize_uri;
 use crate::route_name::RouteName;
 use crate::security::{CspNonce, CsrfToken, LazyCspNonce, answer_cors_error};
 use crate::ssr::{ClientBootConfig, PreparedClientBoot};
@@ -346,6 +347,7 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for AppEndpoint<S> {
         if req.extensions().get::<RouteProbe>().is_some() {
             return self.terminal.call(req).await;
         }
+        normalize_uri(req.uri_mut());
         if !self.assets.is_empty() {
             req.extensions_mut().insert(self.assets.clone());
         }

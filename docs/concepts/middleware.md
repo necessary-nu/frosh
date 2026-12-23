@@ -19,7 +19,7 @@ Inside any middleware, handler, layout, or page:
 - `ctx.state()` returns `&S`
 - `ctx.state_mut()` returns `&mut S`
 - `ctx.req()` / `ctx.req_mut()` accesses the underlying Poem `Request`
-- `ctx.url()` returns the request `Uri`
+- `ctx.url()` returns the request `Uri`, its path in [one spelling](routing.md#dynamic-parameters--percent-decoding)
 - `ctx.query_param("q")` decodes a query parameter
 - `ctx.param("id")` reads a matched path parameter
 - `ctx.info()` exposes remote/client connection info (respecting `.trust_proxy(true)`)

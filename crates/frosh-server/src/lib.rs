@@ -18,6 +18,7 @@ mod layout_export;
 pub mod markdown;
 mod middleware_list;
 pub mod otel;
+mod request_path;
 mod route_name;
 mod runtime_js;
 pub mod security;

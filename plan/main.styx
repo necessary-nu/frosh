@@ -1037,12 +1037,27 @@ children (
                 id routing.path-normalisation
                 title "Match file routes on the same path that middleware sees"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-23T16:57:56.679702Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "High severity: middleware path checks can be bypassed.\ncrates/frosh-server/src/fs_routes.rs match_route joins percent-decoded segments and drops empty ones. With a middleware refusing paths under `/admin/`, `GET /admin%2Fusers` and `GET //admin/users` both reached the /admin/users route (200) while `GET /admin/users` got 401. Compare segment by segment, never let an encoded slash act as a separator, and do not match a path with empty inner segments."
+                    }
+
+                    {
+                        at 2026-12-23T17:54:12.682456Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-23T18:00:29.300739Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

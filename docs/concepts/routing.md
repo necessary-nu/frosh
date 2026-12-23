@@ -128,7 +128,13 @@ pub async fn get(ctx: Context<AppState>) -> frosh::poem::Result<frosh::poem::Res
 }
 ```
 
-Percent-encoded UTF-8 segments (such as `/en/post/datamaskiner-snakker-s%C3%B8rsamisk/`) are automatically decoded per segment before matching and parameter extraction.
+Parameters are percent-decoded: `/en/post/datamaskiner-snakker-s%C3%B8rsamisk/` gives `datamaskiner-snakker-sørsamisk`. A file route named `søk.rs` answers `/s%C3%B8k`.
+
+Before any middleware runs, a path is rewritten to one spelling, so what middleware compares is what the router matches: `/%61dmin` becomes `/admin`, `%c3%b8` becomes `%C3%B8`, and a character that needs no escape loses it. `ctx.req().original_uri()` keeps the path as it was sent.
+
+- `%2F` is never a separator. `/a%2Fb` is one segment, whose dynamic parameter is `a/b`; a catch-all parameter keeps it as `%2F`, so that every `/` in the parameter is one in the URL.
+- Other escaped delimiters stay escaped too: `/%40me` does not match a route named `@me`.
+- One trailing slash is ignored. A path with an empty, `.` or `..` segment (`//admin`, `/a/../b`) matches no file route.
 
 ## Route Configuration (`RouteConfig`)
 

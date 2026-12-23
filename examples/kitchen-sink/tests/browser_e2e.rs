@@ -17,6 +17,19 @@ fn manifest_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
+/// Not a test, but the app as `frosh dev` runs it, for `browser_e2e.mjs` to
+/// start: live reload depends on the environment the process begins with.
+#[tokio::test]
+async fn serve_dev_app() {
+    let Ok(port) = std::env::var("DEV_APP_PORT") else {
+        return;
+    };
+    build_kitchen_sink_app(&manifest_dir().join("static"), None, None)
+        .listen(&format!("127.0.0.1:{port}"))
+        .await
+        .unwrap();
+}
+
 /// Four minutes of silence, too long for a browser to load ahead of a seek.
 fn write_silent_wav(path: &Path) -> std::io::Result<()> {
     const BYTES_PER_SECOND: u32 = 88_200;
@@ -144,6 +157,7 @@ async fn live_frosh_build_and_headless_chrome_e2e() {
             .arg(format!("http://{at_root}"))
             .arg(format!("http://{below_base_path}/app"))
             .args(WASM_TESTED)
+            .env("DEV_APP_BIN", std::env::current_exe().unwrap())
             .output()
             .expect("spawn node browser_e2e.mjs")
     })

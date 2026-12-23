@@ -34,7 +34,7 @@
 
 ## Smart Dev Server
 
-> [spec:frosh:req:cli.smart-dev-watcher+2]
+> [spec:frosh:req:cli.smart-dev-watcher+3]
 > `frosh dev` MUST act on every edit made after it starts, including those
 > made while it builds, and MUST do no more work than the edit needs:
 >
@@ -45,12 +45,29 @@
 >   rebuilt when the WASM has changed.
 > - Any other edit MUST rebuild the hashed client assets as well, since a
 >   JS island or a stylesheet may include the file.
+> - A file that git ignores MUST NOT count as an edit, since the app may
+>   have written it, unless it is in one of the project's source directories
+>   or is an `.env` file.
 >
 > The server renders islands and names those assets in its pages, so it
 > MUST be restarted after either has been rebuilt. Every rebuild MUST
 > finish before the browser is told to reload. An edit that does not build
 > MUST be reported and MUST leave the running server and its assets in
 > place, and the next edit that does build MUST make up for it.
+
+> [spec:frosh:req:cli.live-reload]
+> While `frosh dev` runs an app, a page the app has shown MUST reload once
+> the app can answer with something newer. After a restart, that is when the
+> new server answers. The app MUST serve the event stream itself and add the
+> script that follows it to every HTML page it answers a page load with:
+>
+> - pages without islands, and streamed pages before their last boundary;
+> - pages with a strict `Content-Security-Policy`, by using the page's nonce
+>   and by admitting the script and the stream, and nothing else, where the
+>   policy would block them.
+>
+> Partial responses and HTML that a script fetches MUST be left alone. An
+> app that `frosh dev` does not run MUST do none of this.
 
 ## Project Scaffolding
 

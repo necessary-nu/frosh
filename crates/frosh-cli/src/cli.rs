@@ -26,7 +26,6 @@ pub enum CliCommand {
     },
     Dev {
         project_dir: PathBuf,
-        reload_port: u16,
         poll_ms: u64,
     },
     Help,
@@ -140,7 +139,6 @@ where
         }
         "dev" => {
             let mut project_dir = PathBuf::from(".");
-            let mut reload_port = 35729u16;
             let mut poll_ms = 200u64;
 
             while let Some(flag) = iter.next() {
@@ -150,14 +148,6 @@ where
                             .next()
                             .ok_or_else(|| "--project-dir requires a path".to_owned())?;
                         project_dir = PathBuf::from(val);
-                    }
-                    "--reload-port" => {
-                        let val = iter
-                            .next()
-                            .ok_or_else(|| "--reload-port requires a port".to_owned())?;
-                        reload_port = val
-                            .parse::<u16>()
-                            .map_err(|_| format!("invalid --reload-port `{val}`"))?;
                     }
                     "--poll-ms" => {
                         let val = iter
@@ -174,7 +164,6 @@ where
 
             Ok(CliCommand::Dev {
                 project_dir,
-                reload_port,
                 poll_ms,
             })
         }
@@ -185,7 +174,7 @@ where
 pub fn dispatch(command: CliCommand, runner: &dyn CommandRunner) -> io::Result<String> {
     match command {
         CliCommand::Help => Ok(
-            "frosh — Fresh 2 islands framework CLI\n\nUsage:\n  frosh init [dir] [--name <pkg>] [--force] [--frosh-path <path>]\n  frosh gen [--project-dir <dir>]\n  frosh build [--release] [--embed] [--project-dir <dir>] [--out-dir <dir>]\n  frosh dev [--project-dir <dir>] [--reload-port <port>] [--poll-ms <ms>]\n"
+            "frosh — Fresh 2 islands framework CLI\n\nUsage:\n  frosh init [dir] [--name <pkg>] [--force] [--frosh-path <path>]\n  frosh gen [--project-dir <dir>]\n  frosh build [--release] [--embed] [--project-dir <dir>] [--out-dir <dir>]\n  frosh dev [--project-dir <dir>] [--poll-ms <ms>]\n"
                 .to_owned(),
         ),
         // [spec:frosh:req:cli.init+1]
@@ -248,11 +237,9 @@ pub fn dispatch(command: CliCommand, runner: &dyn CommandRunner) -> io::Result<S
         }
         CliCommand::Dev {
             project_dir,
-            reload_port,
             poll_ms,
         } => {
             let mut cfg = DevConfig::for_project(project_dir);
-            cfg.reload_port = reload_port;
             cfg.poll_interval = Duration::from_millis(poll_ms);
             run_dev_loop(cfg, runner)?;
             Ok("Dev server stopped".to_owned())
@@ -322,11 +309,10 @@ mod tests {
 
         assert_eq!(parse_args::<_, &str>([]).unwrap(), CliCommand::Help);
         assert_eq!(
-            parse_args(["dev", "--project-dir", "/tmp/web", "--reload-port", "4000"]).unwrap(),
+            parse_args(["dev", "--project-dir", "/tmp/web", "--poll-ms", "50"]).unwrap(),
             CliCommand::Dev {
                 project_dir: PathBuf::from("/tmp/web"),
-                reload_port: 4000,
-                poll_ms: 200,
+                poll_ms: 50,
             }
         );
         assert_eq!(
@@ -362,6 +348,46 @@ mod tests {
         assert!(help.contains("frosh gen"));
         assert!(help.contains("frosh build"));
         assert!(help.contains("frosh dev"));
+    }
+
+    #[test]
+    fn dev_runs_without_a_reload_port() -> Result<(), String> {
+        struct Report {
+            help: String,
+            port_flag: Result<CliCommand, String>,
+            missing_project: Option<std::io::ErrorKind>,
+        }
+
+        fn produce() -> Report {
+            let missing = std::env::temp_dir().join("frosh-cli-no-such-project");
+            let dev = parse_args(["dev", "--project-dir", &missing.to_string_lossy()]).unwrap();
+            Report {
+                help: dispatch(CliCommand::Help, &NoopRunner).unwrap(),
+                port_flag: parse_args(["dev", "--reload-port", "4000"]),
+                missing_project: dispatch(dev, &NoopRunner).err().map(|err| err.kind()),
+            }
+        }
+
+        fn assert_report(
+            Report {
+                help,
+                port_flag,
+                missing_project,
+            }: Report,
+        ) -> Result<(), String> {
+            if !help.contains("frosh dev [--project-dir <dir>] [--poll-ms <ms>]") {
+                return Err(format!("the usage of dev is missing from {help}"));
+            }
+            if port_flag != Err("unknown dev flag `--reload-port`".to_owned()) {
+                return Err(format!("--reload-port gave {port_flag:?}"));
+            }
+            if missing_project != Some(std::io::ErrorKind::NotFound) {
+                return Err(format!("a missing project gave {missing_project:?}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 
     // [spec:frosh:req:routing.generated-module+1/test]

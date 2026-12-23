@@ -7,20 +7,26 @@ Start the development watcher and live-reload loop:
 ```bash
 frosh dev
 # Options:
-# frosh dev --project-dir ./my-app --reload-port 35729 --poll-ms 200
+# frosh dev --project-dir ./my-app --poll-ms 200
 ```
 
 `frosh dev` does only what an edit needs:
 
 | Changed Path | Action |
 | --- | --- |
-| `static/**` | Trigger live reload (no Rust compile) |
+| `static/**` | Reload the browser (no Rust compile) |
 | `**/*.rs` | Re-sync `routes/mod.rs`, compile the server and the WASM, and restart the server. Cargo knows which of the two a file belongs to, so an edit to a route leaves the client assets alone. |
 | Anything else (`js_islands/**`, `assets/**/*.scss`, `Cargo.toml`, ...) | As above, and rebuild the client assets: `wasm-bindgen`, JS/TS islands and SCSS |
 
+Files that git ignores are left out, except in the source directories (`src/`, `assets/`, `static/`, ...) and `.env*` files. Have git ignore what your app writes into the project, such as a SQLite database: `frosh dev` would otherwise take every write for an edit, and restart the app for it.
+
 An edit that does not build is reported, and the last version that did keeps running. Edits made during a build, including the first, are picked up when it ends.
 
-When a rebuild succeeds, `frosh dev` notifies connected browser clients over the SSE live-reload endpoint (`--reload-port`, default `35729`).
+### Live reload
+
+Open pages reload when the app can show the edit: at once for a static file, and after a rebuild when the restarted server answers. A tab in the background catches up when you return to it.
+
+Under `frosh dev`, and nowhere else, the app adds a small script to its HTML pages and serves the event stream that the script follows at `/_frosh/live-reload`. A `Content-Security-Policy` needs no change for it: the script uses the page's nonce, and the app admits the two URLs, and nothing else, where the policy would block them. Only HTML pages can reload themselves, so a plain-text error page needs a manual refresh.
 
 ## Manual Builds (`frosh build`)
 

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 
@@ -131,8 +132,47 @@ async function connectPage(port) {
   return new CdpClient(ws);
 }
 
+// Runs the app as `frosh dev` does: with a file for the page version, which
+// changes with every edit.
+class DevApp {
+  static async create(dir) {
+    const app = new DevApp();
+    app.versionFile = path.join(dir, "page-version");
+    const probe = net.createServer();
+    await new Promise((resolve) => probe.listen(0, "127.0.0.1", resolve));
+    app.port = probe.address().port;
+    await new Promise((resolve) => probe.close(resolve));
+    return app;
+  }
+
+  setVersion(version) {
+    fs.writeFileSync(`${this.versionFile}.new`, version);
+    fs.renameSync(`${this.versionFile}.new`, this.versionFile);
+  }
+
+  start(version) {
+    this.setVersion(version);
+    this.proc = spawn(process.env.DEV_APP_BIN, ["--exact", "serve_dev_app"], {
+      env: {
+        ...process.env,
+        DEV_APP_PORT: String(this.port),
+        FROSH_DEV_PAGE_VERSION_FILE: this.versionFile,
+      },
+      stdio: "ignore",
+    });
+  }
+
+  stop() {
+    if (!this.proc || this.proc.exitCode !== null) return undefined;
+    const exited = new Promise((resolve) => this.proc.once("exit", resolve));
+    this.proc.kill("SIGKILL");
+    return exited;
+  }
+}
+
 const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "frosh-chrome-"));
 const { proc, port } = await launchChrome(userDataDir);
+const devApp = await DevApp.create(userDataDir);
 
 try {
   const cdp = await connectPage(port);
@@ -700,9 +740,32 @@ try {
     "scripts and styles must load from below the base path",
   );
 
+  // 16. Under `frosh dev` a page reloads for an edited static file, and once a
+  // restarted server answers
+  const until = async (probe, label) => {
+    const deadline = Date.now() + 20000;
+    // An evaluation fails when the page goes away under it.
+    while (!(await probe().catch(() => false))) {
+      assert.ok(Date.now() < deadline, `${label}\nBrowser errors:\n${errors.join("\n")}`);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  };
+  const showsVersion = (version) => async () =>
+    (await cdp.eval(`document.querySelector("script[data-version]")?.dataset.version`)) === version;
+  const devUrl = `http://127.0.0.1:${devApp.port}`;
+  devApp.start("1");
+  await until(() => fetch(devUrl), "the dev app answers");
+  await cdp.send("Page.navigate", { url: `${devUrl}/stream-islands` });
+  await until(showsVersion("1"), "a streamed page has the live reload script");
+  devApp.setVersion("2");
+  await until(showsVersion("2"), "an edited static file reloads the page");
+  await devApp.stop();
+  devApp.start("3");
+  await until(showsVersion("3"), "a restarted server reloads the page");
   console.log("ALL HEADLESS CHROME E2E CHECKS PASSED!");
   cdp.ws.close();
 } finally {
+  await devApp.stop();
   proc.kill("SIGKILL");
   try {
     fs.rmSync(userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });

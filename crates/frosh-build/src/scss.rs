@@ -66,6 +66,10 @@ pub fn compile_scss_to_file(
     if let Some(parent) = output_css.parent() {
         fs::create_dir_all(parent)?;
     }
+    // `frosh dev` reloads the browser for a static file that was written.
+    if fs::read_to_string(output_css).is_ok_and(|previous| previous == compiled.css) {
+        return Ok(compiled);
+    }
     fs::write(output_css, &compiled.css)?;
     Ok(compiled)
 }
@@ -92,7 +96,7 @@ pub fn format_scss_rerun_directives(compiled: &CompiledCss) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::time::{SystemTime, UNIX_EPOCH};
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     use super::{
         compile_scss_file, compile_scss_to_file, discover_default_scss_entrypoints,
@@ -148,5 +152,46 @@ mod tests {
         assert!(expanded.css.contains(".btn {"));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unchanged_css_is_not_written_again() -> Result<(), String> {
+        struct Report {
+            untouched: bool,
+            edited: String,
+        }
+
+        fn produce() -> Report {
+            let dir = std::env::temp_dir().join(format!("frosh-scss-same-{}", std::process::id()));
+            fs::create_dir_all(&dir).unwrap();
+            let entry = dir.join("styles.scss");
+            let output = dir.join("static/styles.css");
+            let compile = |source| {
+                fs::write(&entry, source).unwrap();
+                compile_scss_to_file(&entry, &output, &[], true).unwrap();
+            };
+            compile("a { color: red; }");
+            let written_at = UNIX_EPOCH + Duration::from_secs(1);
+            let css = fs::File::options().write(true).open(&output).unwrap();
+            css.set_modified(written_at).unwrap();
+            compile("a { color: red } // no difference");
+            let untouched = css.metadata().unwrap().modified().unwrap() == written_at;
+            compile("a { color: blue; }");
+            let edited = fs::read_to_string(&output).unwrap();
+            let _ = fs::remove_dir_all(&dir);
+            Report { untouched, edited }
+        }
+
+        fn assert_report(Report { untouched, edited }: Report) -> Result<(), String> {
+            if !untouched {
+                return Err("the same CSS was written again".to_owned());
+            }
+            if !edited.contains("blue") {
+                return Err(format!("an edit left {edited}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 }

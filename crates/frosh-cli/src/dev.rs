@@ -1,10 +1,10 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
+use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, Write};
-use std::net::{TcpListener, TcpStream};
 use std::path::{Component, Path, PathBuf};
-use std::process::{Child, Command};
-use std::sync::{Arc, Mutex, mpsc};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -17,11 +17,6 @@ use crate::build::{
     package_client, plan_build_commands, sync_generated_routes_module,
 };
 
-pub const LIVE_RELOAD_CLIENT_JS: &str = r#"(() => {
-  const es = new EventSource("/__frosh_reload");
-  es.addEventListener("reload", () => location.reload());
-})();"#;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ChangeKind {
     Ignored,
@@ -32,30 +27,11 @@ pub enum ChangeKind {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ReloadEvent {
-    StaticAsset,
-    FullReload,
-}
-
-impl ReloadEvent {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::StaticAsset => "static",
-            Self::FullReload => "full",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DevReaction {
     Noop,
     ReloadedStatic,
     RestartedServer,
     RebuiltClient,
-}
-
-pub trait ReloadBroadcaster {
-    fn notify(&self, event: ReloadEvent);
 }
 
 pub trait ServerProcess {
@@ -94,54 +70,16 @@ impl Drop for ChildServerProcess {
     }
 }
 
-#[derive(Clone)]
-pub struct SseReloadBroadcaster {
-    clients: Arc<Mutex<Vec<TcpStream>>>,
-    local_port: u16,
-}
-
-impl SseReloadBroadcaster {
-    pub fn bind(port: u16) -> io::Result<Self> {
-        let listener = TcpListener::bind(("127.0.0.1", port))?;
-        let local_port = listener.local_addr()?.port();
-        let clients: Arc<Mutex<Vec<TcpStream>>> = Arc::new(Mutex::new(Vec::new()));
-        let accept_clients = Arc::clone(&clients);
-        thread::spawn(move || {
-            for incoming in listener.incoming().flatten() {
-                let mut stream = incoming;
-                let header = "HTTP/1.1 200 OK\r\n\
-                              Content-Type: text/event-stream\r\n\
-                              Cache-Control: no-cache\r\n\
-                              Connection: keep-alive\r\n\r\n";
-                if stream.write_all(header.as_bytes()).is_ok()
-                    && stream.flush().is_ok()
-                    && let Ok(mut list) = accept_clients.lock()
-                {
-                    list.push(stream);
-                }
-            }
-        });
-        Ok(Self {
-            clients,
-            local_port,
-        })
-    }
-
-    pub fn port(&self) -> u16 {
-        self.local_port
-    }
-}
-
-impl ReloadBroadcaster for SseReloadBroadcaster {
-    fn notify(&self, event: ReloadEvent) {
-        let payload = format!("event: reload\ndata: {}\n\n", event.as_str());
-        if let Ok(mut list) = self.clients.lock() {
-            list.retain_mut(|stream| {
-                stream.write_all(payload.as_bytes()).is_ok() && stream.flush().is_ok()
-            });
-        }
-    }
-}
+/// Whatever is in these was put there for the app, even if git ignores it.
+const SOURCE_DIRS: [&str; 7] = [
+    "src",
+    "routes",
+    "islands",
+    "js_islands",
+    "assets",
+    "static",
+    "public",
+];
 
 fn is_ignored_component(name: &str) -> bool {
     matches!(name, "target" | "dist" | ".git" | "node_modules")
@@ -229,7 +167,6 @@ pub struct DevConfig {
     pub project_dir: PathBuf,
     pub out_dir: PathBuf,
     pub package_name: Option<String>,
-    pub reload_port: u16,
     pub poll_interval: Duration,
 }
 
@@ -240,7 +177,6 @@ impl DevConfig {
             out_dir: root.join("dist"),
             project_dir: root,
             package_name: None,
-            reload_port: 35729,
             poll_interval: Duration::from_millis(200),
         }
     }
@@ -261,12 +197,11 @@ impl PageVersionFile {
     }
 }
 
-pub struct DevSession<'a, P: ServerProcess, B: ReloadBroadcaster> {
+pub struct DevSession<'a, P: ServerProcess> {
     build: BuildConfig,
     plan: BuildPlan,
     runner: &'a dyn CommandRunner,
     server: P,
-    broadcaster: B,
     page_version: PageVersionFile,
     /// The static files that pages of the current version show. A build script
     /// may write some, which are no news once the server has restarted.
@@ -277,13 +212,8 @@ pub struct DevSession<'a, P: ServerProcess, B: ReloadBroadcaster> {
     packaged_wasm: Option<SystemTime>,
 }
 
-impl<'a, P: ServerProcess, B: ReloadBroadcaster> DevSession<'a, P, B> {
-    pub fn new(
-        config: DevConfig,
-        runner: &'a dyn CommandRunner,
-        server: P,
-        broadcaster: B,
-    ) -> io::Result<Self> {
+impl<'a, P: ServerProcess> DevSession<'a, P> {
+    pub fn new(config: DevConfig, runner: &'a dyn CommandRunner, server: P) -> io::Result<Self> {
         let package_name = match config.package_name {
             Some(name) => name,
             None => detect_package_name(&config.project_dir)?,
@@ -301,15 +231,10 @@ impl<'a, P: ServerProcess, B: ReloadBroadcaster> DevSession<'a, P, B> {
             plan,
             runner,
             server,
-            broadcaster,
             shown_static_files: Default::default(),
             running_server: None,
             packaged_wasm: None,
         })
-    }
-
-    pub fn into_parts(self) -> (P, B) {
-        (self.server, self.broadcaster)
     }
 
     pub fn initial_start(&mut self) -> io::Result<()> {
@@ -357,7 +282,7 @@ impl<'a, P: ServerProcess, B: ReloadBroadcaster> DevSession<'a, P, B> {
         Ok(DevReaction::RestartedServer)
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+2]
+    // [spec:frosh:req:cli.smart-dev-watcher+3]
     pub fn handle_changes(&mut self, changed_paths: &[PathBuf]) -> io::Result<DevReaction> {
         let rebuilt = match classify_batch(&self.build.project_dir, changed_paths) {
             ChangeKind::Ignored => return Ok(DevReaction::Noop),
@@ -373,7 +298,6 @@ impl<'a, P: ServerProcess, B: ReloadBroadcaster> DevSession<'a, P, B> {
             Ok(DevReaction::RestartedServer | DevReaction::RebuiltClient)
         ) {
             self.restart_server()?;
-            self.broadcaster.notify(ReloadEvent::FullReload);
             return rebuilt;
         }
         let static_files = capture_static_files(&self.build.project_dir);
@@ -382,7 +306,6 @@ impl<'a, P: ServerProcess, B: ReloadBroadcaster> DevSession<'a, P, B> {
         }
         self.page_version.advance()?;
         self.shown_static_files = static_files;
-        self.broadcaster.notify(ReloadEvent::StaticAsset);
         rebuilt.map(|_| DevReaction::ReloadedStatic)
     }
 }
@@ -424,7 +347,7 @@ impl ProjectWatch {
         }
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+2]
+    // [spec:frosh:req:cli.smart-dev-watcher+3]
     fn next_changes(&mut self) -> Vec<PathBuf> {
         loop {
             match &self.events {
@@ -432,13 +355,55 @@ impl ProjectWatch {
                 _ => thread::sleep(self.interval),
             }
             let found = DirSnapshot::capture(&self.root);
-            let changed = self.seen.diff(&found);
+            let mut changed = self.seen.diff(&found);
             self.seen = found;
+            // What the app itself writes, such as a database, must not pass for
+            // an edit: the page would reload and have the app write again.
+            let ignored = git_ignored(&self.root, &changed).unwrap_or_default();
+            changed.retain(|path| !ignored.contains(path));
             if !changed.is_empty() {
                 return changed;
             }
         }
     }
+}
+
+/// The paths git ignores, except for generated sources and `.env` files, which
+/// are ignored for their secrets.
+fn git_ignored(root: &Path, paths: &[PathBuf]) -> io::Result<HashSet<PathBuf>> {
+    let unknown = paths.iter().filter(|path| {
+        let top = path
+            .iter()
+            .next()
+            .and_then(OsStr::to_str)
+            .unwrap_or_default();
+        !SOURCE_DIRS.contains(&top) && !top.starts_with(".env")
+    });
+    let mut query = Vec::new();
+    for path in unknown {
+        query.extend_from_slice(path.as_os_str().as_encoded_bytes());
+        query.push(0);
+    }
+    if query.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let mut git = Command::new("git")
+        .args(["check-ignore", "-z", "--stdin"])
+        .current_dir(root)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let stdin = git.stdin.take();
+    let output = thread::scope(|scope| {
+        // Git answers before it has read everything, and waits for a reader.
+        scope.spawn(|| stdin.map(|mut stdin| stdin.write_all(&query)));
+        git.wait_with_output()
+    })?;
+    let ignored = output.stdout.split(|byte| *byte == 0);
+    Ok(ignored
+        .map(|path| PathBuf::from(String::from_utf8_lossy(path).into_owned()))
+        .collect())
 }
 
 /// Returns once a burst of edits is over, or `false` if no event can come.
@@ -465,10 +430,9 @@ fn wait_for_edits(root: &Path, events: &WatchEvents, debounce: Duration) -> bool
 }
 
 pub fn run_dev_loop(config: DevConfig, runner: &dyn CommandRunner) -> io::Result<()> {
-    let broadcaster = SseReloadBroadcaster::bind(config.reload_port)?;
     // Before the build, which takes long enough to make edits in.
     let mut watch = ProjectWatch::start(&config.project_dir, config.poll_interval);
-    let mut session = DevSession::new(config, runner, ChildServerProcess::default(), broadcaster)?;
+    let mut session = DevSession::new(config, runner, ChildServerProcess::default())?;
     session.initial_start()?;
     loop {
         let changed = watch.next_changes();
@@ -484,6 +448,7 @@ mod tests {
     use std::fs;
     use std::io;
     use std::path::{Path, PathBuf};
+    use std::process::Command;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc;
     use std::thread;
@@ -492,8 +457,8 @@ mod tests {
     use frosh_server::PAGE_VERSION_FILE_ENV;
 
     use super::{
-        ChangeKind, DevConfig, DevReaction, DevSession, DirSnapshot, ProjectWatch,
-        ReloadBroadcaster, ReloadEvent, ServerProcess, classify_batch, classify_path, run_dev_loop,
+        ChangeKind, DevConfig, DevReaction, DevSession, DirSnapshot, ProjectWatch, ServerProcess,
+        classify_batch, classify_path, run_dev_loop,
     };
     use crate::build::{
         BuildConfig, BuildManifest, CommandRunner, CommandSpec, cargo_metadata, read_target_dir,
@@ -553,18 +518,7 @@ mod tests {
         }
     }
 
-    #[derive(Default)]
-    struct RecordingBroadcaster {
-        events: RefCell<Vec<ReloadEvent>>,
-    }
-
-    impl ReloadBroadcaster for RecordingBroadcaster {
-        fn notify(&self, event: ReloadEvent) {
-            self.events.borrow_mut().push(event);
-        }
-    }
-
-    // [spec:frosh:req:cli.smart-dev-watcher+2/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+3/test]
     #[test]
     fn dev_watcher_classifies_changes_and_minimizes_rebuilds() {
         let root = temp_dev_project();
@@ -593,13 +547,7 @@ mod tests {
 
         let runner = RecordingRunner::default();
         let cfg = DevConfig::for_project(&root);
-        let mut session = DevSession::new(
-            cfg,
-            &runner,
-            FakeServer::default(),
-            RecordingBroadcaster::default(),
-        )
-        .unwrap();
+        let mut session = DevSession::new(cfg, &runner, FakeServer::default()).unwrap();
         session.initial_start().unwrap();
         runner.cmds.borrow_mut().clear();
 
@@ -624,12 +572,7 @@ mod tests {
         );
         assert_eq!(commands[2].program, "wasm-bindgen");
 
-        let (server, broadcaster) = session.into_parts();
-        assert_eq!(server.starts, 2);
-        assert_eq!(
-            *broadcaster.events.borrow(),
-            vec![ReloadEvent::StaticAsset, ReloadEvent::FullReload]
-        );
+        assert_eq!(session.server.starts, 2);
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -662,14 +605,13 @@ mod tests {
                 DevConfig::for_project(&member),
                 &runner,
                 FakeServer::default(),
-                RecordingBroadcaster::default(),
             )
             .unwrap();
             session.initial_start().unwrap();
             session
                 .handle_changes(&[PathBuf::from("islands/counter.rs")])
                 .unwrap();
-            let server = session.into_parts().0.running;
+            let server = session.server.running;
             let commands = runner.cmds.into_inner();
             let bindgen = commands.iter().rfind(|cmd| cmd.program == "wasm-bindgen");
             let target = read_target_dir(&mut cargo_metadata(&member)).unwrap();
@@ -775,12 +717,11 @@ mod tests {
             }
         }
 
-        fn start(&self) -> DevSession<'_, FakeServer, RecordingBroadcaster> {
+        fn start(&self) -> DevSession<'_, FakeServer> {
             let mut session = DevSession::new(
                 DevConfig::for_project(&self.root),
                 self,
                 FakeServer::default(),
-                RecordingBroadcaster::default(),
             )
             .unwrap();
             session.plan.wasm = self.root.join("target/app.wasm");
@@ -799,7 +740,7 @@ mod tests {
         }
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+2/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+3/test]
     #[test]
     fn edits_reach_every_crate_they_are_compiled_into() -> Result<(), String> {
         struct Step {
@@ -907,7 +848,7 @@ mod tests {
         fn produce() -> Vec<Step> {
             let cargo = FakeCargo::new();
             let mut session = cargo.start();
-            let version = |session: &DevSession<'_, FakeServer, RecordingBroadcaster>| {
+            let version = |session: &DevSession<'_, FakeServer>| {
                 let server = session.server.running.as_ref().unwrap();
                 fs::read_to_string(&server.env[PAGE_VERSION_FILE_ENV]).unwrap()
             };
@@ -981,7 +922,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+2/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+3/test]
     #[test]
     fn watches_find_edits_made_before_they_are_asked() -> Result<(), String> {
         struct Report {
@@ -1036,7 +977,70 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+2/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+3/test]
+    #[test]
+    fn files_the_app_writes_are_no_edits() -> Result<(), String> {
+        struct Report {
+            in_repository: Vec<PathBuf>,
+            elsewhere: Vec<PathBuf>,
+        }
+
+        fn changes(ignore_rules: Option<&str>) -> Vec<PathBuf> {
+            let root = temp_dev_project();
+            if let Some(rules) = ignore_rules {
+                fs::write(root.join(".gitignore"), rules).unwrap();
+                let git = Command::new("git").arg("init").current_dir(&root).output();
+                assert!(git.unwrap().status.success());
+            }
+            let mut watch = ProjectWatch::start(&root, Duration::from_millis(20));
+            fs::create_dir(root.join("data")).unwrap();
+            fs::create_dir(root.join("assets")).unwrap();
+            for file in [
+                "data/visits.db",
+                ".env",
+                "notes.md",
+                "assets/generated.scss",
+                "static/generated.css",
+            ] {
+                fs::write(root.join(file), "").unwrap();
+            }
+            let changes = watch.next_changes();
+            let _ = fs::remove_dir_all(&root);
+            changes
+        }
+
+        fn produce() -> Report {
+            Report {
+                in_repository: changes(Some("*.db\n.env\ngenerated.*\n")),
+                elsewhere: changes(None),
+            }
+        }
+
+        fn assert_report(
+            Report {
+                in_repository,
+                elsewhere,
+            }: Report,
+        ) -> Result<(), String> {
+            let edits = [
+                ".env",
+                "assets/generated.scss",
+                "notes.md",
+                "static/generated.css",
+            ];
+            if in_repository != edits.map(PathBuf::from) {
+                return Err(format!("with git, the edits are {in_repository:?}"));
+            }
+            if elsewhere.len() != edits.len() + 1 {
+                return Err(format!("without git, the edits are {elsewhere:?}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:cli.smart-dev-watcher+3/test]
     #[test]
     fn invalid_routes_are_reported_until_they_are_fixed() -> Result<(), String> {
         struct Report {
@@ -1060,13 +1064,7 @@ mod tests {
             let route = cargo.root.join("src/route.rs");
             fs::write(&route, "route changed").unwrap();
             let errors = [edit(&invalid), edit(&route)].map(|outcome| outcome.unwrap_err());
-            let first_build = run_dev_loop(
-                DevConfig {
-                    reload_port: 0,
-                    ..DevConfig::for_project(&cargo.root)
-                },
-                &cargo,
-            );
+            let first_build = run_dev_loop(DevConfig::for_project(&cargo.root), &cargo);
             fs::rename(&invalid, routes.join("[post_id].rs")).unwrap();
             let after_fix = edit(&invalid);
             let _ = fs::remove_dir_all(&cargo.root);

@@ -4577,6 +4577,9 @@ children (
                 id cli.dev-live-reload
                 title "Make frosh dev reload the browser"
                 kind @fix
+                implements {
+                    main ([spec:frosh:req:cli.live-reload])
+                }
                 deps (cli.dev-static-urls)
                 log (
                     {
@@ -4591,6 +4594,13 @@ children (
                         author "brendan@necessary.nu"
                         kind @note
                         text "For the design: the reload event is sent about 30 ms before the restarted server accepts connections, so a client that reloads at once gets a connection error. Send it once the port answers, or have the client retry."
+                    }
+
+                    {
+                        at 2026-12-23T18:25:38.310893Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
                     }
                 )
             }

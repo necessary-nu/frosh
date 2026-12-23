@@ -15,6 +15,7 @@ use crate::context::{
     Context, ErrorHandler, FnErrorHandler, FnHandler, FnMiddleware, Handler, IntoRouteResult,
     Middleware,
 };
+use crate::dev::{PageVersion, with_live_reload};
 use crate::dispatch::{AppRoutes, Fallthrough, MountedApp};
 use crate::error::ErrorPages;
 use crate::fingerprint::AssetManifest;
@@ -483,6 +484,7 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
                 Ok(asked.answer_with(response))
             })
             .boxed();
+        let endpoint = with_live_reload(endpoint, PageVersion::from_env());
         if compression {
             CompressionEndpoint { inner: endpoint }.boxed()
         } else {

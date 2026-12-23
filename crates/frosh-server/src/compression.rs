@@ -197,7 +197,7 @@ fn is_eligible(response: &Response) -> bool {
             .is_some_and(is_compressible_content_type)
 }
 
-fn declared_length(headers: &HeaderMap) -> Option<u64> {
+pub(crate) fn declared_length(headers: &HeaderMap) -> Option<u64> {
     headers
         .get(header::CONTENT_LENGTH)
         .and_then(|v| v.to_str().ok())

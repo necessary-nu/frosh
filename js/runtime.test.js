@@ -845,7 +845,7 @@ function navigationWithSignals(signalsJson) {
   const doc = createMockDoc();
   doc.body.appendChild(comment("frosh-partial:main:replace"));
   doc.body.appendChild(comment("/frosh-partial"));
-  const state = `{"islands":[],"signals":${signalsJson}}`;
+  const state = `{"islands":[{"id":0,"name":"Cart","props":{}}],"signals":${signalsJson}}`;
   const html =
     "<!--frosh-partial:main:replace--><p>next</p><!--/frosh-partial-->" +
     `<script id="__FROSH_STATE__" type="application/json">${state}</script>`;

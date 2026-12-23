@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use poem::http::{HeaderValue, Method, StatusCode, header};
+use poem::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use poem::{Request, Response};
 
 use crate::context::{BoxFuture, Context, Middleware, RouteResult};
@@ -47,32 +47,54 @@ impl CsrfConfig {
     }
 }
 
-fn read_cookie(header_val: &str, name: &str) -> Option<String> {
-    for part in header_val.split(';') {
-        if let Some((k, v)) = part.trim().split_once('=')
-            && k.trim() == name
-        {
-            return Some(v.trim().to_owned());
-        }
-    }
-    None
-}
-
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct CsrfOriginVerified;
 
-pub(crate) fn origin_matches_host(origin: &str, host: &str, request_scheme: &str) -> bool {
-    let (origin_scheme, without_scheme) = if let Some(rest) = origin.strip_prefix("https://") {
-        ("https", rest)
-    } else if let Some(rest) = origin.strip_prefix("http://") {
-        ("http", rest)
-    } else {
-        return false;
+pub(crate) struct UnreadableHeader;
+
+/// A header as text. One that is repeated or not ASCII is an error: it must not
+/// pass for a header that is absent, as it is from clients other than browsers.
+pub(crate) fn single_value<'a>(
+    headers: &'a HeaderMap,
+    name: &str,
+) -> Result<Option<&'a str>, UnreadableHeader> {
+    let mut lines = headers.get_all(name).iter();
+    let Some(value) = lines.next() else {
+        return Ok(None);
     };
+    match (value.to_str(), lines.next()) {
+        (Ok(value), None) => Ok(Some(value)),
+        _ => Err(UnreadableHeader),
+    }
+}
+
+/// Whether an `Origin` or `Referer` names the site its request was sent to. HTTP/2
+/// puts that site in the URI and sends no `Host`.
+pub(crate) fn is_own_origin(req: &Request, origin: &str, request_scheme: &str) -> bool {
+    // The original URI keeps its authority when middleware rewrites the path.
+    let target = req.original_uri().authority().or(req.uri().authority());
+    let host = match target {
+        Some(authority) => Some(authority.as_str()),
+        None => single_value(req.headers(), "host").ok().flatten(),
+    };
+    host.is_some_and(|host| origin_matches_host(origin, host, request_scheme))
+}
+
+fn origin_matches_host(origin: &str, host: &str, request_scheme: &str) -> bool {
+    let (origin_scheme, without_scheme, default_port) =
+        if let Some(rest) = origin.strip_prefix("https://") {
+            ("https", rest, ":443")
+        } else if let Some(rest) = origin.strip_prefix("http://") {
+            ("http", rest, ":80")
+        } else {
+            return false;
+        };
     if request_scheme.eq_ignore_ascii_case("https") && origin_scheme != "https" {
         return false;
     }
     let authority = without_scheme.split('/').next().unwrap_or("");
+    // Browsers leave the default port out; some proxies add it to `Host`.
+    let host = host.strip_suffix(default_port).unwrap_or(host);
     !authority.is_empty() && authority.eq_ignore_ascii_case(host)
 }
 
@@ -92,13 +114,62 @@ fn is_websocket_upgrade(req: &Request) -> bool {
             .is_some_and(|v| v.eq_ignore_ascii_case("websocket"))
 }
 
-/// Whether a cookie holds what this middleware puts there, not a value planted
-/// by someone else.
-fn is_issued_token(value: &str) -> bool {
-    value.len() == TOKEN_BYTES * 2
-        && value
-            .bytes()
-            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+fn is_issued(value: &str) -> bool {
+    let is_digit = |b| matches!(b, b'0'..=b'9' | b'a'..=b'f');
+    value.len() == TOKEN_BYTES * 2 && value.bytes().all(is_digit)
+}
+
+/// The token cookie. Every `Cookie` line is read, because an HTTP/2 client may
+/// send one per cookie. A value of another form was not issued here and is
+/// passed over.
+fn issued_token(headers: &HeaderMap, cookie_name: &str) -> Option<String> {
+    headers.get_all(header::COOKIE).iter().find_map(|line| {
+        let line = String::from_utf8_lossy(line.as_bytes());
+        let mut values = line
+            .split(';')
+            .filter_map(|pair| pair.split_once('='))
+            .filter(|(name, _)| name.trim() == cookie_name)
+            .map(|(_, value)| value.trim());
+        values.find(|value| is_issued(value)).map(ToOwned::to_owned)
+    })
+}
+
+/// Whether a request names a trusted `Origin`, or why it may come from another
+/// site. Without any of the headers judged, only a request that brings no cookie
+/// is safe to take for a client other than a browser.
+fn judge_source(
+    req: &Request,
+    scheme: &str,
+    config: &CsrfConfig,
+    ws_upgrade: bool,
+) -> Result<bool, &'static str> {
+    let headers = req.headers();
+    let (Ok(origin), Ok(referer), Ok(fetch_site)) = (
+        single_value(headers, "origin"),
+        single_value(headers, "referer"),
+        single_value(headers, "sec-fetch-site"),
+    ) else {
+        return Err("CSRF check failed");
+    };
+    let is_trusted = |url: &str| {
+        config.allowed_origins.iter().any(|allowed| {
+            url.strip_prefix(allowed.as_str())
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        }) || is_own_origin(req, url, scheme)
+    };
+    let trusted_origin = origin.is_some_and(is_trusted);
+    let from_own_page = matches!(fetch_site, Some("same-origin" | "none"));
+    if fetch_site.is_some() && !from_own_page && !trusted_origin {
+        return Err("CSRF check failed");
+    }
+    match (origin, referer) {
+        (Some(_), _) if !trusted_origin => Err("CSRF origin mismatch"),
+        (None, Some(referer)) if !is_trusted(referer) => Err("CSRF referer mismatch"),
+        (None, None) if !ws_upgrade && !from_own_page && headers.contains_key(header::COOKIE) => {
+            Err("CSRF missing origin")
+        }
+        _ => Ok(trusted_origin),
+    }
 }
 
 async fn submitted_token(req: &mut Request, config: &CsrfConfig) -> Option<String> {
@@ -112,24 +183,16 @@ pub struct CsrfMiddleware {
     config: Arc<CsrfConfig>,
 }
 
-// [spec:frosh:req:security.csrf+1]
+// [spec:frosh:req:security.csrf+2]
 impl<S: Clone + Send + Sync + 'static> Middleware<S> for CsrfMiddleware {
     fn call(&self, mut ctx: Context<S>) -> BoxFuture<'static, RouteResult> {
         let config = Arc::clone(&self.config);
         Box::pin(async move {
-            let has_cookie = ctx.req().headers().get(header::COOKIE).is_some();
-            let existing_cookie = ctx
-                .req()
-                .headers()
-                .get(header::COOKIE)
-                .and_then(|v| v.to_str().ok())
-                .and_then(|raw| read_cookie(raw, &config.cookie_name));
-
-            let (token, created) = match existing_cookie {
-                Some(token) if is_issued_token(&token) => (token, false),
+            let (token, created) = match issued_token(ctx.req().headers(), &config.cookie_name) {
+                Some(token) => (token, false),
                 // An outer app's `csrf` sets its cookie last, so its token is the
                 // one a first visitor keeps.
-                _ => match ctx.req().extensions().get::<CsrfToken>() {
+                None => match ctx.req().extensions().get::<CsrfToken>() {
                     Some(outer) => (outer.0.clone(), true),
                     None => (random_hex(TOKEN_BYTES), true),
                 },
@@ -137,73 +200,17 @@ impl<S: Clone + Send + Sync + 'static> Middleware<S> for CsrfMiddleware {
 
             let ws_upgrade = is_websocket_upgrade(ctx.req());
             if is_state_changing(ctx.req().method()) || ws_upgrade {
-                let request_scheme = ctx.info().scheme.as_str();
-                let origin = ctx
-                    .req()
-                    .headers()
-                    .get(header::ORIGIN)
-                    .and_then(|v| v.to_str().ok());
-                let referer = ctx
-                    .req()
-                    .headers()
-                    .get(header::REFERER)
-                    .and_then(|v| v.to_str().ok());
-                let sec_fetch_site = ctx
-                    .req()
-                    .headers()
-                    .get("sec-fetch-site")
-                    .and_then(|v| v.to_str().ok());
-                let host = ctx
-                    .req()
-                    .headers()
-                    .get(header::HOST)
-                    .and_then(|v| v.to_str().ok());
+                let scheme = ctx.info().scheme.as_str();
+                let trusted_origin = match judge_source(ctx.req(), scheme, &config, ws_upgrade) {
+                    Ok(trusted) => trusted,
+                    Err(reason) => {
+                        return Ok(Response::builder()
+                            .status(StatusCode::FORBIDDEN)
+                            .body(reason));
+                    }
+                };
 
-                let origin_allowed = origin.is_some_and(|o| {
-                    config.allowed_origins.iter().any(|a| a == o)
-                        || host.is_some_and(|h| origin_matches_host(o, h, request_scheme))
-                });
-                let referer_allowed = referer.is_some_and(|r| {
-                    config.allowed_origins.iter().any(|a| {
-                        r == a
-                            || r.strip_prefix(a.as_str())
-                                .is_some_and(|rest| rest.starts_with('/'))
-                    }) || host.is_some_and(|h| origin_matches_host(r, h, request_scheme))
-                });
-
-                if let Some(sfs) = sec_fetch_site
-                    && !matches!(sfs, "same-origin" | "none")
-                    && !origin_allowed
-                {
-                    return Ok(Response::builder()
-                        .status(StatusCode::FORBIDDEN)
-                        .body("CSRF check failed"));
-                }
-
-                if origin.is_some() && !origin_allowed {
-                    return Ok(Response::builder()
-                        .status(StatusCode::FORBIDDEN)
-                        .body("CSRF origin mismatch"));
-                }
-
-                if origin.is_none() && referer.is_some() && !referer_allowed {
-                    return Ok(Response::builder()
-                        .status(StatusCode::FORBIDDEN)
-                        .body("CSRF referer mismatch"));
-                }
-
-                if !ws_upgrade
-                    && origin.is_none()
-                    && referer.is_none()
-                    && !matches!(sec_fetch_site, Some("same-origin" | "none"))
-                    && has_cookie
-                {
-                    return Ok(Response::builder()
-                        .status(StatusCode::FORBIDDEN)
-                        .body("CSRF missing origin"));
-                }
-
-                if ws_upgrade && origin_allowed {
+                if ws_upgrade && trusted_origin {
                     ctx.req_mut().extensions_mut().insert(CsrfOriginVerified);
                 }
 
@@ -387,7 +394,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:security.csrf+1/test]
+    // [spec:frosh:req:security.csrf+2/test]
     #[tokio::test]
     async fn csrf_accepts_the_token_from_a_form() -> Result<(), String> {
         const TOKEN: &str = "0123456789abcdef0123456789abcdef";
@@ -523,7 +530,7 @@ mod tests {
         assert_report(produce().await)
     }
 
-    // [spec:frosh:req:security.csrf+1/test]
+    // [spec:frosh:req:security.csrf+2/test]
     #[tokio::test]
     async fn csrf_exempts_only_safe_methods_and_handshakes() -> Result<(), String> {
         struct Report {
@@ -598,7 +605,7 @@ mod tests {
         assert_report(produce().await)
     }
 
-    // [spec:frosh:req:security.csrf+1/test]
+    // [spec:frosh:req:security.csrf+2/test]
     #[tokio::test]
     async fn nested_csrf_agrees_on_a_first_visitors_token() -> Result<(), String> {
         struct Report {
@@ -634,6 +641,181 @@ mod tests {
                 return Err(format!(
                     "the page shows {shown}, the cookies are {cookies:?}"
                 ));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    // [spec:frosh:req:security.csrf+2/test]
+    #[tokio::test]
+    async fn csrf_judges_origin_by_the_request_authority() -> Result<(), String> {
+        const TOKEN: &str = "0123456789abcdef0123456789abcdef";
+        const BROKEN: &[u8] = b"https://app.example\xff";
+        type Headers = &'static [(&'static str, &'static [u8])];
+
+        struct Report {
+            cases: Vec<(&'static str, u16, u16)>,
+        }
+
+        async fn produce() -> Report {
+            let absolute = "https://app.example/submit";
+            let requests: [(&str, u16, &str, Headers); 19] = [
+                (
+                    "HTTP/2",
+                    200,
+                    absolute,
+                    &[("origin", b"https://app.example")],
+                ),
+                (
+                    "HTTP/2 referer",
+                    200,
+                    absolute,
+                    &[("referer", b"https://app.example/form")],
+                ),
+                (
+                    "HTTP/2, other site",
+                    403,
+                    absolute,
+                    &[("origin", b"https://evil.example")],
+                ),
+                (
+                    "the URI outranks Host",
+                    403,
+                    absolute,
+                    &[
+                        ("host", b"evil.example"),
+                        ("origin", b"https://evil.example"),
+                    ],
+                ),
+                (
+                    "split cookies",
+                    200,
+                    absolute,
+                    &[
+                        ("origin", b"https://app.example"),
+                        ("cookie", b"theme=dark"),
+                        ("cookie", b"_frosh_csrf=0123456789abcdef0123456789abcdef"),
+                    ],
+                ),
+                (
+                    "a cookie beside one that is not ASCII",
+                    200,
+                    "/submit",
+                    &[
+                        ("host", b"app.example"),
+                        ("origin", b"https://app.example"),
+                        (
+                            "cookie",
+                            b"name=s\xc3\xa1mi; _frosh_csrf=0123456789abcdef0123456789abcdef",
+                        ),
+                    ],
+                ),
+                (
+                    "a planted cookie before the issued one",
+                    200,
+                    "/submit",
+                    &[
+                        ("host", b"app.example"),
+                        ("origin", b"https://app.example"),
+                        (
+                            "cookie",
+                            b"_frosh_csrf=x; _frosh_csrf=0123456789abcdef0123456789abcdef",
+                        ),
+                    ],
+                ),
+                (
+                    "default port in Host",
+                    200,
+                    "/submit",
+                    &[
+                        ("host", b"app.example:443"),
+                        ("origin", b"https://app.example"),
+                    ],
+                ),
+                (
+                    "another port in Host",
+                    403,
+                    "/submit",
+                    &[
+                        ("host", b"app.example:80"),
+                        ("origin", b"https://app.example"),
+                    ],
+                ),
+                (
+                    "two hosts",
+                    403,
+                    "/submit",
+                    &[
+                        ("host", b"app.example"),
+                        ("host", b"evil.example"),
+                        ("origin", b"https://app.example"),
+                    ],
+                ),
+                (
+                    "userinfo",
+                    403,
+                    "/submit",
+                    &[
+                        ("host", b"app.example"),
+                        ("origin", b"https://app.example@evil.example"),
+                    ],
+                ),
+                ("null origin", 403, absolute, &[("origin", b"null")]),
+                ("empty origin", 403, absolute, &[("origin", b"")]),
+                ("unreadable origin", 403, absolute, &[("origin", BROKEN)]),
+                ("unreadable referer", 403, absolute, &[("referer", BROKEN)]),
+                (
+                    "unreadable fetch site",
+                    403,
+                    absolute,
+                    &[("sec-fetch-site", BROKEN)],
+                ),
+                (
+                    "two origins",
+                    403,
+                    absolute,
+                    &[
+                        ("origin", b"https://app.example"),
+                        ("origin", b"https://evil.example"),
+                    ],
+                ),
+                (
+                    "two fetch sites",
+                    403,
+                    absolute,
+                    &[
+                        ("sec-fetch-site", b"same-origin"),
+                        ("sec-fetch-site", b"cross-site"),
+                    ],
+                ),
+                ("no browser", 200, absolute, &[]),
+            ];
+
+            let mut cases = Vec::new();
+            for (label, expected, uri, headers) in requests {
+                let mut head = Request::post(uri).header("x-csrf-token", TOKEN);
+                for (name, value) in headers {
+                    head = head.header(*name, *value);
+                }
+                // Cases without cookies are about the origin alone.
+                let sends_cookie = headers.iter().any(|(name, _)| *name == "cookie");
+                let app = App::<()>::new()
+                    .with(csrf(CsrfConfig::default().require_token(sends_cookie)))
+                    .post("/submit", |_ctx| async { "saved" })
+                    .into_endpoint();
+                let response = app.get_response(received_request(head, None, ())).await;
+                cases.push((label, expected, response.status().as_u16()));
+            }
+            Report { cases }
+        }
+
+        fn assert_report(Report { cases }: Report) -> Result<(), String> {
+            for (label, expected, status) in cases {
+                if status != expected {
+                    return Err(format!("{label}: expected {expected}, got {status}"));
+                }
             }
             Ok(())
         }

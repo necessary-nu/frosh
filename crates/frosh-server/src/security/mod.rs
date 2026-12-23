@@ -10,7 +10,7 @@ pub use cors::{CorsConfig, CorsMiddleware, cors};
 pub(crate) use csp::LazyCspNonce;
 pub use csp::{CspConfig, CspMiddleware, CspNonce, csp};
 pub use csrf::{CsrfConfig, CsrfMiddleware, CsrfToken, csrf};
-pub(crate) use csrf::{CsrfOriginVerified, origin_matches_host};
+pub(crate) use csrf::{CsrfOriginVerified, UnreadableHeader, is_own_origin, single_value};
 pub use ip_filter::{IpFilterConfig, IpFilterMiddleware, IpNet, ip_filter};
 pub use trailing_slashes::{TrailingSlash, TrailingSlashesMiddleware, trailing_slashes};
 
@@ -116,7 +116,7 @@ mod tests {
         get.assert_header(header::ACCESS_CONTROL_EXPOSE_HEADERS, "x-total");
     }
 
-    // [spec:frosh:req:security.csrf+1/test]
+    // [spec:frosh:req:security.csrf+2/test]
     #[tokio::test]
     async fn csrf_rejects_cross_origin_and_validates_token() {
         let client = App::<()>::new()

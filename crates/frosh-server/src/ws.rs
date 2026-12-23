@@ -2,13 +2,13 @@ use std::borrow::Cow;
 use std::future::Future;
 
 pub use futures_util::{SinkExt, StreamExt};
-use poem::http::{StatusCode, header};
+use poem::http::StatusCode;
 use poem::web::websocket::WebSocketConfig;
 pub use poem::web::websocket::{Message as WsMessage, WebSocket, WebSocketStream};
 use poem::{FromRequest, IntoResponse, Response};
 
 use crate::context::{Context, RouteResult};
-use crate::security::{CsrfOriginVerified, origin_matches_host};
+use crate::security::{CsrfOriginVerified, UnreadableHeader, is_own_origin, single_value};
 
 /// How much memory one socket may use, in bytes. Set it with
 /// [`Context::with_ws_limits`].
@@ -70,6 +70,7 @@ impl<S: Clone + Send + Sync + 'static> Context<S> {
     /// offered subprotocols all go unanswered.
     // [spec:frosh:req:runtime-net.websocket-subprotocols]
     // [spec:frosh:req:runtime-net.websocket-limits]
+    // [spec:frosh:req:security.csrf+2]
     pub async fn upgrade_with_protocols<P, F, Fut>(
         &self,
         protocols: P,
@@ -82,27 +83,16 @@ impl<S: Clone + Send + Sync + 'static> Context<S> {
         Fut: Future<Output = ()> + Send + 'static,
     {
         let protocols: Vec<Cow<'static, str>> = protocols.into_iter().map(Into::into).collect();
-        if self
-            .req()
-            .extensions()
-            .get::<CsrfOriginVerified>()
-            .is_none()
-            && let Some(origin) = self
-                .req()
-                .headers()
-                .get(header::ORIGIN)
-                .and_then(|v| v.to_str().ok())
-        {
-            let host = self
-                .req()
-                .headers()
-                .get(header::HOST)
-                .and_then(|v| v.to_str().ok());
-            if !host.is_some_and(|h| origin_matches_host(origin, h, &self.info().scheme)) {
-                return Ok(Response::builder()
-                    .status(StatusCode::FORBIDDEN)
-                    .body("WebSocket origin mismatch"));
-            }
+        let own_origin = match single_value(self.req().headers(), "origin") {
+            Ok(None) => true,
+            Ok(Some(origin)) => is_own_origin(self.req(), origin, &self.info().scheme),
+            Err(UnreadableHeader) => false,
+        };
+        let verified = self.req().extensions().get::<CsrfOriginVerified>();
+        if !own_origin && verified.is_none() {
+            return Ok(Response::builder()
+                .status(StatusCode::FORBIDDEN)
+                .body("WebSocket origin mismatch"));
         }
         let ws = WebSocket::from_request_without_body(self.req()).await?;
         let limits = self.req().extensions().get::<WsLimits>();
@@ -121,6 +111,7 @@ mod tests {
     use std::time::Duration;
 
     use futures_util::{SinkExt, StreamExt};
+    use poem::Endpoint;
     use poem::listener::{Acceptor, Listener, TcpListener};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpStream;
@@ -757,5 +748,93 @@ mod tests {
         }
 
         assert_report(produce())
+    }
+
+    // [spec:frosh:req:security.csrf+2/test]
+    #[tokio::test]
+    async fn upgrade_judges_origin_by_the_request_authority() -> Result<(), String> {
+        type Headers = &'static [(&'static str, &'static [u8])];
+
+        struct Report {
+            cases: Vec<(&'static str, bool, u16)>,
+        }
+
+        async fn produce() -> Report {
+            let requests: [(&str, bool, &str, Headers); 7] = [
+                (
+                    "same origin in the URI",
+                    false,
+                    "https://app.example/ws",
+                    &[("origin", b"https://app.example")],
+                ),
+                (
+                    "other origin than the URI",
+                    true,
+                    "https://app.example/ws",
+                    &[
+                        ("origin", b"https://evil.example"),
+                        ("host", b"evil.example"),
+                    ],
+                ),
+                (
+                    "default port in Host",
+                    false,
+                    "/ws",
+                    &[
+                        ("origin", b"https://app.example"),
+                        ("host", b"app.example:443"),
+                    ],
+                ),
+                (
+                    "unreadable origin",
+                    true,
+                    "/ws",
+                    &[
+                        ("origin", b"https://evil.example\xff"),
+                        ("host", b"app.example"),
+                    ],
+                ),
+                (
+                    "two origins",
+                    true,
+                    "/ws",
+                    &[
+                        ("origin", b"https://app.example"),
+                        ("origin", b"https://evil.example"),
+                        ("host", b"app.example"),
+                    ],
+                ),
+                (
+                    "null origin",
+                    true,
+                    "/ws",
+                    &[("origin", b"null"), ("host", b"app.example")],
+                ),
+                ("no origin", false, "/ws", &[("host", b"app.example")]),
+            ];
+            let mut cases = Vec::new();
+            for (label, refused, uri, headers) in requests {
+                let mut head = poem::http::Request::get(uri);
+                for (name, value) in headers {
+                    head = head.header(*name, *value);
+                }
+                let app = App::new().get("/ws", accept_socket).into_endpoint();
+                let request = crate::security::received_request(head, None, ());
+                let response = app.get_response(request).await;
+                cases.push((label, refused, response.status().as_u16()));
+            }
+            Report { cases }
+        }
+
+        fn assert_report(Report { cases }: Report) -> Result<(), String> {
+            for (label, refused, status) in cases {
+                if (status == 403) != refused {
+                    return Err(format!("{label}: expected refusal {refused}, got {status}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
     }
 }

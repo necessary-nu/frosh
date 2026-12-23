@@ -2986,12 +2986,27 @@ children (
                 id security.csrf-http2-host
                 title "Compare Origin with the request authority on HTTP/2 in csrf and WebSocket upgrades"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-23T16:57:57.270705Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "High severity.\ncrates/frosh-server/src/security/csrf.rs:129 compares Origin with the Host header. HTTP/2 requests carry :authority instead, so a same-origin POST over HTTP/2 gets 403. ws.rs has the same comparison. Fall back to the URI authority. Suspected and not reproduced: browsers may split Cookie into several lines on HTTP/2, and read_cookie sees only the first; read them all."
+                    }
+
+                    {
+                        at 2026-12-23T18:09:19.286186Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-23T18:11:34.257139Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

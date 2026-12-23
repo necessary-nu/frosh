@@ -54,6 +54,8 @@ pub fn TableRows(label: String) -> Element {
 }
 ```
 
+The wrapper must be the lowercase name of an element that holds markup, or of a custom element. Any other name, such as `Section`, `img` or `script`, is a compile error.
+
 ### Keyed Preservation (`frosh_key`)
 
 Every `#[island]` automatically accepts an optional `frosh_key: String` prop. When used inside a `<Partial>`, islands with matching keys keep their client state across partial swaps:

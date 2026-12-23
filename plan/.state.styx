@@ -51,6 +51,7 @@ rule_versions (
     {id frosh:req:islands.slot-reviver, version 0}
     {id frosh:req:islands.ssr-boundary, version 1}
     {id frosh:req:islands.unnamed-signals, version 0}
+    {id frosh:req:islands.wrapper-names, version 0}
     {id frosh:req:kitchen-sink.browser-e2e, version 0}
     {id frosh:req:kitchen-sink.fresh2-parity, version 0}
     {id frosh:req:partials.ancestor-aria-current, version 0}
@@ -621,6 +622,13 @@ impl_evidence (
     ), rule_versions_seen (
         {id frosh:def:islands.slot-type, version 0}
         {id frosh:req:islands.slot-reviver, version 0}
+    )}
+    {id islands.wrapper-tag-names, covered_rules (
+        frosh:req:islands.wrapper-names
+    ), covered_claims (
+        {impl_name main, rule frosh:req:islands.wrapper-names}
+    ), rule_versions_seen (
+        {id frosh:req:islands.wrapper-names, version 0}
     )}
     {id kitchen-sink.browser-e2e, covered_rules (
         frosh:req:kitchen-sink.browser-e2e

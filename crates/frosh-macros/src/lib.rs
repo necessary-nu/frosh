@@ -31,6 +31,7 @@ impl Parse for IslandArgs {
     }
 }
 
+// [spec:frosh:req:islands.wrapper-names]
 fn expand_island(attr: TokenStream2, item: TokenStream2) -> syn::Result<TokenStream2> {
     let args: IslandArgs = syn::parse2(attr)?;
     let func: ItemFn = syn::parse2(item)?;
@@ -77,6 +78,17 @@ fn expand_island(attr: TokenStream2, item: TokenStream2) -> syn::Result<TokenStr
         None => quote! { ::core::option::Option::None },
     };
 
+    // The rule is `frosh-core`'s, which a macro crate cannot call, so the
+    // expansion asks it at compile time.
+    let wrapper_check = args.wrapper.as_ref().map(|tag| {
+        quote! {
+            const _: () = ::core::assert!(
+                ::frosh::html_scan::is_wrapper_name(#tag),
+                "the wrapper of an island must be the lowercase name of an element that holds markup",
+            );
+        }
+    });
+
     let outer_params: Vec<TokenStream2> = inner_params
         .iter()
         .cloned()
@@ -115,6 +127,8 @@ fn expand_island(attr: TokenStream2, item: TokenStream2) -> syn::Result<TokenStr
     };
 
     Ok(quote! {
+        #wrapper_check
+
         #[allow(non_camel_case_types)]
         #[derive(::frosh::serde::Deserialize)]
         #[serde(crate = "::frosh::serde")]
@@ -239,5 +253,46 @@ mod tests {
             quote! { pub fn Bad() -> Element { rsx! {} } },
         );
         assert!(bad.is_err());
+    }
+
+    // [spec:frosh:req:islands.wrapper-names/test]
+    #[test]
+    fn wrappers_are_checked_when_compiling() -> Result<(), String> {
+        struct Report {
+            default: String,
+            custom: String,
+        }
+
+        fn expand(args: proc_macro2::TokenStream) -> String {
+            let component = quote! {
+                pub fn Rows(label: String) -> Element {
+                    rsx! { "{label}" }
+                }
+            };
+            expand_island(args, component).unwrap().to_string()
+        }
+
+        fn produce() -> Report {
+            Report {
+                default: expand(quote! {}),
+                custom: expand(quote! { wrapper = "a b" }),
+            }
+        }
+
+        fn assert_report(Report { default, custom }: Report) -> Result<(), String> {
+            let check = concat!(
+                "const _ : () = :: core :: assert ! ",
+                "(:: frosh :: html_scan :: is_wrapper_name (\"a b\") ,",
+            );
+            if !custom.starts_with(check) {
+                return Err(format!("the wrapper is not checked: {custom}"));
+            }
+            if default.contains("is_wrapper_name") {
+                return Err(format!("the default wrapper needs no check: {default}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 }

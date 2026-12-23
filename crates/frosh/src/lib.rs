@@ -1,5 +1,28 @@
 pub use dioxus;
 pub use frosh_core::*;
+/// Makes a component an island, which the browser hydrates.
+///
+/// `wrapper` names the element that surrounds it in the page, for places where
+/// the default `<frosh-island>` is not allowed. It must be the lowercase name
+/// of an element that holds markup:
+///
+/// ```
+/// use frosh::prelude::*;
+///
+/// #[island(wrapper = "tbody")]
+/// pub fn Rows(label: String) -> Element {
+///     rsx! { tr { td { "{label}" } } }
+/// }
+/// ```
+///
+/// ```compile_fail
+/// use frosh::prelude::*;
+///
+/// #[island(wrapper = "div onclick=alert(1)")]
+/// pub fn Rows(label: String) -> Element {
+///     rsx! { tr { td { "{label}" } } }
+/// }
+/// ```
 pub use frosh_macros::island;
 
 // [spec:frosh:req:cli.generated-cfgs]

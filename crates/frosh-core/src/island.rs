@@ -70,7 +70,7 @@ mod ssr_support {
     use serde_json::Value;
 
     use super::{FroshPageState, IslandInstance, JsIslandInstance, escape_json_for_script};
-    use crate::html_scan::{Edits, Token, Tokens, shell_ends};
+    use crate::html_scan::{Edits, Token, Tokens, is_wrapper_name, shell_ends};
 
     struct RenderedIsland {
         id: usize,
@@ -436,9 +436,26 @@ mod ssr_support {
         }
     }
 
+    /// The wrapper goes into the page as it is, so one that is not a usable name
+    /// must not get there. It may come from data, so the page renders without it.
+    // [spec:frosh:req:islands.wrapper-names]
+    fn usable_wrapper<'a>(wrapper: Option<&'a str>, island: &str) -> Option<&'a str> {
+        let usable = wrapper.filter(|name| is_wrapper_name(name));
+        if usable != wrapper {
+            tracing::error!(
+                island,
+                wrapper,
+                "an island's wrapper must be the lowercase name of an element that holds markup; \
+                 using the default"
+            );
+        }
+        usable
+    }
+
     fn write_wrapper_html(out: &mut String, island: &RenderedIsland) {
         use std::fmt::Write;
-        let tag = island.wrapper.as_deref().unwrap_or("frosh-island");
+        let wrapper = usable_wrapper(island.wrapper.as_deref(), &island.name);
+        let tag = wrapper.unwrap_or("frosh-island");
         out.push('<');
         out.push_str(tag);
         out.push_str(" data-frosh-island=\"");
@@ -451,7 +468,7 @@ mod ssr_support {
             write_escaped_attr(out, k);
             out.push('"');
         }
-        if island.wrapper.is_none() {
+        if wrapper.is_none() {
             out.push_str(" style=\"display:contents\"");
         }
         out.push('>');
@@ -463,7 +480,8 @@ mod ssr_support {
 
     fn write_js_wrapper_html(out: &mut String, island: &RenderedJsIsland) {
         use std::fmt::Write;
-        let tag = island.wrapper.as_deref().unwrap_or("frosh-js-island");
+        let wrapper = usable_wrapper(island.wrapper.as_deref(), &island.module);
+        let tag = wrapper.unwrap_or("frosh-js-island");
         out.push('<');
         out.push_str(tag);
         out.push_str(" data-frosh-js-island=\"");
@@ -486,7 +504,7 @@ mod ssr_support {
             write_escaped_attr(out, k);
             out.push('"');
         }
-        if island.wrapper.is_none() {
+        if wrapper.is_none() {
             out.push_str(" style=\"display:contents\"");
         }
         out.push('>');

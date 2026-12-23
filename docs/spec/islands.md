@@ -9,6 +9,15 @@
 > parameter for HTML contexts (such as tables or SVG) where custom
 > elements are invalid.
 
+> [spec:frosh:req:islands.wrapper-names]
+> The wrapper of an island MUST be the lowercase name of an HTML, SVG or
+> custom element that holds markup. That excludes void elements such as
+> `<img>`, raw text elements such as `<script>` and `<title>`, and `<math>`,
+> `<noscript>`, `<object>`, `<svg>` and `<template>`. An `#[island]` with any
+> other `wrapper` MUST NOT compile. The wrapper of a `<JsIsland>` is known
+> only when it renders, so one that cannot be used MUST be logged as an error
+> and replaced by the default.
+
 > [spec:frosh:req:islands.discovery]
 > `frosh-build` MUST auto-discover island modules under `islands/**` and
 > co-located `routes/**/_islands/**` (supporting both `snake_case` and

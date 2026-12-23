@@ -1824,12 +1824,22 @@ children (
                 id islands.wrapper-tag-names
                 title "Validate the wrapper tag of islands and JsIsland"
                 kind @fix
+                implements {
+                    main ([spec:frosh:req:islands.wrapper-names])
+                }
                 log (
                     {
                         at 2026-12-23T17:38:43.343883Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "High severity.\nFrom the external security review of 2026-12-23. Confirmed: JsIsland's wrapper prop is written into the page as it is, so wrapper \"div onclick=alert(1)\" adds a live handler. Accept only a lowercase element or custom element name, and refuse raw-text and active elements (script, style, iframe, object, embed, svg, math, textarea, title, template, noscript, base, link, meta). Check #[island(wrapper = ..)] when compiling and JsIsland when rendering."
+                    }
+
+                    {
+                        at 2026-12-23T18:19:04.076272Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
                     }
                 )
             }

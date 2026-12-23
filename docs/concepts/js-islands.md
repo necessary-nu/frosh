@@ -64,7 +64,7 @@ pub async fn page(_ctx: Context<AppState>) -> Element {
 | `module` | `String` | Stem of the file in `js_islands/` (e.g. `"KeyboardPicker"`) |
 | `export` | `Option<String>` | Export name to invoke (`None` defaults to `mount` / `default`) |
 | `props` | `serde_json::Value` | JSON props passed to the island (supports `IslandSignal`!) |
-| `wrapper` | `Option<String>` | Custom HTML wrapper tag (defaults to `<frosh-js-island style="display:contents">`) |
+| `wrapper` | `Option<String>` | Custom HTML wrapper tag (defaults to `<frosh-js-island style="display:contents">`). It must be the lowercase name of an element that holds markup, as for [`#[island]`](islands.md#custom-wrapper-element-wrapper--); any other is logged as an error and the default is used |
 | `island_key` | `Option<String>` | Key for preserving island state across `<Partial>` swaps |
 | `ssr_html` | `Option<String>` | Optional server-rendered HTML inserted inside the island boundary |
 | `children` | `Element` | Fallback RSX rendered when `ssr_html` is `None` |

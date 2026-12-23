@@ -402,7 +402,7 @@ fn lowercase<'b>(name: &str, buf: &'b mut [u8; LONGEST_NAME]) -> &'b [u8] {
     lower
 }
 
-fn is_void(name: &[u8]) -> bool {
+const fn is_void(name: &[u8]) -> bool {
     matches!(
         name,
         b"area"
@@ -428,7 +428,7 @@ fn is_void(name: &[u8]) -> bool {
 
 /// `<noscript>` is raw text only while scripts run. It is read as markup,
 /// because its content has to work when they do not.
-fn is_raw_text(name: &[u8]) -> bool {
+const fn is_raw_text(name: &[u8]) -> bool {
     matches!(
         name,
         b"iframe"
@@ -440,6 +440,30 @@ fn is_raw_text(name: &[u8]) -> bool {
             | b"title"
             | b"xmp"
     )
+}
+
+/// Whether an island can be wrapped in `name`: a lowercase name that ends where
+/// a browser ends it, of an element that holds markup. `<object>` is left out
+/// because it hides its content when it loads.
+// [spec:frosh:req:islands.wrapper-names]
+pub const fn is_wrapper_name(name: &str) -> bool {
+    let name = name.as_bytes();
+    let Some(b'a'..=b'z') = name.first() else {
+        return false;
+    };
+    let mut at = 1;
+    while at < name.len() {
+        if !matches!(name[at], b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | 0x80..) {
+            return false;
+        }
+        at += 1;
+    }
+    let holds_markup = !is_void(name) && !is_raw_text(name);
+    holds_markup
+        && !matches!(
+            name,
+            b"math" | b"noscript" | b"object" | b"plaintext" | b"svg" | b"template"
+        )
 }
 
 fn starts_foreign_content(name: &str) -> bool {
@@ -555,7 +579,7 @@ pub fn shell_ends(html: &str) -> ShellEnds {
 
 #[cfg(test)]
 mod tests {
-    use super::{Token, Tokens, shell_ends};
+    use super::{Token, Tokens, is_wrapper_name, shell_ends};
 
     /// Writes the tokens back in one plain form, with `/>` for empty elements.
     fn trace(html: &str) -> String {
@@ -728,6 +752,67 @@ mod tests {
             }
             if seconds > 60 {
                 return Err(format!("the passes took {seconds}s, which is not linear"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:islands.wrapper-names/test]
+    #[test]
+    fn wrapper_names_are_elements_that_hold_markup() -> Result<(), String> {
+        struct Report {
+            usable: Vec<&'static str>,
+        }
+
+        fn produce() -> Report {
+            let usable = [
+                "div",
+                "tbody",
+                "g",
+                "h1",
+                "my-box",
+                "x-a.b_c",
+                "x-é",
+                "",
+                "-a",
+                "1a",
+                "Div",
+                "div ",
+                "div onclick=x",
+                "a>b",
+                "a/b",
+                "a=b",
+                "a\"b",
+                "a\tb",
+                "a\0b",
+                "script",
+                "style",
+                "iframe",
+                "object",
+                "embed",
+                "svg",
+                "math",
+                "textarea",
+                "title",
+                "template",
+                "noscript",
+                "base",
+                "link",
+                "meta",
+                "img",
+                "plaintext",
+            ]
+            .into_iter()
+            .filter(|name| is_wrapper_name(name))
+            .collect();
+            Report { usable }
+        }
+
+        fn assert_report(Report { usable }: Report) -> Result<(), String> {
+            if usable != ["div", "tbody", "g", "h1", "my-box", "x-a.b_c", "x-é"] {
+                return Err(format!("unexpected wrappers: {usable:?}"));
             }
             Ok(())
         }

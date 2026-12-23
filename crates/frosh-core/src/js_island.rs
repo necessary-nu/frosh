@@ -150,4 +150,70 @@ mod tests {
 
         assert_report(produce())
     }
+
+    // [spec:frosh:req:islands.wrapper-names/test]
+    #[test]
+    fn unusable_wrappers_give_way_to_the_default() -> Result<(), String> {
+        const UNUSABLE: [&str; 5] = [
+            "div onclick=alert(1)",
+            "p><img src=x onerror=alert(1)",
+            "script",
+            "Section",
+            "",
+        ];
+
+        struct Report {
+            islands: Vec<(&'static str, String)>,
+        }
+
+        fn rust_island(label: String) -> Element {
+            rsx! { "{label}" }
+        }
+
+        fn produce() -> Report {
+            let islands = UNUSABLE
+                .into_iter()
+                .chain(["section", "my-box"])
+                .map(|name| {
+                    let rendered = collect_islands(|| {
+                        let rust = crate::island::render_island_boundary(
+                            "Rust",
+                            Some(name),
+                            None,
+                            json!({}),
+                            "r".to_owned(),
+                            rust_island,
+                        );
+                        dioxus_ssr::render_element(rsx! {
+                            JsIsland { module: "Js", wrapper: name.to_owned(), "j" }
+                            {rust}
+                        })
+                    });
+                    (name, rendered.html)
+                })
+                .collect();
+            Report { islands }
+        }
+
+        fn assert_report(Report { islands }: Report) -> Result<(), String> {
+            for (name, html) in islands {
+                let (js, rust, style) = if UNUSABLE.contains(&name) {
+                    let style = " style=\"display:contents\"";
+                    ("frosh-js-island", "frosh-island", style)
+                } else {
+                    (name, name, "")
+                };
+                let expected = format!(
+                    "<{js} data-frosh-js-island=\"Js\" data-frosh-js-id=\"0\"{style}>j</{js}>\
+                     <{rust} data-frosh-island=\"Rust\" data-frosh-id=\"0\"{style}>r</{rust}>"
+                );
+                if html != expected {
+                    return Err(format!("wrapper {name:?}: expected {expected}, got {html}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
 }

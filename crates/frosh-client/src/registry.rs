@@ -6,6 +6,8 @@ use std::rc::Rc;
 
 use dioxus::dioxus_vdom::ComponentFunction;
 use dioxus::prelude::*;
+#[cfg(target_arch = "wasm32")]
+use frosh_core::head::HeadHost;
 use frosh_core::island::FroshPageState;
 #[cfg(target_arch = "wasm32")]
 use frosh_core::island::IslandInstance;
@@ -13,6 +15,8 @@ use frosh_core::island::IslandInstance;
 use frosh_core::slot::SlotHost;
 use serde_json::Value;
 
+#[cfg(target_arch = "wasm32")]
+use crate::client_head::DocumentHead;
 #[cfg(target_arch = "wasm32")]
 use crate::slot_reviver::{IslandSlots, IslandSource, retarget_slot_events};
 
@@ -230,6 +234,8 @@ impl IslandRegistry {
                 let lifecycle = frosh_core::IslandLifecycle::hydrate(&mut vdom);
                 let slots: Rc<dyn SlotHost> = Rc::new(IslandSlots(Rc::clone(source)));
                 vdom.insert_any_root_context(Box::new(slots));
+                let head: Rc<dyn HeadHost> = Rc::new(DocumentHead);
+                vdom.insert_any_root_context(Box::new(head));
                 let cfg = dioxus_web::Config::new()
                     .rootelement(root_el.clone())
                     .hydrate(true);
@@ -408,7 +414,6 @@ thread_local! {
 pub fn install_global_registry(registry: IslandRegistry) {
     use wasm_bindgen::closure::Closure;
 
-    crate::init_client_head_hook();
     frosh_core::signal::set_external_signal_notifier(|id, val| {
         if let Ok(json) = serde_json::to_string(val) {
             notify_js_signal_hub(id, &json);
@@ -980,6 +985,44 @@ export function replace_signals(state) {
                 return Err(format!(
                     "one sound island each, got {on_page} on the page, {in_partial} in a partial, {in_slot} in a slot"
                 ));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    #[test]
+    fn islands_with_a_head_mount() -> Result<(), String> {
+        struct Report {
+            mounted: usize,
+        }
+
+        fn head_island(_props: DummyProps) -> Element {
+            rsx! {
+                frosh_core::Head { title { "Island" } }
+            }
+        }
+
+        fn produce() -> Report {
+            let mut reg = IslandRegistry::default();
+            reg.register("Titled", |_| Ok(DummyProps), head_island);
+            install_global_registry(reg);
+            let document = web_sys::window().unwrap().document().unwrap();
+            let region = document.create_element("div").unwrap();
+            region.set_inner_html(
+                "<i data-frosh-island=\"Titled\" data-frosh-id=\"0\">\
+                 <template data-frosh-client-head=\"true\"></template></i>",
+            );
+            let state = json!({ "islands": [{ "id": 0, "name": "Titled", "props": {} }] });
+            Report {
+                mounted: hydrate_root_with_json(&region, &state.to_string()).unwrap(),
+            }
+        }
+
+        fn assert_report(Report { mounted }: Report) -> Result<(), String> {
+            if mounted != 1 {
+                return Err(format!("expected one mounted island, got {mounted}"));
             }
             Ok(())
         }

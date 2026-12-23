@@ -109,6 +109,7 @@ mod ssr_support {
         rendered: Vec<RenderedIsland>,
         rendered_js: Vec<RenderedJsIsland>,
         slots: Vec<SlotTemplate>,
+        slot_heads: String,
         slot_ids: HashMap<u64, usize>,
         suspended: bool,
     }
@@ -130,6 +131,8 @@ mod ssr_support {
         pub html: String,
         pub state: FroshPageState,
         pub slots: Vec<SlotTemplate>,
+        /// The elements that a slot's `Head`s add to the page around it.
+        pub(crate) head: String,
         pub next_ids: IslandIds,
         /// Whether a component suspended where no island can finish it.
         pub suspended: bool,
@@ -308,6 +311,7 @@ mod ssr_support {
                 });
             }
             collector.suspended |= content.suspended;
+            collector.slot_heads.push_str(&content.head);
             collector.next.islands += content.next_ids.islands;
             collector.next.js_islands += content.next_ids.js_islands;
             collector.next.slots += content.next_ids.slots;
@@ -643,10 +647,20 @@ mod ssr_support {
         let guard = CollectorGuard::enter(first_ids);
         let html = render_fn();
         let collector = guard.finish();
+        let mut html =
+            expand_island_placeholders(html, &collector.rendered, &collector.rendered_js);
+        if !collector.slot_heads.is_empty() {
+            let head = format!(
+                "<template data-frosh-head=\"true\">{}</template>",
+                collector.slot_heads
+            );
+            html = insert_at_body_end(html, &head);
+        }
         CollectedRender {
-            html: expand_island_placeholders(html, &collector.rendered, &collector.rendered_js),
+            html,
             state: collector.state,
             slots: collector.slots,
+            head: String::new(),
             next_ids: collector.next,
             suspended: collector.suspended,
         }

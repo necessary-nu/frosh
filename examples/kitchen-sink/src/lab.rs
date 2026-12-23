@@ -5,6 +5,7 @@ use frosh::serde_json::json;
 
 use crate::app::AppState;
 use crate::islands::failures::{BrowserOnly, Gauge, HostsWidget};
+use crate::islands::head::{PanelTitle, UnreadTitle};
 use crate::islands::slots::{Disclosure, SearchBox, SelectableCard, Tabs, ThemeToggle};
 use crate::islands::{Counter, SignalDisplay, SignalTrigger, SlotShell};
 
@@ -20,6 +21,25 @@ pub fn add_lab_routes(app: App<AppState>) -> App<AppState> {
             "/lab/failures",
             |ctx| async move { ctx.render(failures_page()) },
         )
+        .get("/lab/head", |ctx| async move { ctx.render(head_page()) })
+        .get("/lab/late-head", |ctx| async move {
+            ctx.render_stream(|suspense| {
+                let late = suspense.boundary(rsx! { p { "Loading" } }, async {
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                    rsx! { section { id: "late", UnreadTitle { name: "Late" } } }
+                });
+                rsx! { h1 { "Shell" } {late} }
+            })
+        })
+}
+
+fn head_page() -> Element {
+    rsx! {
+        Head { title { "Lab" } }
+        section { id: "unread", UnreadTitle { name: "Inbox" } }
+        section { id: "panel", PanelTitle {} }
+        section { id: "beside", Counter { initial: 1 } }
+    }
 }
 
 fn failures_page() -> Element {
@@ -250,6 +270,47 @@ mod tests {
         fn assert_report(Report { levels, js_islands }: Report) -> Result<(), String> {
             if levels != [1, 1] || js_islands != 3 {
                 return Err(format!("unexpected islands: {levels:?} {js_islands}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    #[tokio::test]
+    async fn lab_head_page_keeps_nodes_to_hydrate() -> Result<(), String> {
+        struct Report {
+            titles: usize,
+            placeholders: usize,
+            late_templates: usize,
+        }
+
+        async fn produce() -> Report {
+            let client = build_kitchen_sink_app(Path::new("static"), None, None).test_client();
+            let page = client.get("/lab/head").send().await;
+            let html = page.0.into_body().into_string().await.unwrap();
+            let late_page = client.get("/lab/late-head").send().await;
+            let late_html = late_page.0.into_body().into_string().await.unwrap();
+            let placeholder = "<template data-frosh-client-head=\"true\"></template>";
+            Report {
+                titles: html.matches("<title>(0) Inbox</title>").count(),
+                placeholders: html.matches(placeholder).count(),
+                late_templates: late_html.matches("<template data-frosh-").count(),
+            }
+        }
+
+        fn assert_report(
+            Report {
+                titles,
+                placeholders,
+                late_templates,
+            }: Report,
+        ) -> Result<(), String> {
+            if (titles, placeholders) != (1, 1) {
+                return Err(format!("{titles} titles, {placeholders} placeholders"));
+            }
+            if late_templates != 1 {
+                return Err(format!("{late_templates} templates for one late Head"));
             }
             Ok(())
         }

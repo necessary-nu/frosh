@@ -1,0 +1,63 @@
+use frosh::prelude::*;
+
+#[island]
+pub fn UnreadTitle(name: String) -> Element {
+    let mut unread = use_signal(|| 0);
+    rsx! {
+        Head {
+            title { "({unread}) {name}" }
+            meta { name: "unread", content: "{unread} > \"><img class='injected'>" }
+            if unread() > 1 {
+                meta { name: "many-unread", content: "yes" }
+            }
+            style { ".unread {{ font-weight: bold }}" }
+        }
+        button { class: "unread", onclick: move |_| unread += 1, "Unread: {unread}" }
+    }
+}
+
+#[island]
+pub fn PanelTitle() -> Element {
+    let mut open = use_signal(|| false);
+    rsx! {
+        button { onclick: move |_| open.toggle(), "Panel" }
+        if open() {
+            Head { title { "Panel" } }
+        }
+    }
+}
+
+#[cfg(test)]
+#[cfg(server)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn head_islands_put_their_title_in_the_head() -> Result<(), String> {
+        struct Report {
+            page: String,
+        }
+
+        fn produce() -> Report {
+            let unread = UnreadTitle(UnreadTitleProps {
+                name: "Inbox".to_owned(),
+                frosh_key: None,
+            });
+            let panel = PanelTitle(PanelTitleProps { frosh_key: None });
+            let body = frosh::render_element(rsx! { {unread} {panel} });
+            Report {
+                page: frosh::inject_head_into_document(format!("<head></head>{body}")),
+            }
+        }
+
+        fn assert_report(Report { page }: Report) -> Result<(), String> {
+            if !page.starts_with("<head><title>(0) Inbox</title>") || page.contains("Panel</title>")
+            {
+                return Err(format!("the head should name the inbox: {page}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+}

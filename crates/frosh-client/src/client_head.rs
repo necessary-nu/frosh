@@ -1,186 +1,276 @@
-use std::collections::HashMap;
+//! Keeps the document's head in step with the `Head`s of mounted islands.
+//!
+//! Dioxus renders the elements of such a `Head` into a container that is not in
+//! the page. Clones of them go into `document.head`, because an element there
+//! can be replaced by another island or a navigation at any time, which Dioxus
+//! would not expect of its own nodes.
 
-use frosh_core::head::{
-    HeadElement, compute_head_dedup_key, deduplicate_head_elements, split_head_elements,
-};
+use std::any::Any;
+use std::cell::RefCell;
+use std::rc::Rc;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum HeadMutation {
-    Replace { key: String, html: String },
-    Append { html: String },
-}
+use dioxus::prelude::MountedData;
+use frosh_core::head::{HeadHost, compute_head_dedup_key};
+use wasm_bindgen::JsCast;
+use wasm_bindgen::closure::Closure;
+use web_sys::{Element, HtmlHeadElement, MutationObserver, MutationObserverInit};
 
-// [spec:frosh:req:islands.client-head]
-pub fn plan_head_mutations(existing_head_html: &str, incoming_html: &str) -> Vec<HeadMutation> {
-    let existing = split_head_elements(existing_head_html);
-    let mut existing_keys: HashMap<String, usize> = HashMap::new();
-    for (idx, elem) in existing.iter().enumerate() {
-        if let Some(key) = &elem.dedup_key {
-            existing_keys.insert(key.clone(), idx);
-        }
-    }
+pub(crate) struct DocumentHead;
 
-    let incoming = deduplicate_head_elements(split_head_elements(incoming_html));
-    let mut mutations = Vec::with_capacity(incoming.len());
-    for elem in incoming {
-        if let Some(key) = elem.dedup_key {
-            match existing_keys.entry(key.clone()) {
-                std::collections::hash_map::Entry::Occupied(_) => {
-                    mutations.push(HeadMutation::Replace {
-                        key,
-                        html: elem.raw,
-                    });
-                }
-                std::collections::hash_map::Entry::Vacant(slot) => {
-                    slot.insert(usize::MAX);
-                    mutations.push(HeadMutation::Append { html: elem.raw });
-                }
-            }
-        } else {
-            mutations.push(HeadMutation::Append { html: elem.raw });
-        }
-    }
-    mutations
-}
-
-pub fn apply_head_mutations_html(existing_head_html: &str, incoming_html: &str) -> String {
-    let mut elements: Vec<HeadElement> = split_head_elements(existing_head_html);
-    let mut key_to_idx: HashMap<String, usize> = HashMap::with_capacity(elements.len());
-    for (idx, elem) in elements.iter().enumerate() {
-        if let Some(key) = &elem.dedup_key {
-            key_to_idx.entry(key.clone()).or_insert(idx);
-        }
-    }
-    let mutations = plan_head_mutations(existing_head_html, incoming_html);
-    for mutation in mutations {
-        match mutation {
-            HeadMutation::Replace { key, html } => {
-                if let Some(&idx) = key_to_idx.get(&key) {
-                    elements[idx] = HeadElement {
-                        dedup_key: Some(key),
-                        raw: html,
-                    };
-                }
-            }
-            HeadMutation::Append { html } => {
-                let dedup_key = compute_head_dedup_key(&html);
-                if let Some(key) = &dedup_key {
-                    key_to_idx.entry(key.clone()).or_insert(elements.len());
-                }
-                elements.push(HeadElement {
-                    raw: html,
-                    dedup_key,
-                });
-            }
-        }
-    }
-    elements.into_iter().map(|e| e.raw).collect()
-}
-
-#[cfg(target_arch = "wasm32")]
-pub fn sync_document_head(incoming_html: &str) {
-    use wasm_bindgen::JsCast;
-
-    let Some(window) = web_sys::window() else {
-        return;
-    };
-    let Some(document) = window.document() else {
-        return;
-    };
-    let Some(head) = document.head() else {
-        return;
-    };
-
-    let incoming = deduplicate_head_elements(split_head_elements(incoming_html));
-    if incoming.is_empty() {
-        return;
-    }
-
-    let children = head.children();
-    let mut existing_by_key: HashMap<String, web_sys::Element> =
-        HashMap::with_capacity(children.length() as usize);
-    for idx in 0..children.length() {
-        if let Some(child) = children.item(idx) {
-            let outer = child.outer_html();
-            if let Some(key) = compute_head_dedup_key(&outer) {
-                existing_by_key.entry(key).or_insert(child);
-            }
-        }
-    }
-
-    for elem in incoming {
-        let Ok(tpl) = document.create_element("template") else {
-            continue;
+// [spec:frosh:req:islands.client-head+1]
+impl HeadHost for DocumentHead {
+    fn attach(&self, container: &MountedData) -> Option<Box<dyn Any>> {
+        let container = container.downcast::<Element>()?.clone();
+        let head = web_sys::window()?.document()?.head()?;
+        container.remove();
+        let mirror = Rc::new(RefCell::new(HeadMirror {
+            head,
+            container: container.clone(),
+            placed: Vec::new(),
+        }));
+        let on_change = {
+            let mirror = Rc::clone(&mirror);
+            Closure::<dyn Fn()>::new(move || mirror.borrow_mut().sync())
         };
-        tpl.set_inner_html(&elem.raw);
-        let Ok(template_el) = tpl.dyn_into::<web_sys::HtmlTemplateElement>() else {
-            continue;
-        };
-        let Some(new_node) = template_el.content().first_element_child() else {
-            continue;
-        };
-
-        if let Some(key) = elem.dedup_key {
-            if let Some(existing) = existing_by_key.get(&key) {
-                if head.replace_child(&new_node, existing).is_ok() {
-                    existing_by_key.insert(key, new_node);
-                }
-            } else if head.append_child(&new_node).is_ok() {
-                existing_by_key.insert(key, new_node);
-            }
-        } else {
-            let _ = head.append_child(&new_node);
-        }
+        let observer = MutationObserver::new(on_change.as_ref().unchecked_ref()).ok()?;
+        let changes = MutationObserverInit::new();
+        changes.set_child_list(true);
+        changes.set_subtree(true);
+        changes.set_attributes(true);
+        changes.set_character_data(true);
+        observer.observe_with_options(&container, &changes).ok()?;
+        Some(Box::new(AttachedHead {
+            mirror,
+            observer,
+            _on_change: on_change,
+        }))
     }
 }
 
-#[cfg(target_arch = "wasm32")]
-pub fn sync_mounted_client_heads() {
-    use wasm_bindgen::JsCast;
+struct AttachedHead {
+    mirror: Rc<RefCell<HeadMirror>>,
+    observer: MutationObserver,
+    _on_change: Closure<dyn Fn()>,
+}
 
-    let Some(window) = web_sys::window() else {
-        return;
+impl Drop for AttachedHead {
+    fn drop(&mut self) {
+        self.observer.disconnect();
+        self.mirror.borrow_mut().release_all();
+    }
+}
+
+struct HeadMirror {
+    head: HtmlHeadElement,
+    container: Element,
+    placed: Vec<PlacedElement>,
+}
+
+/// An element that an island's `Head` put in the document's head.
+struct PlacedElement {
+    source: Element,
+    key: Option<String>,
+    node: Element,
+    replaced: Option<Element>,
+}
+
+fn dedup_key(element: &Element) -> Option<String> {
+    let shallow = element.clone_node().ok()?.dyn_into::<Element>().ok()?;
+    compute_head_dedup_key(&shallow.outer_html())
+}
+
+/// A nonce belongs to one response, and the browser hides it once it is in the
+/// page.
+fn is_same_element(a: &Element, b: &Element) -> bool {
+    let without_nonce = |element: &Element| {
+        let copy = element.clone_node_with_deep(true).ok()?;
+        let _ = copy.unchecked_ref::<Element>().remove_attribute("nonce");
+        Some(copy)
     };
-    let Some(document) = window.document() else {
-        return;
-    };
-    let Ok(list) = document.query_selector_all("template[data-frosh-client-head]") else {
-        return;
-    };
-    for idx in 0..list.length() {
-        if let Some(node) = list.item(idx)
-            && let Ok(el) = node.dyn_into::<web_sys::Element>()
+    without_nonce(a).is_some_and(|a| a.is_equal_node(without_nonce(b).as_ref()))
+}
+
+impl HeadMirror {
+    fn sync(&mut self) {
+        let mut before = std::mem::take(&mut self.placed);
+        let sources = self.container.children();
+        for source in (0..sources.length()).filter_map(|idx| sources.item(idx)) {
+            let key = dedup_key(&source);
+            let previous = before.iter().position(|placed| {
+                self.holds(&placed.node)
+                    && match (&key, &placed.key) {
+                        (None, None) => placed.source.is_same_node(Some(&source)),
+                        (key, placed) => key == placed,
+                    }
+            });
+            let previous = previous.map(|idx| before.remove(idx));
+            if let Some(placed) = self.place(source, key, previous) {
+                self.placed.push(placed);
+            }
+        }
+        for placed in before {
+            self.release(placed);
+        }
+    }
+
+    fn place(
+        &self,
+        source: Element,
+        key: Option<String>,
+        previous: Option<PlacedElement>,
+    ) -> Option<PlacedElement> {
+        let was_placed = previous.is_some();
+        let (current, replaced) = match previous {
+            Some(placed) => (Some(placed.node), placed.replaced),
+            None => (self.find_existing(&source, key.as_deref()), None),
+        };
+        if let Some(current) = &current
+            && is_same_element(current, &source)
         {
-            sync_document_head(&el.inner_html());
+            return Some(PlacedElement {
+                source,
+                key,
+                node: current.clone(),
+                replaced,
+            });
+        }
+        let clone: Element = source.clone_node_with_deep(true).ok()?.unchecked_into();
+        let placed = match &current {
+            Some(current) => self.head.replace_child(&clone, current),
+            None => self.head.append_child(&clone),
+        };
+        placed.ok()?;
+        Some(PlacedElement {
+            source,
+            key,
+            node: clone,
+            replaced: if was_placed { replaced } else { current },
+        })
+    }
+
+    /// What the server or another island has in the head for the same thing.
+    /// An element without a key is only that when it is equal in full.
+    fn find_existing(&self, source: &Element, key: Option<&str>) -> Option<Element> {
+        let children = self.head.children();
+        (0..children.length())
+            .filter_map(|idx| children.item(idx))
+            .find(|child| match key {
+                Some(key) => dedup_key(child).as_deref() == Some(key),
+                None => {
+                    is_same_element(child, source)
+                        && !self.placed.iter().any(|placed| placed.node == *child)
+                }
+            })
+    }
+
+    fn holds(&self, element: &Element) -> bool {
+        element.parent_node().as_ref() == Some(self.head.as_ref())
+    }
+
+    fn release_all(&mut self) {
+        for placed in std::mem::take(&mut self.placed) {
+            self.release(placed);
+        }
+    }
+
+    fn release(&self, placed: PlacedElement) {
+        if !self.holds(&placed.node) {
+            return;
+        }
+        if let Some(replaced) = &placed.replaced {
+            let _ = self.head.replace_child(replaced, &placed.node);
+        } else if placed.key.as_deref() != Some("title") {
+            placed.node.remove();
         }
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{HeadMutation, apply_head_mutations_html, plan_head_mutations};
+mod wasm_tests {
+    use std::any::Any;
 
-    // [spec:frosh:req:islands.client-head/test]
+    use dioxus::html::RenderedElementBacking;
+    use dioxus::prelude::MountedData;
+    use frosh_core::head::HeadHost;
+    use web_sys::Element;
+
+    use super::{DocumentHead, HeadMirror};
+
+    struct Container(Element);
+
+    impl RenderedElementBacking for Container {
+        fn as_any(&self) -> &dyn Any {
+            &self.0
+        }
+    }
+
+    // [spec:frosh:req:islands.client-head+1/test]
     #[test]
-    fn client_head_applies_same_dedup_rules_at_runtime() {
-        let initial = "<title>Initial</title><meta name=\"description\" content=\"old\"><link rel=\"canonical\" href=\"/old\">";
-        let incoming = "<title>Updated</title><meta name=\"description\" content=\"new\"><link rel=\"canonical\" href=\"/new\"><meta property=\"og:type\" content=\"article\">";
+    fn head_mirror_replaces_updates_and_restores() -> Result<(), String> {
+        struct Report {
+            placed: String,
+            updated: String,
+            released: String,
+            still_in_page: bool,
+        }
 
-        let plan = plan_head_mutations(initial, incoming);
-        assert_eq!(plan.len(), 4);
-        assert!(matches!(&plan[0], HeadMutation::Replace { key, .. } if key == "title"));
-        assert!(
-            matches!(&plan[1], HeadMutation::Replace { key, .. } if key == "meta:name:description")
-        );
-        assert!(matches!(&plan[2], HeadMutation::Replace { key, .. } if key == "link:canonical"));
-        assert!(matches!(&plan[3], HeadMutation::Append { .. }));
+        fn produce() -> Report {
+            let document = web_sys::window().unwrap().document().unwrap();
+            let head = document.head().unwrap();
+            head.set_inner_html("<title>Page</title><style>b {}</style>");
+            let container = document.create_element("div").unwrap();
+            container.set_inner_html(
+                "<title>Island</title><style>b {}</style><meta name=\"a\" content=\"1 &gt; 0\">",
+            );
+            let mut mirror = HeadMirror {
+                head: head.clone(),
+                container: container.clone(),
+                placed: Vec::new(),
+            };
+            mirror.sync();
+            let placed = head.inner_html();
+            let title: Element = container.first_element_child().unwrap();
+            title.set_text_content(Some("Renamed"));
+            mirror.sync();
+            let updated = head.inner_html();
+            mirror.release_all();
 
-        let merged = apply_head_mutations_html(initial, incoming);
-        assert!(merged.contains("<title>Updated</title>"));
-        assert!(!merged.contains("<title>Initial</title>"));
-        assert!(merged.contains("content=\"new\""));
-        assert!(!merged.contains("content=\"old\""));
-        assert!(merged.contains("href=\"/new\""));
-        assert!(merged.contains("property=\"og:type\""));
+            document.body().unwrap().append_child(&container).unwrap();
+            let attached = DocumentHead.attach(&MountedData::new(Container(container.clone())));
+            let still_in_page = container.is_connected();
+            drop(attached);
+            Report {
+                placed,
+                updated,
+                released: head.inner_html(),
+                still_in_page,
+            }
+        }
+
+        fn assert_report(
+            Report {
+                placed,
+                updated,
+                released,
+                still_in_page,
+            }: Report,
+        ) -> Result<(), String> {
+            if still_in_page {
+                return Err("the page would load what the container holds".to_owned());
+            }
+            let style = "<style>b {}</style>";
+            if !placed.starts_with(&format!("<title>Island</title>{style}<meta ")) {
+                return Err(format!("the island's head was not placed: {placed}"));
+            }
+            if !updated.starts_with(&format!("<title>Renamed</title>{style}<meta ")) {
+                return Err(format!("the island's title was not updated: {updated}"));
+            }
+            if released != "<title>Page</title>" {
+                return Err(format!("the page's head was not restored: {released}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 }

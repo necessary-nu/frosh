@@ -136,3 +136,36 @@ export async function checkFailingIslands(cdp, base) {
     assert.ok(reported.some((error) => error.includes(name)), `${name} must be named in ${reported.join("\n")}`);
   }
 }
+
+export async function checkHeadInIslands(cdp, base) {
+  await open(cdp, `${base}/lab/head`);
+  const head = (selector) =>
+    cdp.eval(`[...document.head.querySelectorAll(${JSON.stringify(selector)})].map((e) => e.content ?? e.textContent)`);
+  const waitForTitle = (title) => cdp.waitFor(`document.title === ${JSON.stringify(title)}`, `the title ${title}`);
+
+  await waitForTitle("(0) Inbox");
+  await click(cdp, "#unread button");
+  await waitForTitle("(1) Inbox");
+  assert.deepEqual(await head("meta[name=many-unread]"), []);
+  await click(cdp, "#unread button");
+  await waitForTitle("(2) Inbox");
+  assert.deepEqual(await head("meta[name=unread]"), [`2 > "><img class='injected'>`]);
+  assert.equal(await textOf(cdp, ".injected"), null, "a value must not become markup");
+  assert.deepEqual(await head("meta[name=many-unread]"), ["yes"]);
+  assert.equal((await head("title")).length, 1);
+  const styles = await head("style");
+  assert.equal(styles.filter((style) => style.includes(".unread")).length, 1);
+
+  await click(cdp, "#panel button");
+  await waitForTitle("Panel");
+  await click(cdp, "#panel button");
+  await waitForTitle("(2) Inbox");
+
+  await click(cdp, "#beside button");
+  await waitForText(cdp, "#beside", "Count: 2", "island beside islands with a Head");
+
+  await cdp.send("Page.navigate", { url: `${base}/lab/late-head` });
+  await waitForTitle("(0) Late");
+  await click(cdp, "#late button");
+  await waitForTitle("(1) Late");
+}

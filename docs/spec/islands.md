@@ -65,10 +65,13 @@
 > `dioxus_web::Config::new().rootelement(el).hydrate(true)` without
 > discarding and recreating the server-rendered DOM nodes.
 
-> [spec:frosh:req:islands.client-head]
-> Rendering `<Head>` inside a hydrated island on the client MUST apply
-> metadata mutations to `document.head` at runtime using the same
-> deduplication rules as server-side `<Head>` rendering.
+> [spec:frosh:req:islands.client-head+1]
+> An island that renders `<Head>` MUST hydrate like any other. Its elements,
+> and every later change to them, MUST be applied to `document.head` as DOM
+> nodes, never as HTML text, using the same deduplication rules as
+> server-side `<Head>` rendering. An element that the server already sent
+> MUST NOT be added again. When the `<Head>` goes away, its elements MUST be
+> removed, and those they replaced MUST return.
 
 ## Server-Rendered Slots
 

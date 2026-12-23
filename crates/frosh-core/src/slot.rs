@@ -11,6 +11,8 @@ use dioxus::prelude::*;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 #[cfg(not(target_arch = "wasm32"))]
+use crate::head::extract_head_templates;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::island::{CollectedRender, collect_islands, register_slot, render_element};
 
 #[derive(Serialize, Deserialize)]
@@ -123,7 +125,12 @@ impl Slot {
     // [spec:frosh:req:islands.slot-reviver+1]
     #[cfg(not(target_arch = "wasm32"))]
     pub fn from_element(element: Element) -> Self {
-        Self::from_content(collect_islands(|| render_element(element)))
+        let mut content = collect_islands(|| render_element(element));
+        // The page gets the slot's HTML twice, but its head elements only once.
+        let (html, head) = extract_head_templates(&content.html);
+        content.html = html;
+        content.head = head.into_iter().map(|element| element.raw).collect();
+        Self::from_content(content)
     }
 
     pub fn placeholder(id: usize) -> Self {
@@ -484,6 +491,48 @@ mod tests {
                 if outer.html.contains("<template") {
                     return Err(format!("a slot holds another's template: {}", outer.html));
                 }
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    #[test]
+    fn head_elements_of_a_slot_apply_once() -> Result<(), String> {
+        struct Report {
+            page: String,
+            slot_html: String,
+        }
+
+        fn produce() -> Report {
+            let mut slot_html = String::new();
+            let collected = collect_islands(|| {
+                let inner = Slot::from_element(rsx! {
+                    crate::Head { script { src: "/inner.js" } }
+                    b { "inner" }
+                });
+                let body = Slot::from_element(rsx! {
+                    crate::Head { script { src: "/outer.js" } }
+                    ShellIsland { body: inner }
+                });
+                slot_html = body.html();
+                dioxus_ssr::render_element(rsx! { ShellIsland { body } })
+            });
+            let page = append_slot_templates(collected.html, &collected.slots);
+            Report {
+                slot_html,
+                page: crate::inject_head_into_document(format!("<head></head>{page}")),
+            }
+        }
+
+        fn assert_report(Report { page, slot_html }: Report) -> Result<(), String> {
+            if slot_html.contains("<script") || !slot_html.contains("<b>inner</b>") {
+                return Err(format!("only the content belongs in a slot: {slot_html}"));
+            }
+            let head = "<head><script src=\"/outer.js\"></script><script src=\"/inner.js\"></script></head>";
+            if !page.starts_with(head) || page.matches("<script").count() != 2 {
+                return Err(format!("a slot's head elements are misplaced: {page}"));
             }
             Ok(())
         }

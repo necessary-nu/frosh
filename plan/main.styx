@@ -1875,6 +1875,7 @@ children (
                 id islands.head-in-islands
                 title "Support Head inside a Rust island"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-23T17:07:03.572861Z
@@ -1888,6 +1889,13 @@ children (
                         author "brendan@necessary.nu"
                         kind @status
                         text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-23T18:51:04.803503Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

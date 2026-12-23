@@ -1,29 +1,23 @@
+#[cfg(target_arch = "wasm32")]
+use std::any::Any;
+#[cfg(target_arch = "wasm32")]
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ops::Range;
 #[cfg(target_arch = "wasm32")]
-use std::sync::RwLock;
+use std::rc::Rc;
 
 use dioxus::prelude::*;
 
 use crate::html_scan::{Edits, Token, Tokens};
 
+/// Puts the elements of a mounted `Head` in the document's head.
+/// `frosh-client` provides it in the root context of every island.
 #[cfg(target_arch = "wasm32")]
-static CLIENT_HEAD_SYNC: RwLock<Option<fn()>> = RwLock::new(None);
-
-#[cfg(target_arch = "wasm32")]
-pub fn register_client_head_sync(sync_fn: fn()) {
-    if let Ok(mut guard) = CLIENT_HEAD_SYNC.write() {
-        *guard = Some(sync_fn);
-    }
-}
-
-#[cfg(target_arch = "wasm32")]
-pub fn notify_client_head_sync() {
-    if let Ok(guard) = CLIENT_HEAD_SYNC.read()
-        && let Some(f) = *guard
-    {
-        f();
-    }
+pub trait HeadHost {
+    /// Takes `container` out of the page and keeps the document's head in step
+    /// with its children until the returned value is dropped.
+    fn attach(&self, container: &MountedData) -> Option<Box<dyn Any>>;
 }
 
 // [spec:frosh:def:ssr.head-component]
@@ -31,23 +25,42 @@ pub fn notify_client_head_sync() {
 pub fn Head(children: Element) -> Element {
     #[cfg(not(target_arch = "wasm32"))]
     {
+        // The first template moves to the document's head. An island hydrates
+        // the second one, which stays.
+        let in_island = crate::island::is_inside_island();
         rsx! {
-            template { "data-frosh-head": "true",
-                {children}
+            template { "data-frosh-head": "true", {children} }
+            if in_island {
+                template { "data-frosh-client-head": "true" }
             }
         }
     }
 
     #[cfg(target_arch = "wasm32")]
     {
-        use_effect(move || {
-            notify_client_head_sync();
-        });
+        let host = use_hook(try_consume_context::<Rc<dyn HeadHost>>);
+        let attached = use_hook(|| Rc::new(RefCell::new(None)));
+        let mut is_hydrated = use_signal(|| false);
+        let mut is_attached = use_signal(|| false);
+        use_effect(move || is_hydrated.set(true));
+        let detached = Rc::clone(&attached);
+        use_drop(move || drop(detached.take()));
         rsx! {
-            template {
-                "data-frosh-client-head": "true",
-                onmounted: move |_| notify_client_head_sync(),
-                {children}
+            template { "data-frosh-client-head": "true",
+                if is_hydrated() {
+                    // The elements render after the container has left the page:
+                    // a script or stylesheet in the page would load from here.
+                    div {
+                        onmounted: move |event| {
+                            let host = host.as_ref();
+                            attached.replace(host.and_then(|host| host.attach(&event.data())));
+                            is_attached.set(true);
+                        },
+                        if is_attached() {
+                            {children}
+                        }
+                    }
+                }
             }
         }
     }
@@ -241,7 +254,55 @@ pub fn inject_head_into_document(html: String) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{deduplicate_head_elements, inject_head_into_document, split_head_elements};
+    use dioxus::prelude::*;
+    use serde_json::json;
+
+    use super::{
+        Head, HeadProps, deduplicate_head_elements, inject_head_into_document, split_head_elements,
+    };
+    use crate::island::{collect_islands, render_island_boundary};
+
+    // [spec:frosh:def:ssr.head-component/test]
+    #[test]
+    fn island_heads_leave_a_node_to_hydrate() -> Result<(), String> {
+        struct Report {
+            page: String,
+        }
+
+        fn produce() -> Report {
+            fn content() -> Element {
+                let title = Head(HeadProps {
+                    children: rsx! { title { "Inbox (3)" } },
+                });
+                rsx! {
+                    {title}
+                    button { "Read" }
+                }
+            }
+            let page = collect_islands(|| {
+                let island = render_island_boundary("Inbox", None, None, json!({}), (), content);
+                dioxus_ssr::render_element(rsx! { {island} Head { title { "Page" } } })
+            });
+            Report {
+                page: inject_head_into_document(format!("<head></head>{}", page.html)),
+            }
+        }
+
+        fn assert_report(Report { page }: Report) -> Result<(), String> {
+            let expected = concat!(
+                "<head><title>Page</title></head>",
+                "<frosh-island data-frosh-island=\"Inbox\" data-frosh-id=\"0\" style=\"display:contents\">",
+                "<template data-frosh-client-head=\"true\"></template><button>Read</button>",
+                "</frosh-island>",
+            );
+            if page != expected {
+                return Err(format!("unexpected page: {page}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
 
     // [spec:frosh:req:ssr.head-dedup/test]
     #[test]

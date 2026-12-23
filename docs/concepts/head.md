@@ -42,7 +42,7 @@ The tags go into the page's own `<head>`. If the page has none, Frosh adds one a
 ## Client-Side `<Head>` in Islands & Partials
 
 - **Partials:** When a `<Partial>` navigation returns new `<Head>` elements, the client runtime applies the exact same deduplication rules to `document.head` live.
-- **Rust islands:** `<Head>` can also be rendered inside an `#[island]`; when reactive signals update its contents, `frosh-client` syncs the mutated tags into `document.head`.
+- **Rust islands:** `<Head>` can also be rendered inside an `#[island]`. The server puts its tags in the page's head, and in the browser `document.head` follows every change. When the island stops rendering the `<Head>`, or goes away itself, its tags are removed and the ones they replaced return. A `<title>` that came with the page stays until another replaces it.
 
 ## CSP Nonces
 

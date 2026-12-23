@@ -5,6 +5,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
 use dioxus::prelude::*;
+use frosh_core::head::extract_head_templates;
 use frosh_core::html_scan::{Edits, Tag, Token, Tokens, shell_ends};
 use frosh_core::island::{
     CollectedRender, FroshPageState, IslandIds, append_slot_templates, collect_islands,
@@ -286,6 +287,9 @@ async fn send_streamed_page(
             break;
         };
         let html = append_slot_templates(rendered.html, &rendered.slots);
+        // The document's head is sent already, and an island that hydrates here
+        // must not find a template more than it renders.
+        let (html, _) = extract_head_templates(&html);
         let installs_client_nav = !has_client_nav && opts_into_client_nav(&html);
         has_client_nav |= installs_client_nav;
         let mut chunk = format_boundary_chunk(id, &html, csp_nonce.as_deref());

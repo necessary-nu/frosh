@@ -1,6 +1,7 @@
 use frosh::prelude::*;
 
 pub mod failures;
+pub mod head;
 pub mod slots;
 
 #[island]

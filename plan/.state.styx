@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-23T21:09:38.403753Z
+last_sync_at 2026-12-23T21:16:00.911108Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -791,7 +791,7 @@ impl_evidence (
     ), rule_versions_seen (
         {id frosh:def:islands.attribute, version 0}
         {id frosh:def:islands.is-browser, version 0}
-        {id frosh:req:islands.discovery, version 0}
+        {id frosh:req:islands.discovery, version 1}
         {id frosh:req:islands.outermost-nesting, version 0}
         {id frosh:req:islands.ssr-boundary, version 1}
     )}

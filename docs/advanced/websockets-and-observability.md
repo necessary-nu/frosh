@@ -2,26 +2,34 @@
 
 ## WebSockets (`ctx.upgrade`)
 
-Upgrade any route to a WebSocket connection using `ctx.upgrade(...)` and `futures_util::{SinkExt, StreamExt}`:
+Any `get` handler can upgrade its request to a WebSocket with `ctx.upgrade(...)`. Reading and writing needs the traits of `futures-util`:
+
+```toml
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+futures-util = "0.3"
+```
 
 ```rust
+// src/routes/echo.rs
 use frosh::prelude::*;
 use futures_util::{SinkExt, StreamExt};
 
-let app = App::<AppState>::new().get("/ws", |ctx| async move {
+use crate::state::AppState;
+
+pub async fn get(ctx: Context<AppState>) -> RouteResult {
     ctx.upgrade(|mut socket| async move {
-        while let Some(Ok(msg)) = socket.next().await {
-            match msg {
-                WsMessage::Text(text) => {
-                    let _ = socket.send(WsMessage::Text(format!("echo: {text}"))).await;
-                }
-                WsMessage::Close(_) => break,
-                _ => {}
+        while let Some(Ok(message)) = socket.next().await {
+            let WsMessage::Text(text) = message else {
+                continue;
+            };
+            let reply = WsMessage::Text(format!("echo: {text}"));
+            if socket.send(reply).await.is_err() {
+                return;
             }
         }
     })
     .await
-});
+}
 ```
 
 `ctx.upgrade` rejects a handshake whose `Origin` is not the request's own host with `403`. To accept other origins, add them with `CsrfConfig::allow_origin` and register the [`csrf` middleware](security.md#csrf-protection-csrf). Upgrading through `poem`'s own `WebSocket` extractor skips this check.
@@ -31,12 +39,24 @@ let app = App::<AppState>::new().get("/ws", |ctx| async move {
 When a client offers subprotocols (`new WebSocket(url, ["chat.v2", "chat.v1"])`), browsers close the connection unless the server picks one. Pass the ones your handler supports:
 
 ```rust
-let app = App::<AppState>::new().get("/chat", |ctx| async move {
-    ctx.upgrade_with_protocols(["chat.v1", "chat.v2"], |socket| async move {
-        serve_chat(socket).await;
-    })
-    .await
-});
+// src/routes/chat.rs
+use frosh::prelude::*;
+use futures_util::{SinkExt, StreamExt};
+
+use crate::state::AppState;
+
+async fn serve_chat(mut socket: WebSocketStream) {
+    while let Some(Ok(message)) = socket.next().await {
+        if socket.send(message).await.is_err() {
+            return;
+        }
+    }
+}
+
+pub async fn get(ctx: Context<AppState>) -> RouteResult {
+    ctx.upgrade_with_protocols(["chat.v1", "chat.v2"], serve_chat)
+        .await
+}
 ```
 
 Frosh answers with the first subprotocol the client lists that your handler supports. If none match, the socket still opens on the server, without a `Sec-WebSocket-Protocol` header.
@@ -53,23 +73,35 @@ Each socket has two memory limits:
 The defaults leave room for chat and GraphQL traffic. Change them before you upgrade, with either method:
 
 ```rust
-let app = App::<AppState>::new().get("/upload", |ctx| async move {
-    ctx.with_ws_limits(WsLimits {
+// src/routes/upload.rs
+use frosh::prelude::*;
+use futures_util::StreamExt;
+
+use crate::state::AppState;
+
+pub async fn get(ctx: Context<AppState>) -> RouteResult {
+    let limits = WsLimits {
         max_message_size: 16 * 1024 * 1024,
         ..WsLimits::default()
-    })
-    .upgrade(|socket| async move {
-        receive_upload(socket).await;
-    })
-    .await
-});
+    };
+    ctx.with_ws_limits(limits)
+        .upgrade(|mut socket| async move {
+            while let Some(Ok(message)) = socket.next().await {
+                tracing::info!("received {} bytes", message.as_bytes().len());
+            }
+        })
+        .await
+}
 ```
 
 To change them for every socket in an app, do it in a middleware:
 
-```rust
-let app = App::<AppState>::new()
-    .use_middleware(|ctx| ctx.with_ws_limits(WsLimits { max_message_size: 64 * 1024, ..WsLimits::default() }).next());
+```rust,fragment
+let limits = WsLimits {
+    max_message_size: 64 * 1024,
+    ..WsLimits::default()
+};
+let app = App::<AppState>::new().use_middleware(move |ctx| ctx.with_ws_limits(limits).next());
 ```
 
 `socket.send(...).await` waits while the client is slow. If other tasks queue messages for the socket, use a bounded channel, because these limits do not cover your own queues.
@@ -80,7 +112,7 @@ Frosh includes OpenTelemetry-compatible HTTP tracing middleware with W3C `tracep
 
 ### Zero-Config (Environment Variables)
 
-```rust
+```rust,fragment
 let app = App::<AppState>::new().with(opentelemetry());
 ```
 
@@ -96,7 +128,7 @@ The `parentbased_` samplers follow the caller's decision when a request carries 
 
 ### Programmatic Configuration & Span Sink
 
-```rust
+```rust,fragment
 let otel = opentelemetry_with(OtelConfig {
     service_name: "my-frosh-service".to_owned(),
     sampler: TraceSampler::ParentBasedAlwaysOn,

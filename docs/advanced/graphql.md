@@ -10,15 +10,80 @@ Add the server-only dependencies:
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 async-graphql = { version = "7.2", default-features = false }
 async-graphql-poem = "7.2"
+futures-util = "0.3"
 ```
 
-Build the schema once and keep it in your `AppState`. A `Schema` is cheap to clone:
+Build the schema once and keep it in your `AppState`. A `Schema` is cheap to clone. This one lists posts, adds one, and counts seconds in a subscription:
 
 ```rust
-let schema = Schema::build(Query, Mutation, Feed)
-    .limit_depth(12)
-    .limit_complexity(500)
-    .finish();
+// src/state.rs
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use async_graphql::{Context, Object, Schema, SimpleObject, Subscription};
+use futures_util::{Stream, stream};
+
+type Store = Arc<Mutex<Vec<Post>>>;
+
+#[derive(Clone, SimpleObject)]
+struct Post {
+    id: usize,
+    title: String,
+}
+
+pub struct Query;
+
+#[Object]
+impl Query {
+    async fn posts(&self, ctx: &Context<'_>, first: usize) -> Vec<Post> {
+        let posts = ctx.data_unchecked::<Store>().lock().unwrap();
+        posts.iter().take(first).cloned().collect()
+    }
+}
+
+pub struct Mutation;
+
+#[Object]
+impl Mutation {
+    async fn add_post(&self, ctx: &Context<'_>, title: String) -> Post {
+        let mut posts = ctx.data_unchecked::<Store>().lock().unwrap();
+        let id = posts.len();
+        posts.push(Post { id, title });
+        posts[id].clone()
+    }
+}
+
+pub struct Feed;
+
+#[Subscription]
+impl Feed {
+    async fn ticks(&self) -> impl Stream<Item = i64> {
+        stream::unfold(0, |tick| async move {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            Some((tick, tick + 1))
+        })
+    }
+}
+
+#[derive(Clone)]
+pub struct AppState {
+    pub schema: Schema<Query, Mutation, Feed>,
+    pub api_url: String,
+}
+
+impl Default for AppState {
+    fn default() -> Self {
+        let schema = Schema::build(Query, Mutation, Feed)
+            .limit_depth(12)
+            .limit_complexity(500)
+            .data(Store::default())
+            .finish();
+        Self {
+            schema,
+            api_url: "http://127.0.0.1:8000/graphql".to_owned(),
+        }
+    }
+}
 ```
 
 One route file serves queries and mutations over `POST`, and subscriptions over WebSocket:
@@ -74,7 +139,7 @@ A subscription result over 4 MiB needs a higher [`WsLimits::max_write_buffer_siz
 
 ## Querying an API
 
-A small helper works in route handlers and in islands. `reqwest` uses `fetch` in the browser, where it needs an absolute URL:
+A small helper works in route handlers and in islands. Declare it in `src/lib.rs` with `pub mod gql;`. `reqwest` uses `fetch` in the browser, where it needs an absolute URL:
 
 ```toml
 [dependencies]
@@ -135,7 +200,14 @@ GraphQL reports most failures in `errors` with a `200` status, so check it as we
 Await the query in a page or handler, and pass the result to islands as props:
 
 ```rust
-// src/routes/index.rs
+// src/routes/posts.rs
+use frosh::prelude::*;
+use serde_json::json;
+
+use crate::gql;
+use crate::islands::posts::{POSTS, PostList, Posts};
+use crate::state::AppState;
+
 pub async fn page(ctx: Context<AppState>) -> Element {
     let api = ctx.state().api_url.clone();
     match gql::query::<Posts>(&api, POSTS, json!({ "first": 2 })).await {

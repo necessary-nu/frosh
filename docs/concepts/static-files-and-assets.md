@@ -4,11 +4,10 @@ Frosh serves static assets with `ETag` / `304 Not Modified` caching, supports co
 
 ## Serving `static/` Files
 
-Place files in `static/` and register `static_files("static")` on `App<S>`:
+Place files in `static/` and register `static_files("static")` on `App<S>`. An app made by `frosh init` does so in `src/app.rs`:
 
-```rust
-let app = App::<AppState>::new()
-    .with(static_files("static"));
+```rust,fragment
+let app = App::<AppState>::new().with(static_files("static"));
 ```
 
 A file at `static/images/logo.svg` is served at `/images/logo.svg` with:
@@ -26,15 +25,12 @@ Anything `static_files` cannot serve goes on to your other middleware and routes
 
 A file has exactly one path, so a middleware registered before `static_files` can guard files by comparing `ctx.url().path()`:
 
-```rust
-use frosh::poem::http::StatusCode;
-use frosh::prelude::*;
-
+```rust,fragment
 let app = App::<AppState>::new()
     .use_middleware(|ctx| async move {
         let path = ctx.url().path();
         if path == "/private" || path.starts_with("/private/") {
-            return Err(HttpError::new(StatusCode::UNAUTHORIZED, "Authentication required").into());
+            return Err(HttpError::unauthorized("Sign in first").into());
         }
         ctx.next().await
     })
@@ -51,8 +47,10 @@ Like Deno, an `App` compresses compressible responses (HTML, CSS, JavaScript, JS
 
 Register an `AssetManifest` on `App<S>` to append deterministic `?__frosh=<hash>` cache-busters:
 
-```rust
-let manifest = AssetManifest::from_dir("static").unwrap_or_default();
+```rust,fragment
+use std::path::Path;
+
+let manifest = AssetManifest::from_dir(Path::new("static")).unwrap_or_default();
 
 let app = App::<AppState>::new()
     .asset_manifest(manifest)
@@ -63,7 +61,7 @@ The files are hashed once, when the app starts. Under `frosh dev` they are hashe
 
 Inside any route, layout, or `_app.rs`:
 
-```rust
+```rust,fragment
 let css_href = ctx.asset("/styles.css");
 let img_srcset = ctx.asset_srcset("/hero-1x.webp 1x, /hero-2x.webp 2x");
 
@@ -79,7 +77,7 @@ rsx! {
 
 During SSR, Frosh automatically rewrites local `<img src="/...">` attributes to include `?__frosh=<hash>` when the file is present in `AssetManifest`. To opt a specific image out, add `data-frosh-disable-lock="true"`:
 
-```rust
+```rust,rsx
 img { src: "/logo.svg", "data-frosh-disable-lock": "true" }
 ```
 
@@ -101,17 +99,10 @@ Place your entrypoint at `assets/styles.scss` (with partials imported via `@impo
 
 ### Via `build.rs`
 
-`frosh_build::build()` automatically compiles `assets/styles.scss` → `static/styles.css` (minified in release builds) and emits all transitive `rerun-if-changed` directives whenever `assets/styles.scss` exists:
+The `frosh_build::build()` of every app compiles `assets/styles.scss` to `static/styles.css` too, minified in release builds, and runs again when a file it imports has changed. To compile other stylesheets, name each one:
 
 ```rust
-fn main() {
-    frosh_build::build();
-}
-```
-
-To configure custom SCSS entrypoints or disable automatic SCSS compilation:
-
-```rust
+// build.rs
 fn main() {
     frosh_build::Builder::new()
         .scss("assets/app.scss", "static/app.css")
@@ -119,6 +110,8 @@ fn main() {
         .expect("frosh build failed");
 }
 ```
+
+`.no_scss()` turns SCSS off.
 
 ## Embedded Assets (`static_files_embedded`)
 

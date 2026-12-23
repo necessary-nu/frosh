@@ -6,14 +6,10 @@ Partials let you update specific regions of a page from server-rendered HTML wit
 
 Wrap any server-rendered region in `<Partial name: "...", mode: ...>`:
 
-```rust
-use frosh::prelude::*;
-
-rsx! {
-    section { id: "feed-box",
-        Partial { name: "feed", mode: PartialMode::Replace,
-            p { "Latest items..." }
-        }
+```rust,rsx
+section { id: "feed-box",
+    Partial { name: "feed", mode: PartialMode::Replace,
+        p { "Latest items..." }
     }
 }
 ```
@@ -33,6 +29,11 @@ The name can be any text that is not empty, such as `format!("comment:{id}")`. A
 A region can also live in a wrapper or a layout. This is the usual way to give a whole site client navigation, since every page then fills the same region:
 
 ```rust
+// src/routes/_layout.rs
+use frosh::prelude::*;
+
+use crate::state::AppState;
+
 pub fn layout(_ctx: &Context<AppState>, children: Element) -> Element {
     rsx! {
         nav { "f-client-nav": "true",
@@ -47,14 +48,26 @@ pub fn layout(_ctx: &Context<AppState>, children: Element) -> Element {
 A partial response holds the outermost regions of the page and its layouts. An endpoint that serves one inner region, such as a "load more" list, would therefore answer with all of `main` when it renders inside this layout. Render it without the layouts:
 
 ```rust
-let bare = RouteConfig {
-    skip_app_wrapper: true,
-    skip_inherited_layouts: true,
-};
-ctx.render_with(
-    rsx! { Partial { name: "feed", mode: PartialMode::Append, li { "Next item" } } },
-    RenderOptions::default().route_config(bare),
-)
+// src/routes/partials/feed.rs
+use frosh::prelude::*;
+
+use crate::state::AppState;
+
+pub fn config() -> RouteConfig {
+    RouteConfig {
+        skip_app_wrapper: true,
+        skip_inherited_layouts: true,
+    }
+}
+
+pub async fn page(ctx: Context<AppState>) -> Element {
+    let page = ctx.query_param("page").unwrap_or_default();
+    rsx! {
+        Partial { name: "feed", mode: PartialMode::Append,
+            p { "The items of page {page}" }
+        }
+    }
+}
 ```
 
 ## Enabling Client-Side Navigation
@@ -65,7 +78,7 @@ Opt into partial navigation on any ancestor element (or individual link/form) us
 - **`f-partial="/path"`** — Fetches a dedicated partial endpoint URL while updating browser history to the link's `href`. On a link without `href`, or a button that submits no form, it swaps the regions in and leaves the address unchanged.
 - **`f-view-transition="true"`** — Wraps the DOM swap in `document.startViewTransition(...)` when supported by the browser.
 
-```rust
+```rust,rsx
 nav { "f-client-nav": "true", "f-view-transition": "true",
     a { href: "/", "Home" }
     a { href: "/blog", "Blog" }
@@ -120,7 +133,7 @@ A `POST` is never sent twice. If its response has no matching region, Frosh show
 
 A form inside `f-client-nav` sends what the browser would send without it, so the same handler serves both. A `POST` form is sent urlencoded, or as `multipart/form-data` when its `enctype` says so. The submit button's `name`, `formaction`, `formmethod` and `formenctype` count, and so does its own `f-partial`. The fields of a `GET` form go into the address, and are added to the `f-partial` URL if there is one:
 
-```rust
+```rust,rsx
 form { action: "/search", "f-client-nav": "true", "f-partial": "/partials/results",
     input { name: "q" }
     button { "Search" }
@@ -131,20 +144,7 @@ Forms with a `target`, `method="dialog"` or `enctype="text/plain"`, and submissi
 
 ## Detecting Partial Requests on the Server
 
-Check `ctx.is_partial()` to tell whether the request was sent with `Frosh-Partial: true`:
-
-```rust
-pub async fn get(ctx: Context<AppState>) -> Response {
-    if ctx.is_partial() {
-        // Optionally skip heavy layout work and render only the partial(s)
-    }
-    ctx.render(rsx! {
-        Partial { name: "feed", mode: PartialMode::Append,
-            p { "Next item" }
-        }
-    })
-}
-```
+`ctx.is_partial()` is true when the browser sent `Frosh-Partial: true`. You seldom need it: a handler renders the same page either way, and Frosh sends the part that is needed. Use it to skip work for what lies outside the outermost `<Partial>`, because that is not sent.
 
 The answer to such a request is not a page. It holds the page's `<Head>` elements, its outermost `<Partial>` regions, and the slots and state of the islands in them. After each of these parts comes a comment with a random number, `<!--frosh-part-...-->`, by which the browser tells where the part ends whatever HTML is in it. `ctx.render`, `ctx.render_stream`, `ctx.render_html` and their variants write this format. A body that your handler puts together itself does not have it, so the browser does not swap anything in and loads the URL as a full page.
 
@@ -161,6 +161,9 @@ An island matches when both its key and its component (for a JS island, its modu
 A preserved island gets the props of the new page. It renders again with them, as a component does when its parent renders, and keeps its signals, its DOM nodes and the focus:
 
 ```rust
+// src/islands/cart_button.rs
+use frosh::prelude::*;
+
 #[island]
 pub fn CartButton(currency: String, start: i32) -> Element {
     let mut items = use_signal(|| start);
@@ -172,8 +175,8 @@ pub fn CartButton(currency: String, start: i32) -> Element {
 
 If the next page sends another `currency`, the button shows it. If it sends another `start`, nothing changes, because `use_signal` reads its starting value only once. When new props should give a new island, make them part of the key:
 
-```rust
-UserCard { user: user.clone(), frosh_key: format!("user-{}", user.id) }
+```rust,rsx
+CartButton { currency: "SEK", start: 2, frosh_key: "cart-of-user-7" }
 ```
 
 A slot also gets the content of the new page. If it is open, its content is replaced like a region, so islands in it need a key of their own to keep their state. If it is closed, it opens with the new content.

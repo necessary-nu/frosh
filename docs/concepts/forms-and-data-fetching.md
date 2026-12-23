@@ -2,37 +2,25 @@
 
 Frosh embraces standard HTML forms, async Rust handlers, and streaming SSR — no client-side data-fetching boilerplate required.
 
-## Data Fetching in Route Handlers
+## Data Fetching
 
-Load data asynchronously in `pub async fn get(ctx: Context<S>)`, attach it to `ctx.state_mut()`, and invoke `ctx.page().await` to render the route's `page()` component inside `_app.rs` and `_layout.rs`:
+A page is an `async` function on the server, so it can await what it needs before it returns its markup:
 
 ```rust
+// src/routes/dashboard.rs
 use frosh::prelude::*;
+
 use crate::state::AppState;
 
-pub async fn get(mut ctx: Context<AppState>) -> RouteResult {
-    let slug = ctx.param("slug").unwrap_or("").to_owned();
-    let Some(post) = fetch_post(&slug).await else {
-        return Err(HttpError::not_found("Post not found").into());
-    };
-    ctx.state_mut().post = Some(post);
-    ctx.page().await
+struct Stats {
+    active_users: u32,
 }
 
-pub async fn page(ctx: Context<AppState>) -> Element {
-    let post = ctx.state().post.as_ref().unwrap();
-    rsx! {
-        Head { title { "{post.title}" } }
-        article { h1 { "{post.title}" } }
-    }
+async fn load_stats() -> Stats {
+    // Ask your database here.
+    Stats { active_users: 42 }
 }
-```
 
-### Async Pages Without a Separate Handler
-
-A route file can also export only `pub async fn page(ctx: Context<S>) -> Element` (or register `.page("/path", |ctx| async move { ... })` on `App`), awaiting async data directly before returning `rsx! { ... }`:
-
-```rust
 pub async fn page(_ctx: Context<AppState>) -> Element {
     let stats = load_stats().await;
     rsx! {
@@ -42,21 +30,31 @@ pub async fn page(_ctx: Context<AppState>) -> Element {
 }
 ```
 
+When the data decides whether there is a page at all, for example because nothing has that id, load it in a `get` handler, which can answer with an error or a redirect. See [Handler + Page route](routing.md#handler--page-route).
+
 ## Streaming SSR (`ctx.render_stream`)
 
 When part of a page depends on a slow upstream query, send the outer shell immediately and stream resolved fragments out of order with `ctx.render_stream(|suspense| ...)`:
 
 ```rust
-use std::time::Duration;
+// src/routes/storefront.rs
+use frosh::poem::Response;
 use frosh::prelude::*;
 
-pub async fn get(ctx: Context<AppState>) -> frosh::poem::Response {
+use crate::state::AppState;
+
+async fn load_recommendation() -> String {
+    // A query that takes a while.
+    "Tea".to_owned()
+}
+
+pub async fn get(ctx: Context<AppState>) -> Response {
     ctx.render_stream(|suspense| {
         let slow_widget = suspense.boundary(
             rsx! { span { class: "skeleton", "Loading recommendations..." } },
             async {
-                tokio::time::sleep(Duration::from_millis(200)).await;
-                rsx! { strong { "Recommended for you" } }
+                let name = load_recommendation().await;
+                rsx! { strong { "Recommended for you: {name}" } }
             },
         );
 
@@ -86,15 +84,21 @@ Put `<Head>` tags in the shell. The document head has already been sent by the t
 
 ## HTML Forms & CSRF Protection
 
-Handle standard HTML `POST` forms by exporting `pub async fn post(mut ctx: Context<S>)` in the same route file. When [CSRF middleware](../advanced/security.md#csrf-protection) is active, embed `<CsrfInput token: ... />` inside your form:
+Handle standard HTML `POST` forms by exporting `pub async fn post(mut ctx: Context<S>)` in the same route file. When [CSRF middleware](../advanced/security.md#csrf-protection-csrf) is active, put a `CsrfInput` inside your form:
 
 ```rust
+// src/routes/contact.rs
 use std::collections::HashMap;
 
 use frosh::poem::http::StatusCode;
 use frosh::poem::{FromRequest, RequestBody, web::Form};
 use frosh::prelude::*;
+
 use crate::state::AppState;
+
+async fn save_subscriber(email: &str) {
+    tracing::info!("{email} subscribed");
+}
 
 pub async fn page(ctx: Context<AppState>) -> Element {
     let token = ctx.csrf_token().unwrap_or_default().to_owned();

@@ -4,9 +4,8 @@ Frosh ships built-in, zero-boilerplate security middleware modeled on Fresh 2's 
 
 ## CORS (`cors`)
 
-```rust
+```rust,fragment
 use frosh::poem::http::Method;
-use frosh::prelude::*;
 
 let app = App::<AppState>::new().with(cors(
     CorsConfig::default()
@@ -30,7 +29,7 @@ A listed origin gets its preflight `OPTIONS` requests answered and `Access-Contr
 
 Supports per-request cryptographic nonces via the `{nonce}` placeholder:
 
-```rust
+```rust,fragment
 let app = App::<AppState>::new().with(csp(
     CspConfig::new(
         "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'nonce-{nonce}'; style-src 'self' 'unsafe-inline'",
@@ -60,7 +59,7 @@ This covers what a page, a layout or an island renders on the server. It does no
 
 Protects state-changing requests (every method but `GET`, `HEAD`, `OPTIONS` and `TRACE`) via `Origin` / `Sec-Fetch-Site` verification and optional double-submit tokens:
 
-```rust
+```rust,fragment
 let app = App::<AppState>::new().with(csrf(
     CsrfConfig::default()
         .allow_origin("https://example.com")
@@ -68,17 +67,7 @@ let app = App::<AppState>::new().with(csrf(
 ));
 ```
 
-In your form component, render the hidden `<CsrfInput>` field using `ctx.csrf_token()`:
-
-```rust
-let token = ctx.csrf_token().unwrap_or_default().to_owned();
-rsx! {
-    form { method: "post", action: "/submit",
-        CsrfInput { token }
-        button { r#type: "submit", "Submit" }
-    }
-}
-```
+Then put a `CsrfInput` with `ctx.csrf_token()` into each form. [HTML Forms](../concepts/forms-and-data-fetching.md#html-forms--csrf-protection) has a complete route.
 
 With `require_token(true)`, the token is read from the `x-csrf-token` header or, without that header, from the `<CsrfInput>` field of a urlencoded or multipart form. Only the first 1 MiB of the body is searched, so put `<CsrfInput>` before file inputs and long text fields. Your handler still receives the whole body.
 
@@ -88,11 +77,11 @@ The token cookie is set on the first response that is not offered to shared cach
 
 On a site that is only served over HTTPS, you can give the cookie a `__Host-` prefix. Browsers then refuse to let another subdomain set it, which matters if you `allow_origin` one:
 
-```rust
-let config = CsrfConfig {
+```rust,fragment
+let app = App::<AppState>::new().with(csrf(CsrfConfig {
     cookie_name: "__Host-csrf".to_owned(),
     ..CsrfConfig::default()
-};
+}));
 ```
 
 Browsers drop such a cookie on plain HTTP; Chrome makes an exception for `localhost`. After a change of name, every visitor gets a new cookie, and forms they already have open fail once.
@@ -101,7 +90,7 @@ Browsers drop such a cookie on plain HTTP; Chrome makes an exception for `localh
 
 Restrict access by IPv4/IPv6 CIDR ranges with `IpFilterConfig` and `IpNet`:
 
-```rust
+```rust,fragment
 let filter = IpFilterConfig::default()
     .allow("10.0.0.0/8".parse::<IpNet>().unwrap())
     .deny("10.0.0.42/32".parse::<IpNet>().unwrap());
@@ -131,7 +120,7 @@ Prefer `trust_proxies`, and name your proxies as narrowly as you can. With `trus
 
 Enforce consistent URLs with permanent (`308`) or custom redirects:
 
-```rust
+```rust,fragment
 let app = App::<AppState>::new().with(
     trailing_slashes(TrailingSlash::Always)
         .skip_files(true)         // Do not append `/` to `/styles.css` or `/favicon.svg`

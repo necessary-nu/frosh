@@ -17,6 +17,7 @@ Frosh automatically detects how to mount each module in `js_islands/`:
 ### Example: Vanilla / Web Component Island (`js_islands/Chart.ts`)
 
 ```ts
+// js_islands/Chart.ts
 export function mount(el: HTMLElement, props: { values: number[] }) {
   el.textContent = `Chart with ${props.values.length} points`;
   return () => {
@@ -28,6 +29,7 @@ export function mount(el: HTMLElement, props: { values: number[] }) {
 ### Example: Preact Island (`js_islands/KeyboardPicker.tsx`)
 
 ```tsx
+// js_islands/KeyboardPicker.tsx
 /** @jsxImportSource preact */
 import { useState } from "preact/hooks";
 
@@ -42,6 +44,7 @@ export default function KeyboardPicker({ layout }: { layout: string }) {
 An island with an `island_key` stays on the page when a [`<Partial>` swap](partials.md#keyed-island-state-preservation) brings the same island again. Return an object with both `update` and `unmount` to take the props of the new page:
 
 ```ts
+// js_islands/LiveChart.ts
 export function mount(el: HTMLElement, props: { values: number[] }) {
   const show = ({ values }: { values: number[] }) => {
     el.textContent = `Chart with ${values.length} points`;
@@ -63,17 +66,17 @@ Preact and React components need none of this: they render again with the new pr
 ### Rendering `<JsIsland>` from Rust
 
 ```rust
+// src/routes/keyboard.rs
 use frosh::prelude::*;
 use serde_json::json;
+
+use crate::state::AppState;
 
 pub async fn page(_ctx: Context<AppState>) -> Element {
     rsx! {
         JsIsland {
             module: "KeyboardPicker",
-            export: Some("default".to_owned()),
             props: json!({ "layout": "se" }),
-            island_key: Some("kbd-se".to_owned()),
-            ssr_html: None, // Optional pre-rendered HTML from JsBridge
             div { class: "loading", "Loading keyboard..." }
         }
     }
@@ -97,10 +100,25 @@ pub async fn page(_ctx: Context<AppState>) -> Element {
 A Rust `#[island]` cannot render a `<JsIsland>` itself: the render panics with a message naming the module. Pass the JS island in a [`Slot`](islands.md#passing-server-rendered-children-slot--slotview) instead. It mounts when the Rust island shows the slot, and unmounts when the island hides it:
 
 ```rust
-Card {
-    heading: "Traffic".to_owned(),
+// src/islands/panel.rs
+use frosh::prelude::*;
+
+#[island]
+pub fn Panel(body: Slot) -> Element {
+    let mut open = use_signal(|| true);
+    rsx! {
+        button { onclick: move |_| open.toggle(), "Traffic" }
+        if open() {
+            SlotView { slot: body }
+        }
+    }
+}
+```
+
+```rust,rsx
+Panel {
     body: Slot::from_element(rsx! {
-        JsIsland { module: "Chart", props: json!({ "values": [1, 2, 3] }) }
+        JsIsland { module: "Chart", props: serde_json::json!({ "values": [1, 2, 3] }) }
     }),
 }
 ```
@@ -122,12 +140,32 @@ If a page renders **only** `<JsIsland>` components and zero Rust `#[island]` com
 Pass an `IslandSignal<T>` inside `<JsIsland>` `props`, and both Rust WASM islands and JS islands stay synchronized without echo loops via `window.__froshSignals`. A signal that only JS islands use works too:
 
 ```rust
-let theme = IslandSignal::named("theme", "dark".to_owned());
-rsx! {
-    ThemeToggle { theme: theme.clone() } // Rust #[island]
-    JsIsland {
-        module: "Chart",
-        props: serde_json::json!({ "theme": theme }),
+// src/routes/theme.rs
+use frosh::prelude::*;
+use serde_json::json;
+
+use crate::islands::ThemeToggle;
+use crate::state::AppState;
+
+pub async fn page(_ctx: Context<AppState>) -> Element {
+    let theme = IslandSignal::named("theme", "dark".to_owned());
+    rsx! {
+        ThemeToggle { theme: theme.clone() }
+        JsIsland { module: "ThemedChart", props: json!({ "theme": theme }) }
+    }
+}
+```
+
+```rust
+// src/islands/theme_toggle.rs
+use frosh::prelude::*;
+
+#[island]
+pub fn ThemeToggle(theme: IslandSignal<String>) -> Element {
+    let mut theme = theme.bind_signal();
+    let other = if theme() == "dark" { "light" } else { "dark" };
+    rsx! {
+        button { onclick: move |_| theme.set(other.to_owned()), "Use the {other} theme" }
     }
 }
 ```
@@ -135,11 +173,15 @@ rsx! {
 Inside the JS island:
 
 ```ts
-export function mount(el: HTMLElement, props: { theme: { $frosh_signal: string } }, ctx) {
-  const theme = ctx.signal(props.theme);
+// js_islands/ThemedChart.ts
+type Signal<T> = { get(): T; set(value: T): void; subscribe(f: (value: T) => void): () => void };
+type Context = { signal<T>(ref: unknown): Signal<T> };
+
+export function mount(el: HTMLElement, props: { theme: unknown }, ctx: Context) {
+  const theme = ctx.signal<string>(props.theme);
   el.dataset.theme = theme.get();
-  return theme.subscribe((val: string) => {
-    el.dataset.theme = val;
+  return theme.subscribe((value) => {
+    el.dataset.theme = value;
   });
 }
 ```
@@ -153,42 +195,86 @@ A signal that you have serialized yourself on the server, for example with `json
 When a route needs to call an npm/JSR library on the server (e.g. fetching data, computing layouts, or server-rendering a Preact/React component for `<JsIsland ssr_html: ...>`), use `JsBridge` — a persistent, multiplexed NDJSON worker process with automatic runtime detection (`Deno` → `Bun` → `Node`), per-call timeouts, crash restarts, and least-privilege Deno permissions:
 
 ```rust
+// src/state.rs
 use std::time::Duration;
+
+use frosh::prelude::*;
+
+#[derive(Clone)]
+pub struct AppState {
+    pub js: JsBridge,
+}
+
+impl Default for AppState {
+    fn default() -> Self {
+        let config = JsBridgeConfig::for_project(".")
+            .allow_net(["api.example.com"])
+            .call_timeout(Duration::from_secs(10));
+        Self {
+            js: JsBridge::new(config),
+        }
+    }
+}
+```
+
+```rust
+// src/routes/server_js.rs
+use frosh::poem::error::InternalServerError;
 use frosh::prelude::*;
 use serde_json::json;
 
-let bridge = JsBridge::new(
-    JsBridgeConfig::for_project(".")
-        .allow_net(["api.example.com"])
-        .call_timeout(Duration::from_secs(10)),
-);
+use crate::state::AppState;
 
-// 1. Call an exported JS/TS function with an array of arguments
-let result: serde_json::Value = bridge
-    .call("@my-org/pkg", "computeLayout", json!(["se"]))
-    .await?;
+pub async fn get(ctx: Context<AppState>) -> RouteResult {
+    let js = &ctx.state().js;
 
-// 2. Read a module export value (e.g. CSS string)
-let css: String = bridge.get("@my-org/pkg", "componentCss").await?;
+    // Call an exported function with a list of arguments.
+    let total: f64 = js
+        .call("./js/prices.ts", "total", json!([[1.5, 2.5]]))
+        .await
+        .map_err(InternalServerError)?;
 
-// 3. Server-render a Preact/React/Vanilla JS island to HTML
-let html: String = bridge
-    .render_island(
-        "./js_islands/KeyboardPicker.tsx",
-        Some("default"),
-        &json!({ "layout": "se" }),
-        JsRenderFramework::Preact,
-    )
-    .await?;
+    // Read an exported value.
+    let currency: String = js
+        .get("./js/prices.ts", "currency")
+        .await
+        .map_err(InternalServerError)?;
+
+    // Render a component to HTML, for `ssr_html`.
+    let props = json!({ "layout": "se" });
+    let html = js
+        .render_island(
+            "./js_islands/KeyboardPicker.tsx",
+            Some("default"),
+            &props,
+            JsRenderFramework::Preact,
+        )
+        .await
+        .map_err(InternalServerError)?;
+
+    Ok(ctx.render(rsx! {
+        p { "Total: {total} {currency}" }
+        JsIsland { module: "KeyboardPicker", props, ssr_html: Some(html) }
+    }))
+}
 ```
 
-`JsBridge::new` starts nothing: the worker process launches on the first call. A `JsBridge` is cheap to clone and its clones share one worker, so create it once and keep it in your `AppState`.
+```ts
+// js/prices.ts
+export const currency = "SEK";
+
+export function total(prices: number[]) {
+  return prices.reduce((sum, price) => sum + price, 0);
+}
+```
+
+A module can be a file of your project, as here, or a package such as `"@my-org/pkg"`.
+
+`JsBridge::new` starts nothing: the worker process launches on the first call. A `JsBridge` is cheap to clone and its clones share one worker, which is why it belongs in `AppState`.
 
 Modules may write to stdout and stderr: the output goes to the log at debug level, under the target `frosh::js_bridge`. An exception in a module comes back as `JsBridgeError::Remote` with its message, and its stack trace goes to the log as a warning. A reply can be up to 64 MiB.
 
 If a call exceeds `call_timeout`, the worker is checked. If it still answers, the call was only slow, and its other calls carry on. If not, for example because a module is stuck in a loop, the worker is replaced; the replacement starts with fresh module state, and other calls in the old worker fail. A worker that exits is also replaced, up to `max_restarts` times in a row without a call that completes.
-
-Pass the returned `html` directly into `JsIsland { ssr_html: Some(html), ... }` for instant server-rendered HTML with seamless client-side hydration.
 
 ### Runtimes and npm Packages
 

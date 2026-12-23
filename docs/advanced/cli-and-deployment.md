@@ -34,16 +34,26 @@ Pass `--embed` to generate `dist/embedded_assets.rs` (containing `include_bytes!
 frosh build --release --embed
 ```
 
-`frosh_build::build()` sets the `frosh_embedded_assets` cfg exactly when `FROSH_EMBEDDED_ASSETS` is set, so the same crate still builds under `frosh dev` and plain `frosh build`. An app made by `frosh init` already uses the module (see its `src/app.rs`). In any other app, include the generated module at module level, and serve it with `static_files_embedded(...)`, deriving the asset manifest and client boot config from the same set:
+An app made by `frosh init` serves these assets already. In any other app, put this into `src/app.rs`, declared in `src/lib.rs` with `#[cfg(server)] pub mod app;`. `frosh_build::build()` sets the `frosh_embedded_assets` cfg only when `FROSH_EMBEDDED_ASSETS` is set, so the crate still builds without `--embed`:
 
 ```rust
+// src/app.rs
+use frosh::prelude::*;
+
+use crate::routes::build_fs_router;
+use crate::state::AppState;
+
+pub fn build_app() -> App<AppState> {
+    with_client_assets(App::<AppState>::new()).fs_routes(build_fs_router())
+}
+
 #[cfg(frosh_embedded_assets)]
 mod embedded {
     include!(env!("FROSH_EMBEDDED_ASSETS"));
 }
 
 #[cfg(frosh_embedded_assets)]
-fn with_assets(app: App<AppState>) -> App<AppState> {
+fn with_client_assets(app: App<AppState>) -> App<AppState> {
     let assets = embedded::embedded_assets();
     let manifest = AssetManifest::from_embedded(&assets);
     let boot = ClientBootConfig::from_manifest(&manifest);
@@ -52,6 +62,18 @@ fn with_assets(app: App<AppState>) -> App<AppState> {
         app = app.client_boot(boot);
     }
     app.with(static_files_embedded(assets))
+}
+
+#[cfg(not(frosh_embedded_assets))]
+fn with_client_assets(app: App<AppState>) -> App<AppState> {
+    use std::path::Path;
+
+    let manifest = AssetManifest::from_dir(Path::new("static")).unwrap_or_default();
+    let mut app = app.asset_manifest(manifest);
+    if let Ok(boot) = ClientBootConfig::from_build_manifest(Path::new("dist/frosh-assets.json")) {
+        app = app.with(static_files("dist/assets")).client_boot(boot);
+    }
+    app.with(static_files("static"))
 }
 ```
 

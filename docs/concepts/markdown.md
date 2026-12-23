@@ -4,22 +4,51 @@ Frosh includes first-class Markdown rendering powered by `markdawn` and `ntreesi
 
 ## Parsing Frontmatter & Rendering to HTML
 
-Define a `serde::Deserialize` struct for your YAML frontmatter and call `parse_markdown`:
+Define a `serde::Deserialize` struct for your YAML frontmatter and call `parse_markdown`. This route renders `content/posts/<slug>.md`:
 
 ```rust
+// src/routes/posts/[slug].rs
+use frosh::poem::error::InternalServerError;
 use frosh::prelude::*;
 use serde::Deserialize;
+
+use crate::state::AppState;
 
 #[derive(Deserialize)]
 struct PostFrontmatter {
     title: String,
-    date: String,
-    #[serde(default)]
     description: Option<String>,
 }
 
-pub fn load_post(raw_markdown: &str) -> Result<ParsedMarkdown<PostFrontmatter>, MarkdownError> {
-    parse_markdown::<PostFrontmatter>(raw_markdown, &MarkdownOptions::default())
+pub async fn get(ctx: Context<AppState>) -> RouteResult {
+    let slug = ctx.param("slug").unwrap_or_default();
+    let is_plain = |ch: char| ch.is_ascii_alphanumeric() || ch == '-';
+    if !slug.chars().all(is_plain) {
+        return Err(HttpError::not_found("No such post").into());
+    }
+    let Ok(source) = std::fs::read_to_string(format!("content/posts/{slug}.md")) else {
+        return Err(HttpError::not_found("No such post").into());
+    };
+    let post = parse_markdown::<PostFrontmatter>(&source, &MarkdownOptions::default())
+        .map_err(InternalServerError)?;
+    let description = post.frontmatter.description.unwrap_or_default();
+
+    Ok(ctx.render(rsx! {
+        Head {
+            title { "{post.frontmatter.title}" }
+            meta { name: "description", content: "{description}" }
+        }
+        aside { class: "toc",
+            ul {
+                for entry in &post.toc {
+                    li { key: "{entry.id}",
+                        a { href: "#{entry.id}", "{entry.text}" }
+                    }
+                }
+            }
+        }
+        article { dangerous_inner_html: "{post.html}" }
+    }))
 }
 ```
 
@@ -32,40 +61,21 @@ pub fn load_post(raw_markdown: &str) -> Result<ParsedMarkdown<PostFrontmatter>, 
 
 Frontmatter longer than 64 KiB, or nested more than 32 levels deep, returns `MarkdownError::Frontmatter`, as does YAML whose aliases expand into more than 65,536 values or 1 MiB of text. If your own documents need more, take the YAML from `split_frontmatter` and parse it with a YAML crate of your choice. The Markdown body has no size limit, so cap uploads from untrusted authors before you render them.
 
-Render the HTML and TOC in a route:
-
-```rust
-pub async fn page(ctx: Context<AppState>) -> Element {
-    let post = ctx.state().post.as_ref().unwrap();
-    rsx! {
-        Head { title { "{post.frontmatter.title}" } }
-        aside { class: "toc",
-            ul {
-                for entry in &post.toc {
-                    li { key: "{entry.id}",
-                        a { href: "#{entry.id}", "{entry.text}" }
-                    }
-                }
-            }
-        }
-        article { dangerous_inner_html: "{post.html}" }
-    }
-}
-```
-
 ## Rendering Directly to a Dioxus `Element`
 
 If you want Dioxus RSX nodes instead of an HTML string, use `render_markdown_element`:
 
-```rust
-let content: Element = render_markdown_element(markdown_body, &MarkdownOptions::default())?;
+```rust,fragment
+let content = render_markdown_element("Some *Markdown*.", &MarkdownOptions::default());
 ```
+
+The headings of such an element have no IDs, and frontmatter is not taken off: split it with `split_frontmatter` first.
 
 ## Options (`MarkdownOptions`)
 
-```rust
+```rust,fragment
 let opts = MarkdownOptions {
-    dioxus: markdawn::DioxusOptions::all(),
+    dioxus: frosh::markdawn::DioxusOptions::all(),
     highlight: true,       // Syntax highlight fenced code blocks via ntreesitter
     allow_raw_html: false, // Set true to allow trusted inline HTML in Markdown
     heading_ids: true,     // Generate Unicode-friendly slug IDs on headings
@@ -74,7 +84,7 @@ let opts = MarkdownOptions {
 
 The first highlighted code block after the server starts compiles every grammar, and later ones reuse them. In a release build that takes about a third of a second, or a few seconds with `frosh-server`'s `markdown-all-languages` feature. To spare the first visitor that wait, compile them in the background when your app starts:
 
-```rust
+```rust,fragment
 tokio::task::spawn_blocking(|| {
     let _ = frosh::markdawn::Highlighter::new();
 });
@@ -85,5 +95,5 @@ tokio::task::spawn_blocking(|| {
 - `split_frontmatter(src)` → `(Option<&str>, &str)` — Splits YAML frontmatter without parsing it.
 - `parse_frontmatter::<T>(src)` → `Result<(T, &str), MarkdownError>` — Parses YAML frontmatter only.
 - `render_markdown_html(body, &opts)` → `Result<String, MarkdownError>` — Renders Markdown body directly to HTML.
-- `extract_toc(body)` → `Vec<TocEntry>` — Builds a nested table of contents from Markdown headings.
+- `extract_toc(body, &opts)` → `Vec<TocEntry>` — Builds a nested table of contents from Markdown headings.
 - `slugify_heading(text)` → `String` — Generates deterministic URL-safe heading IDs (with Nordic/Unicode transliteration such as `ø` → `o`, `æ` → `ae`, `đ` → `d`, `ß` → `ss`).

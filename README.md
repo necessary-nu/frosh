@@ -38,136 +38,64 @@ cd my-app
 frosh dev
 ```
 
-`frosh init` generates a dual-target `Cargo.toml` (with `[package.metadata.frosh]` and `[profile.wasm-release]`), `build.rs`, `assets/styles.scss`, `static/favicon.svg`, an interactive `Counter` `#[island]`, starter `_app.rs` / `_layout.rs` / `_error.rs` / `index.rs` / `api/hello.rs` routes, a generated `src/routes/mod.rs`, and a passing `cargo test` suite.
+`frosh init` generates a dual-target `Cargo.toml` (with `[package.metadata.frosh]` and `[profile.wasm-release]`), `build.rs`, `assets/styles.scss`, `static/favicon.svg`, an interactive `Counter` `#[island]`, starter `_app.rs` / `_layout.rs` / `_error.rs` / `index.rs` / `api/hello.rs` routes, a generated `src/routes/mod.rs`, and a passing `cargo test` suite. To use Frosh in a crate you already have, see [Adding Frosh to an Existing Crate](docs/getting-started/index.md#adding-frosh-to-an-existing-crate).
 
-Or set up an existing crate manually:
+### Add an island and a page
 
-### 1. Configure `Cargo.toml`
-
-A Frosh app builds both a native server binary (`src/main.rs`) and a WASM library (`src/lib.rs`) for islands:
-
-```toml
-[package]
-name = "my-app"
-version = "0.1.0"
-edition = "2024"
-
-[package.metadata.frosh]
-state = "crate::AppState"
-
-[lib]
-crate-type = ["cdylib", "rlib"]
-
-[[bin]]
-name = "my-app"
-path = "src/main.rs"
-
-[dependencies]
-frosh = { git = "https://github.com/necessary-nu/frosh", rev = "<commit>" }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
-
-[build-dependencies]
-frosh-build = { git = "https://github.com/necessary-nu/frosh", rev = "<commit>" }
-```
-
-Replace `<commit>` with a full commit hash of [Frosh](https://github.com/necessary-nu/frosh/commits/main), the same in both places. Without `rev`, Cargo builds whatever was pushed last. `frosh init` pins the commit its CLI was built from.
-
-Dioxus comes with `frosh`: reach it through `frosh::prelude::*` or `frosh::dioxus`. Frosh builds on a fork of Dioxus, so a direct `dioxus` dependency would link a second, incompatible copy.
-
-### 2. Discover islands & cfgs in `build.rs`
+An island is a Dioxus component that also runs in the browser:
 
 ```rust
-fn main() {
-    frosh_build::build();
-}
-```
-
-`frosh_build::build()` discovers Rust/JS islands, compiles `assets/styles.scss` when present, and registers `#[cfg(browser)]` (on `wasm32`) and `#[cfg(server)]` (on native) with zero `unexpected_cfgs` warnings.
-
-### 3. Create an island (`src/islands/counter.rs`)
-
-```rust
+// src/islands/greeter.rs
 use frosh::prelude::*;
 
 #[island]
-pub fn Counter(initial: i32) -> Element {
-    let mut count = use_signal(|| initial);
+pub fn Greeter(name: String) -> Element {
+    let mut waves = use_signal(|| 0);
     rsx! {
-        div { class: "counter",
-            button { onclick: move |_| count += 1, "Count: {count}" }
-        }
+        p { "Hello, {name}! You waved {waves} times." }
+        button { onclick: move |_| waves += 1, "Wave" }
     }
 }
 ```
 
-### 4. Create a route (`src/routes/index.rs`)
+Declare it in the module that holds your islands:
 
 ```rust
-use frosh::prelude::*;
-use crate::AppState;
-use crate::islands::Counter;
+// src/islands/mod.rs
+pub mod counter;
+pub mod greeter;
 
-pub async fn page(_ctx: Context<AppState>) -> Element {
+pub use counter::Counter;
+pub use greeter::Greeter;
+```
+
+A page is a file in `src/routes/`. This one answers at `/greet`, and at `/greet?name=Ada`:
+
+```rust
+// src/routes/greet.rs
+use frosh::prelude::*;
+
+use crate::islands::Greeter;
+use crate::state::AppState;
+
+pub async fn page(ctx: Context<AppState>) -> Element {
+    let name = ctx.query_param("name").unwrap_or_else(|| "world".to_owned());
     rsx! {
-        Head { title { "Hello Frosh" } }
-        main {
-            h1 { "Welcome to Frosh" }
-            Counter { initial: 0 }
-        }
+        Head { title { "Hello, {name}" } }
+        Greeter { name }
     }
 }
 ```
 
-### 5. Wire `src/lib.rs` and `src/main.rs`
+`frosh dev` notices the new files, rebuilds, and reloads the browser.
 
-```rust
-// src/lib.rs
-pub mod islands;
-pub mod routes;
-
-#[derive(Clone, Default)]
-pub struct AppState;
-
-frosh::include_islands!();
-```
-
-```rust
-// src/main.rs
-use std::path::Path;
-use frosh::prelude::*;
-use my_app::{AppState, routes};
-
-#[tokio::main]
-async fn main() -> std::io::Result<()> {
-    let mut app = App::<AppState>::new()
-        .with(static_files("static"))
-        .fs_routes(routes::build_fs_router());
-
-    if let Ok(boot) = ClientBootConfig::from_build_manifest(Path::new("dist/frosh-assets.json")) {
-        app = app.with(static_files("dist/assets")).client_boot(boot);
-    }
-
-    app.listen("127.0.0.1:8000").await
-}
-```
-
-### 6. Generate routes, develop, and build
+### Build for production
 
 ```bash
-# Generate src/routes/mod.rs (also synced automatically by `frosh dev` and `frosh build`)
-frosh gen
-
-# Start the dev watcher + live reload loop
-frosh dev
-
-# Production release build (size-optimized WASM + wasm-opt -Oz + release server)
+# Size-optimized WASM and a release server in target/release/, with its assets in dist/ and static/
 frosh build --release
 
-# Or package all hashed assets directly into the server binary
+# The same, with all assets inside the server binary
 frosh build --release --embed
 ```
 
@@ -207,7 +135,7 @@ Full guides and reference documentation live in [`docs/`](docs/README.md):
 | [`frosh-server`](crates/frosh-server) | Poem integration, `App<S>`, `Context<S>`, `FsRouter`, SSR, streaming, partials, security, assets, Markdown, `JsBridge`, OpenTelemetry |
 | [`frosh-client`](crates/frosh-client) | WASM `IslandRegistry`, Dioxus hydration, slot reviver, client `<Head>` sync, WASM ↔ JS signal bridge |
 | [`frosh-build`](crates/frosh-build) | Build-time discovery & codegen for routes, Rust islands, JS islands, and SCSS |
-| [`frosh-cli`](crates/frosh-cli) | `frosh` CLI (`gen`, `dev`, `build --release --embed`) |
+| [`frosh-cli`](crates/frosh-cli) | `frosh` CLI (`init`, `gen`, `dev`, `build`) |
 | [`examples/kitchen-sink`](examples/kitchen-sink) | End-to-end showcase & browser E2E test app |
 
 ## License

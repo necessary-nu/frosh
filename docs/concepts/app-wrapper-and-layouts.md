@@ -15,11 +15,13 @@ Create `routes/_app.rs` (or `src/routes/_app.rs`) and export `pub fn app_wrapper
 Use the `<Document>` component to emit `<!DOCTYPE html><html lang=... dir=... class=...>`:
 
 ```rust
+// src/routes/_app.rs
 use frosh::prelude::*;
+
 use crate::state::AppState;
 
 pub fn app_wrapper(ctx: &Context<AppState>, children: Element) -> Element {
-    let lang = &ctx.state().lang;
+    let lang = ctx.param("lang").unwrap_or("en");
     let dir = if lang == "yi" { "rtl" } else { "ltr" };
     let styles_href = ctx.asset("/styles.css");
 
@@ -46,19 +48,23 @@ Any `<Head>` elements rendered by layouts or pages are automatically hoisted int
 Create `_layout.rs` in any routes directory to wrap all routes in that directory and its subdirectories. Export `pub fn layout(ctx: &Context<S>, children: Element) -> Element`:
 
 ```rust
+// src/routes/_layout.rs
 use frosh::prelude::*;
-use crate::components::{Footer, Navbar};
+
 use crate::state::AppState;
 
 pub fn layout(ctx: &Context<AppState>, children: Element) -> Element {
-    let path = ctx.url().path().to_owned();
+    let path = ctx.url().path();
 
     rsx! {
-        div { class: "site-shell",
-            Navbar { current_path: path }
-            main { {children} }
-            Footer {}
+        header {
+            nav {
+                a { href: "/", "Home" }
+                a { href: "/docs", "Docs" }
+            }
         }
+        main { {children} }
+        footer { "You are at {path}" }
     }
 }
 ```
@@ -72,24 +78,13 @@ Layouts nest automatically following your directory tree:
 
 ## Opting Out of Wrappers or Layouts
 
-Export `pub fn config() -> RouteConfig` in a route file to skip either the app wrapper or inherited layouts:
-
-```rust
-use frosh::prelude::*;
-
-pub fn config() -> RouteConfig {
-    RouteConfig {
-        skip_app_wrapper: false,
-        skip_inherited_layouts: true,
-    }
-}
-```
+A route file can export `pub fn config() -> RouteConfig` to render without the app wrapper, without the layouts it would inherit, or without either. See [Route Configuration](routing.md#route-configuration-routeconfig).
 
 ## Programmatic Wrappers & Layouts
 
 When configuring `App<S>` programmatically, use `.rsx_app_wrapper(...)` / `.rsx_layout(...)` for Dioxus RSX wrappers with `&Context<S>` access, or `.app_wrapper(...)` / `.layout(...)` for string-based wrappers:
 
-```rust
+```rust,fragment
 let app = App::<AppState>::new()
     .rsx_app_wrapper(|ctx, children| {
         let css = ctx.asset("/styles.css");

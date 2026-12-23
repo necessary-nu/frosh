@@ -5,7 +5,10 @@ Use the `<Head>` component anywhere in a page, layout, or island to inject tags 
 ## Server-Side `<Head>`
 
 ```rust
+// src/routes/article.rs
 use frosh::prelude::*;
+
+use crate::state::AppState;
 
 pub async fn page(ctx: Context<AppState>) -> Element {
     let css = ctx.asset("/styles.css");
@@ -40,7 +43,7 @@ All other `<Head>` tags (such as multiple stylesheets or preload hints) are pres
 
 Use `data-frosh-key` to let one stylesheet or script replace another:
 
-```rust
+```rust,rsx
 Head {
     link { "data-frosh-key": "theme", rel: "stylesheet", href: "/dark.css" }
 }

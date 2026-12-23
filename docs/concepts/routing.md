@@ -40,9 +40,8 @@ Because `routes/mod.rs` lives in-tree with strictly relative `#[path = "..."]` p
 
 Mount the generated router on `App`:
 
-```rust
-let app = App::<AppState>::new()
-    .fs_routes(crate::routes::build_fs_router());
+```rust,fragment
+let app = App::<AppState>::new().fs_routes(build_fs_router());
 ```
 
 ## Route Exports
@@ -65,7 +64,9 @@ A handler that comes from a macro or a glob (`pub use crate::posts::*`) cannot b
 ### Page-only route
 
 ```rust
+// src/routes/about.rs
 use frosh::prelude::*;
+
 use crate::state::AppState;
 
 pub async fn page(_ctx: Context<AppState>) -> Element {
@@ -78,14 +79,22 @@ pub async fn page(_ctx: Context<AppState>) -> Element {
 
 ### Handler + Page route
 
-Use a `get` handler to load data, validate parameters, return redirects or `HttpError::not_found(...)`, store data in `ctx.state_mut()`, and delegate rendering to `page()` via `ctx.page().await`:
+Use a `get` handler to load data, validate parameters, and redirect or refuse. Leave what the page needs in `ctx.state_mut()`, and let `ctx.page().await` render `page()`:
 
 ```rust
+// src/routes/items/[id].rs
 use frosh::prelude::*;
-use crate::state::AppState;
+
+use crate::state::{AppState, Item};
+
+async fn load_item(id: &str) -> Option<Item> {
+    // Ask your database here.
+    let title = format!("Item {id}");
+    (id != "0").then_some(Item { title })
+}
 
 pub async fn get(mut ctx: Context<AppState>) -> RouteResult {
-    let id = ctx.param("id").unwrap_or("").to_owned();
+    let id = ctx.param("id").unwrap_or_default().to_owned();
     let Some(item) = load_item(&id).await else {
         return Err(HttpError::not_found(format!("Item not found: {id}")).into());
     };
@@ -94,11 +103,28 @@ pub async fn get(mut ctx: Context<AppState>) -> RouteResult {
 }
 
 pub async fn page(ctx: Context<AppState>) -> Element {
-    let item = ctx.state().item.as_ref().unwrap();
+    let Some(item) = &ctx.state().item else {
+        return rsx! {};
+    };
     rsx! {
         Head { title { "{item.title}" } }
         h1 { "{item.title}" }
     }
+}
+```
+
+`AppState` holds what handlers, middleware, layouts and pages of one request pass on to each other:
+
+```rust
+// src/state.rs
+#[derive(Clone, Default)]
+pub struct AppState {
+    pub item: Option<Item>,
+}
+
+#[derive(Clone)]
+pub struct Item {
+    pub title: String,
 }
 ```
 
@@ -107,8 +133,10 @@ pub async fn page(ctx: Context<AppState>) -> Element {
 Return any type implementing `IntoRouteResult` (`String`, `&'static str`, `poem::Response`, `Result<T, poem::Error>`):
 
 ```rust
+// src/routes/api/search.rs
 use frosh::poem::Response;
 use frosh::prelude::*;
+
 use crate::state::AppState;
 
 pub async fn get(ctx: Context<AppState>) -> Response {
@@ -125,7 +153,9 @@ pub async fn get(ctx: Context<AppState>) -> Response {
 Access route parameters dynamically with `ctx.param("slug")` or with the auto-generated typed struct via `ctx.typed_params()?`:
 
 ```rust
+// src/routes/blog/[slug].rs
 use frosh::prelude::*;
+
 use crate::routes::RoutesBlogSlugParams;
 use crate::state::AppState;
 
@@ -155,13 +185,20 @@ Before any middleware runs, a path is rewritten to one spelling, so what middlew
 Export `pub fn config() -> RouteConfig` from a route file to render its pages without the app wrapper or the layouts it inherits, including those of `App<S>`:
 
 ```rust
+// src/routes/print.rs
 use frosh::prelude::*;
+
+use crate::state::AppState;
 
 pub fn config() -> RouteConfig {
     RouteConfig {
         skip_app_wrapper: false,
         skip_inherited_layouts: true,
     }
+}
+
+pub async fn page(_ctx: Context<AppState>) -> Element {
+    rsx! { h1 { "Without the site's header" } }
 }
 ```
 
@@ -177,7 +214,10 @@ The error pages of such a route keep their wrappers. The route's URL is its plac
 
 You can also register routes, mount isolated sub-apps, or set a base URL prefix directly on `App<S>`:
 
-```rust
+```rust,fragment
+#[derive(Clone, Default)]
+struct AdminState {}
+
 let admin = App::<AdminState>::new()
     .get("/status", |ctx| async move { ctx.render_html("admin-ok") });
 
@@ -187,7 +227,7 @@ let app = App::<AppState>::new()
     .page("/hello", |_ctx| async { rsx! { h1 { "Hello" } } })
     .post("/submit", |_ctx| async { "submitted" })
     .mount_app("/admin", admin)
-    .fs_routes(crate::routes::build_fs_router());
+    .fs_routes(build_fs_router());
 ```
 
 Registered patterns take `:name` for a segment, `*name` for the rest of the path, and `:name<\d+>` or `<\d+>` for what a regular expression matches. A parameter may start inside a segment: `/v:major/docs`. Read them with `ctx.param("name")`; Poem's own `Path` extractor does not see them. If several patterns match, text comes before a regular expression, that before `:name`, and `*name` last. A malformed pattern panics while the app is being built.

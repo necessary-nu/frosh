@@ -55,40 +55,40 @@ After `frosh build`, hashed client assets are written to `dist/assets/` and inde
 
 ## Integration Testing (`App::test_client()`)
 
-Because `App<S>` compiles to a Poem `Endpoint`, you can test routes, middleware, redirects, SSR output, partials, and APIs in-process without binding a TCP port.
-
-`test_client` needs Frosh's `test-client` feature. Enable it in your dev-dependencies, so that release builds leave it out. `frosh init` does this for you:
+A Poem test client can send requests to an app without a TCP port, and check routes, middleware, redirects, pages and APIs. It needs Frosh's `test-client` feature. `frosh init` enables it in the dev-dependencies, so that release builds leave it out:
 
 ```toml
 [dev-dependencies]
-frosh = { git = "https://github.com/necessary-nu/frosh", features = ["test-client"] }
+frosh = { git = "https://github.com/necessary-nu/frosh", rev = "<commit>", features = ["test-client"] }
 ```
 
-Then write the test:
+Then test the app that `src/app.rs` builds:
 
 ```rust
-#[cfg(all(test, server))]
-mod tests {
-    use frosh::poem::http::StatusCode;
-    use frosh::prelude::*;
-    use crate::{AppState, routes};
+// tests/pages.rs
+use frosh::poem::http::StatusCode;
+use my_app::app::build_app;
 
-    #[tokio::test]
-    async fn home_page_renders_ssr_and_islands() {
-        let client = App::<AppState>::new()
-            .fs_routes(routes::build_fs_router())
-            .test_client();
+#[tokio::test]
+async fn home_page_has_a_counter() {
+    let client = build_app().test_client();
 
-        let res = client.get("/").send().await;
-        res.assert_status(StatusCode::OK);
+    let response = client.get("/").send().await;
+    response.assert_status(StatusCode::OK);
 
-        let html = res.0.into_body().into_string().await.unwrap();
-        assert!(html.starts_with("<!DOCTYPE html>"));
-        assert!(html.contains("data-frosh-island=\"Counter\""));
-    }
+    let html = response.0.into_body().into_string().await.unwrap();
+    assert!(html.starts_with("<!DOCTYPE html>"));
+    assert!(html.contains("data-frosh-island=\"Counter\""));
+}
+
+#[tokio::test]
+async fn unknown_urls_are_not_found() {
+    let client = build_app().test_client();
+    let response = client.get("/nothing-here").send().await;
+    response.assert_status(StatusCode::NOT_FOUND);
 }
 ```
 
-Run tests with standard `cargo test`.
+Run the tests with `cargo test`.
 
 Next: [Routing](../concepts/routing.md).

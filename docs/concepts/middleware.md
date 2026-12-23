@@ -7,6 +7,7 @@ Frosh middleware follows Fresh 2's **onion model**: each middleware wraps the re
 Define a `Clone + Default + Send + Sync + 'static` state struct for your application:
 
 ```rust
+// src/state.rs
 #[derive(Clone, Default)]
 pub struct AppState {
     pub lang: String,
@@ -26,21 +27,13 @@ Inside any middleware, handler, layout, or page:
 
 ## File-Based Middleware (`_middleware.rs`)
 
-Place `_middleware.rs` in any directory under `routes/` to apply it to all routes in that directory and its subdirectories.
-
-Export either a single middleware (`pub fn middleware() -> SharedMiddleware<S>`) or a list (`pub fn middlewares() -> Vec<SharedMiddleware<S>>`), not both. To share one between directories, define it elsewhere and re-export it by name:
+Place `_middleware.rs` in any directory under `routes/` to apply it to all routes in that directory and its subdirectories. This one fills in the state for every route, and adds a header to every response:
 
 ```rust
-pub use crate::auth::require_login as middleware;
-```
-
-`frosh gen`, `frosh dev` and `frosh build` fail when a `_middleware.rs` exports neither name, or when another route file exports one of them, so a check cannot be left out unnoticed. A glob (`pub use crate::auth::*`) or a macro hides its names from `frosh gen`: name what you export.
-
-A full example:
-
-```rust
+// src/routes/_middleware.rs
 use frosh::poem::http::HeaderValue;
 use frosh::prelude::*;
+
 use crate::state::AppState;
 
 pub fn middleware() -> SharedMiddleware<AppState> {
@@ -56,24 +49,36 @@ pub fn middleware() -> SharedMiddleware<AppState> {
 }
 ```
 
+Export either a single middleware (`pub fn middleware() -> SharedMiddleware<S>`) or a list (`pub fn middlewares() -> Vec<SharedMiddleware<S>>`), not both.
+
 ### Short-circuiting (redirects or auth checks)
 
-Return a response or `Err(HttpError::...)` without calling `ctx.next().await`:
+Return a response or an error without calling `ctx.next().await`, and nothing further in runs. This check lives in a module of its own, declared in `src/lib.rs` with `#[cfg(server)] pub mod auth;`, so that several directories can share it:
 
 ```rust
-use frosh::poem::http::StatusCode;
+// src/auth.rs
 use frosh::prelude::*;
+
 use crate::state::AppState;
 
-pub fn middleware() -> SharedMiddleware<AppState> {
+pub fn require_login() -> SharedMiddleware<AppState> {
     middleware_fn(|ctx: Context<AppState>| async move {
-        if ctx.req().headers().get("authorization").is_none() {
-            return Err(HttpError::new(StatusCode::UNAUTHORIZED, "Authentication required").into());
+        if ctx.state().user_id.is_none() {
+            return Err(HttpError::unauthorized("Sign in first").into());
         }
         ctx.next().await
     })
 }
 ```
+
+A directory uses it by re-exporting it under the name that Frosh looks for:
+
+```rust
+// src/routes/account/_middleware.rs
+pub use crate::auth::require_login as middleware;
+```
+
+`frosh gen`, `frosh dev` and `frosh build` fail when a `_middleware.rs` exports neither name, or when another route file exports one of them, so a check cannot be left out unnoticed. A glob (`pub use crate::auth::*`) or a macro hides its names from `frosh gen`: name what you export.
 
 ### Execution order
 
@@ -81,14 +86,14 @@ Nested `_middleware.rs` files run outer-to-inner on the way in, and inner-to-out
 
 1. App-level middleware (`.with(...)` / `.use_middleware(...)` in registration order)
 2. `routes/_middleware.rs`
-3. `routes/admin/_middleware.rs`
+3. `routes/account/_middleware.rs`
 4. Matched route handler / page
 
 ## Programmatic Middleware
 
 Attach closure middleware with `.use_middleware(...)` or reusable `Middleware<S>` structs (such as `static_files`, `cors`, `csp`, `csrf`, `ip_filter`, `trailing_slashes`, `opentelemetry`) with `.with(...)`:
 
-```rust
+```rust,fragment
 let app = App::<AppState>::new()
     .with(opentelemetry())
     .with(cors(CorsConfig::default().allow_origin("https://app.example.com")))
@@ -96,10 +101,10 @@ let app = App::<AppState>::new()
     .use_middleware(|ctx| async move {
         let start = std::time::Instant::now();
         let res = ctx.next().await?;
-        tracing::info!(elapsed_ms = start.elapsed().as_millis(), "handled request");
+        tracing::info!("handled in {:?}", start.elapsed());
         Ok(res)
     })
-    .fs_routes(crate::routes::build_fs_router());
+    .fs_routes(build_fs_router());
 ```
 
 ### Middleware of a mounted app

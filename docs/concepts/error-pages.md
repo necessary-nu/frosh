@@ -7,18 +7,21 @@ Frosh provides structured HTTP errors (`HttpError`), directory-scoped `_error.rs
 Return an `HttpError` (converted into `poem::Error` with `.into()`) from any route handler or middleware:
 
 ```rust
+// src/routes/orders/[id].rs
 use frosh::prelude::*;
 
+use crate::state::AppState;
+
 pub async fn get(ctx: Context<AppState>) -> RouteResult {
-    let id = ctx.param("id").unwrap_or("");
-    let Some(doc) = load_doc(id) else {
-        return Err(HttpError::not_found(format!("Document not found: {id}")).into());
+    let id = ctx.param("id").unwrap_or_default();
+    let Ok(number) = id.parse::<u32>() else {
+        return Err(HttpError::not_found(format!("No such order: {id}")).into());
     };
-    Ok(ctx.render(rsx! { h1 { "{doc.title}" } }))
+    Ok(ctx.render(rsx! { h1 { "Order {number}" } }))
 }
 ```
 
-Common constructors include `HttpError::bad_request`, `HttpError::unauthorized`, `HttpError::forbidden`, `HttpError::not_found`, `HttpError::internal_server_error`, and `HttpError::new(status, message)`.
+There is a constructor for each common status: `HttpError::bad_request`, `unauthorized`, `forbidden`, `not_found` and `internal`. `HttpError::new(status, message)` takes any other, and `HttpError::with_source(status, message, error)` keeps the error that caused it. Without an error page, the message is what the visitor sees.
 
 ## File-Based Error Boundaries (`_error.rs`)
 
@@ -27,8 +30,10 @@ Create `routes/_error.rs` (or a nested `routes/blog/_error.rs`) and export `pub 
 Use `ctx.render_error(&err, rsx! { ... })` to render the error page wrapped in your `_app.rs` and active `_layout.rs` chain while preserving the HTTP error status code:
 
 ```rust
+// src/routes/_error.rs
 use frosh::poem::{Error, Response};
 use frosh::prelude::*;
+
 use crate::state::AppState;
 
 pub async fn error(ctx: Context<AppState>, err: Error) -> Response {
@@ -61,7 +66,16 @@ A URL that matches no route is handled the same way, starting from the deepest d
 
 A hand-written `FsRouter` does this with `.boundary(...)`:
 
-```rust
+```rust,fragment
+async fn show_post(ctx: Context<AppState>) -> RouteResult {
+    let slug = ctx.param("slug").unwrap_or_default();
+    Err(HttpError::not_found(format!("No post named {slug}")).into())
+}
+
+async fn blog_error(ctx: Context<AppState>, err: frosh::poem::Error) -> frosh::poem::Response {
+    ctx.render_error(&err, rsx! { h1 { "The blog has no such page" } })
+}
+
 let router = FsRouter::default()
     .route(FsRoute::new("/blog/:slug").get(show_post))
     .boundary(FsRoute::new("/blog").with_error_handler(blog_error));
@@ -71,9 +85,8 @@ let router = FsRouter::default()
 
 You can also register fallbacks directly on `App<S>`:
 
-```rust
+```rust,fragment
 use frosh::poem::{Response, http::StatusCode};
-use frosh::prelude::*;
 
 let app = App::<AppState>::new()
     // Answers every URL that no route matches, in place of `_error.rs`.

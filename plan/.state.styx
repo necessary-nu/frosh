@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-23T19:05:34.772915Z
+last_sync_at 2026-12-23T19:06:19.995274Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -899,7 +899,7 @@ impl_evidence (
     ), rule_versions_seen (
         {id frosh:req:security.cors, version 1}
         {id frosh:req:security.csp, version 2}
-        {id frosh:req:security.csrf, version 3}
+        {id frosh:req:security.csrf, version 4}
         {id frosh:req:security.ip-filter, version 1}
         {id frosh:req:security.trailing-slashes, version 0}
     )}

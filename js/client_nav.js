@@ -145,7 +145,7 @@ function withoutModes(html) {
 function replaceBody(env, html) {
   const { document: doc } = env;
   const answer = new env.DOMParser().parseFromString(html, "text/html");
-  reconcileIslands([doc.body], [], env);
+  reconcileIslands([doc.body], []);
   if (answer.title) doc.title = answer.title;
   doc.body.replaceWith(doc.adoptNode(answer.body));
 }
@@ -158,7 +158,8 @@ async function showPage(env, page, { viewTransition, arrive }) {
   const swap = () => {
     if (!page.swappable) replaceBody(env, page.html);
     const html = page.swappable ? page.html : withoutModes(page.html);
-    applyPartialResponse(doc, html, env, { isFragment: page.isFragment });
+    // Never the window: an element's id is a property of it, and would be a hook.
+    applyPartialResponse(doc, html, {}, { isFragment: page.isFragment });
     updateActiveLinks(doc, page.url);
     arrive?.();
   };

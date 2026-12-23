@@ -2871,12 +2871,23 @@ children (
                 id partials.trusted-protocol-data
                 title "Read page state and templates only from the server's own elements"
                 kind @fix
+                implements {
+                    main ([spec:frosh:req:security.user-html])
+                    runtime ([spec:frosh:req:security.user-html])
+                }
                 log (
                     {
                         at 2026-12-23T17:38:41.886165Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "High severity.\nFrom the external security review of 2026-12-23. The browser finds frosh's data by first match, so sanitised user HTML that may carry ids or templates can stand in for it. Not confirmed when filed: reproduce it before fixing.\n1) js/runtime.js parsePartialResponse takes the first <script id=\"__FROSH_STATE__\"> in the text and the server appends the real one last; registry.rs and readDocumentFroshState use getElementById, which matches any element.\n2) slot_reviver.rs takes the first template[data-frosh-slot] in the document.\n3) performPartialNavigation passes window as the options object, so an element with id parseFragment, importer, jsManifest or __froshWasm replaces a hook or stops WASM from starting.\n4) crates/frosh-server/src/ssr.rs filter_state_to_html keeps an island's props when the text data-frosh-id=\"0\" appears anywhere in the region.\n5) render_streamed_partial_response replaces markers in map order, so one boundary's content can contain another's marker.\n6) Confirmed: resolveJsIslandUrl accepts \"/<tab>/evil.example/m.js\" as a local module; require the manifest.\nParse responses structurally, pass an explicit options object, and keep internal handles off window names."
+                    }
+
+                    {
+                        at 2026-12-23T18:10:41.936652Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan worktree)"
                     }
                 )
             }

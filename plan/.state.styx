@@ -106,6 +106,7 @@ rule_versions (
     {id frosh:req:security.csrf, version 4}
     {id frosh:req:security.ip-filter, version 1}
     {id frosh:req:security.trailing-slashes, version 0}
+    {id frosh:req:security.user-html, version 0}
     {id frosh:req:ssr.async-pages, version 0}
     {id frosh:req:ssr.context-layouts, version 0}
     {id frosh:req:ssr.head-dedup, version 0}
@@ -900,6 +901,14 @@ impl_evidence (
         {impl_name main, rule frosh:req:partials.signal-values}
     ), rule_versions_seen (
         {id frosh:req:partials.signal-values, version 0}
+    )}
+    {id partials.trusted-protocol-data, covered_rules (
+        frosh:req:security.user-html
+    ), covered_claims (
+        {impl_name main, rule frosh:req:security.user-html}
+        {impl_name runtime, rule frosh:req:security.user-html}
+    ), rule_versions_seen (
+        {id frosh:req:security.user-html, version 0}
     )}
     {id partials.unswappable-responses, covered_rules (
         frosh:req:partials.unswappable-responses

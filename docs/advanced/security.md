@@ -45,6 +45,16 @@ let app = App::<AppState>::new().with(csp(
 - Frosh automatically injects `nonce="..."` into its own WASM/JS boot scripts and streaming SSR swap scripts.
 - Include `'wasm-unsafe-eval'` in `script-src` when serving pages with Rust/WASM islands.
 
+## HTML from Your Users
+
+Text in RSX is always escaped. When you render HTML that a user wrote, with `dangerous_inner_html` or from Markdown that allows raw HTML, sanitise it first. Frosh does not sanitise it for you.
+
+Your sanitiser may keep `id` attributes and `<template>` elements. Frosh reads its page state, slots and scripts only from the elements it wrote itself. Remove these:
+
+- `<script>` elements, event handler attributes and `javascript:` URLs, as for any page.
+- `data-frosh-*` attributes. An element with `data-frosh-island` and an id from the page is mounted as an island.
+- Comments. `<!--frosh-partial:...-->` marks a region that client navigation replaces.
+
 ## CSRF Protection (`csrf`)
 
 Protects state-changing requests (every method but `GET`, `HEAD`, `OPTIONS` and `TRACE`) via `Origin` / `Sec-Fetch-Site` verification and optional double-submit tokens:

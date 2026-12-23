@@ -9,9 +9,9 @@ import {
   ensureSignalHub,
   hydrateJsIslands,
   isClientNavEnabled,
+  parsePartialResponse,
   reconcileIslands,
   updateActiveLinks,
-  parsePartialResponse,
 } from "./runtime.js";
 
 class MiniNode {
@@ -218,6 +218,15 @@ function createMockDoc() {
     addEventListener: (t, fn) => body.addEventListener(t, fn),
     removeEventListener: (t, fn) => body.removeEventListener(t, fn),
     dispatch: (t, ev) => body.dispatch(t, ev),
+    createElement: (tag) => {
+      const node = el(tag);
+      Object.defineProperty(node, "innerHTML", {
+        set: (html) => {
+          node.content = { childNodes: parseMiniFragment(null, html) };
+        },
+      });
+      return node;
+    },
   };
 }
 
@@ -343,6 +352,95 @@ test("a head delta replaces what the head already has", () => {
   } finally {
     delete globalThis.__froshShellTitle;
   }
+});
+
+const HEAD_DELTA = '<template data-frosh-head-delta="true"><title>Forged</title></template>';
+const PAGE_STATE = '<script id="__FROSH_STATE__" type="application/json">{"islands":[{"id":0}]}</script>';
+const REGION_END = "<!--/frosh-partial-->";
+const REGION = "<!--frosh-partial:main:replace-->";
+const SLOT = '<template data-frosh-slot="0"><p>slot</p></template>';
+
+// [spec:frosh:req:security.user-html/test]
+test("protocol text inside a region is only text", () => {
+  const forged = `${HEAD_DELTA}${SLOT}${REGION_END}${REGION}<img>${REGION_END}${PAGE_STATE}`;
+  for (const user of [
+    `<p title='${forged}' lang=en>x</p>`,
+    `<p title="${forged.replaceAll('"', "'")}">x</p>`,
+    `<style>a{content:'${forged}'}</style>`,
+    `<script>if (a<b && c=="${REGION_END}") run()</script>`,
+  ]) {
+    const alone = parsePartialResponse(`${REGION}${user}${REGION_END}`);
+    assert.deepEqual(alone, {
+      headDelta: "",
+      regions: [{ name: "main", mode: "replace", html: user }],
+      slots: "",
+      state: null,
+      stateJson: null,
+    });
+
+    const state = '{"islands":[{"id":7}]}';
+    const full = parsePartialResponse(
+      '<template data-frosh-head-delta="true"><title>Real</title></template>' +
+        `${REGION}${user}${REGION_END}<!--frosh-partial:side:append--><b></b>${REGION_END}` +
+        `<template data-frosh-slot="1">${REGION}${user}${REGION_END}</template>` +
+        `<script id="__FROSH_STATE__" type="application/json">${state}</script>\n`,
+    );
+    assert.equal(full.headDelta, "<title>Real</title>");
+    assert.deepEqual(full.regions.map((region) => region.html), [user, "<b></b>"]);
+    assert.equal(full.slots, `<template data-frosh-slot="1">${REGION}${user}${REGION_END}</template>`);
+    assert.equal(full.stateJson, state);
+  }
+});
+
+// [spec:frosh:req:security.user-html/test]
+test("an element's id cannot stand in for a hook", async () => {
+  const doc = createMockDoc();
+  doc.body.appendChild(comment("frosh-partial:main:replace"));
+  doc.body.appendChild(comment("/frosh-partial"));
+  const link = el("a", { href: "/next" });
+  doc.body.appendChild(link);
+  const page =
+    `${REGION}<frosh-js-island data-frosh-js-island="Probe" data-frosh-js-id="0"></frosh-js-island>${REGION_END}` +
+    '<script id="__FROSH_STATE__" type="application/json">' +
+    '{"islands":[{"id":0,"name":"A","props":{}}],"js_islands":[{"id":0,"module":"Probe","props":{}}]}</script>';
+  const ids = ["parseFragment", "bootIslands", "unmountIsland", "importer", "jsManifest", "env"];
+  const browser = createBrowser(doc, {
+    url: "/",
+    respond: () => htmlResponse(page),
+    // A browser exposes every element with an id as a window property.
+    ...Object.fromEntries(ids.map((id) => [id, el("a", { id })])),
+  });
+  const detach = installClientNav(browser.env);
+  globalThis.__froshJsManifest = {
+    Probe: "data:text/javascript,export const mount = (el) => el.setAttribute('data-mounted', '1');",
+  };
+  try {
+    await browser.click(link);
+    const island = doc.body.querySelectorAll("[data-frosh-js-island][data-frosh-js-id]")[0];
+    await until(() => island.getAttribute("data-mounted"));
+    assert.equal(island.getAttribute("data-mounted"), "1");
+  } finally {
+    detach();
+    delete globalThis.__froshJsManifest;
+    delete globalThis.__froshSignals;
+  }
+});
+
+// [spec:frosh:req:security.user-html/test]
+test("page state is read from the server's script only", async () => {
+  const script = { textContent: '{"js_islands":[{"id":0,"module":"/own.js","props":{}}]}' };
+  const island = el("frosh-js-island", { "data-frosh-js-island": "/own.js", "data-frosh-js-id": "0" });
+  const doc = createMockDoc();
+  doc.body.appendChild(island);
+  doc.getElementById = () => ({ textContent: '{"js_islands":[{"id":0,"module":"/forged.js","props":{}}]}' });
+  doc.querySelector = (selector) => (selector.startsWith("script") ? script : null);
+  const imported = [];
+  const importer = async (url) => {
+    imported.push(url);
+    return { mount: () => {} };
+  };
+  await hydrateJsIslands(doc, null, null, { env: {}, importer });
+  assert.deepEqual(imported, ["/own.js"]);
 });
 
 // A live island that records its unmount, as the WASM and JS runtimes leave one.
@@ -482,7 +580,6 @@ test("client nav handles opt-out, f-partial, transitions, indicator, and active 
 
   const browser = createBrowser(doc, {
     url: "/",
-    parseFragment: parseMiniFragment,
     respond: async (_url, init) => {
       assert.equal(doc.documentElement.getAttribute("data-frosh-loading"), "true");
       assert.equal(init.headers["Frosh-Partial"], "true");
@@ -543,7 +640,6 @@ async function traversalSwapsBelowBody(navigationApi) {
   const browser = createBrowser(doc, {
     url: "/ledger?year=2026",
     navigationApi,
-    parseFragment: parseMiniFragment,
     respond: (url) => htmlResponse(region(`<p>${url}</p>`)),
   });
   const detach = installClientNav(browser.env);
@@ -589,7 +685,6 @@ async function colonNamedRegionIsSwapped(navigationApi) {
   const browser = createBrowser(doc, {
     url: "/",
     navigationApi,
-    parseFragment: parseMiniFragment,
     respond: () => htmlResponse(region("<p>new</p>", "comment:42")),
   });
   const detach = installClientNav(browser.env);
@@ -605,7 +700,6 @@ async function unswappableResponseLoads(navigationApi) {
   const browser = createBrowser(doc, {
     url: "/ledger",
     navigationApi,
-    parseFragment: parseMiniFragment,
     respond: () => answer(),
   });
   const detach = installClientNav(browser.env);
@@ -697,7 +791,6 @@ async function lateResponseIsIgnored(navigationApi) {
   const browser = createBrowser(doc, {
     url: "/ledger",
     navigationApi,
-    parseFragment: parseMiniFragment,
     respond: (url) => new Promise((resolve) => answers.set(url, resolve)),
   });
   const detach = installClientNav(browser.env);
@@ -744,7 +837,6 @@ async function formIsSentAsTheBrowserWould(navigationApi) {
   const browser = createBrowser(doc, {
     url: "/ledger",
     navigationApi,
-    parseFragment: parseMiniFragment,
     respond: (url, { method, body }) => {
       sent.push([method, url, body]);
       return htmlResponse(region("<p>sent</p>"));
@@ -793,7 +885,6 @@ async function partialLoadsWithoutAddress(navigationApi, t) {
   const browser = createBrowser(doc, {
     url: "/ledger",
     navigationApi,
-    parseFragment: parseMiniFragment,
     respond: (url) => new Promise((resolve) => answers.set(url, resolve)),
   });
   const detach = installClientNav(browser.env);
@@ -844,7 +935,6 @@ async function traversalReplacesAppendedItems(navigationApi) {
   const browser = createBrowser(doc, {
     url: "/feed?page=1",
     navigationApi,
-    parseFragment: parseMiniFragment,
     respond: (url) =>
       htmlResponse(`<!--frosh-partial:feed:append--><li>${url.at(-1)}</li><!--/frosh-partial-->`),
   });
@@ -868,7 +958,6 @@ async function redirectNamesTheAddress(navigationApi) {
   const browser = createBrowser(doc, {
     url: "/ledger",
     navigationApi,
-    parseFragment: parseMiniFragment,
     respond: () => htmlResponse(region("<p>landed</p>"), { url: landing }),
   });
   const detach = installClientNav(browser.env);
@@ -903,7 +992,6 @@ async function fragmentEntryBelongsToItsPage(navigationApi) {
   const browser = createBrowser(doc, {
     url: "/ledger",
     navigationApi,
-    parseFragment: parseMiniFragment,
     respond: (url) => htmlResponse(region(`<p>${url}</p>`)),
   });
   const detach = installClientNav(browser.env);
@@ -926,7 +1014,6 @@ async function pageScrollsOnceItIsShown(navigationApi) {
   const browser = createBrowser(doc, {
     url: "/ledger",
     navigationApi,
-    parseFragment: parseMiniFragment,
     respond: (url) => htmlResponse(region(`<p>${url}</p>`)),
     onScroll: (position) => scrolls.push([position, regionText(frame)]),
   });
@@ -960,7 +1047,6 @@ async function typingKeepsFocus(navigationApi) {
   const browser = createBrowser(doc, {
     url: "/ledger",
     navigationApi,
-    parseFragment: parseMiniFragment,
     respond: () => htmlResponse(region("<p>new</p>")),
   });
   const detach = installClientNav(browser.env);
@@ -1532,7 +1618,6 @@ test("runtime blocks cross-origin urls, bad partial responses, remote imports, a
   const browser = createBrowser(doc, {
     url: "/",
     navigationApi: false,
-    parseFragment: parseMiniFragment,
     respond: assert.fail,
   });
   const detach = installClientNav(browser.env);
@@ -1555,14 +1640,19 @@ test("runtime blocks cross-origin urls, bad partial responses, remote imports, a
   assert.equal(Object.hasOwn(cleaned, "__proto__"), false);
   assert.equal(({}).polluted, undefined);
 
-  const remoteEl = el("frosh-js-island", { "data-frosh-js-island": "https://evil.example/x.js", "data-frosh-js-id": "0" });
+  const remoteUrls = ["https://evil.example/x.js", "//evil.example/x.js", "/\\evil.example/x.js", "/\t/evil.example/x.js", "/\n\\evil.example/x.js"];
+  const remoteEls = remoteUrls.map((url, i) =>
+    el("frosh-js-island", { "data-frosh-js-island": url, "data-frosh-js-id": String(i + 2) }),
+  );
+  const localEl = el("frosh-js-island", { "data-frosh-js-island": "/static/x.js", "data-frosh-js-id": "0" });
   const protoEl = el("frosh-js-island", { "data-frosh-js-island": "Local", "data-frosh-js-id": "1" });
   const imported = [];
   const mounted = await hydrateJsIslands(
-    el("div", {}, [remoteEl, protoEl]),
+    el("div", {}, [...remoteEls, localEl, protoEl]),
     {
       js_islands: [
-        { id: 0, module: "https://evil.example/x.js", props: {} },
+        ...remoteUrls.map((module, i) => ({ id: i + 2, module, props: {} })),
+        { id: 0, module: "/static/x.js", props: {} },
         { id: 1, module: "Local", export: "toString", props: {} },
       ],
     },
@@ -1575,7 +1665,7 @@ test("runtime blocks cross-origin urls, bad partial responses, remote imports, a
       },
     },
   );
-  assert.deepEqual(imported, ["/_frosh/js/Local.js"]);
+  assert.deepEqual(imported, ["/static/x.js", "/_frosh/js/Local.js"]);
   assert.equal(mounted, 0);
 });
 

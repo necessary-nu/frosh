@@ -122,6 +122,29 @@ pub(crate) enum ScriptTiming {
     Immediate,
 }
 
+/// What the boot scripts, `js/runtime.js` and the WASM module share. All of
+/// them read a name as unset until one of them sets it, but an element with
+/// that id is a property of the window too, until the window has its own.
+const WINDOW_HANDLES: [&str; 12] = [
+    "__froshHeldSignals",
+    "__froshHydrateJsRoot",
+    "__froshHydrateRoot",
+    "__froshJsManifest",
+    "__froshLoadWasm",
+    "__froshShellTitle",
+    "__froshSignals",
+    "__froshSignalValues",
+    "__froshUnmountWasmIsland",
+    "__froshWasm",
+    "__froshWasmReplaceSignals",
+    "__froshWasmWriteSignal",
+];
+
+// [spec:frosh:req:security.user-html]
+fn claim_window_handles() -> String {
+    format!("for(const n of {WINDOW_HANDLES:?})if(!Object.hasOwn(window,n))window[n]=undefined;")
+}
+
 fn module_script(body: &str, csp_nonce: Option<&str>, timing: ScriptTiming) -> Option<String> {
     if body.is_empty() {
         return None;
@@ -134,8 +157,9 @@ fn module_script(body: &str, csp_nonce: Option<&str>, timing: ScriptTiming) -> O
         Some(n) if !n.is_empty() => format!(" nonce=\"{}\"", escape_html_attr(n)),
         _ => String::new(),
     };
+    let claim = claim_window_handles();
     Some(format!(
-        "<script type=\"module\"{async_attr}{nonce_attr}>{body}</script>"
+        "<script type=\"module\"{async_attr}{nonce_attr}>{claim}{body}</script>"
     ))
 }
 
@@ -489,6 +513,74 @@ mod tests {
         assert!(full_preloads.contains("rel=\"preload\" href=\"/_frosh/app_bg.wasm?__frosh=ws1\""));
         assert!(full_preloads.contains("href=\"/_frosh/js/Chart.js?__frosh=ch1\""));
         assert!(!full_preloads.contains("Unused.js"));
+    }
+
+    // [spec:frosh:req:security.user-html/test]
+    #[test]
+    fn boot_scripts_claim_every_shared_handle() -> Result<(), String> {
+        struct Report {
+            scripts: Vec<String>,
+            used: Vec<String>,
+        }
+
+        /// Every `__frosh` property a source reads from or writes to the window.
+        fn window_handles(source: &str) -> impl Iterator<Item = String> {
+            source.match_indices(".__frosh").filter_map(|(dot, _)| {
+                let owner = source[..dot].trim_end_matches('?');
+                let is_window = ["window", "globalThis", "env"]
+                    .iter()
+                    .any(|name| owner.ends_with(name));
+                let name = source[dot + 1..].chars();
+                is_window.then(|| {
+                    name.take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                        .collect()
+                })
+            })
+        }
+
+        fn produce() -> Report {
+            let mut manifest = AssetManifest::default();
+            manifest.insert("/_frosh/app.js", "js1");
+            let config = ClientBootConfig::from_manifest(&manifest).unwrap();
+            let state = frosh_core::island::FroshPageState::default();
+            let mut scripts = vec![
+                config.render_boot_script(true, true, None).unwrap(),
+                config.render_boot_script(false, true, None).unwrap(),
+            ];
+            scripts.extend(
+                PreparedClientBoot::new(config).render_boundary_script(&state, false, true, None),
+            );
+            let used = [
+                include_str!("../../../js/runtime.js"),
+                include_str!("../../../js/client_nav.js"),
+                include_str!("../../frosh-client/src/registry.rs"),
+                include_str!("../../frosh-client/src/slot_reviver.rs"),
+                include_str!("boot.rs"),
+            ]
+            .into_iter()
+            .flat_map(window_handles)
+            .collect();
+            Report { scripts, used }
+        }
+
+        fn assert_report(Report { scripts, used }: Report) -> Result<(), String> {
+            if used.is_empty() {
+                return Err("no source uses a handle".to_owned());
+            }
+            for script in scripts {
+                let (claim, _) = script
+                    .split_once("window[n]=undefined;")
+                    .ok_or_else(|| format!("nothing is claimed: {script}"))?;
+                for name in &used {
+                    if !claim.contains(&format!("\"{name}\"")) {
+                        return Err(format!("an element's id can stand in for {name}: {claim}"));
+                    }
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 
     // [spec:frosh:req:ssr.streaming-islands/test]

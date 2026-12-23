@@ -37,11 +37,45 @@ struct Boundaries {
     is_closed: bool,
 }
 
+/// Part of the name of each boundary in one response. A page can hold raw HTML
+/// that looks like a placeholder, but none that knows this.
+#[derive(Clone, Copy)]
+struct PageToken(u64);
+
+impl Default for PageToken {
+    fn default() -> Self {
+        Self(getrandom::u64().expect("OS CSPRNG unavailable"))
+    }
+}
+
+// [spec:frosh:req:security.user-html]
+impl PageToken {
+    fn name(self, id: usize) -> String {
+        format!("{id}-{:016x}", self.0)
+    }
+
+    fn read(self, name: &str) -> Option<usize> {
+        let (id, token) = name.split_once('-')?;
+        let id = id.parse().ok()?;
+        (u64::from_str_radix(token, 16) == Ok(self.0)).then_some(id)
+    }
+
+    /// The start tag of a boundary's placeholder, and the boundary's id.
+    fn placeholder<'a>(self, token: &Token<'a>) -> Option<(Tag<'a>, usize)> {
+        let Token::Open(tag) = token else {
+            return None;
+        };
+        let id = self.read(tag.attr("data-frosh-suspense")?.value)?;
+        Some((*tag, id))
+    }
+}
+
 /// Creates a page's boundaries. A boundary's future may use a clone of it to
 /// create further ones in the content it resolves to.
 #[derive(Clone, Default)]
 pub struct SuspenseCollector {
     boundaries: Arc<Mutex<Boundaries>>,
+    token: PageToken,
 }
 
 impl SuspenseCollector {
@@ -66,10 +100,11 @@ impl SuspenseCollector {
         }
         drop(boundaries);
 
+        let name = self.token.name(id);
         rsx! {
             div {
-                id: "__frosh_s_{id}",
-                "data-frosh-suspense": "{id}",
+                id: "__frosh_s_{name}",
+                "data-frosh-suspense": "{name}",
                 {fallback}
             }
         }
@@ -90,7 +125,7 @@ impl SuspenseCollector {
         let placed_ids: HashSet<usize> = html
             .into_iter()
             .flat_map(Tokens::new)
-            .filter_map(|token| placeholder(&token))
+            .filter_map(|token| self.token.placeholder(&token))
             .map(|(_, id)| id)
             .collect();
         let (placed, waiting) = std::mem::take(&mut boundaries.pending)
@@ -197,15 +232,6 @@ fn html_parts(rendered: &CollectedRender) -> impl Iterator<Item = &str> {
     std::iter::once(rendered.html.as_str()).chain(slots)
 }
 
-/// The start tag of a boundary's placeholder, and the boundary's id.
-fn placeholder<'a>(token: &Token<'a>) -> Option<(Tag<'a>, usize)> {
-    let Token::Open(tag) = token else {
-        return None;
-    };
-    let id = tag.attr("data-frosh-suspense")?.value.parse().ok()?;
-    Some((*tag, id))
-}
-
 /// What becomes of the placeholder of a boundary without content.
 #[derive(Clone, Copy)]
 enum Unresolved {
@@ -215,38 +241,43 @@ enum Unresolved {
     ShowFallback,
 }
 
-/// Puts the boundaries' content in place of their placeholders, also where one
-/// boundary's content holds another's placeholder. `None` when nothing changes.
-// [spec:frosh:req:ssr.streaming-late-content]
-// [spec:frosh:req:ssr.nested-boundaries]
-// [spec:frosh:req:ssr.html-scanning]
-fn resolve_placeholders(
-    html: &str,
-    resolved: &HashMap<usize, String>,
+/// Boundary contents to put in place of their placeholders.
+struct Fill<'a> {
+    token: PageToken,
+    resolved: &'a HashMap<usize, String>,
     unresolved: Unresolved,
-) -> Option<String> {
-    let mut edits = Edits::new(html);
-    let mut tokens = Tokens::new(html);
-    while let Some(token) = tokens.next() {
-        let Some((open, id)) = placeholder(&token) else {
-            continue;
-        };
-        match (resolved.get(&id), unresolved) {
-            (Some(content), _) => {
-                if let Some(close) = tokens.close_of(open) {
-                    let filled = resolve_placeholders(content, resolved, unresolved);
-                    edits
-                        .replace(open.start..close.end)
-                        .push_str(filled.as_ref().unwrap_or(content));
+}
+
+impl Fill<'_> {
+    /// Fills the placeholders in `html`, also where one boundary's content holds
+    /// another's. `None` when nothing changes.
+    // [spec:frosh:req:ssr.streaming-late-content]
+    // [spec:frosh:req:ssr.nested-boundaries]
+    // [spec:frosh:req:ssr.html-scanning]
+    fn apply(&self, html: &str) -> Option<String> {
+        let mut edits = Edits::new(html);
+        let mut tokens = Tokens::new(html);
+        while let Some(token) = tokens.next() {
+            let Some((open, id)) = self.token.placeholder(&token) else {
+                continue;
+            };
+            match (self.resolved.get(&id), self.unresolved) {
+                (Some(content), _) => {
+                    if let Some(close) = tokens.close_of(open) {
+                        let filled = self.apply(content);
+                        edits
+                            .replace(open.start..close.end)
+                            .push_str(filled.as_ref().unwrap_or(content));
+                    }
                 }
+                (None, Unresolved::ShowFallback) => {
+                    edits.replace(open.start..open.end).push_str("<div>");
+                }
+                (None, Unresolved::Keep) => {}
             }
-            (None, Unresolved::ShowFallback) => {
-                edits.replace(open.start..open.end).push_str("<div>");
-            }
-            (None, Unresolved::Keep) => {}
         }
+        edits.finish()
     }
-    edits.finish()
 }
 
 fn extend_state(page: &mut FroshPageState, part: FroshPageState) {
@@ -265,7 +296,7 @@ fn split_before_body_close(mut html: String) -> (String, String) {
 }
 
 // [spec:frosh:req:ssr.streaming-late-content]
-fn format_boundary_chunk(id: usize, resolved_html: &str, csp_nonce: Option<&str>) -> String {
+fn format_boundary_chunk(name: &str, resolved_html: &str, csp_nonce: Option<&str>) -> String {
     let nonce_attr = match csp_nonce {
         Some(n) if !n.is_empty() => {
             let escaped = n
@@ -280,9 +311,9 @@ fn format_boundary_chunk(id: usize, resolved_html: &str, csp_nonce: Option<&str>
     // An island that hydrates later copies its slots from their templates, so
     // the content goes there as well as into the page.
     format!(
-        "<template id=\"__frosh_r_{id}\">{resolved_html}</template><script{nonce_attr}>(function(){{\
-         var t=document.getElementById(\"__frosh_r_{id}\");if(!t)return;\
-         (function swap(r){{r.querySelectorAll(\"#__frosh_s_{id}\").forEach(function(s){{\
+        "<template id=\"__frosh_r_{name}\">{resolved_html}</template><script{nonce_attr}>(function(){{\
+         var t=document.getElementById(\"__frosh_r_{name}\");if(!t)return;\
+         (function swap(r){{r.querySelectorAll(\"#__frosh_s_{name}\").forEach(function(s){{\
          s.querySelectorAll(\"[data-frosh-island],[data-frosh-js-island]\").forEach(function(e){{\
          if(e.__froshCleanup)e.__froshCleanup();}});s.replaceWith(t.content.cloneNode(true));}});\
          r.querySelectorAll(\"template[data-frosh-slot]\").forEach(function(p){{swap(p.content);}});\
@@ -344,6 +375,7 @@ async fn send_streamed_page(
     if tx.send(Ok(head_chunk.into_bytes())).await.is_err() {
         return;
     }
+    let token = renders.collector.token;
     let mut sent = HashMap::new();
     let mut sent_state = FroshPageState::default();
     loop {
@@ -359,7 +391,12 @@ async fn send_streamed_page(
         let mut state = rendered.state.clone();
         // A slot can show a boundary again whose content was sent before, and
         // the browser fills only the placeholders it has at that time.
-        if let Some(filled) = resolve_placeholders(&html, &sent, Unresolved::Keep) {
+        let fill = Fill {
+            token,
+            resolved: &sent,
+            unresolved: Unresolved::Keep,
+        };
+        if let Some(filled) = fill.apply(&html) {
             let (shown_again, _) = scope_to_html(&filled, sent_state.clone(), Vec::new());
             extend_state(&mut state, shown_again);
             html = filled;
@@ -371,7 +408,7 @@ async fn send_streamed_page(
         let (html, _) = extract_head_templates(&html);
         let installs_client_nav = !has_client_nav && opts_into_client_nav(&html);
         has_client_nav |= installs_client_nav;
-        let mut chunk = format_boundary_chunk(id, &html, csp_nonce.as_deref());
+        let mut chunk = format_boundary_chunk(&token.name(id), &html, csp_nonce.as_deref());
         let script = boot.as_ref().and_then(|boot| {
             boot.render_boundary_script(
                 &state,
@@ -422,9 +459,14 @@ where
             page.slots.extend(rendered.slots);
             resolved.insert(id, rendered.html);
         }
+        let fill = Fill {
+            token: renders.collector.token,
+            resolved: &resolved,
+            unresolved: Unresolved::ShowFallback,
+        };
         let slots = page.slots.iter_mut().map(|slot| &mut slot.html);
         for html in std::iter::once(&mut page.html).chain(slots) {
-            if let Some(filled) = resolve_placeholders(html, &resolved, Unresolved::ShowFallback) {
+            if let Some(filled) = fill.apply(html) {
                 *html = filled;
             }
         }
@@ -449,6 +491,7 @@ mod tests {
     use poem::http::header;
     use tokio::sync::Notify;
 
+    use super::SuspenseCollector;
     use crate::App;
 
     // [spec:frosh:req:ssr.async-pages/test]
@@ -802,6 +845,79 @@ mod tests {
         assert_report(produce().await)
     }
 
+    /// The page and the partial of a stream that `build` gives the content of.
+    async fn page_and_partial(
+        build: impl Fn(&SuspenseCollector) -> Element + Clone + Send + Sync + 'static,
+    ) -> [String; 2] {
+        let client = App::<()>::new()
+            .get("/feed", move |ctx| {
+                let build = build.clone();
+                async move {
+                    ctx.render_stream(|suspense| {
+                        let content = build(suspense);
+                        rsx! { frosh_core::Partial { name: "feed", {content} } }
+                    })
+                }
+            })
+            .test_client();
+        let page = client.get("/feed").send().await;
+        let request = client.get("/feed").header("Frosh-Partial", "true");
+        let partial = request.send().await;
+        [
+            page.0.into_body().into_string().await.unwrap(),
+            partial.0.into_body().into_string().await.unwrap(),
+        ]
+    }
+
+    // [spec:frosh:req:security.user-html/test]
+    #[tokio::test]
+    async fn markup_like_a_placeholder_stays_content() -> Result<(), String> {
+        const FORGED: &str = concat!(
+            "<div id=\"__frosh_s_0\" data-frosh-suspense=\"0\">x</div>",
+            "<div data-frosh-suspense=\"1\">y</div>",
+            "<div data-frosh-suspense=\"0-0000000000000000\">z</div>",
+            "<template id=\"__frosh_r_0\">t</template>",
+        );
+
+        struct Report {
+            page: String,
+            partial: String,
+        }
+
+        async fn produce() -> Report {
+            let [page, partial] = page_and_partial(|suspense| {
+                let first = suspense.boundary(rsx! { "wait" }, async {
+                    rsx! { article { dangerous_inner_html: FORGED } }
+                });
+                let second = suspense.boundary(rsx! { "wait" }, async {
+                    rsx! { b { "second" } }
+                });
+                rsx! {
+                    aside { dangerous_inner_html: FORGED }
+                    {first}
+                    {second}
+                }
+            })
+            .await;
+            Report { page, partial }
+        }
+
+        fn assert_report(Report { page, partial }: Report) -> Result<(), String> {
+            let regions = format!(
+                "<aside>{FORGED}</aside><article>{FORGED}</article><b>second</b><!--/frosh-partial-->"
+            );
+            if partial != format!("<!--frosh-partial:feed:replace-->{regions}") {
+                return Err(format!("the partial changed its content: {partial}"));
+            }
+            if page.matches(FORGED).count() != 2 || page.matches("<b>second</b>").count() != 1 {
+                return Err(format!("the page changed its content: {page}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
     // [spec:frosh:req:ssr.streaming-pipeline/test]
     #[tokio::test]
     async fn streamed_pages_match_the_page_pipeline() -> Result<(), String> {
@@ -871,7 +987,7 @@ mod tests {
                 return Err(format!("a streamed page skipped its layouts: {page}"));
             }
             for expected in [
-                "<!--frosh-partial:feed:replace--><div id=\"__frosh_s_0\"",
+                "<!--frosh-partial:feed:replace--><div id=\"__frosh_s_0-",
                 "aria-current=\"page\"",
                 "/styles.css?__frosh=css1",
             ] {
@@ -970,8 +1086,8 @@ mod tests {
                 rest = after;
             }
             for id in 0..4 {
-                let placeholder = format!("id=\"__frosh_s_{id}\"");
-                let content = format!("<template id=\"__frosh_r_{id}\">");
+                let placeholder = format!("id=\"__frosh_s_{id}-");
+                let content = format!("<template id=\"__frosh_r_{id}-");
                 match (page.find(&placeholder), page.find(&content)) {
                     (Some(placeholder), Some(content)) if placeholder < content => {}
                     found => return Err(format!("boundary {id} is misplaced {found:?}: {page}")),
@@ -1057,10 +1173,10 @@ mod tests {
 
         fn assert_report(Report { page }: Report) -> Result<(), String> {
             let (_, later) = page
-                .split_once("<template id=\"__frosh_r_2\">")
+                .split_once("<template id=\"__frosh_r_2-")
                 .ok_or("the later boundary never arrived")?;
             let (later, _) = later
-                .split_once("<template id=\"__frosh_r_1\">")
+                .split_once("<template id=\"__frosh_r_1-")
                 .ok_or("the pending boundary never arrived")?;
             for expected in [
                 r#"data-frosh-island="Probe""#,
@@ -1284,7 +1400,7 @@ mod tests {
         }
 
         fn produce() -> Report {
-            let direct_chunk = super::format_boundary_chunk(0, "<p>ok</p>", Some("n123"));
+            let direct_chunk = super::format_boundary_chunk("0", "<p>ok</p>", Some("n123"));
             let rt = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()

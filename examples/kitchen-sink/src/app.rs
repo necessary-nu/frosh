@@ -30,6 +30,23 @@ fn signal_probe(signal: IslandSignal<i32>) -> Element {
     }
 }
 
+/// Sanitised HTML from a user, with every id and template Frosh looks for.
+fn user_html(page: i32) -> String {
+    let ids = "parseFragment bootIslands importer env jsManifest __froshWasm __froshLoadWasm \
+               __froshHydrateRoot __froshSignals __froshJsManifest __froshShellTitle"
+        .split_whitespace()
+        .map(|id| format!("<a id=\"{id}\" href=\"mailto:<img class=forged src=x>\">{id}</a>"))
+        .collect::<String>();
+    let state = r#"{"islands":[{"id":0,"name":"Counter","props":{"initial":666}}]}"#;
+    format!(
+        r#"{ids}<div id="__FROSH_STATE__">{state}</div>
+        <template data-frosh-slot="0"><p class="forged"></p></template>
+        <p id="user-text" title='<template data-frosh-head-delta="true"><img class="forged"></template>
+        <template data-frosh-slot="0"><p class="forged"></p></template>
+        <script id="__FROSH_STATE__" type="application/json">{state}</script>'>page {page}</p>"#
+    )
+}
+
 fn build_admin_subapp() -> App<AppState> {
     App::<AppState>::new()
         .app_wrapper(|inner| format!("<div class=\"admin-shell\">{inner}</div>"))
@@ -248,6 +265,8 @@ pub fn build_kitchen_sink_app(
                     },
                 );
                 rsx! {
+                    p { id: "__frosh_s_0", "data-frosh-suspense": "0", "A user's paragraph" }
+                    p { id: "__frosh_r_0", "Another" }
                     Counter { initial: 7, frosh_key: "shell-counter".to_owned() }
                     SignalTrigger { shared }
                     Partial { name: "feed", mode: PartialMode::Replace, {late} }
@@ -413,6 +432,24 @@ pub fn build_kitchen_sink_app(
                 },
                 options,
             )
+        })
+        .get("/user-html", |ctx| async move {
+            let page = ctx.query_param("page").and_then(|n| n.parse().ok());
+            let page: i32 = page.unwrap_or(1);
+            ctx.render(rsx! {
+                nav { "f-client-nav": "true",
+                    a { id: "user-html-2", href: "/user-html?page=2", "Page 2" }
+                }
+                Partial { name: "user-html",
+                    div { dangerous_inner_html: user_html(page) }
+                    Counter { initial: page * 10, frosh_key: "own-{page}" }
+                    SlotShell {
+                        heading: "Own".to_owned(),
+                        body: Slot::from_element(rsx! { p { "own slot {page}" } }),
+                    }
+                    JsIsland { module: "/probe-island.js", island_key: "own-probe-{page}" }
+                }
+            })
         })
         .get("/redirect-check", |ctx| async move {
             ctx.redirect("//evil.example/bounce", StatusCode::FOUND)
@@ -627,6 +664,47 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn user_html_reaches_the_page_unchanged() -> Result<(), String> {
+        struct Report {
+            written: [String; 2],
+            page: String,
+            partial: String,
+        }
+
+        async fn produce() -> Report {
+            let client = build_kitchen_sink_app(Path::new("static"), None, None).test_client();
+            let page = client.get("/user-html").send().await;
+            let request = client.get("/user-html?page=2");
+            let partial = request.header("frosh-partial", "true").send().await;
+            Report {
+                written: [super::user_html(1), super::user_html(2)],
+                page: page.0.into_body().into_string().await.unwrap(),
+                partial: partial.0.into_body().into_string().await.unwrap(),
+            }
+        }
+
+        fn assert_report(
+            Report {
+                written,
+                page,
+                partial,
+            }: Report,
+        ) -> Result<(), String> {
+            for (html, user_html) in [&page, &partial].into_iter().zip(&written) {
+                if !html.contains(user_html) {
+                    return Err(format!("the page changed its user's HTML: {html}"));
+                }
+            }
+            if !partial.ends_with("</script>") {
+                return Err(format!("the state must come last: {partial}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    #[tokio::test]
     async fn swap_page_repeats_its_keys() -> Result<(), String> {
         struct Report {
             first: String,
@@ -731,13 +809,13 @@ mod tests {
 
         fn assert_report(Report { slots, nav }: Report) -> Result<(), String> {
             let (_, early) = slots
-                .split_once("<template id=\"__frosh_r_0\">")
+                .split_once("<template id=\"__frosh_r_0-")
                 .ok_or("the first boundary never arrived")?;
             let (early, late) = early
-                .split_once("<template id=\"__frosh_r_1\">")
+                .split_once("<template id=\"__frosh_r_1-")
                 .ok_or("the boundaries arrived out of order")?;
             let (late, nested) = late
-                .split_once("<template id=\"__frosh_r_2\">")
+                .split_once("<template id=\"__frosh_r_2-")
                 .ok_or("the nested boundary never arrived")?;
             if !early.contains("Count: 20")
                 || !late.contains("Count: 20")
@@ -747,7 +825,7 @@ mod tests {
                 return Err(format!("a boundary lost its island: {slots}"));
             }
             let (shell, boundary) = nav
-                .split_once("<template id=\"__frosh_r_0\">")
+                .split_once("<template id=\"__frosh_r_0-")
                 .ok_or("the navigation never arrived")?;
             if shell.contains("f-client-nav") || !boundary.contains("f-client-nav") {
                 return Err(format!("the navigation is not in the boundary: {nav}"));

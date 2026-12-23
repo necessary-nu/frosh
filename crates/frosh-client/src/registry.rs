@@ -469,9 +469,11 @@ pub fn parse_frosh_state(json: &str) -> Result<FroshPageState, serde_json::Error
     serde_json::from_str(trimmed)
 }
 
+/// Any element can carry the script's id, such as a heading in a user's text.
+// [spec:frosh:req:security.user-html]
 #[cfg(target_arch = "wasm32")]
 fn read_document_state(document: &web_sys::Document) -> Result<FroshPageState, String> {
-    let Some(script) = document.get_element_by_id("__FROSH_STATE__") else {
+    let Ok(Some(script)) = document.query_selector("script[id=\"__FROSH_STATE__\"]") else {
         return Ok(FroshPageState::default());
     };
     let text = script.text_content().unwrap_or_default();
@@ -1126,6 +1128,40 @@ mod wasm_tests {
                 return Err(format!(
                     "the page knows {after_boundary} islands, and {after_swap} after a swap"
                 ));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:security.user-html/test]
+    #[test]
+    fn page_state_comes_from_the_state_script() -> Result<(), String> {
+        struct Report {
+            islands: Vec<String>,
+        }
+
+        fn produce() -> Report {
+            let document = web_sys::window().unwrap().document().unwrap();
+            let state = |name: &str| {
+                format!("{{\"islands\":[{{\"id\":0,\"name\":\"{name}\",\"props\":{{}}}}]}}")
+            };
+            document.body().unwrap().set_inner_html(&format!(
+                "<h2 id=\"__FROSH_STATE__\">{}</h2>\
+                 <script id=\"__FROSH_STATE__\" type=\"application/json\">{}</script>",
+                state("Forged"),
+                state("Own"),
+            ));
+            let state = super::read_document_state(&document).unwrap();
+            Report {
+                islands: state.islands.into_iter().map(|i| i.name).collect(),
+            }
+        }
+
+        fn assert_report(Report { islands }: Report) -> Result<(), String> {
+            if islands != ["Own"] {
+                return Err(format!("the page's state names {islands:?}"));
             }
             Ok(())
         }

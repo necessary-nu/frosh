@@ -106,66 +106,52 @@ export function computeHeadKey(el) {
   return null;
 }
 
+const TAG_REST = String.raw`(?:[^>=]|=(?!\s*["'])|=\s*(?:"[^"]*"|'[^']*'))*>`;
+const MARKUP_RE = new RegExp(
+  String.raw`<!--(?<comment>[^]*?)-->|<(script|style|textarea|title)\b${TAG_REST}[^]*?</\2\s*>|</?[a-z]${TAG_REST}`,
+  "gi",
+);
+
+// Regions can hold HTML an app renders for its users, and that HTML can contain
+// the text of every marker below. So each part is taken only from the place
+// the server puts it: the head delta first, then the regions, the slot
+// templates, and the state last. Marker text in an attribute is not a marker.
 // [spec:frosh:req:partials.swap-modes-and-head+3]
+// [spec:frosh:req:security.user-html]
 export function parsePartialResponse(html) {
-  let headDelta = "";
+  const headDelta =
+    /^<template data-frosh-head-delta="true">([^]*?)<\/template>/.exec(html)?.[1] ?? "";
+
   let state = null;
   let stateJson = null;
-
-  const headMatch = html.match(
-    /<template data-frosh-head-delta="true">([\s\S]*?)<\/template>/,
-  );
-  if (headMatch) headDelta = headMatch[1];
-
-  const stateMatch = html.match(
-    /<script id="__FROSH_STATE__" type="application\/json">([\s\S]*?)<\/script>/,
-  );
-  if (stateMatch) {
+  const stateScript =
+    /<script id="__FROSH_STATE__" type="application\/json">([^<]*)<\/script>\s*$/.exec(html);
+  if (stateScript) {
     try {
-      state = JSON.parse(stateMatch[1]);
-      stateJson = stateMatch[1];
+      state = JSON.parse(stateScript[1]);
+      stateJson = stateScript[1];
     } catch {
       // a response whose state is unreadable has no islands to boot
     }
   }
 
-  // Slot templates come after the regions. A slot can hold a Partial of its
-  // own, and that one is not a region of this response.
-  const slotsAt = html.indexOf('<template data-frosh-slot="');
-  const slots = slotsAt === -1 ? "" : html.slice(slotsAt);
-  if (slotsAt !== -1) html = html.slice(0, slotsAt);
-
   const regions = [];
-  PARTIAL_OPEN_RE.lastIndex = 0;
-  let match;
-  while ((match = PARTIAL_OPEN_RE.exec(html)) !== null) {
-    const name = match[1];
-    const mode = match[2];
-    const innerStart = match.index + match[0].length;
-    let depth = 1;
-    let scan = innerStart;
-    let closeIdx = -1;
-    while (depth > 0 && scan < html.length) {
-      const nextOpen = html.indexOf("<!--frosh-partial:", scan);
-      const nextClose = html.indexOf(PARTIAL_CLOSE, scan);
-      if (nextClose === -1) break;
-      if (nextOpen !== -1 && nextOpen < nextClose) {
-        depth += 1;
-        const endComment = html.indexOf("-->", nextOpen);
-        scan = endComment === -1 ? html.length : endComment + 3;
-      } else {
-        depth -= 1;
-        if (depth === 0) closeIdx = nextClose;
-        scan = nextClose + PARTIAL_CLOSE.length;
-      }
+  let slots = "";
+  let depth = 0;
+  let open = null;
+  for (const { 0: markup, index, groups } of html.matchAll(MARKUP_RE)) {
+    // A slot can hold a Partial of its own, which is not one of this response.
+    if (depth === 0 && markup.startsWith('<template data-frosh-slot="')) {
+      slots = html.slice(index, stateScript?.index);
+      break;
     }
-    if (closeIdx !== -1) {
-      regions.push({
-        name,
-        mode,
-        html: html.slice(innerStart, closeIdx),
-      });
-      PARTIAL_OPEN_RE.lastIndex = closeIdx + PARTIAL_CLOSE.length;
+    if (groups.comment?.startsWith("frosh-partial:")) {
+      if (depth === 0) open = { marker: markup, start: index + markup.length };
+      depth += 1;
+    } else if (markup === PARTIAL_CLOSE && depth > 0) {
+      depth -= 1;
+      const [, name, mode] = [...open.marker.matchAll(PARTIAL_OPEN_RE)][0] ?? [];
+      if (depth === 0 && name) regions.push({ name, mode, html: html.slice(open.start, index) });
     }
   }
 
@@ -701,9 +687,10 @@ export function ensureSignalHub(env = globalThis) {
 
 const jsModuleCache = new Map();
 
+// [spec:frosh:req:security.user-html]
 function readDocumentFroshState(root) {
-  if (!root || typeof root.getElementById !== "function") return null;
-  const script = root.getElementById("__FROSH_STATE__");
+  if (!root || typeof root.querySelector !== "function") return null;
+  const script = root.querySelector('script[id="__FROSH_STATE__"]');
   if (!script) return null;
   const raw = script.textContent || "";
   if (!raw.trim()) return null;
@@ -714,7 +701,16 @@ function readDocumentFroshState(root) {
   }
 }
 
-const DIRECT_MODULE_URL_RE = /^(?:\/(?!\/|\\)|\.\.?\/)/;
+// [spec:frosh:req:security.user-html]
+// Resolved as the browser will, because it skips the tab in `/<tab>/host/x.js`.
+function isOwnModulePath(moduleName) {
+  const base = "https://own.invalid";
+  return (
+    /^\.{0,2}\//.test(moduleName) &&
+    URL.canParse(moduleName, base) &&
+    new URL(moduleName, base).origin === base
+  );
+}
 
 function resolveJsIslandUrl(moduleName, manifest, env) {
   if (typeof moduleName !== "string" || !moduleName) return null;
@@ -729,7 +725,7 @@ function resolveJsIslandUrl(moduleName, manifest, env) {
   ) {
     return globalManifest[moduleName];
   }
-  return DIRECT_MODULE_URL_RE.test(moduleName) ? moduleName : null;
+  return isOwnModulePath(moduleName) ? moduleName : null;
 }
 
 function collectJsIslandElements(root) {

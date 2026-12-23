@@ -535,6 +535,34 @@ try {
     "island hydration after late client navigation",
   );
 
+  // 18. HTML from a user cannot stand in for the page's own state, slots and hooks
+  await cdp.send("Page.navigate", { url: `${BASE_URL}/user-html` });
+  await cdp.waitFor(
+    `document.querySelectorAll('[data-frosh-hydrated="1"]').length === 2 && window.__liveProbes === 1`,
+    "hydration beside user HTML",
+  );
+  await click('[data-frosh-key="own-1"] button');
+  await waitForText('[data-frosh-key="own-1"] button', "Count: 11", "an island with its own props");
+  await cdp.waitFor(
+    `document.querySelector('[data-frosh-island="SlotShell"]').textContent.includes("own slot 1")`,
+    "an island with its own slot",
+  );
+  await click("#user-html-2");
+  await waitForText("#user-text", "page 2", "a swap past user HTML");
+  await cdp.waitFor(
+    `document.querySelector('[data-frosh-key="own-2"][data-frosh-hydrated="1"]') !== null &&
+     document.querySelector('[data-frosh-key="own-probe-2"]').textContent.startsWith("probe")`,
+    "hydration of the swapped page",
+  );
+  await click('[data-frosh-key="own-2"] button');
+  await waitForText('[data-frosh-key="own-2"] button', "Count: 21", "a swapped island with its own props");
+  await cdp.waitFor(
+    `document.querySelector('[data-frosh-island="SlotShell"]').textContent.includes("own slot 2")`,
+    "a swapped island with its own slot",
+  );
+  assert.equal(await cdp.eval(`document.querySelector(".forged")`), null);
+  assert.equal(await cdp.eval(`document.title`), "Frosh Default");
+
   await checkNavigation(cdp, BASE_URL);
 
   for (const check of Object.values(labChecks)) await check(cdp, BASE_URL);

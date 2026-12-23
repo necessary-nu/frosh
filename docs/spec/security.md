@@ -54,6 +54,14 @@
 > IPv4 address it carries, and a client whose address is unknown MUST be
 > refused by an allowlist and by a denylist.
 
+> [spec:frosh:req:security.user-html]
+> An app can render HTML from its users that keeps `id` attributes,
+> `<template>` elements, and any text in attributes. The client MUST take
+> page state, slot templates, head deltas, partial regions, streamed content
+> and the handles its scripts share only from what the server wrote for
+> them, and MUST NOT let such HTML stand in for any of these. A JavaScript
+> island MUST NOT load a module from another origin.
+
 > [spec:frosh:req:security.trailing-slashes]
 > `trailing_slashes(TrailingSlash::Always | TrailingSlash::Never)` MUST
 > redirect non-conforming URL paths (preserving query strings and

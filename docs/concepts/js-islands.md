@@ -67,7 +67,7 @@ pub async fn page(_ctx: Context<AppState>) -> Element {
 | `wrapper` | `Option<String>` | Custom HTML wrapper tag (defaults to `<frosh-js-island style="display:contents">`). It must be the lowercase name of an element that holds markup, as for [`#[island]`](islands.md#custom-wrapper-element-wrapper--); any other is logged as an error and the default is used |
 | `island_key` | `Option<String>` | Key for preserving island state across `<Partial>` swaps |
 | `ssr_html` | `Option<String>` | Optional server-rendered HTML inserted inside the island boundary |
-| `children` | `Element` | Fallback RSX rendered when `ssr_html` is `None` |
+| `children` | `Element` | Fallback RSX shown until the island mounts, when `ssr_html` is `None`. A Preact or React component replaces it; your own `mount` function has to clear it |
 
 ### Zero-WASM Guarantee
 

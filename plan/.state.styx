@@ -48,6 +48,7 @@ rule_versions (
     {id frosh:req:islands.discovery, version 0}
     {id frosh:req:islands.js-bridge-packages, version 1}
     {id frosh:req:islands.js-bundle, version 0}
+    {id frosh:req:islands.js-fallback, version 0}
     {id frosh:req:islands.js-island, version 0}
     {id frosh:req:islands.js-server-bridge, version 0}
     {id frosh:req:islands.outermost-nesting, version 0}
@@ -602,6 +603,13 @@ impl_evidence (
         {impl_name main, rule frosh:req:islands.js-bundle}
     ), rule_versions_seen (
         {id frosh:req:islands.js-bundle, version 0}
+    )}
+    {id islands.js-fallback-cleanup, covered_rules (
+        frosh:req:islands.js-fallback
+    ), covered_claims (
+        {impl_name main, rule frosh:req:islands.js-fallback}
+    ), rule_versions_seen (
+        {id frosh:req:islands.js-fallback, version 0}
     )}
     {id islands.js-island, covered_rules (
         frosh:req:islands.js-island

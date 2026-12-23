@@ -1951,12 +1951,22 @@ children (
                 id islands.js-fallback-cleanup
                 title "Remove a JS island's fallback when its component mounts"
                 kind @fix
+                implements {
+                    main ([spec:frosh:req:islands.js-fallback])
+                }
                 log (
                     {
                         at 2026-12-23T17:43:14.235332Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Medium severity.\ncrates/frosh-build/src/js_islands.rs: the generated Preact mount renders into an element that still holds the server's fallback, so `Loading...` stays beside the component (seen in Chrome). Clear the element before render when there is no SSR HTML. React's createRoot clears it already; check that case too."
+                    }
+
+                    {
+                        at 2026-12-23T18:40:59.798419Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
                     }
                 )
             }

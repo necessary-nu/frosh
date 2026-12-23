@@ -194,6 +194,7 @@ fn path_to_import_specifier(target: &Path) -> String {
 }
 
 // [spec:frosh:req:islands.js-bundle]
+// [spec:frosh:req:islands.js-fallback]
 pub fn generate_js_island_entry_shim(
     island: &DiscoveredJsIsland,
     adapter_override: JsFrameworkAdapter,
@@ -219,6 +220,7 @@ pub fn generate_js_island_entry_shim(
                if (ctx && ctx.hasSsr) {{\n\
                  hydrate(vnode, el);\n\
                }} else {{\n\
+                 el.replaceChildren();\n\
                  render(vnode, el);\n\
                }}\n\
                return () => render(null, el);\n\
@@ -316,5 +318,76 @@ mod tests {
         assert!(reruns.iter().any(|r| r.ends_with("js_islands")));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    // [spec:frosh:req:islands.js-fallback/test]
+    #[test]
+    fn preact_components_replace_the_fallback() -> Result<(), String> {
+        struct Report {
+            outcome: String,
+        }
+
+        fn produce() -> Report {
+            let dir =
+                std::env::temp_dir().join(format!("frosh_js_fallback_{}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            for (file, source) in [
+                (
+                    "node_modules/preact/package.json",
+                    r#"{ "type": "module", "exports": "./index.js" }"#,
+                ),
+                // Like Preact, `render` leaves nodes it did not make in place.
+                (
+                    "node_modules/preact/index.js",
+                    "export const h = (component) => component.name;\n\
+                     export const render = (node, el) => el.children.unshift(node);\n\
+                     export const hydrate = (node, el) => el.children.push(`hydrated ${node}`);\n",
+                ),
+                (
+                    "js_islands/Picker.mjs",
+                    "export default function Picker() {}\n",
+                ),
+                (
+                    "main.mjs",
+                    "import { mount } from './shim.mjs';\n\
+                     const shown = (hasSsr) => {\n\
+                       const el = {\n\
+                         children: ['from the server'],\n\
+                         replaceChildren(...nodes) { this.children = nodes; },\n\
+                       };\n\
+                       mount(el, {}, { hasSsr });\n\
+                       return el.children.join(', ');\n\
+                     };\n\
+                     console.log(`${shown(false)}; ${shown(true)}`);\n",
+                ),
+            ] {
+                let path = dir.join(file);
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, source).unwrap();
+            }
+            let islands = discover_js_islands(&dir).unwrap();
+            let shim =
+                generate_js_island_entry_shim(&islands[0], JsFrameworkAdapter::Preact).unwrap();
+            fs::write(dir.join("shim.mjs"), shim).unwrap();
+            let output = std::process::Command::new("node")
+                .arg("main.mjs")
+                .current_dir(&dir)
+                .output()
+                .unwrap();
+            let _ = fs::remove_dir_all(&dir);
+            Report {
+                outcome: String::from_utf8([output.stdout, output.stderr].concat()).unwrap(),
+            }
+        }
+
+        fn assert_report(Report { outcome }: Report) -> Result<(), String> {
+            let expected = "Picker; from the server, hydrated Picker";
+            if outcome.trim() != expected {
+                return Err(format!("expected {expected:?}, got {outcome:?}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 }

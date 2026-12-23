@@ -130,6 +130,11 @@
 > shimming) into fingerprinted `/_frosh/js/<name>.<hash>.js` assets
 > loaded by `ClientBootConfig`.
 
+> [spec:frosh:req:islands.js-fallback]
+> When a Preact or React component mounts in a `<JsIsland>` without
+> server-rendered HTML, it MUST replace the fallback children that the
+> server sent. With server-rendered HTML it MUST hydrate that HTML.
+
 > [spec:frosh:req:islands.js-server-bridge]
 > `frosh-server` MUST provide a persistent, multiplexed NDJSON
 > `JsBridge` worker (`deno`, `bun`, or `node`) allowing async Rust

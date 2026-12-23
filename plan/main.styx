@@ -3093,12 +3093,22 @@ children (
                 id runtime-net.ws-limits
                 title "Set and expose WebSocket size limits"
                 kind @feat
+                implements {
+                    main ([spec:frosh:req:runtime-net.websocket-limits])
+                }
                 log (
                     {
                         at 2026-12-23T17:38:44.986589Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Medium severity.\nFrom the external security review of 2026-12-23. crates/frosh-server/src/ws.rs uses tungstenite's defaults: 64 MiB messages and an unbounded write buffer, so one slow reader can exhaust memory. Choose conservative defaults and let the handler set its own."
+                    }
+
+                    {
+                        at 2026-12-23T18:09:03.689908Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
                     }
                 )
             }

@@ -14,6 +14,13 @@
 > echoed in `Sec-WebSocket-Protocol`, and MUST omit that header when none
 > match. It MUST apply the same `Origin` check as `Context::upgrade`.
 
+> [spec:frosh:req:runtime-net.websocket-limits]
+> A socket upgraded through `Context` MUST fail when the client sends a
+> message larger than 1 MiB, and MUST NOT hold more than 4 MiB of data the
+> client has yet to read. `Context::with_ws_limits` MUST replace both limits
+> for `Context::upgrade` and `Context::upgrade_with_protocols` alike, whether
+> the handler or a middleware calls it.
+
 > [spec:frosh:req:runtime-net.upgrade-routing]
 > A request carrying an `Upgrade` header MUST reach the file route
 > matching its path with its connection upgrade intact, whether or not

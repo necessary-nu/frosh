@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-23T18:08:42.423532Z
+last_sync_at 2026-12-23T18:15:42.429372Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -71,6 +71,7 @@ rule_versions (
     {id frosh:req:routing.typed-params, version 0}
     {id frosh:req:runtime-net.opentelemetry, version 1}
     {id frosh:req:runtime-net.upgrade-routing, version 0}
+    {id frosh:req:runtime-net.websocket-limits, version 0}
     {id frosh:req:runtime-net.websocket-subprotocols, version 0}
     {id frosh:req:runtime-net.websocket-upgrade, version 0}
     {id frosh:req:security.cors, version 0}
@@ -732,6 +733,13 @@ impl_evidence (
     ), rule_versions_seen (
         {id frosh:req:runtime-net.websocket-upgrade, version 0}
     )}
+    {id runtime-net.ws-limits, covered_rules (
+        frosh:req:runtime-net.websocket-limits
+    ), covered_claims (
+        {impl_name main, rule frosh:req:runtime-net.websocket-limits}
+    ), rule_versions_seen (
+        {id frosh:req:runtime-net.websocket-limits, version 0}
+    )}
     {id runtime-net.ws-subprotocols, covered_rules (
         frosh:req:runtime-net.websocket-subprotocols
     ), covered_claims (
@@ -794,7 +802,7 @@ impl_evidence (
     ), covered_claims (
         {impl_name main, rule frosh:req:ssr.markdown.optional}
     ), rule_versions_seen (
-        {id frosh:req:ssr.markdown.optional, version 0}
+        {id frosh:req:ssr.markdown.optional, version 1}
     )}
     {id ssr.render, covered_rules (
         frosh:def:ssr.http-errors

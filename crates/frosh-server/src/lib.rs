@@ -63,7 +63,7 @@ pub use security::{
 };
 pub use ssr::{ClientBootConfig, RenderOptions, render_element, render_page_response};
 pub use streaming::{SuspenseCollector, render_async_page, render_streaming_response};
-pub use ws::{SinkExt, StreamExt, WebSocket, WebSocketStream, WsMessage};
+pub use ws::{SinkExt, StreamExt, WebSocket, WebSocketStream, WsLimits, WsMessage};
 
 #[cfg(test)]
 mod tests {

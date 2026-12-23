@@ -70,6 +70,8 @@ Three details keep other sites from acting as your signed-in users:
 - **The body must be `application/json`.** Browsers send `text/plain` to other origins without a CORS preflight, and `async-graphql-poem` parses it as JSON.
 - **Subscriptions upgrade through `ctx.upgrade_with_protocols`,** which checks `Origin`. `async-graphql-poem`'s `GraphQLSubscription` endpoint does not.
 
+A subscription result over 4 MiB needs a higher [`WsLimits::max_write_buffer_size`](websockets-and-observability.md#limits-ctxwith_ws_limits).
+
 ## Querying an API
 
 A small helper works in route handlers and in islands. `reqwest` uses `fetch` in the browser, where it needs an absolute URL:

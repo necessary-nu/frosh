@@ -41,6 +41,39 @@ let app = App::<AppState>::new().get("/chat", |ctx| async move {
 
 Frosh answers with the first subprotocol the client lists that your handler supports. If none match, the socket still opens on the server, without a `Sec-WebSocket-Protocol` header.
 
+### Limits (`ctx.with_ws_limits`)
+
+Each socket has two memory limits:
+
+| `WsLimits` field | Default | When it is exceeded |
+| --- | --- | --- |
+| `max_message_size` | 1 MiB | A larger message from the client makes `socket.next()` return an error, and the connection closes when your handler returns. |
+| `max_write_buffer_size` | 4 MiB | `socket.send(...)` returns an error once this much data is waiting for a slow client. A single message you send must fit too. |
+
+The defaults leave room for chat and GraphQL traffic. Change them before you upgrade, with either method:
+
+```rust
+let app = App::<AppState>::new().get("/upload", |ctx| async move {
+    ctx.with_ws_limits(WsLimits {
+        max_message_size: 16 * 1024 * 1024,
+        ..WsLimits::default()
+    })
+    .upgrade(|socket| async move {
+        receive_upload(socket).await;
+    })
+    .await
+});
+```
+
+To change them for every socket in an app, do it in a middleware:
+
+```rust
+let app = App::<AppState>::new()
+    .use_middleware(|ctx| ctx.with_ws_limits(WsLimits { max_message_size: 64 * 1024, ..WsLimits::default() }).next());
+```
+
+`socket.send(...).await` waits while the client is slow. If other tasks queue messages for the socket, use a bounded channel, because these limits do not cover your own queues.
+
 ## OpenTelemetry (`opentelemetry` / `opentelemetry_with`)
 
 Frosh includes OpenTelemetry-compatible HTTP tracing middleware with W3C `traceparent` propagation, configurable sampling, and span recording. It does not export spans: to send them to a collector, pass them to an exporter from a [span sink](#programmatic-configuration--span-sink).

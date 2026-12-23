@@ -34,10 +34,10 @@ pub use frosh_server::{
     OtelConfig, OtelMiddleware, PageRenderer, PlainResponse, RenderOptions, RouteConfig,
     RouteResult, RsxLayoutChain, RsxLayoutFn, SharedMiddleware, SpanRecord, StaticFilesMiddleware,
     SuspenseCollector, TraceContext, TraceSampler, TrailingSlash, WebSocket, WebSocketStream,
-    WsMessage, asset, asset_srcset, content_hash, cors, csp, csrf, ip_filter, middleware_fn,
-    mime_from_path, opentelemetry, opentelemetry_with, poem, render_async_page, render_element,
-    render_page_response, render_streaming_response, rewrite_img_locks, static_files,
-    static_files_embedded, trailing_slashes, with_asset_manifest,
+    WsLimits, WsMessage, asset, asset_srcset, content_hash, cors, csp, csrf, ip_filter,
+    middleware_fn, mime_from_path, opentelemetry, opentelemetry_with, poem, render_async_page,
+    render_element, render_page_response, render_streaming_response, rewrite_img_locks,
+    static_files, static_files_embedded, trailing_slashes, with_asset_manifest,
 };
 
 // [spec:frosh:req:ssr.markdown.optional+1]
@@ -66,9 +66,9 @@ pub mod prelude {
         MiddlewareGroup, Next, NotFoundError, OtelConfig, OtelMiddleware, PageRenderer,
         PlainResponse, RenderOptions, RouteConfig, RouteResult, RsxLayoutChain, RsxLayoutFn,
         SharedMiddleware, SpanRecord, StaticFilesMiddleware, SuspenseCollector, TraceContext,
-        TraceSampler, TrailingSlash, WebSocket, WebSocketStream, WsMessage, asset, asset_srcset,
-        content_hash, cors, csp, csrf, ip_filter, middleware_fn, mime_from_path, opentelemetry,
-        opentelemetry_with, render_async_page, render_element, render_page_response,
+        TraceSampler, TrailingSlash, WebSocket, WebSocketStream, WsLimits, WsMessage, asset,
+        asset_srcset, content_hash, cors, csp, csrf, ip_filter, middleware_fn, mime_from_path,
+        opentelemetry, opentelemetry_with, render_async_page, render_element, render_page_response,
         render_streaming_response, rewrite_img_locks, static_files, static_files_embedded,
         trailing_slashes, with_asset_manifest,
     };

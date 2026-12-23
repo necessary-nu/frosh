@@ -3,13 +3,58 @@ use std::future::Future;
 
 pub use futures_util::{SinkExt, StreamExt};
 use poem::http::{StatusCode, header};
+use poem::web::websocket::WebSocketConfig;
 pub use poem::web::websocket::{Message as WsMessage, WebSocket, WebSocketStream};
 use poem::{FromRequest, IntoResponse, Response};
 
 use crate::context::{Context, RouteResult};
 use crate::security::{CsrfOriginVerified, origin_matches_host};
 
+/// How much memory one socket may use, in bytes. Set it with
+/// [`Context::with_ws_limits`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WsLimits {
+    /// The largest message the client may send. A larger one ends the socket
+    /// with an error. 1 MiB by default.
+    pub max_message_size: usize,
+    /// The most data kept for a client that is slow to read it. Sending fails
+    /// beyond this, so it also caps the size of a message you send. 4 MiB by
+    /// default.
+    pub max_write_buffer_size: usize,
+}
+
+impl Default for WsLimits {
+    fn default() -> Self {
+        Self {
+            max_message_size: 1024 * 1024,
+            max_write_buffer_size: 4 * 1024 * 1024,
+        }
+    }
+}
+
+impl WsLimits {
+    fn config(self) -> WebSocketConfig {
+        let config = WebSocketConfig::default();
+        let write_buffer_size = config.write_buffer_size.min(self.max_write_buffer_size / 2);
+        config
+            .max_message_size(Some(self.max_message_size))
+            .max_frame_size(Some(self.max_message_size))
+            .write_buffer_size(write_buffer_size)
+            // tungstenite panics unless this is above the write buffer size.
+            .max_write_buffer_size(self.max_write_buffer_size.max(write_buffer_size + 1))
+    }
+}
+
 impl<S: Clone + Send + Sync + 'static> Context<S> {
+    /// Replaces the default [`WsLimits`] for this request's socket, whichever
+    /// method upgrades it. A middleware can call this before
+    /// [`Context::next`] to set them for every socket behind it.
+    // [spec:frosh:req:runtime-net.websocket-limits]
+    pub fn with_ws_limits(mut self, limits: WsLimits) -> Self {
+        self.req_mut().extensions_mut().insert(limits);
+        self
+    }
+
     // [spec:frosh:req:runtime-net.websocket-upgrade]
     pub async fn upgrade<F, Fut>(&self, on_upgrade: F) -> RouteResult
     where
@@ -24,6 +69,7 @@ impl<S: Clone + Send + Sync + 'static> Context<S> {
     /// client offers that is in `protocols`. Browsers close a socket whose
     /// offered subprotocols all go unanswered.
     // [spec:frosh:req:runtime-net.websocket-subprotocols]
+    // [spec:frosh:req:runtime-net.websocket-limits]
     pub async fn upgrade_with_protocols<P, F, Fut>(
         &self,
         protocols: P,
@@ -59,8 +105,10 @@ impl<S: Clone + Send + Sync + 'static> Context<S> {
             }
         }
         let ws = WebSocket::from_request_without_body(self.req()).await?;
+        let limits = self.req().extensions().get::<WsLimits>();
         Ok(ws
             .protocols(protocols)
+            .config(limits.copied().unwrap_or_default().config())
             .on_upgrade(on_upgrade)
             .into_response())
     }
@@ -68,17 +116,24 @@ impl<S: Clone + Send + Sync + 'static> Context<S> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
 
     use futures_util::{SinkExt, StreamExt};
     use poem::listener::{Acceptor, Listener, TcpListener};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpStream;
+    use tokio::task::JoinHandle;
 
-    use super::WsMessage;
+    use super::{WebSocketStream, WsLimits, WsMessage};
     use crate::{App, Context, FsRoute, FsRouter, RouteResult};
 
-    async fn handshake(app: App<()>, path: &str, headers: &[(&str, &str)]) -> String {
+    async fn connect(
+        app: App<()>,
+        path: &str,
+        headers: &[(&str, &str)],
+    ) -> (TcpStream, String, JoinHandle<std::io::Result<()>>) {
         let acceptor = TcpListener::bind("127.0.0.1:0")
             .into_acceptor()
             .await
@@ -100,19 +155,41 @@ mod tests {
              Sec-WebSocket-Version: 13\r\n\
              {extra}\r\n"
         );
-        let head = tokio::time::timeout(Duration::from_secs(3), async {
+        let (stream, head) = tokio::time::timeout(Duration::from_secs(3), async {
             let mut stream = TcpStream::connect(addr).await.unwrap();
             stream.write_all(request.as_bytes()).await.unwrap();
             let mut head = Vec::new();
             while !head.ends_with(b"\r\n\r\n") {
                 head.push(stream.read_u8().await.unwrap());
             }
-            String::from_utf8(head).unwrap()
+            (stream, String::from_utf8(head).unwrap())
+        })
+        .await
+        .unwrap();
+        (stream, head, server)
+    }
+
+    async fn handshake(app: App<()>, path: &str, headers: &[(&str, &str)]) -> String {
+        let (_stream, head, server) = connect(app, path, headers).await;
+        server.abort();
+        head
+    }
+
+    /// Sends `frames` over a new socket at `/ws`, then reads until the server
+    /// ends it.
+    async fn exchange(app: App<()>, frames: &[u8]) -> Vec<u8> {
+        let (mut stream, _head, server) = connect(app, "/ws", &[]).await;
+        let mut reply = Vec::new();
+        tokio::time::timeout(Duration::from_secs(30), async {
+            // A server that refuses a message resets the connection while it is
+            // still being sent, so either half may fail here.
+            let _ = stream.write_all(frames).await;
+            let _ = stream.read_to_end(&mut reply).await;
         })
         .await
         .unwrap();
         server.abort();
-        head
+        reply
     }
 
     async fn accept_socket(ctx: Context<()>) -> RouteResult {
@@ -295,11 +372,21 @@ mod tests {
         assert_report(produce().await)
     }
 
-    fn build_masked_text_frame(payload: &[u8]) -> Vec<u8> {
+    const TEXT: u8 = 0x81;
+    const BINARY: u8 = 0x82;
+    const PING: u8 = 0x89;
+    const PONG: u8 = 0x8a;
+
+    fn masked_frame(opcode: u8, payload: &[u8]) -> Vec<u8> {
         let mask = [0x37u8, 0xfa, 0x21, 0x3d];
-        let mut frame = Vec::with_capacity(6 + payload.len());
-        frame.push(0x81);
-        frame.push(0x80 | (payload.len() as u8));
+        let mut frame = Vec::with_capacity(14 + payload.len());
+        frame.push(opcode);
+        if payload.len() < 126 {
+            frame.push(0x80 | payload.len() as u8);
+        } else {
+            frame.push(0x80 | 127);
+            frame.extend_from_slice(&(payload.len() as u64).to_be_bytes());
+        }
         frame.extend_from_slice(&mask);
         for (idx, &byte) in payload.iter().enumerate() {
             frame.push(byte ^ mask[idx % 4]);
@@ -381,7 +468,7 @@ mod tests {
                 .contains("sec-websocket-accept: s3pplmbitxaq9kygzzhzrbk+xoo=")
         );
 
-        let frame = build_masked_text_frame(b"frosh");
+        let frame = masked_frame(TEXT, b"frosh");
         stream.write_all(&frame).await.unwrap();
 
         let mut header = [0u8; 2];
@@ -393,6 +480,168 @@ mod tests {
         assert_eq!(String::from_utf8(payload).unwrap(), "echo:frosh");
 
         server_task.abort();
+    }
+
+    // [spec:frosh:req:runtime-net.websocket-limits/test]
+    #[tokio::test]
+    async fn websocket_limits_apply_to_both_upgrades() -> Result<(), String> {
+        const MIB: usize = 1024 * 1024;
+
+        struct Report {
+            default_largest: Vec<u8>,
+            default_oversized: Vec<u8>,
+            raised: Vec<u8>,
+            lowered_largest: Vec<u8>,
+            lowered_oversized: Vec<u8>,
+            from_middleware: Vec<u8>,
+        }
+
+        async fn reply_with_size(mut socket: WebSocketStream) {
+            if let Some(Ok(WsMessage::Binary(data))) = socket.next().await {
+                let _ = socket.send(WsMessage::Text(data.len().to_string())).await;
+            }
+        }
+
+        async fn produce() -> Report {
+            let defaults = || {
+                App::new().get(
+                    "/ws",
+                    |ctx| async move { ctx.upgrade(reply_with_size).await },
+                )
+            };
+            let raised = App::new().get("/ws", |ctx| async move {
+                ctx.with_ws_limits(WsLimits {
+                    max_message_size: 2 * MIB,
+                    ..WsLimits::default()
+                })
+                .upgrade(reply_with_size)
+                .await
+            });
+            let small = WsLimits {
+                max_message_size: 10,
+                max_write_buffer_size: 16,
+            };
+            let lowered = || {
+                App::new().get("/ws", move |ctx| async move {
+                    ctx.with_ws_limits(small)
+                        .upgrade_with_protocols(["size.v1"], reply_with_size)
+                        .await
+                })
+            };
+            let from_middleware =
+                defaults().use_middleware(move |ctx| ctx.with_ws_limits(small).next());
+            let message = |bytes| masked_frame(BINARY, &vec![0; bytes]);
+            Report {
+                default_largest: exchange(defaults(), &message(MIB)).await,
+                default_oversized: exchange(defaults(), &message(MIB + 1)).await,
+                raised: exchange(raised, &message(MIB + 1)).await,
+                lowered_largest: exchange(lowered(), &message(10)).await,
+                lowered_oversized: exchange(lowered(), &message(11)).await,
+                from_middleware: exchange(from_middleware, &message(11)).await,
+            }
+        }
+
+        fn assert_report(
+            Report {
+                default_largest,
+                default_oversized,
+                raised,
+                lowered_largest,
+                lowered_oversized,
+                from_middleware,
+            }: Report,
+        ) -> Result<(), String> {
+            for (label, reply, size) in [
+                ("1 MiB by default", default_largest, "1048576"),
+                ("over 1 MiB with a raised limit", raised, "1048577"),
+                ("10 bytes with a limit of 10", lowered_largest, "10"),
+            ] {
+                if reply.get(2..) != Some(size.as_bytes()) {
+                    return Err(format!("{label}: expected the size {size}, got {reply:?}"));
+                }
+            }
+            for (label, reply) in [
+                ("over 1 MiB by default", default_oversized),
+                ("11 bytes with a limit of 10", lowered_oversized),
+                ("11 bytes with a limit from middleware", from_middleware),
+            ] {
+                if !reply.is_empty() {
+                    return Err(format!("{label}: expected no reply, got {reply:?}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    // [spec:frosh:req:runtime-net.websocket-limits/test]
+    #[tokio::test]
+    async fn unread_pongs_stop_at_the_write_buffer_limit() -> Result<(), String> {
+        const PINGS: usize = 64 * 1024;
+
+        struct Report {
+            default_write_buffer: usize,
+            pongs: usize,
+        }
+
+        fn app(limits: WsLimits, configured: Arc<AtomicUsize>) -> App<()> {
+            App::new().get("/ws", move |ctx| {
+                let configured = Arc::clone(&configured);
+                async move {
+                    ctx.with_ws_limits(limits)
+                        .upgrade(move |mut socket| async move {
+                            configured.store(
+                                socket.get_config().max_write_buffer_size,
+                                Ordering::Relaxed,
+                            );
+                            while let Some(Ok(WsMessage::Ping(_))) = socket.next().await {}
+                            let _ = socket.flush().await;
+                        })
+                        .await
+                }
+            })
+        }
+
+        async fn produce() -> Report {
+            let end = masked_frame(TEXT, b"end");
+            let default_write_buffer = Arc::new(AtomicUsize::new(0));
+            let defaults = app(WsLimits::default(), Arc::clone(&default_write_buffer));
+            exchange(defaults, &end).await;
+
+            let limits = WsLimits {
+                max_write_buffer_size: 256 * 1024,
+                ..WsLimits::default()
+            };
+            let mut frames = masked_frame(PING, &[0; 125]).repeat(PINGS);
+            frames.extend_from_slice(&end);
+            let reply = exchange(app(limits, Arc::default()), &frames).await;
+            Report {
+                default_write_buffer: default_write_buffer.load(Ordering::Relaxed),
+                pongs: reply.chunks(127).filter(|frame| frame[0] == PONG).count(),
+            }
+        }
+
+        fn assert_report(
+            Report {
+                default_write_buffer,
+                pongs,
+            }: Report,
+        ) -> Result<(), String> {
+            if default_write_buffer != 4 * 1024 * 1024 {
+                return Err(format!(
+                    "expected a default write buffer of 4 MiB, got {default_write_buffer}"
+                ));
+            }
+            if !(1..PINGS).contains(&pongs) {
+                return Err(format!(
+                    "expected some of {PINGS} pongs to be dropped, got {pongs}"
+                ));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
     }
 
     #[test]

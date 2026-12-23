@@ -23,6 +23,15 @@ class MiniNode {
     this.parentNode = null;
     this.textContent = opts.textContent || "";
     this._listeners = new Map();
+    this._removed = false;
+  }
+
+  // A tree a test built and never took apart counts as a document.
+  get isConnected() {
+    for (let cur = this; cur; cur = cur.parentNode) {
+      if (cur._removed || cur.nodeType === 11) return false;
+    }
+    return true;
   }
 
   get parentElement() {
@@ -54,6 +63,7 @@ class MiniNode {
   appendChild(child) {
     if (child.parentNode) child.parentNode.removeChild(child);
     child.parentNode = this;
+    child._removed = false;
     this.childNodes.push(child);
     return child;
   }
@@ -61,6 +71,7 @@ class MiniNode {
   insertBefore(child, refNode) {
     if (child.parentNode) child.parentNode.removeChild(child);
     child.parentNode = this;
+    child._removed = false;
     const idx = refNode ? this.childNodes.indexOf(refNode) : -1;
     if (idx === -1) this.childNodes.push(child);
     else this.childNodes.splice(idx, 0, child);
@@ -72,6 +83,7 @@ class MiniNode {
     if (idx >= 0) {
       this.childNodes.splice(idx, 1);
       child.parentNode = null;
+      child._removed = true;
     }
     return child;
   }
@@ -81,7 +93,9 @@ class MiniNode {
     if (idx === -1) return prev;
     if (next.parentNode) next.parentNode.removeChild(next);
     next.parentNode = this;
+    next._removed = false;
     prev.parentNode = null;
+    prev._removed = true;
     this.childNodes[idx] = next;
     return prev;
   }
@@ -167,6 +181,13 @@ function parseMiniFragment(_doc, html) {
     const children = inner ? [text(inner)] : [];
     nodes.push(el(tag, attrs, children));
   }
+  return inFragment(nodes);
+}
+
+// Parsed nodes have the template's fragment as their parent.
+function inFragment(nodes) {
+  const fragment = new MiniNode(11);
+  for (const node of nodes) fragment.appendChild(node);
   return nodes;
 }
 
@@ -191,12 +212,13 @@ function createMockDoc() {
 }
 
 // [spec:frosh:req:partials.swap-modes-and-head/test]
-// [spec:frosh:req:partials.island-reconciliation/test]
+// [spec:frosh:req:partials.island-reconciliation+1/test]
 test("partial swaps handle replace/append/prepend, head delta, and keyed islands", () => {
   const doc = createMockDoc();
   const keptIsland = el("frosh-island", {
     "data-frosh-island": "Counter",
     "data-frosh-key": "keep-me",
+    "data-frosh-hydrated": "1",
   });
   keptIsland._liveVdomToken = "LIVE_VDOM_1";
   const droppedIsland = el("frosh-island", {
@@ -261,6 +283,103 @@ test("partial swaps handle replace/append/prepend, head delta, and keyed islands
     alertItems.push(n.childNodes[0].textContent);
   }
   assert.deepEqual(alertItems, ["newest", "older"]);
+});
+
+// A live island that records its unmount, as the WASM and JS runtimes leave one.
+function liveIsland(component, key, unmounted, children = []) {
+  const node = el("frosh-island", { "data-frosh-island": component, "data-frosh-hydrated": "1" }, children);
+  if (key) node.setAttribute("data-frosh-key", key);
+  node.__froshCleanup = () => unmounted.push(key || component);
+  return node;
+}
+
+function incomingIsland(component, key, children = []) {
+  return el("frosh-island", { "data-frosh-island": component, "data-frosh-key": key }, children);
+}
+
+// [spec:frosh:req:partials.island-reconciliation+1/test]
+test("a kept island keeps the islands in its slot", () => {
+  const unmounted = [];
+  const nested = liveIsland("Counter", null, unmounted);
+  const shell = liveIsland("SlotShell", "shell", unmounted, [el("div", {}, [nested])]);
+  const banner = liveIsland("Banner", null, unmounted);
+
+  const incomingNested = incomingIsland("Counter", "inner");
+  const { incomingNodes } = reconcileIslands(
+    [shell, banner],
+    inFragment([el("p"), incomingIsland("SlotShell", "shell", [incomingNested])]),
+  );
+  assert.equal(incomingNodes[1], shell);
+  assert.equal(nested.parentNode.parentNode, shell);
+  assert.deepEqual(unmounted, ["Banner"]);
+});
+
+// [spec:frosh:req:partials.island-reconciliation+1/test]
+test("a key matches one live island of the same component", () => {
+  const unmounted = [];
+  const counter = liveIsland("Counter", "panel", unmounted);
+  const chart = liveIsland("Chart", "row", unmounted);
+  const pending = incomingIsland("Counter", "late");
+
+  const clock = incomingIsland("Clock", "panel");
+  const rows = [incomingIsland("Chart", "row"), incomingIsland("Chart", "row")];
+  const late = incomingIsland("Counter", "late");
+  const { incomingNodes, preserved } = reconcileIslands(
+    [counter, chart, pending],
+    inFragment([clock, ...rows, late]),
+  );
+  assert.deepEqual(incomingNodes, [clock, chart, rows[1], late]);
+  assert.deepEqual([...preserved], [chart]);
+  assert.deepEqual(unmounted, ["panel"]);
+});
+
+// [spec:frosh:req:partials.island-reconciliation+1/test]
+test("a js island is not left mounted once its page is gone", async () => {
+  const log = [];
+  const island = (id, name) =>
+    el("frosh-js-island", { "data-frosh-js-island": name, "data-frosh-js-id": id });
+  const slowModule = island("0", "SlowModule");
+  const slowMount = island("1", "SlowMount");
+  const kept = island("2", "Kept");
+  const page = el("div", {}, [slowModule, slowMount, kept]);
+  const state = {
+    js_islands: ["SlowModule", "SlowMount", "Kept"].map((module, id) => ({ id, module, props: {} })),
+  };
+  let loadModule;
+  let finishMount;
+  const modules = {
+    SlowModule: { mount: () => log.push("SlowModule mounted") },
+    SlowMount: {
+      mount: () => {
+        log.push("SlowMount mounted");
+        return new Promise((resolve) => {
+          finishMount = () => resolve(() => log.push("SlowMount cleaned up"));
+        });
+      },
+    },
+    Kept: { mount: () => () => log.push("Kept cleaned up") },
+  };
+  const hydrating = hydrateJsIslands(page, state, null, {
+    env: { __froshJsManifest: { SlowModule: "/SlowModule", SlowMount: "/SlowMount", Kept: "/Kept" } },
+    importer: (url) => {
+      const mod = modules[url.slice(1)];
+      if (mod !== modules.SlowModule) return mod;
+      return new Promise((resolve) => {
+        loadModule = () => resolve(mod);
+      });
+    },
+  });
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+  await settle();
+  page.removeChild(slowModule);
+  loadModule();
+  await settle();
+  page.removeChild(slowMount);
+  finishMount();
+
+  assert.equal(await hydrating, 1);
+  assert.deepEqual(log, ["SlowMount mounted", "SlowMount cleaned up"]);
+  assert.equal(typeof kept.__froshCleanup, "function");
 });
 
 // [spec:frosh:req:partials.client-nav/test]

@@ -30,12 +30,15 @@
 > `prepend` mode, apply `<Head>` delta updates to `document.head`, and
 > boot newly inserted `<frosh-island>` elements.
 
-> [spec:frosh:req:partials.island-reconciliation]
-> When a partial swap replaces a region containing a live `<frosh-island>`
-> whose `data-frosh-key` matches an island in the incoming region, the
-> client runtime MUST preserve the existing DOM node and hydrated Dioxus
-> `VirtualDom` instance across the swap and MUST cleanly unmount islands
-> removed by the swap.
+> [spec:frosh:req:partials.island-reconciliation+1]
+> When a partial swap replaces a region containing a live island, Rust or
+> JavaScript, whose component and `data-frosh-key` match an island in the
+> incoming region, the client runtime MUST preserve the existing DOM node
+> and its mounted instance across the swap, together with the islands in
+> its slot. The same key on another component is no match, and one live
+> island MUST NOT stand in for two incoming ones. The runtime MUST cleanly
+> unmount islands removed by the swap, and MUST NOT leave a JavaScript
+> island mounted whose element a swap removed while it was loading.
 
 > [spec:frosh:req:partials.f-partial-and-transitions]
 > Links and forms declaring `f-partial="<url>"` MUST fetch partial

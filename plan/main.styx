@@ -2068,12 +2068,27 @@ children (
                 id partials.keyed-islands
                 title "Preserve keyed islands and clean up the rest on a swap"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-23T17:07:03.118222Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "High severity.\njs/runtime.js reconcileIslands:\n1) a keyed island directly inside a replace Partial is recreated on a swap (6 went back to 5), and its JS cleanup never runs, so mounts pile up. It is kept only when wrapped in another element;\n2) an island inside a preserved keyed island's slot stops responding;\n3) keys match across different components: a keyed Counter stayed when the server sent another island under that key;\n4) a JS island whose module loads after its page was left is still mounted, on a detached element.\nSuspected: preserved islands ignore changed props. Rule: partials.island-reconciliation."
+                    }
+
+                    {
+                        at 2026-12-23T17:10:56.618903Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan worktree)"
+                    }
+
+                    {
+                        at 2026-12-23T17:38:17.375564Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

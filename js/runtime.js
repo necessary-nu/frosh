@@ -206,77 +206,87 @@ function applyHeadDelta(doc, headDeltaHtml, parseFragment) {
   }
 }
 
+const ANY_ISLAND = "[data-frosh-island], [data-frosh-js-island]";
+
 function isAnyIsland(el) {
   return Boolean(el.getAttribute("data-frosh-island") || el.getAttribute("data-frosh-js-island"));
 }
 
-function collectKeyedIslands(nodes) {
-  const byKey = new Map();
-  const all = [];
+function collectIslands(nodes) {
+  const islands = [];
   for (const node of nodes) {
     if (node.nodeType !== 1) continue;
-    if (isAnyIsland(node)) {
-      all.push(node);
-      const key = node.getAttribute("data-frosh-key");
-      if (key) byKey.set(key, node);
-    }
-    if (typeof node.querySelectorAll === "function") {
-      for (const child of node.querySelectorAll("[data-frosh-island], [data-frosh-js-island]")) {
-        all.push(child);
-        const key = child.getAttribute("data-frosh-key");
-        if (key) byKey.set(key, child);
-      }
-    }
+    if (isAnyIsland(node)) islands.push(node);
+    islands.push(...node.querySelectorAll(ANY_ISLAND));
   }
-  return { byKey, all };
+  return islands;
 }
 
-// [spec:frosh:req:partials.island-reconciliation]
+function isMounted(island) {
+  return (
+    island.getAttribute("data-frosh-hydrated") === "1" ||
+    island.getAttribute("data-frosh-js-hydrated") === "1"
+  );
+}
+
+// A key tells instances of one component apart. Two components may share one.
+function islandIdentity(island) {
+  const key = island.getAttribute("data-frosh-key");
+  if (!key) return null;
+  return JSON.stringify([
+    island.getAttribute("data-frosh-island"),
+    island.getAttribute("data-frosh-js-island"),
+    island.getAttribute("data-frosh-js-export") ?? "default",
+    key,
+  ]);
+}
+
+function isWithin(node, containers) {
+  for (let cur = node; cur; cur = cur.parentNode) {
+    if (containers.has(cur)) return true;
+  }
+  return false;
+}
+
+// [spec:frosh:req:partials.island-reconciliation+1]
 export function reconcileIslands(oldNodes, incomingNodes, hooks = {}) {
-  const { byKey: liveByKey, all: liveAll } = collectKeyedIslands(oldNodes);
-  const preserved = new Set();
+  const oldIslands = collectIslands(oldNodes);
+  const liveByIdentity = new Map();
+  for (const island of oldIslands) {
+    const identity = isMounted(island) ? islandIdentity(island) : null;
+    if (identity && !liveByIdentity.has(identity)) liveByIdentity.set(identity, island);
+  }
 
-  const walkIncoming = (nodes) => {
-    for (let i = 0; i < nodes.length; i += 1) {
-      const node = nodes[i];
-      if (node.nodeType !== 1) continue;
-      const isIsland = isAnyIsland(node);
-      const key = node.getAttribute("data-frosh-key");
-      if (isIsland && key && liveByKey.has(key)) {
-        const liveEl = liveByKey.get(key);
-        preserved.add(liveEl);
-        if (node.parentNode) {
-          node.parentNode.replaceChild(liveEl, node);
-        } else {
-          nodes[i] = liveEl;
-        }
-        continue;
+  const replacements = new Map();
+  for (const island of collectIslands(incomingNodes)) {
+    const identity = islandIdentity(island);
+    const live = liveByIdentity.get(identity);
+    if (!live || isWithin(island, replacements)) continue;
+    liveByIdentity.delete(identity);
+    replacements.set(island, live);
+    island.parentNode?.replaceChild(live, island);
+  }
+
+  const preserved = new Set(replacements.values());
+  for (const oldIsland of oldIslands) {
+    if (isWithin(oldIsland, preserved)) continue;
+    if (typeof oldIsland.__froshCleanup === "function") {
+      try {
+        oldIsland.__froshCleanup();
+      } catch {
+        // isolate cleanup errors during swap
       }
-      if (node.childNodes && node.childNodes.length > 0) {
-        walkIncoming(node.childNodes);
-      }
+      oldIsland.__froshCleanup = null;
     }
-  };
-
-  walkIncoming(incomingNodes);
-
-  for (const oldIsland of liveAll) {
-    if (!preserved.has(oldIsland)) {
-      if (typeof oldIsland.__froshCleanup === "function") {
-        try {
-          oldIsland.__froshCleanup();
-        } catch {
-          // isolate cleanup errors during swap
-        }
-        oldIsland.__froshCleanup = null;
-      }
-      if (typeof hooks.unmountIsland === "function") {
-        hooks.unmountIsland(oldIsland);
-      }
+    if (typeof hooks.unmountIsland === "function") {
+      hooks.unmountIsland(oldIsland);
     }
   }
 
-  return { incomingNodes, preserved };
+  return {
+    incomingNodes: incomingNodes.map((node) => replacements.get(node) ?? node),
+    preserved,
+  };
 }
 
 function findPartialRanges(doc) {
@@ -943,6 +953,7 @@ export async function hydrateJsIslands(root, state = null, manifest = null, opti
   let mountedCount = 0;
   for (let i = 0; i < pending.length; i += 1) {
     const { el, instance } = pending[i];
+    if (el.isConnected === false) continue;
     const mod = modules[i];
     const exportName = instance.export || el.getAttribute("data-frosh-js-export") || "default";
     const ownMount = Object.hasOwn(mod, "mount") ? mod.mount : undefined;
@@ -964,6 +975,11 @@ export async function hydrateJsIslands(root, state = null, manifest = null, opti
       resolveSignals: (props) => hub.resolveProps(props),
     };
     const cleanup = await entryFn(el, instance.props || {}, ctx);
+    // A swap that dropped the element while it was mounting found no cleanup to run.
+    if (el.isConnected === false) {
+      if (typeof cleanup === "function") cleanup();
+      continue;
+    }
     if (typeof cleanup === "function") el.__froshCleanup = cleanup;
     el.setAttribute("data-frosh-js-hydrated", "1");
     mountedCount += 1;

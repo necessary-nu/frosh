@@ -298,6 +298,28 @@ try {
   await click('#late [data-frosh-island="SignalTrigger"] button');
   await waitForText('[data-frosh-island="SignalTrigger"] button', "Bump (3)", "late island updates the shell's");
 
+  // 9. A swap keeps keyed islands, their slots included, and replaces the rest
+  await cdp.send("Page.navigate", { url: `${BASE_URL}/swap?page=1` });
+  await cdp.waitFor(
+    `document.querySelectorAll('[data-frosh-hydrated="1"]').length === 4 && window.__liveProbes === 1`,
+    "swap page hydration",
+  );
+  const kept = '[data-frosh-key="kept"] button';
+  const keptNested = '[data-frosh-key="kept-shell"] [data-frosh-island="Counter"] button';
+  await click(kept);
+  await click(keptNested);
+  await waitForText(kept, "Count: 6", "kept island increment");
+  await waitForText(keptNested, "Count: 12", "kept slot island increment");
+  await click("#swap-2");
+  await waitForText("#swap-page", "page 2", "swap to page 2");
+  await click(kept);
+  await click(keptNested);
+  await waitForText(kept, "Count: 7", "kept island after the swap");
+  await waitForText(keptNested, "Count: 13", "kept slot island after the swap");
+  assert.equal(await buttonText('[data-frosh-key="panel"] button'), "Bump (20)", "a key belongs to a component");
+  assert.equal(await cdp.eval(`document.querySelector('[data-frosh-key="kept-probe"]').textContent`), "probe 1");
+  assert.equal(await cdp.eval(`window.__liveProbes`), 1);
+
   assert.deepEqual(errors, [], `Browser reported errors:\n${errors.join("\n")}`);
   console.log("ALL HEADLESS CHROME E2E CHECKS PASSED!");
   cdp.ws.close();

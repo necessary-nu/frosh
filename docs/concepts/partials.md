@@ -69,7 +69,13 @@ Frosh automatically sets `Vary: Frosh-Partial` on rendered HTML responses so CDN
 
 ## Keyed Island State Preservation
 
-When a `<Partial>` swap updates a region containing islands with a matching `frosh_key` (Rust `#[island]`) or `island_key` (`<JsIsland>`), Frosh preserves the existing hydrated island instance and its client state instead of remounting it from scratch. Newly inserted islands are hydrated automatically via `window.__froshHydrateRoot` / `hydrateJsIslands`, and removed JS islands have their cleanup functions invoked.
+When a `<Partial>` swap updates a region containing islands with a matching `frosh_key` (Rust `#[island]`) or `island_key` (`<JsIsland>`), Frosh preserves the existing hydrated island instance and its client state instead of remounting it from scratch. Newly inserted islands are hydrated automatically via `window.__froshHydrateRoot` / `hydrateJsIslands`, and removed islands are unmounted, which runs a JS island's cleanup function.
+
+An island matches when both its key and its component (for a JS island, its module and export) are the same. A preserved island keeps the props and slot content it was mounted with, whatever the new response holds. When new props should give a new island, make them part of the key:
+
+```rust
+UserCard { user: user.clone(), frosh_key: format!("user-{}", user.id) }
+```
 
 ## Active Link Attributes
 

@@ -201,6 +201,32 @@ pub fn build_kitchen_sink_app(
                 }
             })
         })
+        .get("/swap", |ctx| async move {
+            let page = ctx.query_param("page").unwrap_or_else(|| "1".to_owned());
+            ctx.render(rsx! {
+                nav { "f-client-nav": "true",
+                    a { id: "swap-2", href: "/swap?page=2", "Page 2" }
+                }
+                Partial { name: "swap",
+                    p { id: "swap-page", "page {page}" }
+                    Counter { initial: 5, frosh_key: "kept".to_owned() }
+                    SlotShell {
+                        heading: "Kept".to_owned(),
+                        frosh_key: "kept-shell".to_owned(),
+                        body: Slot::from_element(rsx! { Counter { initial: 11 } }),
+                    }
+                    JsIsland { module: "/probe-island.js", island_key: "kept-probe".to_owned() }
+                    if page == "1" {
+                        Counter { initial: 1, frosh_key: "panel".to_owned() }
+                    } else {
+                        SignalTrigger {
+                            shared: IslandSignal::named("swap_panel", 20i32),
+                            frosh_key: "panel".to_owned(),
+                        }
+                    }
+                }
+            })
+        })
         .get("/redirect-check", |ctx| async move {
             ctx.redirect("//evil.example/bounce", StatusCode::FOUND)
         })
@@ -266,6 +292,41 @@ mod tests {
             }
             if !partial.contains(r#""props":{"initial":42}"#) {
                 return Err(format!("the partial lost its island props: {partial}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    #[tokio::test]
+    async fn swap_page_repeats_its_keys() -> Result<(), String> {
+        struct Report {
+            first: String,
+            second: String,
+        }
+
+        async fn produce() -> Report {
+            let client = build_kitchen_sink_app(Path::new("static"), None, None).test_client();
+            let mut pages = Vec::new();
+            for url in ["/swap", "/swap?page=2"] {
+                let page = client.get(url).header("frosh-partial", "true").send().await;
+                pages.push(page.0.into_body().into_string().await.unwrap());
+            }
+            let second = pages.pop().unwrap();
+            let first = pages.pop().unwrap();
+            Report { first, second }
+        }
+
+        fn assert_report(Report { first, second }: Report) -> Result<(), String> {
+            for key in ["kept", "kept-shell", "kept-probe", "panel"] {
+                let attr = format!("data-frosh-key=\"{key}\"");
+                if !first.contains(&attr) || !second.contains(&attr) {
+                    return Err(format!("both pages need {key}: {first} {second}"));
+                }
+            }
+            if first.contains("SignalTrigger") || !second.contains("SignalTrigger") {
+                return Err("the panel key must change its component".to_owned());
             }
             Ok(())
         }

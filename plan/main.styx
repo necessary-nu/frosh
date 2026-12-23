@@ -922,12 +922,22 @@ children (
                 id ssr.nested-boundaries
                 title "Resolve or refuse a boundary created inside another boundary"
                 kind @fix
+                implements {
+                    main ([spec:frosh:req:ssr.nested-boundaries])
+                }
                 log (
                     {
                         at 2026-12-23T18:29:42.994021Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Medium severity. Not confirmed: found by reading. SuspenseCollector is cheap to clone into a boundary's future, but the pending list is taken once, so a boundary created there keeps its fallback for ever without a message. Collect boundaries until none are left, or make it impossible to create one late."
+                    }
+
+                    {
+                        at 2026-12-23T19:10:04.80034Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
                     }
                 )
             }

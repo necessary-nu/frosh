@@ -1,8 +1,8 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::io;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use dioxus::prelude::*;
 use frosh_core::head::extract_head_templates;
@@ -37,53 +37,100 @@ enum BoundaryPlaceholder {
     Marker,
 }
 
+#[derive(Default)]
+struct Boundaries {
+    next_id: usize,
+    pending: Vec<PendingBoundary>,
+    is_closed: bool,
+}
+
+/// Creates a page's boundaries. A boundary's future may use a clone of it to
+/// create further ones in the content it resolves to.
 #[derive(Clone, Default)]
 pub struct SuspenseCollector {
-    pending: Arc<Mutex<Vec<PendingBoundary>>>,
+    boundaries: Arc<Mutex<Boundaries>>,
     placeholder: BoundaryPlaceholder,
 }
 
 impl SuspenseCollector {
     // [spec:frosh:req:ssr.streaming-suspense]
+    // [spec:frosh:req:ssr.nested-boundaries]
     pub fn boundary<Fut>(&self, fallback: Element, task: Fut) -> Element
     where
         Fut: Future<Output = Element> + Send + 'static,
     {
-        let mut guard = self.pending.lock().unwrap_or_else(|e| e.into_inner());
-        let id = guard.len();
-        guard.push(PendingBoundary {
-            id,
-            future: Box::pin(task),
-        });
-        drop(guard);
+        let mut boundaries = self.lock();
+        let id = boundaries.next_id;
+        boundaries.next_id += 1;
+        if boundaries.is_closed {
+            tracing::error!(
+                "a boundary was created after its page was sent, so it keeps its fallback"
+            );
+        } else {
+            boundaries.pending.push(PendingBoundary {
+                id,
+                future: Box::pin(task),
+            });
+        }
+        drop(boundaries);
 
-        let fallback_html = render_element(fallback);
         match self.placeholder {
-            BoundaryPlaceholder::Marker => {
-                let end = boundary_end_marker(id);
-                rsx! {
-                    div {
-                        "data-frosh-boundary": "{id}",
-                        dangerous_inner_html: "{fallback_html}{end}",
-                    }
+            BoundaryPlaceholder::Marker => rsx! {
+                div {
+                    "data-frosh-boundary": "{id}",
+                    {fallback}
+                    template { "data-frosh-boundary-end": "{id}" }
                 }
-            }
-            BoundaryPlaceholder::Fallback => {
-                let dom_id = format!("__frosh_s_{id}");
-                rsx! {
-                    div {
-                        id: "{dom_id}",
-                        "data-frosh-suspense": "{id}",
-                        dangerous_inner_html: "{fallback_html}",
-                    }
+            },
+            BoundaryPlaceholder::Fallback => rsx! {
+                div {
+                    id: "__frosh_s_{id}",
+                    "data-frosh-suspense": "{id}",
+                    {fallback}
                 }
-            }
+            },
         }
     }
 
-    fn take_pending(&self) -> Vec<PendingBoundary> {
-        let mut guard = self.pending.lock().unwrap_or_else(|e| e.into_inner());
-        std::mem::take(&mut *guard)
+    fn lock(&self) -> MutexGuard<'_, Boundaries> {
+        self.boundaries.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Takes the boundaries that have a placeholder in `html`. The others wait
+    /// for the content that will hold theirs.
+    // [spec:frosh:req:ssr.html-scanning]
+    fn take_placed<'a>(&self, html: impl IntoIterator<Item = &'a str>) -> Vec<PendingBoundary> {
+        let mut boundaries = self.lock();
+        if boundaries.pending.is_empty() {
+            return Vec::new();
+        }
+        let attr = match self.placeholder {
+            BoundaryPlaceholder::Marker => "data-frosh-boundary",
+            BoundaryPlaceholder::Fallback => "data-frosh-suspense",
+        };
+        let placed_ids: HashSet<usize> = html
+            .into_iter()
+            .flat_map(Tokens::new)
+            .filter_map(|token| match token {
+                Token::Open(tag) => marked_id(tag, attr),
+                _ => None,
+            })
+            .collect();
+        let (placed, waiting) = std::mem::take(&mut boundaries.pending)
+            .into_iter()
+            .partition(|boundary| placed_ids.contains(&boundary.id));
+        boundaries.pending = waiting;
+        placed
+    }
+
+    /// Refuses further boundaries and drops the pending ones, whose futures
+    /// can own a clone of this collector and so keep each other alive.
+    fn close(&self) {
+        let mut boundaries = self.lock();
+        boundaries.is_closed = true;
+        let pending = std::mem::take(&mut boundaries.pending);
+        drop(boundaries);
+        drop(pending);
     }
 }
 
@@ -101,26 +148,52 @@ where
     render_page_with_assets(element, layouts, assets, options)
 }
 
-/// Resolves a page's boundaries concurrently, in completion order. Dropping it
-/// aborts the ones still running.
+/// Resolves a page's boundaries concurrently, in completion order. Those in a
+/// boundary's content follow it. Dropping it aborts the ones still running.
 struct BoundaryRenders {
+    collector: SuspenseCollector,
     tasks: JoinSet<(usize, CollectedRender)>,
+    next_ids: Arc<Mutex<IslandIds>>,
+    assets: AssetManifest,
+    current_path: Option<String>,
+}
+
+impl Drop for BoundaryRenders {
+    fn drop(&mut self) {
+        self.collector.close();
+    }
 }
 
 impl BoundaryRenders {
-    fn spawn(
-        pending: Vec<PendingBoundary>,
-        first_ids: IslandIds,
+    fn new(
+        placeholder: BoundaryPlaceholder,
         assets: &AssetManifest,
         current_path: Option<&str>,
     ) -> Self {
-        let next_ids = Arc::new(Mutex::new(first_ids));
-        let mut tasks = JoinSet::new();
-        for boundary in pending {
-            let next_ids = Arc::clone(&next_ids);
-            let assets = assets.clone();
-            let current_path = current_path.map(ToOwned::to_owned);
-            tasks.spawn(async move {
+        Self {
+            collector: SuspenseCollector {
+                placeholder,
+                ..SuspenseCollector::default()
+            },
+            tasks: JoinSet::new(),
+            next_ids: Arc::default(),
+            assets: assets.clone(),
+            current_path: current_path.map(ToOwned::to_owned),
+        }
+    }
+
+    fn start<'a>(&mut self, shell: impl IntoIterator<Item = &'a str>, first_ids: IslandIds) {
+        self.next_ids = Arc::new(Mutex::new(first_ids));
+        self.start_placed(shell);
+    }
+
+    // [spec:frosh:req:ssr.nested-boundaries]
+    fn start_placed<'a>(&mut self, html: impl IntoIterator<Item = &'a str>) {
+        for boundary in self.collector.take_placed(html) {
+            let next_ids = Arc::clone(&self.next_ids);
+            let assets = self.assets.clone();
+            let current_path = self.current_path.clone();
+            self.tasks.spawn(async move {
                 let element = boundary.future.await;
                 let mut next_ids = next_ids.lock().unwrap_or_else(|e| e.into_inner());
                 let rendered =
@@ -129,7 +202,6 @@ impl BoundaryRenders {
                 (boundary.id, rendered)
             });
         }
-        Self { tasks }
     }
 
     async fn next(&mut self) -> Option<(usize, CollectedRender)> {
@@ -139,45 +211,69 @@ impl BoundaryRenders {
                     "a component in a streamed boundary suspended, so the boundary keeps its \
                      fallback: await the data in the boundary's future"
                 ),
-                Ok(rendered) => return Some(rendered),
+                Ok((id, rendered)) => {
+                    self.start_placed(html_parts(&rendered));
+                    return Some((id, rendered));
+                }
                 Err(err) => tracing::error!("a streamed boundary failed to render: {err}"),
             }
         }
     }
 }
 
-fn boundary_end_marker(id: usize) -> String {
-    format!("<template data-frosh-boundary-end=\"{id}\"></template>")
+/// The content of a render and of the slots in it, which it keeps apart.
+fn html_parts(rendered: &CollectedRender) -> impl Iterator<Item = &str> {
+    let slots = rendered.slots.iter().map(|slot| slot.html.as_str());
+    std::iter::once(rendered.html.as_str()).chain(slots)
 }
 
-fn find_marked<'a>(tokens: &mut Tokens<'a>, attr: &str, id: &str) -> Option<Tag<'a>> {
-    tokens.find_map(|token| match token {
-        Token::Open(tag) if tag.attr(attr).is_some_and(|attr| attr.value == id) => Some(tag),
+fn marked_id(tag: Tag<'_>, attr: &str) -> Option<usize> {
+    tag.attr(attr)?.value.parse().ok()
+}
+
+/// The end of the placeholder of boundary `id`, whose start tag was just read.
+fn placeholder_end(tokens: &mut Tokens<'_>, id: usize) -> Option<usize> {
+    let marker = tokens.find_map(|token| match token {
+        Token::Open(tag) if marked_id(tag, "data-frosh-boundary-end") == Some(id) => Some(tag),
         _ => None,
-    })
+    })?;
+    tokens.take_if_childless(marker)?;
+    match tokens.next()? {
+        Token::Close(close) => Some(close.end),
+        _ => None,
+    }
 }
 
-/// Puts a boundary's content in place of each of its placeholders. One that
-/// never resolved keeps its fallback.
+/// Puts the boundaries' content in place of their placeholders, also where one
+/// boundary's content holds another's placeholder. One that never resolved
+/// keeps its fallback.
 // [spec:frosh:req:ssr.streaming-late-content]
+// [spec:frosh:req:ssr.nested-boundaries]
 // [spec:frosh:req:ssr.html-scanning]
-fn resolve_placeholders(html: String, id: usize, resolved: Option<&str>) -> String {
-    let id = id.to_string();
-    let mut edits = Edits::new(&html);
-    let mut tokens = Tokens::new(&html);
-    while let Some(open) = find_marked(&mut tokens, "data-frosh-boundary", &id)
-        && let Some(end) = find_marked(&mut tokens, "data-frosh-boundary-end", &id)
-        && let Some(end_marker) = tokens.take_if_childless(end)
-        && let Some(Token::Close(close)) = tokens.next()
-    {
-        if let Some(resolved) = resolved {
-            edits.replace(open.start..close.end).push_str(resolved);
-        } else {
-            edits.replace(open.start..open.end).push_str("<div>");
-            edits.replace(end_marker);
+fn resolve_placeholders(html: &str, resolved: &HashMap<usize, String>) -> String {
+    let mut edits = Edits::new(html);
+    let mut tokens = Tokens::new(html);
+    while let Some(token) = tokens.next() {
+        let Token::Open(tag) = token else {
+            continue;
+        };
+        if let Some(id) = marked_id(tag, "data-frosh-boundary") {
+            if let Some(content) = resolved.get(&id) {
+                let Some(end) = placeholder_end(&mut tokens, id) else {
+                    break;
+                };
+                let content = resolve_placeholders(content, resolved);
+                edits.replace(tag.start..end).push_str(&content);
+            } else {
+                edits.replace(tag.start..tag.end).push_str("<div>");
+            }
+        } else if marked_id(tag, "data-frosh-boundary-end").is_some()
+            && let Some(marker) = tokens.take_if_childless(tag)
+        {
+            edits.replace(marker);
         }
     }
-    edits.finish().unwrap_or(html)
+    edits.finish().unwrap_or_else(|| html.to_owned())
 }
 
 fn extend_state(page: &mut FroshPageState, part: FroshPageState) {
@@ -233,24 +329,23 @@ pub fn render_streaming_response<F>(
 where
     F: FnOnce(&SuspenseCollector) -> Element,
 {
-    let collector = SuspenseCollector::default();
     let boot = resolve_client_boot(&options, assets);
-    let shell = compose_page(|| build_shell(&collector), layouts, assets, &options);
+    let mut renders = BoundaryRenders::new(
+        BoundaryPlaceholder::Fallback,
+        assets,
+        options.current_path.as_deref(),
+    );
+    let build_shell = || build_shell(&renders.collector);
+    let shell = compose_page(build_shell, layouts, assets, &options);
     if shell.suspended {
         return suspended_response(&options);
     }
-    let pending = collector.take_pending();
-    if pending.is_empty() {
+    renders.start([shell.html.as_str()], shell.next_ids);
+    if renders.tasks.is_empty() {
         let html = shell.into_html(boot.as_deref(), &options, ScriptTiming::AfterDocument);
         return html_response(&options, html);
     }
 
-    let renders = BoundaryRenders::spawn(
-        pending,
-        shell.next_ids,
-        assets,
-        options.current_path.as_deref(),
-    );
     let has_client_nav = shell.has_client_nav;
     let has_islands = !shell.state.islands.is_empty();
     let shell_html = shell.into_html(boot.as_deref(), &options, ScriptTiming::Immediate);
@@ -327,24 +422,18 @@ pub(crate) fn render_streamed_partial_response<F>(
 where
     F: FnOnce(&SuspenseCollector) -> Element,
 {
-    let collector = SuspenseCollector {
-        placeholder: BoundaryPlaceholder::Marker,
-        ..SuspenseCollector::default()
-    };
+    let mut renders = BoundaryRenders::new(
+        BoundaryPlaceholder::Marker,
+        assets,
+        options.current_path.as_deref(),
+    );
     let shell = with_asset_manifest(assets, || {
-        collect_islands(|| render_element(build_shell(&collector)))
+        collect_islands(|| render_element(build_shell(&renders.collector)))
     });
     if shell.suspended {
         return suspended_response(&options);
     }
-    let pending = collector.take_pending();
-    let boundary_ids = 0..pending.len();
-    let mut renders = BoundaryRenders::spawn(
-        pending,
-        shell.next_ids,
-        assets,
-        options.current_path.as_deref(),
-    );
+    renders.start(html_parts(&shell), shell.next_ids);
     let layouts = layouts.clone();
     let assets = assets.clone();
     let body_options = options.clone();
@@ -356,14 +445,9 @@ where
             page.slots.extend(rendered.slots);
             resolved.insert(id, rendered.html);
         }
-        // A boundary's content can hold the placeholder of an earlier one, by
-        // way of a slot, so the later ones go first.
-        for id in boundary_ids.rev() {
-            let html = resolved.get(&id).map(String::as_str);
-            page.html = resolve_placeholders(page.html, id, html);
-            for slot in &mut page.slots {
-                slot.html = resolve_placeholders(std::mem::take(&mut slot.html), id, html);
-            }
+        page.html = resolve_placeholders(&page.html, &resolved);
+        for slot in &mut page.slots {
+            slot.html = resolve_placeholders(&slot.html, &resolved);
         }
         let html = render_partial_html(page, &layouts, &assets, &body_options);
         Ok::<_, io::Error>(html)
@@ -826,6 +910,180 @@ mod tests {
             }
             if !awaited.contains("frosh_hydrate_document();") {
                 return Err(format!("an awaited page lacks its boot script: {awaited}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    // [spec:frosh:req:ssr.nested-boundaries/test]
+    #[tokio::test]
+    async fn boundaries_inside_boundaries_resolve() -> Result<(), String> {
+        struct Report {
+            page: String,
+            partial: String,
+        }
+
+        async fn produce() -> Report {
+            let client = App::<()>::new()
+                .compression(false)
+                .asset_manifest(boot_manifest())
+                .get("/stream", |ctx| async move {
+                    ctx.render_stream(|suspense| {
+                        let nested = suspense.clone();
+                        let outer = suspense.boundary(rsx! { i { "outer wait" } }, async move {
+                            let fallback = rsx! { ProbeIsland { label: "inner wait" } };
+                            let shared = frosh_core::Slot::from_element(rsx! {
+                                ProbeIsland { label: "shared" }
+                            });
+                            let inner_slot = shared.clone();
+                            let deeper = nested.clone();
+                            let inner = nested.boundary(fallback, async move {
+                                let deepest =
+                                    deeper.boundary(rsx! { i { "deepest wait" } }, async {
+                                        rsx! { ProbeIsland { label: "deepest" } }
+                                    });
+                                rsx! { ProbeIsland { label: "inner", slot: inner_slot } {deepest} }
+                            });
+                            let slot = frosh_core::Slot::from_element(inner);
+                            // `sibling` ends while this boundary holds the
+                            // placeholder of the one it has made.
+                            tokio::time::sleep(Duration::from_millis(60)).await;
+                            rsx! { b { "outer" } frosh_core::SlotView { slot }
+                            frosh_core::SlotView { slot: shared } }
+                        });
+                        let sibling = suspense.boundary(rsx! { i { "sibling wait" } }, async {
+                            tokio::time::sleep(Duration::from_millis(20)).await;
+                            rsx! { b { "sibling" } }
+                        });
+                        rsx! {
+                            ProbeIsland { label: "shell" }
+                            frosh_core::Partial { name: "feed", {outer} {sibling} }
+                        }
+                    })
+                })
+                .test_client();
+            let page = client.get("/stream").send().await;
+            let partial = client
+                .get("/stream")
+                .header("Frosh-Partial", "true")
+                .send()
+                .await;
+            Report {
+                page: page.0.into_body().into_string().await.unwrap(),
+                partial: partial.0.into_body().into_string().await.unwrap(),
+            }
+        }
+
+        fn assert_report(Report { page, partial }: Report) -> Result<(), String> {
+            let mut rest = page.as_str();
+            for content in ["<b>sibling</b>", "<b>outer</b>", "inner", "deepest"] {
+                let label = format!(r#"\"label\":\"{content}\""#);
+                let content = if content.contains('<') {
+                    content
+                } else {
+                    &label
+                };
+                let Some((_, after)) = rest.split_once(content) else {
+                    return Err(format!("{content} is missing or out of order: {page}"));
+                };
+                rest = after;
+            }
+            for id in 0..4 {
+                let placeholder = format!("id=\"__frosh_s_{id}\"");
+                let content = format!("<template id=\"__frosh_r_{id}\">");
+                match (page.find(&placeholder), page.find(&content)) {
+                    (Some(placeholder), Some(content)) if placeholder < content => {}
+                    found => return Err(format!("boundary {id} is misplaced {found:?}: {page}")),
+                }
+            }
+            // Both parts that show the shared slot have to list its island.
+            for (label, parts) in [
+                ("shell", 1),
+                ("inner wait", 1),
+                ("inner", 1),
+                ("deepest", 1),
+                ("shared", 2),
+            ] {
+                let props = [
+                    format!(r#""props":{{"label":"{label}"}}"#),
+                    format!(r#"\"props\":{{\"label\":\"{label}\"}}"#),
+                ];
+                let listed: usize = props.iter().map(|props| page.matches(props).count()).sum();
+                if listed != parts {
+                    return Err(format!(
+                        "the {label} island is listed {listed} times: {page}"
+                    ));
+                }
+            }
+            for expected in ["<b>outer</b>", "<b>sibling</b>", r#"{"label":"inner"}"#] {
+                if !partial.contains(expected) {
+                    return Err(format!("the partial lacks {expected}: {partial}"));
+                }
+            }
+            if !partial.contains(r#"{"label":"deepest"}"#) || partial.contains("wait") {
+                return Err(format!("the partial has an unresolved boundary: {partial}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    // [spec:frosh:req:ssr.nested-boundaries/test]
+    #[tokio::test]
+    async fn boundaries_without_a_place_are_dropped() -> Result<(), String> {
+        struct Report {
+            late: String,
+            still_owned: usize,
+        }
+
+        async fn produce() -> Report {
+            let kept = Arc::new(std::sync::Mutex::new(None));
+            let owner = Arc::new(());
+            let (page_kept, page_owner) = (Arc::clone(&kept), Arc::clone(&owner));
+            let client = App::<()>::new()
+                .get("/stream", move |ctx| {
+                    let (kept, owner) = (Arc::clone(&page_kept), Arc::clone(&page_owner));
+                    async move {
+                        ctx.render_stream(move |suspense| {
+                            *kept.lock().unwrap() = Some(suspense.clone());
+                            // This future owns the collector that holds it.
+                            let unplaced = (suspense.clone(), owner);
+                            let _ = suspense.boundary(rsx! {}, async move {
+                                drop(unplaced);
+                                rsx! {}
+                            });
+                            let placed = suspense.boundary(rsx! { i { "wait" } }, async {
+                                rsx! { b { "done" } }
+                            });
+                            rsx! { main { {placed} } }
+                        })
+                    }
+                })
+                .test_client();
+            let page = client.get("/stream").send().await;
+            page.0.into_body().into_string().await.unwrap();
+            drop(client);
+            let late_owner = Arc::clone(&owner);
+            let suspense = kept.lock().unwrap().take().unwrap();
+            let late = suspense.boundary(rsx! { i { "late" } }, async move {
+                drop(late_owner);
+                rsx! {}
+            });
+            Report {
+                late: crate::ssr::render_element(late),
+                still_owned: Arc::strong_count(&owner) - 1,
+            }
+        }
+
+        fn assert_report(Report { late, still_owned }: Report) -> Result<(), String> {
+            if !late.contains("<i>late</i>") {
+                return Err(format!("a late boundary lost its fallback: {late}"));
+            }
+            if still_owned != 0 {
+                return Err(format!("{still_owned} futures outlive the page"));
             }
             Ok(())
         }

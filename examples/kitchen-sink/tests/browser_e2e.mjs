@@ -483,6 +483,14 @@ try {
   );
   await click(shellSlotCounter);
   await waitForText(shellSlotCounter, "Count: 91", "island in a shell slot increment");
+  const nestedCounter = '[data-frosh-key="nested-counter"] button';
+  await cdp.waitFor(
+    `document.querySelector('[data-frosh-key="nested-counter"][data-frosh-hydrated="1"]') !== null`,
+    "island in a boundary inside a boundary",
+  );
+  assert.equal(await cdp.eval(`document.querySelector("#nested-fallback")`), null);
+  await click(nestedCounter);
+  await waitForText(nestedCounter, "Count: 61", "island in a nested boundary increment");
 
   // 11. Client navigation enabled by a boundary hydrates the next page's islands
   await cdp.send("Page.navigate", { url: `${BASE_URL}/stream-nav` });

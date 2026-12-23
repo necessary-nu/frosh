@@ -83,6 +83,14 @@
 > response to a `Frosh-Partial` request. A shell island that fails to
 > hydrate MUST NOT keep the islands of a boundary from hydrating.
 
+> [spec:frosh:req:ssr.nested-boundaries]
+> A boundary's future MAY create further boundaries in its content, to any
+> depth. Each MUST have an id unique to the page, and its content MUST
+> follow the content that holds its placeholder; a `Frosh-Partial`
+> response MUST include them all. A boundary without a place on the page
+> MUST NOT run. One created after its page was sent MUST keep its fallback
+> and log an error.
+
 > [spec:frosh:req:ssr.suspended-components]
 > The server does not wait for a component that suspends, so it MUST NOT
 > send a page that would show such a component's fallback for good. If a

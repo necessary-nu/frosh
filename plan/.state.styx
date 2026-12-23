@@ -111,6 +111,7 @@ rule_versions (
     {id frosh:req:ssr.markdown, version 0}
     {id frosh:req:ssr.markdown.frontmatter-limits, version 0}
     {id frosh:req:ssr.markdown.optional, version 1}
+    {id frosh:req:ssr.nested-boundaries, version 0}
     {id frosh:req:ssr.render-html, version 1}
     {id frosh:req:ssr.shell-and-layouts, version 0}
     {id frosh:req:ssr.streaming-islands, version 0}
@@ -1038,6 +1039,13 @@ impl_evidence (
         {impl_name main, rule frosh:req:ssr.markdown.optional}
     ), rule_versions_seen (
         {id frosh:req:ssr.markdown.optional, version 1}
+    )}
+    {id ssr.nested-boundaries, covered_rules (
+        frosh:req:ssr.nested-boundaries
+    ), covered_claims (
+        {impl_name main, rule frosh:req:ssr.nested-boundaries}
+    ), rule_versions_seen (
+        {id frosh:req:ssr.nested-boundaries, version 0}
     )}
     {id ssr.render, covered_rules (
         frosh:def:ssr.http-errors

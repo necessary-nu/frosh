@@ -290,9 +290,14 @@ pub fn build_kitchen_sink_app(
                 let shell_slot = Slot::from_element(rsx! {
                     Counter { initial: 90, frosh_key: "shell-slot-counter".to_owned() }
                 });
+                let nested = suspense.clone();
                 let late = suspense.boundary(rsx! { em { "Loading..." } }, async move {
                     tokio::time::sleep(Duration::from_millis(300)).await;
+                    let nested = nested.boundary(rsx! { em { id: "nested-fallback" } }, async {
+                        rsx! { Counter { initial: 60, frosh_key: "nested-counter".to_owned() } }
+                    });
                     rsx! {
+                        {nested}
                         nav { "f-client-nav": "true",
                             a { id: "late-nav", href: "/partials", "f-partial": "/partials", "Partials" }
                         }
@@ -684,7 +689,13 @@ mod tests {
             let (early, late) = early
                 .split_once("<template id=\"__frosh_r_1\">")
                 .ok_or("the boundaries arrived out of order")?;
-            if !early.contains("Count: 20") || !late.contains("Count: 90") {
+            let (late, nested) = late
+                .split_once("<template id=\"__frosh_r_2\">")
+                .ok_or("the nested boundary never arrived")?;
+            if !early.contains("Count: 20")
+                || !late.contains("Count: 90")
+                || !nested.contains("Count: 60")
+            {
                 return Err(format!("a boundary lost its island: {slots}"));
             }
             let (shell, boundary) = nav

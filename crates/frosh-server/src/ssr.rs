@@ -226,7 +226,7 @@ pub(crate) fn opts_into_client_nav(html: &str) -> bool {
 }
 
 pub(crate) struct ComposedPage {
-    html: String,
+    pub(crate) html: String,
     pub(crate) state: FroshPageState,
     pub(crate) next_ids: IslandIds,
     pub(crate) has_client_nav: bool,

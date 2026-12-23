@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-23T19:52:32.824906Z
+last_sync_at 2026-12-23T19:53:43.577661Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -115,7 +115,7 @@ rule_versions (
     {id frosh:req:ssr.markdown, version 0}
     {id frosh:req:ssr.markdown.frontmatter-limits, version 0}
     {id frosh:req:ssr.markdown.optional, version 1}
-    {id frosh:req:ssr.nested-boundaries, version 0}
+    {id frosh:req:ssr.nested-boundaries, version 1}
     {id frosh:req:ssr.render-html, version 1}
     {id frosh:req:ssr.shell-and-layouts, version 0}
     {id frosh:req:ssr.streaming-islands, version 0}
@@ -1087,7 +1087,7 @@ impl_evidence (
     ), covered_claims (
         {impl_name main, rule frosh:req:ssr.nested-boundaries}
     ), rule_versions_seen (
-        {id frosh:req:ssr.nested-boundaries, version 0}
+        {id frosh:req:ssr.nested-boundaries, version 1}
     )}
     {id ssr.render, covered_rules (
         frosh:def:ssr.http-errors

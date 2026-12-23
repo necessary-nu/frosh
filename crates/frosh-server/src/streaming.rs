@@ -80,7 +80,7 @@ pub struct SuspenseCollector {
 
 impl SuspenseCollector {
     // [spec:frosh:req:ssr.streaming-suspense]
-    // [spec:frosh:req:ssr.nested-boundaries]
+    // [spec:frosh:req:ssr.nested-boundaries+1]
     pub fn boundary<Fut>(&self, fallback: Element, task: Fut) -> Element
     where
         Fut: Future<Output = Element> + Send + 'static,
@@ -192,7 +192,7 @@ impl BoundaryRenders {
         self.start_placed(shell);
     }
 
-    // [spec:frosh:req:ssr.nested-boundaries]
+    // [spec:frosh:req:ssr.nested-boundaries+1]
     fn start_placed<'a>(&mut self, html: impl IntoIterator<Item = &'a str>) {
         for boundary in self.collector.take_placed(html) {
             let next_ids = Arc::clone(&self.next_ids);
@@ -252,19 +252,28 @@ impl Fill<'_> {
     /// Fills the placeholders in `html`, also where one boundary's content holds
     /// another's. `None` when nothing changes.
     // [spec:frosh:req:ssr.streaming-late-content]
-    // [spec:frosh:req:ssr.nested-boundaries]
+    // [spec:frosh:req:ssr.nested-boundaries+1]
     // [spec:frosh:req:ssr.html-scanning]
     fn apply(&self, html: &str) -> Option<String> {
+        self.apply_within(html, &mut Vec::new())
+    }
+
+    /// `around` are the boundaries whose content `html` is in. One of them
+    /// inside its own content counts as unresolved, or this would never end.
+    fn apply_within(&self, html: &str, around: &mut Vec<usize>) -> Option<String> {
         let mut edits = Edits::new(html);
         let mut tokens = Tokens::new(html);
         while let Some(token) = tokens.next() {
             let Some((open, id)) = self.token.placeholder(&token) else {
                 continue;
             };
-            match (self.resolved.get(&id), self.unresolved) {
+            let content = self.resolved.get(&id).filter(|_| !around.contains(&id));
+            match (content, self.unresolved) {
                 (Some(content), _) => {
                     if let Some(close) = tokens.close_of(open) {
-                        let filled = self.apply(content);
+                        around.push(id);
+                        let filled = self.apply_within(content, around);
+                        around.pop();
                         edits
                             .replace(open.start..close.end)
                             .push_str(filled.as_ref().unwrap_or(content));
@@ -918,6 +927,55 @@ mod tests {
         assert_report(produce().await)
     }
 
+    // [spec:frosh:req:ssr.nested-boundaries+1/test]
+    #[tokio::test]
+    async fn boundaries_that_hold_each_other_end() -> Result<(), String> {
+        struct Report {
+            page: String,
+            partial: String,
+        }
+
+        async fn produce() -> Report {
+            let [page, partial] = page_and_partial(|suspense| {
+                let shared = || Arc::new(std::sync::Mutex::new(String::new()));
+                let (first_html, second_html) = (shared(), shared());
+                let boundary = |label: &'static str, other: &Arc<std::sync::Mutex<String>>| {
+                    let other = Arc::clone(other);
+                    let fallback = format!("{label} waits");
+                    suspense.boundary(rsx! { "{fallback}" }, async move {
+                        let other = other.lock().unwrap().clone();
+                        rsx! { b { "{label}" } i { dangerous_inner_html: other } }
+                    })
+                };
+                let first = boundary("first", &second_html);
+                let second = boundary("second", &first_html);
+                *first_html.lock().unwrap() = crate::render_element(first.clone());
+                *second_html.lock().unwrap() = crate::render_element(second.clone());
+                rsx! { {first} {second} }
+            })
+            .await;
+            Report { page, partial }
+        }
+
+        fn assert_report(Report { page, partial }: Report) -> Result<(), String> {
+            let regions = concat!(
+                "<b>first</b><i><b>second</b><i><div>first waits</div></i></i>",
+                "<b>second</b><i><b>first</b><i><div>second waits</div></i></i>",
+            );
+            if !partial.contains(regions) {
+                return Err(format!("expected {regions} in {partial}"));
+            }
+            for content in ["<b>first</b>", "<b>second</b>"] {
+                if !page.contains(content) {
+                    return Err(format!("{content} never arrived: {page}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
     // [spec:frosh:req:ssr.streaming-pipeline/test]
     #[tokio::test]
     async fn streamed_pages_match_the_page_pipeline() -> Result<(), String> {
@@ -1012,7 +1070,7 @@ mod tests {
         assert_report(produce().await)
     }
 
-    // [spec:frosh:req:ssr.nested-boundaries/test]
+    // [spec:frosh:req:ssr.nested-boundaries+1/test]
     #[tokio::test]
     async fn boundaries_inside_boundaries_resolve() -> Result<(), String> {
         struct Report {
@@ -1126,7 +1184,7 @@ mod tests {
         assert_report(produce().await)
     }
 
-    // [spec:frosh:req:ssr.nested-boundaries/test]
+    // [spec:frosh:req:ssr.nested-boundaries+1/test]
     // [spec:frosh:req:ssr.streaming-late-content/test]
     #[tokio::test]
     async fn resolved_boundaries_reappear_with_their_content() -> Result<(), String> {
@@ -1197,7 +1255,7 @@ mod tests {
         assert_report(produce().await)
     }
 
-    // [spec:frosh:req:ssr.nested-boundaries/test]
+    // [spec:frosh:req:ssr.nested-boundaries+1/test]
     #[tokio::test]
     async fn boundaries_without_a_place_are_dropped() -> Result<(), String> {
         struct Report {

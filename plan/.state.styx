@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-23T16:56:11.608375Z
+last_sync_at 2026-12-23T17:27:30.855143Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -25,7 +25,7 @@ rule_versions (
     {id frosh:req:assets.precompressed, version 0}
     {id frosh:req:assets.scss-compile, version 0}
     {id frosh:req:assets.single-binary-embed, version 0}
-    {id frosh:req:assets.static-serving, version 0}
+    {id frosh:req:assets.static-serving, version 1}
     {id frosh:req:assets.url-helpers, version 0}
     {id frosh:req:cli.build-helper, version 0}
     {id frosh:req:cli.dual-target-build, version 0}
@@ -275,6 +275,7 @@ assertions (
     {id app.no-fallback-body-buffer, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:02:22.344247Z}
     {id assets.disk-hash-cache, kind @complete, author "brendan@necessary.nu", at 2026-12-21T16:55:56.641504Z}
     {id assets.shared-manifest-boot, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:04:36.674852Z}
+    {id assets.static-fallthrough, kind @complete, author "brendan@necessary.nu", at 2026-12-23T17:37:20.378552Z}
     {id assets.static-nosniff-header, kind @complete, author "brendan@necessary.nu", at 2026-12-22T01:25:31.649276Z}
     {id assets.static-serving-perf, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:09:43.835482Z}
     {id cli-relative-project-dir, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:47:58.671863Z}

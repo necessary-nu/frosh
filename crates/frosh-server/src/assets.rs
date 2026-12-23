@@ -128,30 +128,23 @@ fn decode_percent(input: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-fn sanitize_relative_path(raw_url_path: &str) -> Result<Option<PathBuf>, StatusCode> {
-    let decoded = decode_percent(raw_url_path).ok_or(StatusCode::BAD_REQUEST)?;
-    if decoded.contains('\0') || decoded.contains('\\') {
-        return Err(StatusCode::FORBIDDEN);
-    }
-    let trimmed = decoded.trim_start_matches('/');
-    if trimmed.is_empty() {
-        return Ok(None);
+/// The path under the static root that a URL path names. `None` when it names
+/// none, because it is undecodable or could leave the root; it may still be
+/// the path of a route.
+fn relative_file_path(raw_url_path: &str) -> Option<PathBuf> {
+    let decoded = decode_percent(raw_url_path)?;
+    if decoded.contains(['\0', '\\']) {
+        return None;
     }
     let mut rel = PathBuf::new();
-    for comp in Path::new(trimmed).components() {
+    for comp in Path::new(decoded.trim_start_matches('/')).components() {
         match comp {
             Component::Normal(part) => rel.push(part),
             Component::CurDir => {}
-            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
-                return Err(StatusCode::FORBIDDEN);
-            }
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => return None,
         }
     }
-    if rel.as_os_str().is_empty() {
-        Ok(None)
-    } else {
-        Ok(Some(rel))
-    }
+    (!rel.as_os_str().is_empty()).then_some(rel)
 }
 
 #[derive(Clone, Debug)]
@@ -431,52 +424,37 @@ fn serve_embedded(
     Some(Ok(resp))
 }
 
+/// Resolves symlinks before comparing with the root, so a link that leads out
+/// of the root resolves to nothing.
+async fn canonicalize_under(root: &Path, path: &Path) -> Option<(PathBuf, std::fs::Metadata)> {
+    let canon = tokio::fs::canonicalize(path).await.ok()?;
+    if !canon.starts_with(root) {
+        return None;
+    }
+    let meta = tokio::fs::metadata(&canon).await.ok()?;
+    Some((canon, meta))
+}
+
 async fn resolve_disk_target(
     disk: &DiskStaticState,
     rel: &Path,
     directory_index: bool,
-) -> Result<Option<(PathBuf, PathBuf, std::fs::Metadata)>, StatusCode> {
-    let Ok(canon_root) = disk.canonical_root().await else {
-        return Ok(None);
-    };
-    let candidate = canon_root.join(rel);
-    let Ok(mut canon_file) = tokio::fs::canonicalize(&candidate).await else {
-        return Ok(None);
-    };
-    if !canon_file.starts_with(&canon_root) {
-        return Err(StatusCode::FORBIDDEN);
-    }
-    let Ok(mut file_meta) = tokio::fs::metadata(&canon_file).await else {
-        return Ok(None);
-    };
+) -> Option<(PathBuf, PathBuf, std::fs::Metadata)> {
+    let canon_root = disk.canonical_root().await.ok()?;
+    let (mut canon_file, mut file_meta) =
+        canonicalize_under(&canon_root, &canon_root.join(rel)).await?;
     if file_meta.is_dir() && directory_index {
-        let Ok(index) = tokio::fs::canonicalize(canon_file.join("index.html")).await else {
-            return Ok(None);
-        };
-        if !index.starts_with(&canon_root) {
-            return Err(StatusCode::FORBIDDEN);
-        }
-        let Ok(index_meta) = tokio::fs::metadata(&index).await else {
-            return Ok(None);
-        };
-        canon_file = index;
-        file_meta = index_meta;
+        (canon_file, file_meta) =
+            canonicalize_under(&canon_root, &canon_file.join("index.html")).await?;
     }
-    if !file_meta.is_file() {
-        return Ok(None);
-    }
-    Ok(Some((canon_root, canon_file, file_meta)))
+    file_meta
+        .is_file()
+        .then_some((canon_root, canon_file, file_meta))
 }
 
 async fn serve_disk(disk: &DiskStaticState, meta: &StaticRequestMeta) -> Option<RouteResult> {
     let (canon_root, canon_file, file_meta) =
-        match resolve_disk_target(disk, &meta.rel, meta.directory_index).await {
-            Ok(Some(target)) => target,
-            Ok(None) => return None,
-            Err(status) => {
-                return Some(Ok(Response::builder().status(status).body("Forbidden")));
-            }
-        };
+        resolve_disk_target(disk, &meta.rel, meta.directory_index).await?;
 
     let hash = match disk
         .file_hash(&canon_file, file_meta.len(), file_meta.modified().ok())
@@ -492,10 +470,9 @@ async fn serve_disk(disk: &DiskStaticState, meta: &StaticRequestMeta) -> Option<
         for enc in PRECOMPRESSED {
             let mut path = canon_file.clone().into_os_string();
             path.push(enc.file_suffix());
-            if let Ok(sibling_meta) = tokio::fs::metadata(&path).await
+            if let Some((sibling, sibling_meta)) =
+                canonicalize_under(&canon_root, Path::new(&path)).await
                 && sibling_meta.is_file()
-                && let Ok(sibling) = tokio::fs::canonicalize(&path).await
-                && sibling.starts_with(&canon_root)
             {
                 siblings.push((enc, sibling, sibling_meta.len()));
             }
@@ -534,7 +511,7 @@ async fn serve_disk(disk: &DiskStaticState, meta: &StaticRequestMeta) -> Option<
     Some(Ok(resp))
 }
 
-// [spec:frosh:req:assets.static-serving]
+// [spec:frosh:req:assets.static-serving+1]
 // [spec:frosh:req:assets.single-binary-embed]
 // [spec:frosh:req:assets.directory-index]
 // [spec:frosh:req:assets.precompressed]
@@ -551,12 +528,8 @@ impl<S: Clone + Send + Sync + 'static> Middleware<S> for StaticFilesMiddleware {
                 return ctx.next().await;
             }
 
-            let rel = match sanitize_relative_path(ctx.url().path()) {
-                Ok(Some(p)) => p,
-                Ok(None) => return ctx.next().await,
-                Err(status) => {
-                    return Ok(Response::builder().status(status).body("Forbidden"));
-                }
+            let Some(rel) = relative_file_path(ctx.url().path()) else {
+                return ctx.next().await;
             };
 
             let req_meta = StaticRequestMeta {
@@ -620,7 +593,7 @@ fn mark_representation(headers: &mut poem::http::HeaderMap, encoding: Option<Con
     }
 }
 
-// [spec:frosh:req:assets.static-serving]
+// [spec:frosh:req:assets.static-serving+1]
 pub fn static_files(dir: impl Into<PathBuf>) -> StaticFilesMiddleware {
     StaticFilesMiddleware {
         source: StaticSource::Disk(Arc::new(DiskStaticState::new(dir.into()))),
@@ -639,55 +612,257 @@ mod tests {
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 
+    use poem::Response;
+    use poem::endpoint::BoxEndpoint;
     use poem::http::{StatusCode, header};
+    use poem::test::TestClient;
 
     use crate::{App, EmbeddedAssets, content_hash, static_files, static_files_embedded};
 
-    // [spec:frosh:req:assets.static-serving/test]
-    #[tokio::test]
-    async fn static_files_serves_etag_304_and_blocks_traversal() {
+    fn temp_dir(name: &str) -> std::path::PathBuf {
         let unique = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir = std::env::temp_dir().join(format!("frosh-static-test-{unique}"));
-        fs::create_dir_all(dir.join("img")).unwrap();
-        fs::write(dir.join("app.css"), "body { color: red; }").unwrap();
+        let dir = std::env::temp_dir().join(format!("frosh-static-{name}-{unique}"));
+        fs::create_dir_all(&dir).unwrap();
+        fs::canonicalize(dir).unwrap()
+    }
 
-        let client = App::<()>::new()
-            .with(static_files(&dir))
-            .get("/fallback", |_ctx| async { "route-ok" })
-            .test_client();
+    struct Answer {
+        request: String,
+        status: u16,
+        body: String,
+    }
 
-        let res = client.get("/app.css").send().await;
-        res.assert_status_is_ok();
-        res.assert_header(header::CONTENT_TYPE, "text/css; charset=utf-8");
-        let etag = res
-            .0
-            .headers()
-            .get(header::ETAG)
-            .unwrap()
-            .to_str()
-            .unwrap()
-            .to_owned();
-        res.assert_text("body { color: red; }").await;
+    impl std::fmt::Display for Answer {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(f, "{}: {} {:?}", self.request, self.status, self.body)
+        }
+    }
 
-        let not_mod = client
-            .get("/app.css")
-            .header(header::IF_NONE_MATCH, &etag)
-            .send()
-            .await;
-        not_mod.assert_status(StatusCode::NOT_MODIFIED);
-        not_mod.assert_header(header::ETAG, &etag);
+    impl Answer {
+        async fn read(request: impl Into<String>, response: Response) -> Self {
+            Self {
+                request: request.into(),
+                status: response.status().as_u16(),
+                body: response.into_body().into_string().await.unwrap(),
+            }
+        }
+    }
 
-        let trav = client.get("/%2e%2e/Cargo.toml").send().await;
-        trav.assert_status(StatusCode::FORBIDDEN);
+    async fn ask(source: &str, client: &TestClient<BoxEndpoint<'static>>, path: &str) -> Answer {
+        let response = client.get(path).send().await.0;
+        Answer::read(format!("{source} {path}"), response).await
+    }
 
-        let route = client.get("/fallback").send().await;
-        route.assert_status_is_ok();
-        route.assert_text("route-ok").await;
+    // [spec:frosh:req:assets.static-serving+1/test]
+    #[tokio::test]
+    async fn static_files_serves_etag_and_304() -> Result<(), String> {
+        struct Report {
+            content_type: String,
+            fresh: Answer,
+            unchanged: Answer,
+            etags: [String; 2],
+            route: Answer,
+        }
 
-        let _ = fs::remove_dir_all(&dir);
+        async fn produce() -> Report {
+            let dir = temp_dir("etag");
+            fs::write(dir.join("app.css"), "body { color: red; }").unwrap();
+            let client = App::<()>::new()
+                .with(static_files(&dir))
+                .get("/fallback", |_ctx| async { "route-ok" })
+                .test_client();
+
+            let res = client.get("/app.css").send().await.0;
+            let content_type = res.content_type().unwrap_or_default().to_owned();
+            let etag = res.header(header::ETAG).unwrap_or_default().to_owned();
+            let fresh = Answer::read("GET /app.css", res).await;
+            let request = client.get("/app.css");
+            let res = request.header(header::IF_NONE_MATCH, &etag).send().await.0;
+            let repeated_etag = res.header(header::ETAG).unwrap_or_default().to_owned();
+            let unchanged = Answer::read("a repeated GET /app.css", res).await;
+            let route = ask("disk", &client, "/fallback").await;
+            let _ = fs::remove_dir_all(&dir);
+            Report {
+                content_type,
+                fresh,
+                unchanged,
+                etags: [etag, repeated_etag],
+                route,
+            }
+        }
+
+        fn assert_report(
+            Report {
+                content_type,
+                fresh,
+                unchanged,
+                etags: [etag, repeated_etag],
+                route,
+            }: Report,
+        ) -> Result<(), String> {
+            if content_type != "text/css; charset=utf-8" {
+                return Err(format!("wrong content type for CSS: {content_type}"));
+            }
+            if fresh.status != 200 || fresh.body != "body { color: red; }" {
+                return Err(format!("expected the file, got {fresh}"));
+            }
+            if unchanged.status != 304 || !unchanged.body.is_empty() {
+                return Err(format!("expected an empty 304, got {unchanged}"));
+            }
+            if route.body != "route-ok" {
+                return Err(format!("expected the route, got {route}"));
+            }
+            if etag.is_empty() || etag != repeated_etag {
+                return Err(format!("the ETag changed: {etag}, then {repeated_etag}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    // [spec:frosh:req:assets.static-serving+1/test]
+    #[tokio::test]
+    async fn unservable_paths_reach_the_routes() -> Result<(), String> {
+        struct Report {
+            answers: Vec<Answer>,
+        }
+
+        async fn produce() -> Report {
+            let dir = temp_dir("fallthrough");
+            let app = || App::<()>::new().get("/t/:tag", |_ctx| async { "route" });
+            let disk = app().with(static_files(&dir)).test_client();
+            let embedded = app()
+                .with(static_files_embedded(EmbeddedAssets::default()))
+                .test_client();
+            let mut answers = Vec::new();
+            for (source, client) in [("disk", &disk), ("embedded", &embedded)] {
+                for path in [
+                    "/t/a%5Cb", "/t/a\\b", "/t/100%", "/t/%zz", "/t/%ff", "/t/a%00", "/t/..",
+                ] {
+                    answers.push(ask(source, client, path).await);
+                }
+            }
+            let _ = fs::remove_dir_all(&dir);
+            Report { answers }
+        }
+
+        fn assert_report(Report { answers }: Report) -> Result<(), String> {
+            for answer in answers {
+                if answer.status != 200 || answer.body != "route" {
+                    return Err(format!("missed its route: {answer}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    // [spec:frosh:req:assets.static-serving+1/test]
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn traversal_never_leaves_the_static_root() -> Result<(), String> {
+        struct Report {
+            answers: Vec<Answer>,
+            inside_link: Answer,
+            linked_sibling: Answer,
+        }
+
+        async fn produce() -> Report {
+            let outer = temp_dir("traversal");
+            let root = outer.join("static");
+            fs::create_dir_all(root.join("sub")).unwrap();
+            fs::write(outer.join("secret.txt"), "secret").unwrap();
+            fs::write(outer.join("index.html"), "secret").unwrap();
+            fs::write(root.join("open.txt"), "open").unwrap();
+            for (target, link) in [
+                (outer.join("secret.txt"), "file-link.txt"),
+                (outer.join("secret.txt"), "open.txt.br"),
+                (outer.clone(), "dir-link"),
+                (outer.join("index.html"), "sub/index.html"),
+                (root.join("open.txt"), "inside-link.txt"),
+            ] {
+                std::os::unix::fs::symlink(target, root.join(link)).unwrap();
+            }
+
+            let absolute = outer.join("secret.txt").to_string_lossy().into_owned();
+            let paths = [
+                "/../secret.txt",
+                "/sub/../../secret.txt",
+                "/%2e%2e/secret.txt",
+                "/%2E%2E%2Fsecret.txt",
+                "/sub%2f..%2f..%2fsecret.txt",
+                "/%252e%252e/secret.txt",
+                "/%252e%252e%252fsecret.txt",
+                "/..\\secret.txt",
+                "/..%5Csecret.txt",
+                "/..%255Csecret.txt",
+                "/../secret.txt%00.css",
+                "/open.txt%00/../../secret.txt",
+                "/%c0%ae%c0%ae/secret.txt",
+                "/%u002e%u002e/secret.txt",
+                "/file-link.txt",
+                "/dir-link/secret.txt",
+                "/dir-link",
+                "/sub",
+                &absolute,
+                &format!("/{absolute}"),
+                &format!("/{}", absolute.replace('/', "%2F")),
+                &format!("/sub/{}", absolute.replace('/', "%2f")),
+            ]
+            .map(str::to_owned);
+
+            let disk = App::<()>::new().with(static_files(&root)).test_client();
+            let embedded = App::<()>::new()
+                .with(static_files_embedded(
+                    EmbeddedAssets::default()
+                        .insert("/open.txt", b"open")
+                        .insert("/../secret.txt", b"secret"),
+                ))
+                .test_client();
+            let mut answers = Vec::new();
+            for (source, client) in [("disk", &disk), ("embedded", &embedded)] {
+                for path in &paths {
+                    answers.push(ask(source, client, path).await);
+                }
+            }
+            let inside_link = ask("disk", &disk, "/inside-link.txt").await;
+            let request = disk.get("/open.txt").header(header::ACCEPT_ENCODING, "br");
+            let linked_sibling = Answer::read("disk /open.txt as br", request.send().await.0).await;
+            let _ = fs::remove_dir_all(&outer);
+            Report {
+                answers,
+                inside_link,
+                linked_sibling,
+            }
+        }
+
+        fn assert_report(
+            Report {
+                answers,
+                inside_link,
+                linked_sibling,
+            }: Report,
+        ) -> Result<(), String> {
+            if inside_link.body != "open" {
+                return Err(format!("a link inside the root broke: {inside_link}"));
+            }
+            if linked_sibling.body != "open" {
+                return Err(format!("a sibling led out of the root: {linked_sibling}"));
+            }
+            for answer in answers {
+                if answer.status != 404 || answer.body.contains("secret") {
+                    return Err(format!("was not passed on: {answer}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
     }
 
     // [spec:frosh:req:assets.single-binary-embed/test]

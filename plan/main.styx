@@ -2349,12 +2349,27 @@ children (
                 id assets.static-fallthrough
                 title "Pass paths static_files cannot serve on to the next handler"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-23T16:57:58.670638Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Medium severity.\ncrates/frosh-server/src/assets.rs:554 answers 403 or 400 for any path it cannot turn into a file path, before routes are tried: with a /t/:tag route, /t/a%5Cb gets 403 and /t/100% gets 400. Call the next handler instead; traversal stays blocked because no file is opened."
+                    }
+
+                    {
+                        at 2026-12-23T17:10:57.734675Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan worktree)"
+                    }
+
+                    {
+                        at 2026-12-23T17:37:20.378552Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

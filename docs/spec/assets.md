@@ -2,11 +2,14 @@
 
 ## Static Directory Serving
 
-> [spec:frosh:req:assets.static-serving]
+> [spec:frosh:req:assets.static-serving+1]
 > `static_files()` middleware MUST serve files under `static/` from the
 > application root with inferred MIME types, streaming disk reads, strong
-> or weak `ETag` headers, `If-None-Match` (`304 Not Modified`) responses,
-> and strict path-traversal rejection.
+> or weak `ETag` headers, and `If-None-Match` (`304 Not Modified`)
+> responses. It MUST NOT open a file outside that directory, whether a
+> path leads there through `..`, an encoding of it, an absolute path or a
+> symbolic link. It MUST pass such a path on to the next handler, as it
+> does any other path that names no file it can serve.
 
 > [spec:frosh:req:assets.single-binary-embed]
 > When built with embedded assets enabled, `static_files()` MUST serve

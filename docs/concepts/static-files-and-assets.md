@@ -16,9 +16,10 @@ A file at `static/images/logo.svg` is served at `/images/logo.svg` with:
 - Automatic `Content-Type` detection (`html`, `css`, `js`, `wasm`, `svg`, `png`, `jpg`, `webp`, `avif`, `woff2`, etc.)
 - Strong `ETag` headers and `If-None-Match` → `304 Not Modified`
 - Immutable cache headers (`Cache-Control: public, max-age=31536000, immutable`) when requested with a matching `__frosh=<hash>` query parameter or content-hashed filename
-- Path traversal and null-byte protection
 - A directory's `index.html` at the directory's path (`static/talk/index.html` at `/talk`), as in Fresh
 - A precompressed sibling (`logo.svg.br`, `logo.svg.gz`) in place of the file when the browser accepts that encoding
+
+Anything `static_files` cannot serve goes on to your other middleware and routes. That includes paths that try to leave the directory (`/../secret`, `/%2e%2e/secret`, a symbolic link to a file outside it): no file is opened for them, and unless a route matches they end in a `404`.
 
 ## Compression
 

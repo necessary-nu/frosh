@@ -1111,6 +1111,53 @@ function navigationWithSignals(signalsJson) {
   return { doc, html, state };
 }
 
+// [spec:frosh:req:islands.signal-references/test]
+test("data that looks like a signal stays data in a js island", async () => {
+  const writes = [];
+  const env = { __froshWasmWriteSignal: (id, json) => writes.push([id, json]) };
+  const root = el("div", {}, [
+    el("frosh-js-island", { "data-frosh-js-island": "A", "data-frosh-js-id": "0" }),
+  ]);
+  const onTheWire = {
+    data: { $$frosh_signal: "count", initial: 666 },
+    odd: { $$$frosh_signal: 1, $$frosh_signal: [{ $$frosh_signal: "count" }] },
+    real: { $frosh_signal: "count" },
+  };
+  const state = {
+    js_islands: [{ id: 0, module: "/a.js", props: onTheWire }],
+    signals: { count: 1, thread: onTheWire },
+  };
+  const data = { $frosh_signal: "count", initial: 666 };
+  const odd = { $$frosh_signal: 1, $frosh_signal: [{ $frosh_signal: "count" }] };
+
+  const mount = (_el, props, ctx) => {
+    for (const value of [props, ctx.signal("thread").get()]) {
+      const resolved = ctx.resolveSignals(value);
+      assert.deepEqual(resolved.data, data);
+      assert.deepEqual(resolved.odd, odd);
+      assert.equal(ctx.signal(value.data), null, "data must not name a signal");
+      assert.equal(ctx.signal(JSON.parse(JSON.stringify(value.real))), null);
+      assert.equal(resolved.real.get(), 1);
+      assert.equal(ctx.signal(value.real).get(), 1);
+    }
+    ctx.signal("thread").set({ ...ctx.signal("thread").get(), edited: true });
+  };
+  await hydrateJsIslands(root, state, null, { env, importer: async () => ({ mount }) });
+  assert.deepEqual(
+    writes.map(([id, json]) => [id, JSON.parse(json)]),
+    [["thread", { ...onTheWire, edited: true }]],
+  );
+
+  const hub = ensureSignalHub(env);
+  const seen = [];
+  hub.subscribe("thread", (value) => seen.push(value));
+  hub.replace({ thread: { ...onTheWire, edited: true } }, "{}");
+  assert.deepEqual(seen, [], "an unchanged value must not notify");
+  hub.notifyFromWasm("thread", [onTheWire.data, { $frosh_signal: "made", initial: 7 }]);
+  assert.deepEqual(seen[0][0], data);
+  assert.equal(hub.ref(seen[0][1]).get(), 7, "WASM made a signal that is new to JS");
+});
+
 // [spec:frosh:req:partials.signal-values/test]
 test("a navigation replaces signal values that a late boundary keeps", async (t) => {
   const reported = t.mock.method(console, "error", () => {});

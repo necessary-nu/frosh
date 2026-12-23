@@ -44,28 +44,6 @@ export function sync_ssr_form_values(root) {
     }
 }
 
-export function notify_js_signal_hub(id, value_json) {
-    if (typeof window === "undefined") return;
-    try {
-        const value = JSON.parse(value_json);
-        if (window.__froshSignals) {
-            window.__froshSignals.notifyFromWasm(id, value);
-        } else {
-            // The first JS island may arrive later. Its hub starts from these.
-            (window.__froshSignalValues ??= new Map()).set(id, value);
-        }
-    } catch (_) {}
-}
-
-export function install_wasm_signal_bridge(write, replace) {
-    if (typeof window === "undefined") return;
-    window.__froshWasmWriteSignal = write;
-    window.__froshWasmReplaceSignals = replace;
-    const held = window.__froshHeldSignals;
-    delete window.__froshHeldSignals;
-    for (const state of new Set(held?.values())) replace(state);
-}
-
 export function install_wasm_island_unmounter(fn_val) {
     if (typeof window !== "undefined") {
         window.__froshUnmountWasmIsland = fn_val;
@@ -106,8 +84,6 @@ export function abandon_island(el) {
 "#)]
 extern "C" {
     fn sync_ssr_form_values(root: &web_sys::Element);
-    fn notify_js_signal_hub(id: &str, value_json: &str);
-    fn install_wasm_signal_bridge(write: &wasm_bindgen::JsValue, replace: &wasm_bindgen::JsValue);
     fn install_wasm_island_unmounter(fn_val: &wasm_bindgen::JsValue);
     fn attach_wasm_island_cleanup(el: &web_sys::Element, mount_id: u32);
     fn install_task_resumer(fn_val: &wasm_bindgen::JsValue);
@@ -226,7 +202,8 @@ impl IslandRegistry {
         let label = format!("island `{name}`");
         self.mounters.insert(
             name,
-            Box::new(move |props_json, root_el, source| {
+            Box::new(move |mut props_json, root_el, source| {
+                frosh_core::signal_ref::from_wire(&mut props_json);
                 let props = decode(props_json).map_err(|e| e.to_string())?;
                 sync_ssr_form_values(&root_el);
                 retarget_slot_events(&root_el);
@@ -275,7 +252,8 @@ impl IslandRegistry {
         let component_name = label.clone();
         self.mounters.insert(
             label,
-            Box::new(move |props_json| {
+            Box::new(move |mut props_json| {
+                frosh_core::signal_ref::from_wire(&mut props_json);
                 let props = decode(props_json).map_err(|e| e.to_string())?;
                 let mut vdom = VirtualDom::new_with_props(component, props);
                 let mount_id =
@@ -293,7 +271,7 @@ impl IslandRegistry {
         state: &FroshPageState,
     ) -> Result<Vec<(usize, String)>, String> {
         frosh_core::with_live_signals(|| {
-            frosh_core::signal::seed_signals_from_state(state);
+            frosh_core::seed_signals_from_state(state);
             let mut hydrated = Vec::with_capacity(state.islands.len());
             for instance in &state.islands {
                 let mounter = self
@@ -313,7 +291,7 @@ impl IslandRegistry {
         let window = web_sys::window().ok_or("missing window")?;
         let document = window.document().ok_or("missing document")?;
         let source = IslandSource::read(&document, read_document_state(&document)?);
-        frosh_core::signal::seed_signals_from_state(&source.state());
+        frosh_core::seed_signals_from_state(&source.state());
         PAGE_SOURCE.with(|cell| cell.replace(Some(Rc::clone(&source))));
         Ok(self.mount_islands(&document.into(), &source))
     }
@@ -328,7 +306,7 @@ impl IslandRegistry {
     ) -> Result<usize, String> {
         let window = web_sys::window().ok_or("missing window")?;
         let document = window.document().ok_or("missing document")?;
-        frosh_core::signal::seed_signals_from_state(state);
+        frosh_core::seed_signals_from_state(state);
         let page = PAGE_SOURCE.with(|cell| cell.borrow().clone());
         let source = match page.filter(|_| root.is_same_node(Some(&document))) {
             Some(page) => {
@@ -428,24 +406,7 @@ thread_local! {
 pub fn install_global_registry(registry: IslandRegistry) {
     use wasm_bindgen::closure::Closure;
 
-    frosh_core::signal::set_external_signal_notifier(|id, val| {
-        if let Ok(json) = serde_json::to_string(val) {
-            notify_js_signal_hub(id, &json);
-        }
-    });
-    let writer = Closure::<dyn FnMut(String, String)>::new(|id: String, value_json: String| {
-        if let Ok(val) = serde_json::from_str::<Value>(&value_json) {
-            frosh_core::signal::write_hub_signal_from_external(&id, val);
-        }
-    });
-    let replacer = Closure::<dyn FnMut(String)>::new(|state_json: String| {
-        if let Ok(state) = parse_frosh_state(&state_json) {
-            frosh_core::signal::replace_signals_from_state(&state);
-        }
-    });
-    install_wasm_signal_bridge(writer.as_ref(), replacer.as_ref());
-    writer.forget();
-    replacer.forget();
+    crate::signal_bridge::install_signal_bridge();
     let unmounter = Closure::<dyn Fn(u32)>::new(unmount_island_by_id);
     install_wasm_island_unmounter(unmounter.as_ref());
     unmounter.forget();
@@ -489,7 +450,7 @@ pub fn hydrate_root_with_json(root: &web_sys::Node, state_json: &str) -> Result<
 // [spec:frosh:req:islands.slot-reviver+1]
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn hydrate_slot(target: &web_sys::Element, source: &Rc<IslandSource>) {
-    frosh_core::signal::seed_signals_from_state(&source.state());
+    frosh_core::seed_signals_from_state(&source.state());
     GLOBAL_REGISTRY.with(|cell| {
         if let Some(reg) = cell.borrow().as_ref() {
             reg.mount_islands(target, source);
@@ -630,6 +591,53 @@ mod tests {
             }
             if let Some(value) = left_behind {
                 return Err(format!("the thread kept a signal value: {value}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:islands.signal-references/test]
+    #[test]
+    fn islands_get_look_alike_data_unchanged() -> Result<(), String> {
+        use std::sync::{Arc, Mutex};
+
+        struct Report {
+            decoded: Vec<serde_json::Value>,
+        }
+
+        fn produce() -> Report {
+            let decoded = Arc::new(Mutex::new(Vec::new()));
+            let decoded_ref = Arc::clone(&decoded);
+            let mut registry = IslandRegistry::default();
+            registry.register(
+                "Counter",
+                move |props| {
+                    let shared: IslandSignal<i32> = serde_json::from_value(props["real"].clone())?;
+                    let initial = shared.get();
+                    decoded_ref.lock().unwrap().push(props["data"].clone());
+                    Ok(CounterProps { initial })
+                },
+                counter_island,
+            );
+            let props = json!({
+                "data": { "$$frosh_signal": "n", "initial": 666 },
+                "real": { "$frosh_signal": "n" },
+            });
+            let state = json!({
+                "islands": [{ "id": 0, "name": "Counter", "props": props }],
+                "signals": { "n": 1 },
+            });
+            let state = parse_frosh_state(&state.to_string()).unwrap();
+            registry.hydrate_from_state(&state).unwrap();
+            let decoded = decoded.lock().unwrap().clone();
+            Report { decoded }
+        }
+
+        fn assert_report(Report { decoded }: Report) -> Result<(), String> {
+            if decoded != [json!({ "$frosh_signal": "n", "initial": 666 })] {
+                return Err(format!("the island got other data: {decoded:?}"));
             }
             Ok(())
         }
@@ -796,47 +804,6 @@ mod wasm_tests {
 
     fn dummy_island(_props: DummyProps) -> Element {
         rsx! {}
-    }
-
-    #[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
-export function hold_signals(state) {
-    window.__froshHeldSignals = new Map([["held", state]]);
-}
-
-export function replace_signals(state) {
-    window.__froshWasmReplaceSignals(state);
-}
-"#)]
-    extern "C" {
-        fn hold_signals(state: &str);
-        fn replace_signals(state: &str);
-    }
-
-    #[test]
-    fn wasm_bridge_takes_the_page_signals() -> Result<(), String> {
-        struct Report {
-            held: Option<i32>,
-            replaced: Option<i32>,
-        }
-
-        fn produce() -> Report {
-            hold_signals(r#"{"signals":{"held":3}}"#);
-            install_global_registry(IslandRegistry::default());
-            replace_signals(r#"{"signals":{"replaced":4}}"#);
-            Report {
-                held: frosh_core::read_hub_signal("held"),
-                replaced: frosh_core::read_hub_signal("replaced"),
-            }
-        }
-
-        fn assert_report(Report { held, replaced }: Report) -> Result<(), String> {
-            if (held, replaced) != (Some(3), Some(4)) {
-                return Err(format!("a page's signals are lost: {held:?} {replaced:?}"));
-            }
-            Ok(())
-        }
-
-        assert_report(produce())
     }
 
     #[test]

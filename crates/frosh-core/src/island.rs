@@ -72,6 +72,7 @@ mod ssr_support {
 
     use super::{FroshPageState, IslandInstance, JsIslandInstance, escape_json_for_script};
     use crate::html_scan::{Edits, Token, Tokens, is_wrapper_name, shell_ends};
+    use crate::signal_ref::to_wire;
 
     struct RenderedIsland {
         id: usize,
@@ -188,38 +189,16 @@ mod ssr_support {
     /// `rsx!` serialises some props before the render that collects islands.
     // [spec:frosh:req:islands.signal-sync+1]
     fn extract_signal_values(props: &mut Value, signals: &mut BTreeMap<String, Value>) {
-        match props {
-            Value::Array(items) => {
-                for item in items {
-                    extract_signal_values(item, signals);
-                }
+        to_wire(props, &mut |id, value| match signals.entry(id.to_owned()) {
+            Entry::Vacant(entry) => {
+                entry.insert(value);
+                None
             }
-            Value::Object(fields) => {
-                if let Some(Value::String(id)) = fields.get("$frosh_signal") {
-                    let id = id.clone();
-                    if let Some(mut value) = fields.remove("initial") {
-                        extract_signal_values(&mut value, signals);
-                        match signals.entry(id) {
-                            Entry::Vacant(entry) => {
-                                entry.insert(value);
-                            }
-                            // Two signals with one name can be given different
-                            // values. The browser hydrates the later island
-                            // with the value its HTML was rendered with.
-                            Entry::Occupied(sent) if *sent.get() != value => {
-                                fields.insert("initial".to_owned(), value);
-                            }
-                            Entry::Occupied(_) => {}
-                        }
-                    }
-                    return;
-                }
-                for field in fields.values_mut() {
-                    extract_signal_values(field, signals);
-                }
-            }
-            _ => {}
-        }
+            // Two signals with one name can be given different values. The
+            // browser hydrates the later island with the value its HTML was
+            // rendered with.
+            Entry::Occupied(sent) => (*sent.get() != value).then_some(value),
+        });
     }
 
     impl IslandIds {
@@ -866,7 +845,7 @@ mod tests {
 
         fn produce() -> Report {
             let [first, second, third] =
-                [1, 2, 1].map(|initial| json!({ "$frosh_signal": "count", "initial": initial }));
+                [1, 2, 1].map(|initial| json!(IslandSignal::named("count", initial)));
             let page = collect_islands(|| {
                 dioxus_ssr::render_element(
                     rsx! { {island(first)} {island(second)} {island(third)} },
@@ -974,7 +953,7 @@ mod tests {
                 "Box",
                 None,
                 Some("k1".to_owned()),
-                json!({"label": "hi", "count": {"$frosh_signal": "sig_0", "initial": 99}}),
+                json!({"label": "hi", "count": IslandSignal::named("count", 99)}),
                 BoxProps {
                     label: "hi".to_owned(),
                 },
@@ -991,7 +970,7 @@ mod tests {
             &collected.state,
         );
         assert!(page.contains("__FROSH_STATE__"));
-        assert!(page.contains("\"sig_0\":99"));
+        assert!(page.contains("\"count\":99"));
         assert_eq!(
             inject_state_script("<p>plain</p>".to_owned(), &FroshPageState::default()),
             "<p>plain</p>"

@@ -2207,12 +2207,22 @@ children (
                 id islands.untrusted-signal-refs
                 title "Tell real signal references from look-alike JSON in props"
                 kind @fix
+                implements {
+                    main ([spec:frosh:req:islands.signal-references])
+                }
                 log (
                     {
                         at 2026-12-23T18:29:42.491617Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Medium severity. Since signals carry their value in their JSON (islands.js-only-signals), an object {\"$frosh_signal\": id, \"initial\": value} inside untrusted data that an app passes as island props is taken for a signal: it can set another signal's value for everyone who views the page, and in the JS hub it always could name one. Mark references the server made, for example with a per-process secret checked and removed while rendering, and leave any other object alone. The browser must treat unmarked objects as plain data too."
+                    }
+
+                    {
+                        at 2026-12-23T18:30:01.262977Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan worktree)"
                     }
                 )
             }

@@ -48,17 +48,17 @@ mod tests {
     use dioxus::prelude::*;
 
     use super::IslandLifecycle;
-    use crate::signal::{
-        IslandSignal, count_subscribers, subscribe_hub_signal, subscribe_hub_signal_with_id,
-        unsubscribe_hub_signal, with_live_signals, write_hub_signal,
-        write_hub_signal_from_external,
+    use crate::signal::IslandSignal;
+    use crate::signal_hub::{
+        subscribe_hub_signal, subscribe_hub_signal_with_id, unsubscribe_hub_signal,
+        with_live_signals, write_hub_signal, write_hub_signal_from_external,
     };
 
     #[test]
     fn lifecycle_teardown_unsubscribes_signal_hub() -> Result<(), String> {
         struct SignalLifecycleReport {
-            before_teardown: usize,
-            after_teardown: usize,
+            before_teardown: String,
+            after_teardown: String,
             local_events: usize,
             external_events: usize,
         }
@@ -95,9 +95,14 @@ mod tests {
             unsubscribe_hub_signal("manual_sig", ext_id);
             write_hub_signal_from_external("manual_sig", serde_json::json!(3));
 
-            let before_teardown = count_subscribers("teardown_sig");
+            let mut write_and_render = |value: i32| {
+                write_hub_signal("teardown_sig", &value);
+                vdom.render_immediate(&mut dioxus::dioxus_vdom::NoOpMutations);
+                dioxus_ssr::render(&vdom)
+            };
+            let before_teardown = write_and_render(2);
             lifecycle.teardown();
-            let after_teardown = count_subscribers("teardown_sig");
+            let after_teardown = write_and_render(3);
 
             SignalLifecycleReport {
                 before_teardown,
@@ -115,15 +120,11 @@ mod tests {
                 external_events,
             }: SignalLifecycleReport,
         ) -> Result<(), String> {
-            if before_teardown != 1 {
-                return Err(format!(
-                    "expected 1 subscriber before teardown, got {before_teardown}"
-                ));
+            if before_teardown != "<span>2</span>" {
+                return Err(format!("a live island missed a write: {before_teardown}"));
             }
-            if after_teardown != 0 {
-                return Err(format!(
-                    "expected 0 subscribers after teardown, got {after_teardown}"
-                ));
+            if after_teardown != "<span>2</span>" {
+                return Err(format!("a removed island took a write: {after_teardown}"));
             }
             if local_events != 2 {
                 return Err(format!(

@@ -2,6 +2,8 @@
 mod client_head;
 pub mod registry;
 #[cfg(target_arch = "wasm32")]
+mod signal_bridge;
+#[cfg(target_arch = "wasm32")]
 mod slot_reviver;
 
 pub use registry::{IslandRegistry, parse_frosh_state};

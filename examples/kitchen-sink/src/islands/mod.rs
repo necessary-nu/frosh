@@ -1,4 +1,5 @@
 use frosh::prelude::*;
+use frosh::serde_json::Value;
 
 pub mod failures;
 pub mod head;
@@ -72,6 +73,16 @@ pub fn SignalDisplay(shared: IslandSignal<i32>, tags: IslandSignal<Vec<String>>)
 }
 
 #[island]
+pub fn CommentThread(comment: Value, thread: IslandSignal<Value>) -> Element {
+    let mut thread = thread.bind_signal();
+    rsx! {
+        button { onclick: move |_| thread.write()["edited"] = "Rust".into(),
+            "{comment} {thread.read()[\"comment\"]} {thread.read()[\"edited\"]}"
+        }
+    }
+}
+
+#[island]
 pub fn SignalTrigger(shared: IslandSignal<i32>) -> Element {
     let mut val = shared.bind_signal();
     rsx! {
@@ -83,7 +94,7 @@ pub fn SignalTrigger(shared: IslandSignal<i32>) -> Element {
 mod tests {
     use frosh::prelude::*;
 
-    use super::{RecordId, RecordIdProps};
+    use super::{CommentThread, CommentThreadProps, RecordId, RecordIdProps};
 
     #[test]
     fn record_id_serializes_beyond_double_precision() -> Result<(), String> {
@@ -110,6 +121,42 @@ mod tests {
             }
             if !html.contains("Show id") {
                 return Err(format!("the id shows before its button is pressed: {html}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:islands.signal-references/test]
+    #[test]
+    fn comment_thread_shows_a_look_alike_as_data() -> Result<(), String> {
+        struct Report {
+            html: String,
+            props: String,
+        }
+
+        fn produce() -> Report {
+            let comment = frosh::serde_json::json!({ "$frosh_signal": "count" });
+            let thread = frosh::serde_json::json!({ "comment": comment });
+            let props = CommentThreadProps {
+                comment,
+                thread: IslandSignal::named("thread", thread),
+                frosh_key: None,
+            };
+            let page = frosh::island::collect_islands(|| render_element(CommentThread(props)));
+            Report {
+                html: page.html,
+                props: page.state.islands[0].props["comment"].to_string(),
+            }
+        }
+
+        fn assert_report(Report { html, props }: Report) -> Result<(), String> {
+            if props != r#"{"$$frosh_signal":"count"}"# {
+                return Err(format!("the comment reads as a signal: {props}"));
+            }
+            if html.matches("$frosh_signal").count() != 2 {
+                return Err(format!("the comment is not shown as written: {html}"));
             }
             Ok(())
         }

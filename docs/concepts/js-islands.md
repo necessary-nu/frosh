@@ -121,6 +121,10 @@ export function mount(el: HTMLElement, props: { theme: { $frosh_signal: string }
 }
 ```
 
+`ctx.signal` takes a signal from the props, or the name of one. `ctx.resolveSignals(props)` returns the props with every signal in them ready to use. Both work only on signals that an `IslandSignal` on the server or in a Rust island made. Other JSON stays what it is, even if a visitor wrote something that looks like a signal, so you can pass data you do not trust as props.
+
+A signal that you have serialized yourself on the server, for example with `json!`, has an extra `$frosh_mark` field. Frosh uses it to recognize the signal and removes it from the page. Give such values to islands or to `JsBridge`, and do not send them to a visitor in HTML or JSON of your own.
+
 ## Server-Side JS Execution & SSR (`JsBridge`)
 
 When a route needs to call an npm/JSR library on the server (e.g. fetching data, computing layouts, or server-rendering a Preact/React component for `<JsIsland ssr_html: ...>`), use `JsBridge` — a persistent, multiplexed NDJSON worker process with automatic runtime detection (`Deno` → `Bun` → `Node`), per-call timeouts, crash restarts, and least-privilege Deno permissions:

@@ -1,250 +1,17 @@
-use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::cell::Cell;
 use std::rc::Rc;
 
 use dioxus::prelude::*;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
-use crate::island::FroshPageState;
 use crate::lifecycle::IslandLifecycle;
-
-type SubscriberFn = Rc<dyn Fn(&Value)>;
-type ExternalNotifierFn = Rc<dyn Fn(&str, &Value)>;
-
-struct SignalEntry {
-    value: Value,
-    /// The value the server last rendered with, while it differs from `value`.
-    rendered: Option<Value>,
-    /// The `SignalHub::page` the value belongs to.
-    page: u32,
-    subscribers: Vec<(u64, SubscriberFn)>,
-}
-
-#[derive(Default)]
-struct SignalHub {
-    /// Counts client navigations, because a value left over from an earlier
-    /// page must not reach an island of this one.
-    page: u32,
-    next_sub_id: u64,
-    entries: HashMap<String, SignalEntry>,
-    external_notifier: Option<ExternalNotifierFn>,
-}
-
-impl SignalHub {
-    /// Returns the listeners to call if the value changed. They read signals,
-    /// so call them outside `with_hub`.
-    fn store(&mut self, id: &str, value: &Value) -> Option<Vec<SubscriberFn>> {
-        let page = self.page;
-        let Some(entry) = self.entries.get_mut(id) else {
-            self.insert(id, value.clone());
-            return Some(Vec::new());
-        };
-        entry.page = page;
-        if entry.value == *value {
-            return None;
-        }
-        entry.value = value.clone();
-        let listeners = entry.subscribers.iter();
-        Some(listeners.map(|(_, listener)| Rc::clone(listener)).collect())
-    }
-
-    fn insert(&mut self, id: &str, value: Value) -> &mut SignalEntry {
-        let entry = SignalEntry {
-            value,
-            rendered: None,
-            page: self.page,
-            subscribers: Vec::new(),
-        };
-        self.entries
-            .entry(id.to_owned())
-            .insert_entry(entry)
-            .into_mut()
-    }
-}
-
-thread_local! {
-    /// The live signals of the page this thread shows. A browser shows one
-    /// page. A server thread renders pages for many visitors and has no hub,
-    /// so that no value can travel from one visitor's page to another's.
-    static SIGNAL_HUB: RefCell<Option<SignalHub>> =
-        RefCell::new(crate::IS_BROWSER.then(SignalHub::default));
-}
-
-fn with_hub<R: Default>(f: impl FnOnce(&mut SignalHub) -> R) -> R {
-    SIGNAL_HUB.with(|cell| cell.borrow_mut().as_mut().map(f).unwrap_or_default())
-}
-
-fn has_live_signals() -> bool {
-    SIGNAL_HUB.with(|cell| cell.borrow().is_some())
-}
-
-/// Gives `page` live signals, as a browser gives a page, and drops them when
-/// it returns. This is for testing client behaviour natively. A response must
-/// never be rendered inside it.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn with_live_signals<R>(page: impl FnOnce() -> R) -> R {
-    struct RestoreHub(Option<SignalHub>);
-    impl Drop for RestoreHub {
-        fn drop(&mut self) {
-            SIGNAL_HUB.with(|cell| std::mem::swap(&mut *cell.borrow_mut(), &mut self.0));
-        }
-    }
-    let _outer = RestoreHub(SIGNAL_HUB.replace(Some(SignalHub::default())));
-    page()
-}
-
-/// Takes the signal values of server HTML that is about to hydrate. A signal
-/// that is already live keeps its value: a late part of a page must not undo
-/// what the visitor did in the part before it.
-// [spec:frosh:req:islands.signal-sync+1]
-pub fn seed_signals_from_state(state: &FroshPageState) {
-    with_hub(|hub| {
-        for (id, val) in &state.signals {
-            match hub.entries.get_mut(id) {
-                Some(entry) => entry.rendered = (entry.value != *val).then(|| val.clone()),
-                None => {
-                    hub.insert(id, val.clone());
-                }
-            }
-        }
-    });
-}
-
-/// Moves on to the page that a client navigation led to. The values sent with
-/// it replace the live ones, in islands that stay as well. Any other signal
-/// is live on the new page only if an island is still bound to it.
-// [spec:frosh:req:partials.signal-values]
-pub fn replace_signals_from_state(state: &FroshPageState) {
-    let changed: Vec<_> = with_hub(|hub| {
-        hub.page += 1;
-        let page = hub.page;
-        for entry in hub.entries.values_mut() {
-            if !entry.subscribers.is_empty() {
-                entry.page = page;
-            }
-        }
-        let values = state.signals.iter();
-        values
-            .filter_map(|(id, value)| Some((hub.store(id, value)?, value)))
-            .collect()
-    });
-    for (listeners, value) in changed {
-        for listener in listeners {
-            listener(value);
-        }
-    }
-}
-
-// [spec:frosh:req:islands.js-island]
-pub fn set_external_signal_notifier<F>(notifier: F)
-where
-    F: Fn(&str, &Value) + 'static,
-{
-    with_hub(|hub| hub.external_notifier = Some(Rc::new(notifier)));
-}
-
-// [spec:frosh:req:islands.js-island]
-pub fn write_hub_signal_from_external(id: &str, json_val: Value) {
-    let listeners = with_hub(|hub| hub.store(id, &json_val));
-    for listener in listeners.into_iter().flatten() {
-        listener(&json_val);
-    }
-}
-
-pub fn read_hub_signal<T: DeserializeOwned>(id: &str) -> Option<T> {
-    SIGNAL_HUB.with(|cell| {
-        let hub = cell.borrow();
-        T::deserialize(&hub.as_ref()?.entries.get(id)?.value).ok()
-    })
-}
-
-fn read_rendered_signal<T: DeserializeOwned>(id: &str) -> Option<T> {
-    SIGNAL_HUB.with(|cell| {
-        let hub = cell.borrow();
-        let entry = hub.as_ref()?.entries.get(id)?;
-        T::deserialize(entry.rendered.as_ref().unwrap_or(&entry.value)).ok()
-    })
-}
-
-fn write_hub_signal_value(id: &str, json_val: Value) {
-    let changed = with_hub(|hub| Some((hub.store(id, &json_val)?, hub.external_notifier.clone())));
-    let Some((listeners, notifier)) = changed else {
-        return;
-    };
-    for listener in listeners {
-        listener(&json_val);
-    }
-    if let Some(notify) = notifier {
-        notify(id, &json_val);
-    }
-}
-
-/// A signal that was left behind on an earlier page has no live value.
-fn live_value_after(id: &str, rendered: &Value) -> Option<Value> {
-    with_hub(|hub| {
-        let entry = hub.entries.get(id)?;
-        let is_ahead = entry.page == hub.page && entry.value != *rendered;
-        is_ahead.then(|| entry.value.clone())
-    })
-}
-
-// [spec:frosh:req:islands.signal-sync+1]
-pub fn write_hub_signal<T: Serialize>(id: &str, value: &T) {
-    let Ok(json_val) = serde_json::to_value(value) else {
-        return;
-    };
-    write_hub_signal_value(id, json_val);
-}
-
-pub fn subscribe_hub_signal<F>(id: &str, initial: Value, listener: F)
-where
-    F: Fn(&Value) + 'static,
-{
-    let _ = subscribe_hub_signal_with_id(id, initial, listener);
-}
-
-pub fn subscribe_hub_signal_with_id<F>(id: &str, initial: Value, listener: F) -> u64
-where
-    F: Fn(&Value) + 'static,
-{
-    with_hub(|hub| {
-        hub.next_sub_id = hub.next_sub_id.wrapping_add(1);
-        let sub_id = hub.next_sub_id;
-        let entry = match hub.entries.get_mut(id) {
-            Some(entry) => entry,
-            None => hub.insert(id, initial),
-        };
-        entry.subscribers.push((sub_id, Rc::new(listener)));
-        sub_id
-    })
-}
-
-pub fn unsubscribe_hub_signal(id: &str, sub_id: u64) {
-    with_hub(|hub| {
-        if let Some(entry) = hub.entries.get_mut(id) {
-            entry.subscribers.retain(|(sid, _)| *sid != sub_id);
-        }
-    });
-}
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-pub(crate) fn count_subscribers(id: &str) -> usize {
-    with_hub(|hub| {
-        hub.entries
-            .get(id)
-            .map_or(0, |entry| entry.subscribers.len())
-    })
-}
-
-#[derive(Serialize, Deserialize)]
-struct SignalWireRef {
-    #[serde(rename = "$frosh_signal")]
-    id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    initial: Option<Value>,
-}
+use crate::signal_hub::{
+    has_live_signals, is_in_hub, live_value_after, read_hub_signal, read_rendered_signal,
+    subscribe_hub_signal_with_id, unsubscribe_hub_signal, write_hub_signal, write_hub_signal_value,
+};
+use crate::signal_ref::{INITIAL_KEY, SignalRef, genuine_id};
 
 // [spec:frosh:def:islands.shared-signal]
 #[derive(Clone, Debug, PartialEq)]
@@ -380,32 +147,33 @@ impl<T: Clone + Serialize + DeserializeOwned + 'static> IslandSignal<T> {
 // [spec:frosh:req:islands.signal-sync+1]
 impl<T: Serialize> Serialize for IslandSignal<T> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let initial = serde_json::to_value(&self.initial).map_err(serde::ser::Error::custom)?;
-        SignalWireRef {
-            id: self.id.clone(),
-            initial: Some(initial),
-        }
-        .serialize(serializer)
+        let initial = if is_in_hub(&self.id) {
+            None
+        } else {
+            Some(serde_json::to_value(&self.initial).map_err(serde::ser::Error::custom)?)
+        };
+        SignalRef::new(self.id.clone(), initial).serialize(serializer)
     }
 }
 
 impl<'de, T: DeserializeOwned> Deserialize<'de> for IslandSignal<T> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let wire = SignalWireRef::deserialize(deserializer)?;
-        let initial = if let Some(inline) = wire.initial {
+        let mut fields = Map::<String, Value>::deserialize(deserializer)?;
+        let Some(id) = genuine_id(&fields).map(ToOwned::to_owned) else {
+            return Err(serde::de::Error::custom(
+                "expected a signal that `IslandSignal` made, and got other data",
+            ));
+        };
+        let initial = if let Some(inline) = fields.remove(INITIAL_KEY) {
             serde_json::from_value(inline).map_err(serde::de::Error::custom)?
-        } else if let Some(val) = read_rendered_signal::<T>(&wire.id) {
+        } else if let Some(val) = read_rendered_signal::<T>(&id) {
             val
         } else {
             return Err(serde::de::Error::custom(format!(
-                "missing signal `{}` in __FROSH_STATE__.signals",
-                wire.id
+                "missing signal `{id}` in __FROSH_STATE__.signals"
             )));
         };
-        Ok(Self {
-            id: wire.id,
-            initial,
-        })
+        Ok(Self { id, initial })
     }
 }
 
@@ -449,13 +217,14 @@ mod tests {
     use dioxus::prelude::*;
     use serde::Deserialize;
 
-    use super::{
-        Each, If, IslandLifecycle, IslandSignal, read_hub_signal, replace_signals_from_state,
-        seed_signals_from_state, set_external_signal_notifier, subscribe_hub_signal,
-        with_live_signals, write_hub_signal, write_hub_signal_from_external,
-    };
+    use super::{Each, If, IslandLifecycle, IslandSignal};
     use crate::JsIsland;
     use crate::island::{FroshPageState, collect_islands};
+    use crate::signal_hub::{
+        read_hub_signal, replace_signals_from_state, seed_signals_from_state, subscribe_hub_signal,
+        with_live_signals, write_hub_signal, write_hub_signal_from_external,
+    };
+    use crate::signal_ref::from_wire;
 
     // [spec:frosh:def:islands.shared-signal/test]
     // [spec:frosh:req:islands.signal-sync+1/test]
@@ -478,12 +247,8 @@ mod tests {
 
         with_live_signals(|| {
             seed_signals_from_state(&collected.state);
-            let sig_a: IslandSignal<i32> =
-                serde_json::from_value(serde_json::json!({"$frosh_signal": "counter_sig"}))
-                    .unwrap();
-            let sig_b: IslandSignal<i32> =
-                serde_json::from_value(serde_json::json!({"$frosh_signal": "counter_sig"}))
-                    .unwrap();
+            let wire = serde_json::json!({ "$frosh_signal": "counter_sig" });
+            let [sig_a, sig_b] = [wire.clone(), wire].map(read_signal);
             assert_eq!(sig_a.get(), 10);
             assert_eq!(sig_b.get(), 10);
 
@@ -540,8 +305,13 @@ mod tests {
         FroshPageState::deserialize(serde_json::json!({ "signals": signals })).unwrap()
     }
 
+    fn read_signal(mut wire: serde_json::Value) -> IslandSignal<i32> {
+        from_wire(&mut wire);
+        IslandSignal::deserialize(wire).unwrap()
+    }
+
     fn reader(wire: serde_json::Value) -> VirtualDom {
-        let shared = IslandSignal::deserialize(wire).unwrap();
+        let shared = read_signal(wire);
         VirtualDom::new_with_props(Reader, ReaderProps { shared })
     }
 
@@ -591,7 +361,7 @@ mod tests {
                 "$frosh_signal": "late_shared",
                 "initial": 2,
             })));
-            let shared = IslandSignal::deserialize(wire).unwrap();
+            let shared = read_signal(wire);
             let mut panel = hydrate(VirtualDom::new_with_props(Panel, PanelProps { shared }));
             Report {
                 unhydrated: dioxus_ssr::render(&unhydrated),
@@ -723,61 +493,6 @@ mod tests {
         assert!(!html.contains("hidden"));
         assert!(html.contains("<li>rust</li>"));
         assert!(html.contains("<li>poem</li>"));
-    }
-
-    #[test]
-    fn write_hub_signal_skips_unchanged_notifications() -> Result<(), String> {
-        struct Report {
-            after_same_value: [usize; 2],
-            after_new_value_twice: [usize; 2],
-        }
-
-        fn produce() -> Report {
-            with_live_signals(run_page)
-        }
-
-        fn run_page() -> Report {
-            let sub_hits = Arc::new(Mutex::new(0usize));
-            let sub_ref = Arc::clone(&sub_hits);
-            let ext_hits = Arc::new(Mutex::new(0usize));
-            let ext_ref = Arc::clone(&ext_hits);
-            let count_hits = || [*sub_hits.lock().unwrap(), *ext_hits.lock().unwrap()];
-
-            set_external_signal_notifier(move |_, _| {
-                *ext_ref.lock().unwrap() += 1;
-            });
-            subscribe_hub_signal("dedup_sig", serde_json::json!(10), move |_| {
-                *sub_ref.lock().unwrap() += 1;
-            });
-
-            write_hub_signal("dedup_sig", &10i32);
-            let after_same_value = count_hits();
-            write_hub_signal("dedup_sig", &11i32);
-            write_hub_signal("dedup_sig", &11i32);
-            Report {
-                after_same_value,
-                after_new_value_twice: count_hits(),
-            }
-        }
-
-        fn assert_report(
-            Report {
-                after_same_value,
-                after_new_value_twice,
-            }: Report,
-        ) -> Result<(), String> {
-            if after_same_value != [0, 0] {
-                return Err(format!("an unchanged value notified: {after_same_value:?}"));
-            }
-            if after_new_value_twice != [1, 1] {
-                return Err(format!(
-                    "expected one notification each: {after_new_value_twice:?}"
-                ));
-            }
-            Ok(())
-        }
-
-        assert_report(produce())
     }
 
     // [spec:frosh:req:islands.signal-isolation/test]

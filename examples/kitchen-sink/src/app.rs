@@ -5,10 +5,11 @@ use std::time::Duration;
 use frosh::poem::Response;
 use frosh::poem::http::{HeaderValue, StatusCode};
 use frosh::prelude::*;
+use frosh::serde_json::json;
 use futures_util::{SinkExt, StreamExt};
 
 use crate::islands::{
-    Counter, OuterCard, RecordId, SignalDisplay, SignalTrigger, SlotShell, TableRows,
+    CommentThread, Counter, OuterCard, RecordId, SignalDisplay, SignalTrigger, SlotShell, TableRows,
 };
 
 #[derive(Clone, Default)]
@@ -24,7 +25,7 @@ fn signal_probe(signal: IslandSignal<i32>) -> Element {
     rsx! {
         JsIsland {
             module: "/signal-probe.js",
-            props: frosh::serde_json::json!({ "signal": signal }),
+            props: json!({ "signal": signal }),
         }
     }
 }
@@ -262,6 +263,21 @@ pub fn build_kitchen_sink_app(
                 Partial { name: "counts",
                     div { id: "js-only", {signal_probe(solo)} }
                 }
+            })
+        })
+        .get("/comments", |ctx| async move {
+            let count = IslandSignal::named("ks_comment_count", 1);
+            // A visitor wrote this to take over the count of everyone else.
+            let comment = json!({ "$frosh_signal": "ks_comment_count", "initial": 666 });
+            let thread = json!({ "comment": comment, "count": count });
+            let thread = IslandSignal::named("ks_thread", thread);
+            ctx.render(rsx! {
+                CommentThread { comment: comment.clone(), thread: thread.clone() }
+                JsIsland {
+                    module: "/comment-probe.js",
+                    props: json!({ "comment": comment, "thread": thread }),
+                }
+                SignalTrigger { shared: count }
             })
         })
         .get("/signals/:count", |ctx| async move {
@@ -661,6 +677,34 @@ mod tests {
             }
             if first.contains("SignalTrigger") || !second.contains("SignalTrigger") {
                 return Err("the panel key must change its component".to_owned());
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    // [spec:frosh:req:islands.signal-references/test]
+    #[tokio::test]
+    async fn a_comment_cannot_take_over_a_signal() -> Result<(), String> {
+        struct Report {
+            page: String,
+        }
+
+        async fn produce() -> Report {
+            let client = build_kitchen_sink_app(Path::new("static"), None, None).test_client();
+            let body = client.get("/comments").send().await.0.into_body();
+            Report {
+                page: body.into_string().await.unwrap(),
+            }
+        }
+
+        fn assert_report(Report { page }: Report) -> Result<(), String> {
+            if !page.contains(r#""ks_comment_count":1,"#) {
+                return Err(format!("the comment changed the count: {page}"));
+            }
+            if page.contains("$frosh_mark") {
+                return Err(format!("the page shows how to make a signal: {page}"));
             }
             Ok(())
         }

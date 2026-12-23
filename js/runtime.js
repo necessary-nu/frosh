@@ -507,10 +507,48 @@ export function applyPartialResponse(doc, html, options = {}, { isFragment = fal
   return parsed;
 }
 
+const REF_KEY_RE = /^\$+frosh_signal$/;
+
+// JSON cannot make one, so data that looks like a signal is not taken for one.
+class SignalRef {}
+
+// In page state and in messages from WASM, `$frosh_signal` is always a signal,
+// and other data with such a key has one more `$` on it. Never read a value
+// twice: the second pass would take that data for a signal.
+// [spec:frosh:req:islands.signal-references]
+function fromWire(value) {
+  if (Array.isArray(value)) return value.map(fromWire);
+  if (!value || typeof value !== "object") return value;
+  if (Object.hasOwn(value, "$frosh_signal")) {
+    const ref = Object.assign(new SignalRef(), value);
+    if ("initial" in ref) ref.initial = fromWire(ref.initial);
+    return ref;
+  }
+  const fields = [];
+  for (const [key, field] of Object.entries(value)) {
+    fields.push([REF_KEY_RE.test(key) ? key.slice(1) : key, fromWire(field)]);
+  }
+  return Object.fromEntries(fields);
+}
+
+function toWire(value) {
+  const wire = JSON.stringify(value, (_key, item) => {
+    const isObject = item && typeof item === "object" && !Array.isArray(item);
+    if (!isObject || item instanceof SignalRef) return item;
+    const fields = Object.entries(item);
+    for (const field of fields) {
+      if (REF_KEY_RE.test(field[0])) field[0] = `$${field[0]}`;
+    }
+    return Object.fromEntries(fields);
+  });
+  return wire ?? "null";
+}
+
 function createSignalHub(env = globalThis) {
-  // WASM leaves the signals it changed here while no hub exists yet.
-  const values = env.__froshSignalValues ?? new Map();
+  const values = new Map();
   const listeners = new Map();
+  // WASM leaves the signals it changed here while no hub exists yet.
+  for (const [id, value] of env.__froshSignalValues ?? []) values.set(id, fromWire(value));
 
   const notifyLocal = (id, value) => {
     const subs = listeners.get(id);
@@ -541,39 +579,39 @@ function createSignalHub(env = globalThis) {
       if (!signalsObj || typeof signalsObj !== "object") return;
       for (const [id, val] of Object.entries(signalsObj)) {
         if (!values.has(id)) {
-          values.set(id, val);
+          values.set(id, fromWire(val));
         }
       }
     },
-    get(id) {
-      return values.get(id);
-    },
+    get: (id) => values.get(id),
     set(id, value) {
       values.set(id, value);
       notifyLocal(id, value);
       if (typeof env.__froshWasmWriteSignal === "function") {
-        env.__froshWasmWriteSignal(id, JSON.stringify(value));
+        env.__froshWasmWriteSignal(id, toWire(value));
       } else {
-        holdForWasm([id], JSON.stringify({ signals: { [id]: value } }));
+        holdForWasm([id], `{"signals":{${JSON.stringify(id)}:${toWire(value)}}}`);
       }
     },
     // [spec:frosh:req:partials.signal-values]
     replace(signals, stateText) {
-      const changed = Object.entries(signals).filter(
-        ([id, value]) => JSON.stringify(values.get(id)) !== JSON.stringify(value),
-      );
-      for (const [id, value] of changed) values.set(id, value);
+      const changed = [];
+      for (const [id, value] of Object.entries(signals)) {
+        if (values.has(id) && toWire(values.get(id)) === JSON.stringify(value)) continue;
+        values.set(id, fromWire(value));
+        changed.push(id);
+      }
       if (typeof env.__froshWasmReplaceSignals === "function") {
         env.__froshWasmReplaceSignals(stateText);
       } else {
         holdForWasm(Object.keys(signals), stateText);
       }
       // A listener may write a signal, and WASM must take that as the newer value.
-      for (const [id, value] of changed) notifyLocal(id, value);
+      for (const id of changed) notifyLocal(id, values.get(id));
     },
     notifyFromWasm(id, value) {
-      values.set(id, value);
-      notifyLocal(id, value);
+      values.set(id, fromWire(value));
+      notifyLocal(id, values.get(id));
     },
     subscribe(id, fn) {
       if (!listeners.has(id)) listeners.set(id, new Set());
@@ -582,24 +620,24 @@ function createSignalHub(env = globalThis) {
       return () => subs.delete(fn);
     },
     ref(signalRefOrId) {
-      const id =
-        typeof signalRefOrId === "string"
-          ? signalRefOrId
-          : signalRefOrId && typeof signalRefOrId.$frosh_signal === "string"
-            ? signalRefOrId.$frosh_signal
-            : null;
-      if (!id) return null;
+      const isRef = signalRefOrId instanceof SignalRef;
+      const id = isRef ? signalRefOrId.$frosh_signal : signalRefOrId;
+      if (!id || typeof id !== "string") return null;
+      if (isRef && !values.has(id) && "initial" in signalRefOrId) {
+        values.set(id, signalRefOrId.initial);
+      }
       return {
         id,
-        get: () => hub.get(id),
-        set: (value) => hub.set(id, value),
-        subscribe: (fn) => hub.subscribe(id, fn),
+        get: hub.get.bind(hub, id),
+        set: hub.set.bind(hub, id),
+        subscribe: hub.subscribe.bind(hub, id),
       };
     },
+    readProps: fromWire,
     resolveProps(value) {
-      if (Array.isArray(value)) return value.map((item) => hub.resolveProps(item));
+      if (Array.isArray(value)) return value.map(hub.resolveProps);
       if (!value || typeof value !== "object") return value;
-      if (typeof value.$frosh_signal === "string") return hub.ref(value);
+      if (value instanceof SignalRef) return hub.ref(value);
       const out = {};
       for (const [k, v] of Object.entries(value)) {
         if (k === "__proto__" || k === "constructor" || k === "prototype") continue;
@@ -747,10 +785,10 @@ async function mountJsIsland(el, instance, modPromise, hub) {
     exportName,
     hasSsr: el.getAttribute("data-frosh-js-ssr") === "true",
     signals: hub,
-    signal: (refOrId) => hub.ref(refOrId),
-    resolveSignals: (props) => hub.resolveProps(props),
+    signal: hub.ref,
+    resolveSignals: hub.resolveProps,
   };
-  const cleanup = await entryFn(el, instance.props || {}, ctx);
+  const cleanup = await entryFn(el, hub.readProps(instance.props || {}), ctx);
   // What dropped the element while it was mounting found no cleanup to run.
   if (el.isConnected === false) {
     if (typeof cleanup === "function") cleanup();

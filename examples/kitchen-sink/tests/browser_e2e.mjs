@@ -463,6 +463,26 @@ try {
     "a write after navigation",
   );
 
+  // 16. Data that looks like a signal stays data, on every way between the hubs
+  await cdp.send("Page.navigate", { url: `${BASE_URL}/comments` });
+  const comment = '{"$frosh_signal":"ks_comment_count","initial":666}';
+  const expectThread = (count, edited, label) =>
+    expectTexts(
+      {
+        '[data-frosh-island="SignalTrigger"] button': `Bump (${count})`,
+        '[data-frosh-island="CommentThread"] button': `${comment} ${comment} ${JSON.stringify(edited)}`,
+        "[data-frosh-js-island] button": `[${comment},${comment}] ${count} ${edited}`,
+      },
+      label,
+    );
+  await cdp.waitFor(`document.querySelectorAll('[data-frosh-hydrated="1"]').length === 2`, "comment page");
+  await expectThread(1, null, "a comment");
+  await click('[data-frosh-island="CommentThread"] button');
+  await expectThread(1, "Rust", "a comment sent from Rust to JS");
+  await click('[data-frosh-island="SignalTrigger"] button');
+  await click("[data-frosh-js-island] button");
+  await expectThread(2, "JS", "a comment sent from JS to Rust");
+
   // 9. A boundary in an island's slot shows its content, whether it arrives
   // before or after the island hydrates
   await cdp.send("Page.navigate", { url: `${BASE_URL}/stream-slots` });

@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
+use frosh_core::signal_ref::remove_marks;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -695,8 +696,9 @@ impl JsBridge {
         &self,
         module: &str,
         export: &str,
-        args: Value,
+        mut args: Value,
     ) -> Result<T, JsBridgeError> {
+        remove_marks(&mut args);
         let raw = self
             .send_request(BridgeRequest {
                 id: 0,
@@ -739,6 +741,8 @@ impl JsBridge {
         props: &Value,
         framework: JsRenderFramework,
     ) -> Result<String, JsBridgeError> {
+        let mut props = props.clone();
+        remove_marks(&mut props);
         let raw = self
             .send_request(BridgeRequest {
                 id: 0,
@@ -746,7 +750,7 @@ impl JsBridge {
                 module,
                 export,
                 args: None,
-                props: Some(props),
+                props: Some(&props),
                 framework: Some(framework.as_str()),
             })
             .await?;
@@ -898,6 +902,50 @@ export function crash() {
         let root = std::env::temp_dir().join(format!("frosh-js-{label}-test-{unique}"));
         fs::create_dir_all(&root).unwrap();
         root
+    }
+
+    // [spec:frosh:req:islands.signal-references/test]
+    #[tokio::test]
+    async fn the_js_worker_never_sees_signal_marks() -> Result<(), String> {
+        struct Report {
+            called: String,
+            rendered: String,
+        }
+
+        async fn produce() -> Report {
+            let dir = temp_project_root("marks");
+            fs::write(
+                dir.join("fixture.mjs"),
+                "export const show = (props) => JSON.stringify(props);",
+            )
+            .unwrap();
+            let bridge = JsBridge::new(JsBridgeConfig::for_project(&dir));
+            let props =
+                json!({ "user": frosh_core::IslandSignal::named("user", "ada".to_owned()) });
+            let called = bridge
+                .call("./fixture.mjs", "show", json!([props]))
+                .await
+                .unwrap();
+            let vanilla = JsRenderFramework::Vanilla;
+            let rendered = bridge
+                .render_island("./fixture.mjs", Some("show"), &props, vanilla)
+                .await
+                .unwrap();
+            let _ = fs::remove_dir_all(&dir);
+            Report { called, rendered }
+        }
+
+        fn assert_report(Report { called, rendered }: Report) -> Result<(), String> {
+            let expected = r#"{"user":{"$frosh_signal":"user","initial":"ada"}}"#;
+            for output in [called, rendered] {
+                if output != expected {
+                    return Err(format!("expected {expected}, got {output}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
     }
 
     // [spec:frosh:req:islands.js-bridge-packages+1/test]

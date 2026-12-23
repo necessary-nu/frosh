@@ -472,7 +472,7 @@ try {
     "a write after navigation",
   );
 
-  // 16. Data that looks like a signal stays data, on every way between the hubs
+  // 18. Data that looks like a signal stays data, on every way between the hubs
   await cdp.send("Page.navigate", { url: `${BASE_URL}/comments` });
   const comment = '{"$frosh_signal":"ks_comment_count","initial":666}';
   const expectThread = (count, edited, label) =>

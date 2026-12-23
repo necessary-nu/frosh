@@ -2957,12 +2957,27 @@ children (
                 id security.csrf-form-token
                 title "Accept the CsrfInput form field when csrf requires a token"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-23T16:57:57.154364Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "High severity: a documented feature always fails.\ncrates/frosh-server/src/security/csrf.rs:184 reads the token only from the x-csrf-token header. The form documented in docs/advanced/security.md, with <CsrfInput> and require_token(true), always gets 403 `CSRF token invalid`; the same token sent as a header passes. Read the field from urlencoded and multipart bodies within a size limit, and leave the body readable for the handler. Rule: security.csrf."
+                    }
+
+                    {
+                        at 2026-12-23T17:51:01.444151Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-23T18:09:00.331484Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

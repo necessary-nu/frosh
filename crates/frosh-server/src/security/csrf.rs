@@ -1,10 +1,13 @@
 use std::sync::Arc;
 
-use poem::Response;
 use poem::http::{HeaderValue, Method, StatusCode, header};
+use poem::{Request, Response};
 
 use crate::context::{BoxFuture, Context, Middleware, RouteResult};
+use crate::security::form_field::form_field;
 use crate::security::{constant_time_eq, random_hex};
+
+const TOKEN_BYTES: usize = 16;
 
 #[derive(Clone, Debug)]
 pub struct CsrfToken(pub String);
@@ -14,6 +17,9 @@ pub struct CsrfConfig {
     pub allowed_origins: Vec<String>,
     pub cookie_name: String,
     pub header_name: String,
+    /// The form field read for the token when the header is absent. `CsrfInput`
+    /// uses the default name unless it is given another.
+    pub field_name: String,
     pub require_token: bool,
 }
 
@@ -23,6 +29,7 @@ impl Default for CsrfConfig {
             allowed_origins: Vec::new(),
             cookie_name: "_frosh_csrf".to_owned(),
             header_name: "x-csrf-token".to_owned(),
+            field_name: "_frosh_csrf".to_owned(),
             require_token: false,
         }
     }
@@ -70,24 +77,42 @@ pub(crate) fn origin_matches_host(origin: &str, host: &str, request_scheme: &str
 }
 
 fn is_state_changing(method: &Method) -> bool {
-    matches!(
+    !matches!(
         *method,
-        Method::POST | Method::PUT | Method::PATCH | Method::DELETE
+        Method::GET | Method::HEAD | Method::OPTIONS | Method::TRACE
     )
 }
 
-fn is_websocket_upgrade(req: &poem::Request) -> bool {
-    req.headers()
-        .get(header::UPGRADE)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.eq_ignore_ascii_case("websocket"))
+fn is_websocket_upgrade(req: &Request) -> bool {
+    req.method() == Method::GET
+        && req
+            .headers()
+            .get(header::UPGRADE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.eq_ignore_ascii_case("websocket"))
+}
+
+/// Whether a cookie holds what this middleware puts there, not a value planted
+/// by someone else.
+fn is_issued_token(value: &str) -> bool {
+    value.len() == TOKEN_BYTES * 2
+        && value
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+async fn submitted_token(req: &mut Request, config: &CsrfConfig) -> Option<String> {
+    match req.headers().get(&config.header_name) {
+        Some(value) => value.to_str().ok().map(ToOwned::to_owned),
+        None => form_field(req, &config.field_name).await,
+    }
 }
 
 pub struct CsrfMiddleware {
     config: Arc<CsrfConfig>,
 }
 
-// [spec:frosh:req:security.csrf]
+// [spec:frosh:req:security.csrf+1]
 impl<S: Clone + Send + Sync + 'static> Middleware<S> for CsrfMiddleware {
     fn call(&self, mut ctx: Context<S>) -> BoxFuture<'static, RouteResult> {
         let config = Arc::clone(&self.config);
@@ -100,9 +125,14 @@ impl<S: Clone + Send + Sync + 'static> Middleware<S> for CsrfMiddleware {
                 .and_then(|v| v.to_str().ok())
                 .and_then(|raw| read_cookie(raw, &config.cookie_name));
 
-            let (token, created, had_existing) = match existing_cookie {
-                Some(tok) if !tok.is_empty() => (tok, false, true),
-                _ => (random_hex(16), true, false),
+            let (token, created) = match existing_cookie {
+                Some(token) if is_issued_token(&token) => (token, false),
+                // An outer app's `csrf` sets its cookie last, so its token is the
+                // one a first visitor keeps.
+                _ => match ctx.req().extensions().get::<CsrfToken>() {
+                    Some(outer) => (outer.0.clone(), true),
+                    None => (random_hex(TOKEN_BYTES), true),
+                },
             };
 
             let ws_upgrade = is_websocket_upgrade(ctx.req());
@@ -178,13 +208,9 @@ impl<S: Clone + Send + Sync + 'static> Middleware<S> for CsrfMiddleware {
                 }
 
                 if !ws_upgrade && config.require_token {
-                    let submitted = ctx
-                        .req()
-                        .headers()
-                        .get(&config.header_name)
-                        .and_then(|v| v.to_str().ok());
-                    let valid = had_existing
-                        && submitted
+                    let valid = !created
+                        && submitted_token(ctx.req_mut(), &config)
+                            .await
                             .is_some_and(|s| constant_time_eq(token.as_bytes(), s.as_bytes()));
                     if !valid {
                         return Ok(Response::builder()
@@ -227,8 +253,13 @@ pub fn csrf(config: CsrfConfig) -> CsrfMiddleware {
 
 #[cfg(test)]
 mod tests {
-    use poem::http::{StatusCode, header};
+    use std::time::Duration;
 
+    use futures_util::{StreamExt, stream};
+    use poem::http::{Request, StatusCode, header};
+    use poem::{Body, Endpoint};
+
+    use crate::security::received_request;
     use crate::{App, CsrfConfig, csrf};
 
     #[test]
@@ -354,5 +385,259 @@ mod tests {
         }
 
         assert_report(produce())
+    }
+
+    // [spec:frosh:req:security.csrf+1/test]
+    #[tokio::test]
+    async fn csrf_accepts_the_token_from_a_form() -> Result<(), String> {
+        const TOKEN: &str = "0123456789abcdef0123456789abcdef";
+        const URLENCODED: &str = "application/x-www-form-urlencoded";
+        const MULTIPART: &str = "multipart/form-data; boundary=\"XyZ\"";
+
+        struct Report {
+            echoes: Vec<(&'static str, String, String)>,
+            refusals: Vec<(&'static str, u16)>,
+            endless_upload: String,
+        }
+
+        async fn submit(handler: fn() -> App<()>, content_type: &str, body: Body) -> (u16, String) {
+            let head = Request::post("/submit")
+                .header(header::HOST, "app.example")
+                .header(header::ORIGIN, "https://app.example")
+                .header(header::COOKIE, format!("_frosh_csrf={TOKEN}"))
+                .header(header::CONTENT_TYPE, content_type);
+            let request = received_request(head, None, body);
+            let response = handler().into_endpoint().get_response(request).await;
+            let status = response.status().as_u16();
+            (status, response.into_body().into_string().await.unwrap())
+        }
+
+        fn app() -> App<()> {
+            App::new().with(csrf(CsrfConfig::default().require_token(true)))
+        }
+
+        fn echo() -> App<()> {
+            app().post("/submit", |mut ctx| async move {
+                ctx.req_mut().take_body().into_string().await.unwrap()
+            })
+        }
+
+        fn ignore_body() -> App<()> {
+            app().post("/submit", |_ctx| async { "accepted" })
+        }
+
+        async fn produce() -> Report {
+            let part = |name: &str, value: &str| {
+                format!(
+                    "--XyZ\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
+                )
+            };
+            let field = format!("_frosh_csrf={TOKEN}");
+            let accepted = [
+                ("urlencoded", URLENCODED, format!("a=1&{field}&b=x+y%26")),
+                (
+                    "content type parameters",
+                    "Application/X-WWW-Form-Urlencoded; charset=UTF-8",
+                    field.clone(),
+                ),
+                (
+                    "multipart",
+                    MULTIPART,
+                    part("a", "1") + &part("_frosh_csrf", TOKEN) + &part("b", "2") + "--XyZ--\r\n",
+                ),
+            ];
+            let refused = [
+                ("wrong token", URLENCODED, "_frosh_csrf=fedcba98".to_owned()),
+                ("no token", URLENCODED, "a=1".to_owned()),
+                ("another field", URLENCODED, format!("x{field}")),
+                (
+                    "another multipart field",
+                    MULTIPART,
+                    part("a", TOKEN) + "--XyZ--\r\n",
+                ),
+                (
+                    "no boundary",
+                    "multipart/form-data",
+                    part("_frosh_csrf", TOKEN),
+                ),
+                ("not a form", "text/plain", field.clone()),
+                (
+                    "token too far in",
+                    URLENCODED,
+                    format!("a={}&{field}", "x".repeat(1024 * 1024)),
+                ),
+            ];
+
+            let mut echoes = Vec::new();
+            for (label, content_type, body) in accepted {
+                // Two-byte chunks: the token has to be found across them.
+                let chunks: Vec<_> = body.as_bytes().chunks(2).map(<[u8]>::to_vec).collect();
+                let chunks = stream::iter(chunks.into_iter().map(Ok::<_, std::io::Error>));
+                let (status, echoed) =
+                    submit(echo, content_type, Body::from_bytes_stream(chunks)).await;
+                echoes.push((label, format!("200 {body}"), format!("{status} {echoed}")));
+            }
+            let mut refusals = Vec::new();
+            for (label, content_type, body) in refused {
+                refusals.push((label, submit(echo, content_type, body.into()).await.0));
+            }
+
+            let start = part("_frosh_csrf", TOKEN)
+                + "--XyZ\r\nContent-Disposition: form-data; name=\"file\"; filename=\"f\"\r\n\r\n"
+                + &"x".repeat(1024 * 1024);
+            let endless = stream::iter([Ok::<_, std::io::Error>(start)]).chain(stream::pending());
+            let upload = submit(ignore_body, MULTIPART, Body::from_bytes_stream(endless));
+            let endless_upload = tokio::time::timeout(Duration::from_secs(20), upload).await;
+            Report {
+                echoes,
+                refusals,
+                endless_upload: endless_upload.map_or("no answer".to_owned(), |(_, body)| body),
+            }
+        }
+
+        fn assert_report(
+            Report {
+                echoes,
+                refusals,
+                endless_upload,
+            }: Report,
+        ) -> Result<(), String> {
+            for (label, expected, got) in echoes {
+                if got != expected {
+                    return Err(format!("{label}: expected {expected:?}, got {got:?}"));
+                }
+            }
+            for (label, status) in refusals {
+                if status != StatusCode::FORBIDDEN.as_u16() {
+                    return Err(format!("{label}: expected 403, got {status}"));
+                }
+            }
+            if endless_upload != "accepted" {
+                return Err(format!(
+                    "the rest of an upload must not be awaited: {endless_upload}"
+                ));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    // [spec:frosh:req:security.csrf+1/test]
+    #[tokio::test]
+    async fn csrf_exempts_only_safe_methods_and_handshakes() -> Result<(), String> {
+        struct Report {
+            cases: Vec<(&'static str, u16, u16)>,
+        }
+
+        async fn produce() -> Report {
+            let app = |require_token| {
+                App::<()>::new()
+                    .with(csrf(CsrfConfig::default().require_token(require_token)))
+                    .all("/", |_ctx| async { "served" })
+            };
+            let from_origin = |method: &str| {
+                Request::builder()
+                    .method(method)
+                    .uri("/")
+                    .header(header::HOST, "app.example")
+                    .header(header::ORIGIN, "https://app.example")
+            };
+            let handshake = |method| from_origin(method).header(header::UPGRADE, "websocket");
+            let with_cookie = |method: &str, value: &str| {
+                from_origin(method)
+                    .header(header::COOKIE, format!("_frosh_csrf={value}"))
+                    .header("x-csrf-token", value)
+            };
+            let no_origin = Request::post("/")
+                .header(header::UPGRADE, "websocket")
+                .header(header::COOKIE, "session=abc");
+
+            let mut cases = Vec::new();
+            for (label, expected, require_token, head) in [
+                ("GET handshake", 200, true, handshake("GET")),
+                ("POST with Upgrade", 403, true, handshake("POST")),
+                ("POST with Upgrade, no origin", 403, false, no_origin),
+                ("OPTIONS", 200, true, from_origin("OPTIONS")),
+                ("PATCH", 403, true, from_origin("PATCH")),
+                ("PROPFIND", 403, true, from_origin("PROPFIND")),
+                (
+                    "issued token",
+                    200,
+                    true,
+                    with_cookie("POST", &"0f".repeat(16)),
+                ),
+                ("short token", 403, true, with_cookie("POST", "a")),
+                ("empty token", 403, true, with_cookie("POST", "")),
+                (
+                    "upper-case token",
+                    403,
+                    true,
+                    with_cookie("POST", &"0F".repeat(16)),
+                ),
+            ] {
+                let request = received_request(head, None, ());
+                let response = app(require_token)
+                    .into_endpoint()
+                    .get_response(request)
+                    .await;
+                cases.push((label, expected, response.status().as_u16()));
+            }
+            Report { cases }
+        }
+
+        fn assert_report(Report { cases }: Report) -> Result<(), String> {
+            for (label, expected, status) in cases {
+                if status != expected {
+                    return Err(format!("{label}: expected {expected}, got {status}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    // [spec:frosh:req:security.csrf+1/test]
+    #[tokio::test]
+    async fn nested_csrf_agrees_on_a_first_visitors_token() -> Result<(), String> {
+        struct Report {
+            shown: String,
+            cookies: Vec<String>,
+        }
+
+        async fn produce() -> Report {
+            let guarded = App::<()>::new()
+                .with(csrf(CsrfConfig::default().require_token(true)))
+                .get("/form", |ctx| async move {
+                    ctx.csrf_token().unwrap_or_default().to_owned()
+                });
+            let app = App::<()>::new()
+                .with(csrf(CsrfConfig::default()))
+                .mount_app("/admin", guarded)
+                .into_endpoint();
+            let visit = received_request(Request::get("/admin/form"), None, ());
+            let mut response = app.get_response(visit).await;
+            let shown = response.take_body().into_string().await.unwrap();
+            let cookies = response.headers().get_all(header::SET_COOKIE).iter();
+            Report {
+                shown,
+                cookies: cookies
+                    .map(|cookie| cookie.to_str().unwrap().to_owned())
+                    .collect(),
+            }
+        }
+
+        fn assert_report(Report { shown, cookies }: Report) -> Result<(), String> {
+            let expected = format!("_frosh_csrf={shown};");
+            if cookies.is_empty() || !cookies.iter().all(|cookie| cookie.starts_with(&expected)) {
+                return Err(format!(
+                    "the page shows {shown}, the cookies are {cookies:?}"
+                ));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
     }
 }

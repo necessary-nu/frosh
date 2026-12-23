@@ -34,7 +34,7 @@ pub use slot::{Slot, SlotView};
 // [spec:frosh:def:islands.is-browser]
 pub const IS_BROWSER: bool = cfg!(target_arch = "wasm32");
 
-// [spec:frosh:req:security.csrf]
+// [spec:frosh:req:security.csrf+1]
 #[component]
 pub fn CsrfInput(
     token: String,
@@ -61,7 +61,7 @@ mod tests {
         const { assert!(!IS_BROWSER) };
     }
 
-    // [spec:frosh:req:security.csrf/test]
+    // [spec:frosh:req:security.csrf+1/test]
     #[test]
     fn csrf_input_props_preserve_token_and_name() {
         let html = dioxus_ssr::render_element(rsx! { CsrfInput { token: "abc123" } });

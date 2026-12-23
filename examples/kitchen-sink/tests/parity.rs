@@ -302,10 +302,12 @@ async fn kitchen_sink_verifies_assets_security_ws_and_packaging() {
 
 // [spec:frosh:req:kitchen-sink.fresh2-parity/test]
 #[tokio::test]
-async fn kitchen_sink_shares_responses_with_its_partner() -> Result<(), String> {
+async fn kitchen_sink_guards_its_forms_and_responses() -> Result<(), String> {
     struct Report {
         partner: Option<String>,
         stranger: Option<String>,
+        without_token: u16,
+        with_token: u16,
     }
 
     async fn produce() -> Report {
@@ -316,18 +318,42 @@ async fn kitchen_sink_shares_responses_with_its_partner() -> Result<(), String> 
             let allowed = response.headers().get(header::ACCESS_CONTROL_ALLOW_ORIGIN);
             allowed.map(|v| v.to_str().unwrap().to_owned())
         };
+        let submit = async |body: String| {
+            let request = client
+                .post("/admin/settings")
+                .content_type("application/x-www-form-urlencoded");
+            let request = request
+                .header(header::HOST, "app.example")
+                .header(header::ORIGIN, "https://app.example")
+                .header(header::COOKIE, format!("_frosh_csrf={}", "0f".repeat(16)));
+            request.body(body).send().await.0.status().as_u16()
+        };
         Report {
             partner: allowed_origin("https://partner.example").await,
             stranger: allowed_origin("https://evil.example").await,
+            without_token: submit(String::new()).await,
+            with_token: submit(format!("_frosh_csrf={}", "0f".repeat(16))).await,
         }
     }
 
-    fn assert_report(Report { partner, stranger }: Report) -> Result<(), String> {
+    fn assert_report(
+        Report {
+            partner,
+            stranger,
+            without_token,
+            with_token,
+        }: Report,
+    ) -> Result<(), String> {
         if partner.as_deref() != Some("https://partner.example") {
             return Err(format!("the partner must be admitted, got {partner:?}"));
         }
         if stranger.is_some() {
             return Err(format!("no other site is admitted, got {stranger:?}"));
+        }
+        if (without_token, with_token) != (403, 200) {
+            return Err(format!(
+                "a form needs its token: {without_token} without, {with_token} with"
+            ));
         }
         Ok(())
     }

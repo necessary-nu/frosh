@@ -15,10 +15,12 @@ brotli.workspace = true
 dioxus.workspace = true
 dioxus-ssr.workspace = true
 flate2.workspace = true
+form_urlencoded.workspace = true
 frosh-core.workspace = true
 futures-util.workspace = true
 getrandom.workspace = true
 markdawn = { workspace = true, optional = true }
+multer.workspace = true
 ntreesitter-catalog = { workspace = true, optional = true }
 poem.workspace = true
 serde.workspace = true

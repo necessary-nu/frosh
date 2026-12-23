@@ -15,11 +15,16 @@
 > for `*`, for `null` or without a listed origin, and when an origin or a
 > header name is one no browser can send.
 
-> [spec:frosh:req:security.csrf]
+> [spec:frosh:req:security.csrf+1]
 > `csrf(CsrfConfig)` MUST reject cross-origin state-changing requests
-> (`POST`, `PUT`, `PATCH`, `DELETE`) failing `Origin`, `Sec-Fetch-Site`,
-> or CSRF token validation, and MUST provide form helpers
-> (`ctx.csrf_token()` and `<CsrfInput />`) for HTML form submissions.
+> (any method but `GET`, `HEAD`, `OPTIONS` and `TRACE`) failing `Origin`,
+> `Sec-Fetch-Site`, or CSRF token validation, and MUST provide form
+> helpers (`ctx.csrf_token()` and `<CsrfInput />`) for HTML form
+> submissions. A required token MUST be accepted from the configured
+> header, and without that header from the `<CsrfInput />` field of a
+> urlencoded or multipart form, whose body the handler MUST still be able
+> to read in full. A token cookie that frosh did not issue counts as
+> absent.
 
 > [spec:frosh:req:security.csp]
 > `csp(CspConfig)` MUST emit configured `Content-Security-Policy` (or

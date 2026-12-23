@@ -32,7 +32,22 @@ fn signal_probe(signal: IslandSignal<i32>) -> Element {
 fn build_admin_subapp() -> App<AppState> {
     App::<AppState>::new()
         .app_wrapper(|inner| format!("<div class=\"admin-shell\">{inner}</div>"))
+        .with(csrf(CsrfConfig::default().require_token(true)))
         .get("/status", |ctx| async move { ctx.render_html("admin-ok") })
+        .get("/settings", |ctx| async move {
+            let token = ctx.csrf_token().unwrap_or_default().to_owned();
+            ctx.render(rsx! {
+                form { method: "post", action: "/admin/settings",
+                    CsrfInput { token }
+                    input { name: "title", value: "Frosh" }
+                    button { r#type: "submit", "Save" }
+                }
+            })
+        })
+        .post("/settings", |mut ctx| async move {
+            let form = ctx.req_mut().take_body().into_string().await?;
+            Ok(format!("saved {form}"))
+        })
 }
 
 // [spec:frosh:req:kitchen-sink.fresh2-parity]

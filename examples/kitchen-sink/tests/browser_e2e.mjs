@@ -483,6 +483,18 @@ try {
   assert.deepEqual(others, [], `Browser reported errors:\n${others.join("\n")}`);
 
   assert.deepEqual(errors, [], `Browser reported errors:\n${errors.join("\n")}`);
+
+  // 9. A form with <CsrfInput> passes a required token, whatever its encoding.
+  // It comes last because Chrome logs a missing favicon.ico for the plain-text answer.
+  for (const enctype of ["application/x-www-form-urlencoded", "multipart/form-data"]) {
+    await cdp.send("Page.navigate", { url: `${BASE_URL}/admin/settings` });
+    await cdp.waitFor(`document.forms.length === 1`, "form page");
+    await cdp.eval(`document.forms[0].enctype = ${JSON.stringify(enctype)}`);
+    await click('button[type="submit"]');
+    await cdp.waitFor(`document.body?.textContent.startsWith("saved ")`, `${enctype} submission`);
+    assert.match(await cdp.eval(`document.body.textContent`), /Frosh/, "the handler must get the form");
+  }
+
   console.log("ALL HEADLESS CHROME E2E CHECKS PASSED!");
   cdp.ws.close();
 } finally {

@@ -45,7 +45,7 @@ let app = App::<AppState>::new().with(csp(
 
 ## CSRF Protection (`csrf`)
 
-Protects state-changing requests (`POST`, `PUT`, `PATCH`, `DELETE`) via `Origin` / `Sec-Fetch-Site` verification and optional double-submit tokens:
+Protects state-changing requests (every method but `GET`, `HEAD`, `OPTIONS` and `TRACE`) via `Origin` / `Sec-Fetch-Site` verification and optional double-submit tokens:
 
 ```rust
 let app = App::<AppState>::new().with(csrf(
@@ -66,6 +66,8 @@ rsx! {
     }
 }
 ```
+
+With `require_token(true)`, the token is read from the `x-csrf-token` header or, without that header, from the `<CsrfInput>` field of a urlencoded or multipart form. Only the first 1 MiB of the body is searched, so put `<CsrfInput>` before file inputs and long text fields. Your handler still receives the whole body.
 
 ## IP CIDR Filtering (`ip_filter`) & Proxy Trust
 

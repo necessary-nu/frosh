@@ -1,28 +1,41 @@
+use std::collections::HashMap;
 use std::future::Future;
+use std::io;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
 use dioxus::prelude::*;
-use frosh_core::head::inject_head_into_document;
-use frosh_core::island::{collect_islands, inject_state_script};
+use frosh_core::island::{CollectedRender, IslandIds, collect_islands};
 use poem::{Body, Response};
 use tokio::sync::mpsc;
+use tokio::task::JoinSet;
 use tokio_stream::wrappers::ReceiverStream;
 
-use crate::fingerprint::{AssetManifest, rewrite_img_locks_owned, with_asset_manifest};
+use crate::fingerprint::{AssetManifest, with_asset_manifest};
 use crate::layout::LayoutChain;
-use crate::ssr::{RenderOptions, render_element, render_page_with_assets};
+use crate::ssr::{
+    PreparedClientBoot, RenderOptions, ScriptTiming, compose_page, html_response, render_element,
+    render_page_fragment, render_page_with_assets, render_partial_html, resolve_client_boot,
+};
 
-type BoundaryFuture = Pin<Box<dyn Future<Output = String> + Send>>;
+type BoundaryFuture = Pin<Box<dyn Future<Output = Element> + Send>>;
 
 struct PendingBoundary {
     id: usize,
     future: BoundaryFuture,
 }
 
+#[derive(Clone, Copy, Default)]
+enum BoundaryPlaceholder {
+    #[default]
+    Fallback,
+    Marker,
+}
+
 #[derive(Clone, Default)]
 pub struct SuspenseCollector {
     pending: Arc<Mutex<Vec<PendingBoundary>>>,
+    placeholder: BoundaryPlaceholder,
 }
 
 impl SuspenseCollector {
@@ -35,20 +48,24 @@ impl SuspenseCollector {
         let id = guard.len();
         guard.push(PendingBoundary {
             id,
-            future: Box::pin(async move {
-                let el = task.await;
-                render_element(el)
-            }),
+            future: Box::pin(task),
         });
         drop(guard);
 
-        let fallback_html = render_element(fallback);
-        let dom_id = format!("__frosh_s_{id}");
-        rsx! {
-            div {
-                id: "{dom_id}",
-                "data-frosh-suspense": "{id}",
-                dangerous_inner_html: "{fallback_html}",
+        match self.placeholder {
+            BoundaryPlaceholder::Marker => rsx! {
+                template { "data-frosh-boundary": "{id}" }
+            },
+            BoundaryPlaceholder::Fallback => {
+                let fallback_html = render_element(fallback);
+                let dom_id = format!("__frosh_s_{id}");
+                rsx! {
+                    div {
+                        id: "{dom_id}",
+                        "data-frosh-suspense": "{id}",
+                        dangerous_inner_html: "{fallback_html}",
+                    }
+                }
             }
         }
     }
@@ -73,6 +90,47 @@ where
     render_page_with_assets(element, layouts, assets, options)
 }
 
+/// Resolves a page's boundaries concurrently, in completion order. Dropping it
+/// aborts the ones still running.
+struct BoundaryRenders {
+    tasks: JoinSet<(usize, CollectedRender)>,
+}
+
+impl BoundaryRenders {
+    fn spawn(
+        pending: Vec<PendingBoundary>,
+        first_ids: IslandIds,
+        assets: &AssetManifest,
+        current_path: Option<&str>,
+    ) -> Self {
+        let next_ids = Arc::new(Mutex::new(first_ids));
+        let mut tasks = JoinSet::new();
+        for boundary in pending {
+            let next_ids = Arc::clone(&next_ids);
+            let assets = assets.clone();
+            let current_path = current_path.map(ToOwned::to_owned);
+            tasks.spawn(async move {
+                let element = boundary.future.await;
+                let mut next_ids = next_ids.lock().unwrap_or_else(|e| e.into_inner());
+                let rendered =
+                    render_page_fragment(element, *next_ids, &assets, current_path.as_deref());
+                *next_ids = rendered.next_ids;
+                (boundary.id, rendered)
+            });
+        }
+        Self { tasks }
+    }
+
+    async fn next(&mut self) -> Option<(usize, CollectedRender)> {
+        loop {
+            match self.tasks.join_next().await? {
+                Ok(rendered) => return Some(rendered),
+                Err(err) => tracing::error!("a streamed boundary failed to render: {err}"),
+            }
+        }
+    }
+}
+
 fn split_before_body_close(mut html: String) -> (String, String) {
     if let Some(pos) = html.rfind("</body>") {
         let tail = html.split_off(pos);
@@ -95,11 +153,16 @@ fn format_boundary_chunk(id: usize, resolved_html: &str, csp_nonce: Option<&str>
         _ => String::new(),
     };
     format!(
-        "<template id=\"__frosh_r_{id}\">{resolved_html}</template><script{nonce_attr}>(function(){{var t=document.getElementById(\"__frosh_r_{id}\"),s=document.getElementById(\"__frosh_s_{id}\");if(t&&s){{s.replaceWith(t.content);t.remove();}}}})();</script>"
+        "<template id=\"__frosh_r_{id}\">{resolved_html}</template><script{nonce_attr}>(function(){{\
+         var t=document.getElementById(\"__frosh_r_{id}\"),s=document.getElementById(\"__frosh_s_{id}\");\
+         if(t&&s){{s.querySelectorAll(\"[data-frosh-island],[data-frosh-js-island]\").forEach(function(e){{\
+         if(e.__froshCleanup)e.__froshCleanup();}});s.replaceWith(t.content);t.remove();}}}})();</script>"
     )
 }
 
 // [spec:frosh:req:ssr.streaming-suspense]
+// [spec:frosh:req:ssr.streaming-pipeline]
+// [spec:frosh:req:ssr.streaming-islands]
 pub fn render_streaming_response<F>(
     build_shell: F,
     layouts: &LayoutChain,
@@ -110,83 +173,131 @@ where
     F: FnOnce(&SuspenseCollector) -> Element,
 {
     let collector = SuspenseCollector::default();
-    let collected = with_asset_manifest(assets, || {
-        collect_islands(|| {
-            let el = build_shell(&collector);
-            render_element(el)
-        })
-    });
-    let locked = rewrite_img_locks_owned(collected.html, assets);
-    let wrapped = layouts.apply(locked, &options.route_config);
-    let with_head = inject_head_into_document(wrapped);
-    let full_shell = inject_state_script(with_head, &collected.state);
+    let boot = resolve_client_boot(&options, assets);
+    let shell = compose_page(|| build_shell(&collector), layouts, assets, &options);
     let pending = collector.take_pending();
-
-    let mut builder = Response::builder()
-        .status(options.status)
-        .content_type("text/html; charset=utf-8");
-    for (name, value) in &options.headers {
-        builder = builder.header(name, value);
-    }
-
     if pending.is_empty() {
-        return builder.body(Body::from(full_shell));
+        let html = shell.into_html(boot.as_deref(), &options, ScriptTiming::AfterDocument);
+        return html_response(&options, html);
     }
 
-    let (head_chunk, tail_chunk) = split_before_body_close(full_shell);
-    let csp_nonce = options.csp_nonce;
-    let (tx, rx) = mpsc::channel::<Result<Vec<u8>, std::io::Error>>(16);
-    tokio::spawn(async move {
-        if tx.send(Ok(head_chunk.into_bytes())).await.is_err() {
+    let renders = BoundaryRenders::spawn(
+        pending,
+        shell.next_ids,
+        assets,
+        options.current_path.as_deref(),
+    );
+    let has_client_nav = shell.has_client_nav;
+    let shell_html = shell.into_html(boot.as_deref(), &options, ScriptTiming::Immediate);
+    let (tx, rx) = mpsc::channel::<Result<Vec<u8>, io::Error>>(16);
+    tokio::spawn(send_streamed_page(
+        tx,
+        shell_html,
+        renders,
+        boot,
+        has_client_nav,
+        options.csp_nonce.clone(),
+    ));
+    html_response(&options, Body::from_bytes_stream(ReceiverStream::new(rx)))
+}
+
+async fn send_streamed_page(
+    tx: mpsc::Sender<Result<Vec<u8>, io::Error>>,
+    shell_html: String,
+    mut renders: BoundaryRenders,
+    boot: Option<Arc<PreparedClientBoot>>,
+    mut has_client_nav: bool,
+    csp_nonce: Option<String>,
+) {
+    let (head_chunk, tail_chunk) = split_before_body_close(shell_html);
+    if tx.send(Ok(head_chunk.into_bytes())).await.is_err() {
+        return;
+    }
+    loop {
+        let rendered = tokio::select! {
+            biased;
+            _ = tx.closed() => return,
+            next = renders.next() => next,
+        };
+        let Some((id, rendered)) = rendered else {
+            break;
+        };
+        let installs_client_nav = !has_client_nav && rendered.html.contains("f-client-nav");
+        has_client_nav |= installs_client_nav;
+        let mut chunk = format_boundary_chunk(id, &rendered.html, csp_nonce.as_deref());
+        let script = boot.as_ref().and_then(|boot| {
+            boot.render_boundary_script(&rendered.state, installs_client_nav, csp_nonce.as_deref())
+        });
+        chunk.push_str(script.as_deref().unwrap_or_default());
+        if tx.send(Ok(chunk.into_bytes())).await.is_err() {
             return;
         }
+    }
+    if !tail_chunk.is_empty() {
+        let _ = tx.send(Ok(tail_chunk.into_bytes())).await;
+    }
+}
 
-        let mut join_set = tokio::task::JoinSet::new();
-        for boundary in pending {
-            join_set.spawn(async move {
-                let html = boundary.future.await;
-                (boundary.id, html)
-            });
-        }
-
-        loop {
-            tokio::select! {
-                biased;
-                _ = tx.closed() => {
-                    join_set.abort_all();
-                    return;
-                }
-                next = join_set.join_next() => {
-                    let Some(joined) = next else {
-                        break;
-                    };
-                    let Ok((id, resolved)) = joined else {
-                        continue;
-                    };
-                    let chunk = format_boundary_chunk(id, &resolved, csp_nonce.as_deref());
-                    if tx.send(Ok(chunk.into_bytes())).await.is_err() {
-                        join_set.abort_all();
-                        return;
-                    }
-                }
-            }
-        }
-
-        if !tail_chunk.is_empty() {
-            let _ = tx.send(Ok(tail_chunk.into_bytes())).await;
-        }
+/// Answers a `Frosh-Partial` request for a streamed page. The client swaps
+/// whole regions, so the body is held until every boundary is in place.
+// [spec:frosh:req:ssr.streaming-pipeline]
+pub(crate) fn render_streamed_partial_response<F>(
+    build_shell: F,
+    layouts: &LayoutChain,
+    assets: &AssetManifest,
+    options: RenderOptions,
+) -> Response
+where
+    F: FnOnce(&SuspenseCollector) -> Element,
+{
+    let collector = SuspenseCollector {
+        placeholder: BoundaryPlaceholder::Marker,
+        ..SuspenseCollector::default()
+    };
+    let shell = with_asset_manifest(assets, || {
+        collect_islands(|| render_element(build_shell(&collector)))
     });
-
-    let stream = ReceiverStream::new(rx);
-    builder.body(Body::from_bytes_stream(stream))
+    let mut renders = BoundaryRenders::spawn(
+        collector.take_pending(),
+        shell.next_ids,
+        assets,
+        options.current_path.as_deref(),
+    );
+    let layouts = layouts.clone();
+    let assets = assets.clone();
+    let body_options = options.clone();
+    let body = async move {
+        let mut page = shell;
+        let mut resolved = HashMap::new();
+        while let Some((id, rendered)) = renders.next().await {
+            page.state.islands.extend(rendered.state.islands);
+            page.state.js_islands.extend(rendered.state.js_islands);
+            page.state.signals.extend(rendered.state.signals);
+            resolved.insert(id, rendered.html);
+        }
+        for (id, html) in resolved {
+            let marker = format!("<template data-frosh-boundary=\"{id}\"></template>");
+            page.html = page.html.replace(&marker, &html);
+        }
+        let html = render_partial_html(page, &layouts, &assets, &body_options);
+        Ok::<_, io::Error>(html)
+    };
+    html_response(
+        &options,
+        Body::from_bytes_stream(futures_util::stream::once(body)),
+    )
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
     use std::time::Duration;
 
     use dioxus::prelude::*;
+    use frosh_core::serde_json::json;
+    use futures_util::StreamExt;
     use poem::http::header;
+    use tokio::sync::Notify;
 
     use crate::App;
 
@@ -254,9 +365,7 @@ mod tests {
 
     #[tokio::test]
     async fn streaming_fast_paths_empty_and_aborts_on_drop() {
-        use std::sync::Arc;
         use std::sync::atomic::{AtomicBool, Ordering};
-        use tokio::sync::Notify;
 
         let direct = App::<()>::new()
             .app_wrapper(|inner| format!("<html><body>{inner}</body></html>"))
@@ -318,6 +427,210 @@ mod tests {
             .await
             .expect("boundary future should abort promptly when response drops");
         assert!(cancelled.load(Ordering::SeqCst));
+    }
+
+    #[component]
+    fn ProbeIsland(label: String, slot: Option<frosh_core::Slot>) -> Element {
+        let slot_html = slot.map(|slot| slot.html().to_owned());
+        frosh_core::island::render_island_boundary(
+            "Probe",
+            None,
+            None,
+            json!({ "label": label }),
+            slot_html,
+            |html: Option<String>| rsx! { b { dangerous_inner_html: html.unwrap_or_default() } },
+        )
+    }
+
+    fn boot_manifest() -> crate::AssetManifest {
+        let mut manifest = crate::AssetManifest::default();
+        manifest.insert("/_frosh/runtime.js", "rt1");
+        manifest.insert("/_frosh/app.js", "js1");
+        manifest.insert("/_frosh/app_bg.wasm", "bg1");
+        manifest.insert("/_frosh/js/Chart.js", "ch1");
+        manifest.insert("/styles.css", "css1");
+        manifest
+    }
+
+    // [spec:frosh:req:ssr.streaming-islands/test]
+    #[tokio::test]
+    async fn streamed_islands_boot_early_with_own_props() -> Result<(), String> {
+        struct Report {
+            shell: String,
+            boundary: String,
+        }
+
+        async fn produce() -> Report {
+            let gate = Arc::new(Notify::new());
+            let opened = Arc::clone(&gate);
+            let client = App::<()>::new()
+                .compression(false)
+                .asset_manifest(boot_manifest())
+                .with(crate::csp(crate::CspConfig::new(
+                    "script-src 'nonce-{nonce}'",
+                )))
+                .app_wrapper(|inner| format!("<html><body>{inner}</body></html>"))
+                .get("/stream", move |ctx| {
+                    let opened = Arc::clone(&opened);
+                    async move {
+                        ctx.render_stream(|suspense| {
+                            let late = suspense.boundary(rsx! { i { "wait" } }, async move {
+                                opened.notified().await;
+                                let slot = frosh_core::Slot::from_element(rsx! {
+                                    ProbeIsland { label: "late slot" }
+                                });
+                                rsx! {
+                                    ProbeIsland { label: "late", slot }
+                                    frosh_core::JsIsland { module: "Chart", props: json!({}) }
+                                }
+                            });
+                            rsx! {
+                                ProbeIsland { label: "shell" }
+                                {late}
+                            }
+                        })
+                    }
+                })
+                .test_client();
+            let response = client.get("/stream").send().await;
+            let mut chunks = response.0.into_body().into_bytes_stream();
+            let shell = chunks.next().await.unwrap().unwrap();
+            gate.notify_one();
+            let boundary = chunks.next().await.unwrap().unwrap();
+            Report {
+                shell: String::from_utf8(shell.to_vec()).unwrap(),
+                boundary: String::from_utf8(boundary.to_vec()).unwrap(),
+            }
+        }
+
+        fn assert_report(Report { shell, boundary }: Report) -> Result<(), String> {
+            for expected in [
+                "data-frosh-id=\"0\"",
+                r#"{"id":0,"name":"Probe","props":{"label":"shell"}}"#,
+                "<script type=\"module\" async nonce=",
+                "frosh_hydrate_document();",
+            ] {
+                if !shell.contains(expected) {
+                    return Err(format!("the shell lacks {expected}: {shell}"));
+                }
+            }
+            for expected in [
+                "data-frosh-id=\"1\"",
+                "data-frosh-id=\"2\"",
+                r#"{\"id\":1,\"name\":\"Probe\",\"props\":{\"label\":\"late slot\"}}"#,
+                r#"{\"id\":2,\"name\":\"Probe\",\"props\":{\"label\":\"late\"}}"#,
+                "<script type=\"module\" async nonce=",
+                "frosh_hydrate_root(document,",
+                "await hydrateJsIslands(document,JSON.parse(",
+                "/_frosh/js/Chart.js?__frosh=ch1",
+            ] {
+                if !boundary.contains(expected) {
+                    return Err(format!("the boundary lacks {expected}: {boundary}"));
+                }
+            }
+            if boundary.contains("data-frosh-id=\"0\"") {
+                return Err(format!(
+                    "the boundary reuses the shell's island id: {boundary}"
+                ));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    // [spec:frosh:req:ssr.streaming-pipeline/test]
+    #[tokio::test]
+    async fn streamed_pages_match_the_page_pipeline() -> Result<(), String> {
+        struct Report {
+            page: String,
+            partial: String,
+            awaited: String,
+        }
+
+        async fn produce() -> Report {
+            let route = crate::FsRoute::new("/news")
+                .with_rsx_app_wrapper(|_ctx, children| {
+                    rsx! { frosh_core::Document { lang: "se", body { {children} } } }
+                })
+                .with_rsx_layout(|_ctx, children| rsx! { main { {children} } })
+                .get(|ctx| async move {
+                    ctx.render_stream(|suspense| {
+                        let late = suspense.boundary(rsx! { i { "wait" } }, async {
+                            rsx! {
+                                a { href: "/news", "late link" }
+                                img { src: "/styles.css" }
+                                ProbeIsland { label: "late" }
+                            }
+                        });
+                        rsx! {
+                            header { "outside" }
+                            frosh_core::Partial { name: "feed", {late} }
+                        }
+                    })
+                });
+            let boot = crate::ClientBootConfig::from_manifest(&boot_manifest()).unwrap();
+            let mut assets = crate::AssetManifest::default();
+            assets.insert("/styles.css", "css1");
+            let client = App::<()>::new()
+                .asset_manifest(assets)
+                .client_boot(boot)
+                .get("/awaited", |ctx| async move {
+                    ctx.render_async(async {
+                        rsx! { ProbeIsland { label: "awaited" } }
+                    })
+                    .await
+                })
+                .fs_routes(crate::FsRouter::default().route(route))
+                .test_client();
+            let page = client.get("/news").send().await;
+            let partial = client
+                .get("/news")
+                .header("Frosh-Partial", "true")
+                .send()
+                .await;
+            let awaited = client.get("/awaited").send().await;
+            Report {
+                page: page.0.into_body().into_string().await.unwrap(),
+                partial: partial.0.into_body().into_string().await.unwrap(),
+                awaited: awaited.0.into_body().into_string().await.unwrap(),
+            }
+        }
+
+        fn assert_report(
+            Report {
+                page,
+                partial,
+                awaited,
+            }: Report,
+        ) -> Result<(), String> {
+            if !page.starts_with("<!DOCTYPE html><html lang=\"se\"><body><main>") {
+                return Err(format!("a streamed page skipped its layouts: {page}"));
+            }
+            for expected in [
+                "<!--frosh-partial:feed:replace--><div id=\"__frosh_s_0\"",
+                "aria-current=\"page\"",
+                "/styles.css?__frosh=css1",
+            ] {
+                if !page.contains(expected) {
+                    return Err(format!("the streamed page lacks {expected}: {page}"));
+                }
+            }
+            if !partial.starts_with("<!--frosh-partial:feed:replace--><a href=\"/news\"") {
+                return Err(format!(
+                    "the partial lacks its resolved boundary: {partial}"
+                ));
+            }
+            if !partial.contains(r#""props":{"label":"late"}"#) || partial.contains("outside") {
+                return Err(format!("the partial has the wrong scope: {partial}"));
+            }
+            if !awaited.contains("frosh_hydrate_document();") {
+                return Err(format!("an awaited page lacks its boot script: {awaited}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
     }
 
     #[test]

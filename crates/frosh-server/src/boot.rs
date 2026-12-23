@@ -43,16 +43,46 @@ impl PreparedClientBoot {
         state: &FroshPageState,
         has_client_nav: bool,
         csp_nonce: Option<&str>,
+        timing: ScriptTiming,
     ) -> Option<String> {
-        let has_rust_islands = !state.islands.is_empty();
         let js_modules: Vec<&str> = state.js_islands.iter().map(|i| i.module.as_str()).collect();
-        self.config.render_boot_script_parts(
-            has_rust_islands,
+        let body = self.config.document_boot_body(
+            !state.islands.is_empty(),
             &js_modules,
             has_client_nav,
-            csp_nonce,
             Some(&self.full_js_manifest_json),
-        )
+        );
+        module_script(&body, csp_nonce, timing)
+    }
+
+    // [spec:frosh:req:ssr.streaming-islands]
+    pub(crate) fn render_boundary_script(
+        &self,
+        state: &FroshPageState,
+        installs_client_nav: bool,
+        csp_nonce: Option<&str>,
+    ) -> Option<String> {
+        let js_modules: Vec<&str> = state.js_islands.iter().map(|i| i.module.as_str()).collect();
+        let mut body = self.config.runtime_prelude(
+            &js_modules,
+            installs_client_nav,
+            Some(&self.full_js_manifest_json),
+        );
+        let raw_state =
+            frosh_core::serde_json::to_string(state).unwrap_or_else(|_| "{}".to_owned());
+        let state_literal = encode_js_string(&raw_state);
+        if !state.islands.is_empty()
+            && let Some(start) = self.config.wasm_start()
+        {
+            body.push_str(&start);
+            body.push_str(&format!("frosh_hydrate_root(document,{state_literal});"));
+        }
+        if !js_modules.is_empty() {
+            body.push_str(&format!(
+                "await hydrateJsIslands(document,JSON.parse({state_literal}),window.__froshJsManifest);"
+            ));
+        }
+        module_script(&body, csp_nonce, ScriptTiming::Immediate)
     }
 
     pub(crate) fn render_preload_links(
@@ -62,6 +92,31 @@ impl PreparedClientBoot {
     ) -> Option<String> {
         self.config.render_preload_links(state, has_client_nav)
     }
+}
+
+/// When a module script runs. The browser holds one back until the whole
+/// document has arrived, which on a streamed page means its slowest boundary.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ScriptTiming {
+    AfterDocument,
+    Immediate,
+}
+
+fn module_script(body: &str, csp_nonce: Option<&str>, timing: ScriptTiming) -> Option<String> {
+    if body.is_empty() {
+        return None;
+    }
+    let async_attr = match timing {
+        ScriptTiming::AfterDocument => "",
+        ScriptTiming::Immediate => " async",
+    };
+    let nonce_attr = match csp_nonce {
+        Some(n) if !n.is_empty() => format!(" nonce=\"{}\"", escape_html_attr(n)),
+        _ => String::new(),
+    };
+    Some(format!(
+        "<script type=\"module\"{async_attr}{nonce_attr}>{body}</script>"
+    ))
 }
 
 fn escape_html_attr(value: &str) -> String {
@@ -183,7 +238,8 @@ impl ClientBootConfig {
         has_client_nav: bool,
         csp_nonce: Option<&str>,
     ) -> Option<String> {
-        self.render_boot_script_parts(has_islands, &[], has_client_nav, csp_nonce, None)
+        let body = self.document_boot_body(has_islands, &[], has_client_nav, None);
+        module_script(&body, csp_nonce, ScriptTiming::AfterDocument)
     }
 
     // [spec:frosh:req:islands.js-island]
@@ -193,15 +249,10 @@ impl ClientBootConfig {
         has_client_nav: bool,
         csp_nonce: Option<&str>,
     ) -> Option<String> {
-        let has_rust_islands = !state.islands.is_empty();
         let js_modules: Vec<&str> = state.js_islands.iter().map(|i| i.module.as_str()).collect();
-        self.render_boot_script_parts(
-            has_rust_islands,
-            &js_modules,
-            has_client_nav,
-            csp_nonce,
-            None,
-        )
+        let body =
+            self.document_boot_body(!state.islands.is_empty(), &js_modules, has_client_nav, None);
+        module_script(&body, csp_nonce, ScriptTiming::AfterDocument)
     }
 
     pub fn render_preload_links(
@@ -251,21 +302,15 @@ impl ClientBootConfig {
         if out.is_empty() { None } else { Some(out) }
     }
 
-    fn render_boot_script_parts(
+    fn runtime_prelude(
         &self,
-        has_rust_islands: bool,
         js_modules: &[&str],
         has_client_nav: bool,
-        csp_nonce: Option<&str>,
         cached_full_manifest: Option<&str>,
-    ) -> Option<String> {
-        let has_js_islands = !js_modules.is_empty();
-        if !has_rust_islands && !has_js_islands && !has_client_nav {
-            return None;
-        }
+    ) -> String {
         let mut body = String::new();
-
-        let need_js_runtime = has_js_islands || (has_client_nav && !self.js_islands.is_empty());
+        let need_js_runtime =
+            !js_modules.is_empty() || (has_client_nav && !self.js_islands.is_empty());
         let mut runtime_imports = Vec::new();
         if has_client_nav {
             runtime_imports.push("installClientNav");
@@ -312,45 +357,60 @@ impl ClientBootConfig {
         if has_client_nav {
             body.push_str("installClientNav(window);");
         }
+        body
+    }
 
-        if has_rust_islands && let Some(ref wasm_js) = self.wasm_js {
-            let wasm_js_lit = encode_js_string(wasm_js);
-            body.push_str(&format!(
-                "import init,{{frosh_hydrate_document,frosh_hydrate_root}}from{wasm_js_lit};"
-            ));
-            if let Some(ref wasm_bg) = self.wasm_bg {
-                let wasm_bg_lit = encode_js_string(wasm_bg);
-                body.push_str(&format!("await init({{module_or_path:{wasm_bg_lit}}});"));
-            } else {
-                body.push_str("await init();");
-            }
-            body.push_str("window.__froshHydrateRoot=(r,s)=>frosh_hydrate_root(r,s);");
-            body.push_str("frosh_hydrate_document();");
-        } else if has_client_nav && let Some(ref wasm_js) = self.wasm_js {
-            let wasm_js_lit = encode_js_string(wasm_js);
-            let init_arg = match self.wasm_bg {
-                Some(ref wasm_bg) => format!("{{module_or_path:{}}}", encode_js_string(wasm_bg)),
-                None => String::new(),
-            };
-            body.push_str(&format!(
-                "let __w;window.__froshHydrateRoot=async(r,s)=>{{if(!__w)__w=import({wasm_js_lit}).then(async m=>{{await m.default({init_arg});m.frosh_hydrate_document();return m;}});return(await __w).frosh_hydrate_root(r,s);}};"
-            ));
+    fn wasm_init_arg(&self) -> String {
+        match &self.wasm_bg {
+            Some(wasm_bg) => format!("{{module_or_path:{}}}", encode_js_string(wasm_bg)),
+            None => String::new(),
         }
+    }
 
-        if has_js_islands {
+    /// Starts the WASM module and hydrates the document. Scripts on one page
+    /// share `__froshWasm`, since a second `init` before the first finishes
+    /// would replace the instance that live islands run in.
+    fn wasm_start(&self) -> Option<String> {
+        let wasm_js = encode_js_string(self.wasm_js.as_deref()?);
+        let init_arg = self.wasm_init_arg();
+        Some(format!(
+            "import init,{{frosh_hydrate_document,frosh_hydrate_root}}from{wasm_js};\
+             await(window.__froshWasm??=init({init_arg}).then(()=>{{\
+             window.__froshHydrateRoot=(r,s)=>frosh_hydrate_root(r,s);\
+             frosh_hydrate_document();}}));"
+        ))
+    }
+
+    fn lazy_wasm_start(&self) -> Option<String> {
+        let wasm_js = encode_js_string(self.wasm_js.as_deref()?);
+        let init_arg = self.wasm_init_arg();
+        Some(format!(
+            "window.__froshHydrateRoot=async(r,s)=>{{const m=await import({wasm_js});\
+             await(window.__froshWasm??=m.default({init_arg}).then(()=>{{\
+             m.frosh_hydrate_document();}}));return m.frosh_hydrate_root(r,s);}};"
+        ))
+    }
+
+    fn document_boot_body(
+        &self,
+        has_rust_islands: bool,
+        js_modules: &[&str],
+        has_client_nav: bool,
+        cached_full_manifest: Option<&str>,
+    ) -> String {
+        let mut body = self.runtime_prelude(js_modules, has_client_nav, cached_full_manifest);
+        let wasm = if has_rust_islands {
+            self.wasm_start()
+        } else if has_client_nav {
+            self.lazy_wasm_start()
+        } else {
+            None
+        };
+        body.push_str(wasm.as_deref().unwrap_or_default());
+        if !js_modules.is_empty() {
             body.push_str("await hydrateJsIslands(document,null,window.__froshJsManifest);");
         }
-
-        if body.is_empty() {
-            return None;
-        }
-        let nonce_attr = match csp_nonce {
-            Some(n) if !n.is_empty() => format!(" nonce=\"{}\"", escape_html_attr(n)),
-            _ => String::new(),
-        };
-        Some(format!(
-            "<script type=\"module\"{nonce_attr}>{body}</script>"
-        ))
+        body
     }
 }
 
@@ -401,6 +461,56 @@ mod tests {
         assert!(full_preloads.contains("rel=\"preload\" href=\"/_frosh/app_bg.wasm?__frosh=ws1\""));
         assert!(full_preloads.contains("href=\"/_frosh/js/Chart.js?__frosh=ch1\""));
         assert!(!full_preloads.contains("Unused.js"));
+    }
+
+    // [spec:frosh:req:ssr.streaming-islands/test]
+    #[test]
+    fn boot_scripts_share_one_wasm_instance() -> Result<(), String> {
+        struct Report {
+            document: String,
+            client_nav: String,
+            boundary: String,
+        }
+
+        fn produce() -> Report {
+            let mut manifest = AssetManifest::default();
+            manifest.insert("/_frosh/app.js", "js1");
+            manifest.insert("/_frosh/app_bg.wasm", "ws1");
+            let config = ClientBootConfig::from_manifest(&manifest).unwrap();
+            let mut state = frosh_core::island::FroshPageState::default();
+            state.islands.push(frosh_core::island::IslandInstance {
+                id: 4,
+                name: "Counter".to_owned(),
+                key: None,
+                props: frosh_core::serde_json::json!({}),
+            });
+            Report {
+                document: config.render_boot_script(true, false, None).unwrap(),
+                client_nav: config.render_boot_script(false, true, None).unwrap(),
+                boundary: PreparedClientBoot::new(config)
+                    .render_boundary_script(&state, false, None)
+                    .unwrap(),
+            }
+        }
+
+        fn assert_report(
+            Report {
+                document,
+                client_nav,
+                boundary,
+            }: Report,
+        ) -> Result<(), String> {
+            for script in [document, client_nav, boundary] {
+                if script.matches("module_or_path").count() != 1
+                    || !script.contains("await(window.__froshWasm??=")
+                {
+                    return Err(format!("the script may start a second instance: {script}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 
     #[test]

@@ -26,3 +26,7 @@ frosh-build.workspace = true
 [dev-dependencies]
 frosh-cli.workspace = true
 tokio.workspace = true
+
+[lints.rust]
+dead_code = "deny"
+unused_variables = "deny"

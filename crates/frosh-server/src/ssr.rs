@@ -6,15 +6,16 @@ use frosh_core::head::{
     deduplicate_head_elements, extract_head_templates, inject_head_into_document,
 };
 use frosh_core::island::{
-    FroshPageState, collect_islands, format_state_script, inject_state_script,
+    CollectedRender, FroshPageState, IslandIds, collect_islands, collect_islands_from,
+    format_state_script, inject_state_script,
 };
 use frosh_core::partial::{materialize_partial_markers_owned, parse_partial_regions};
-use poem::Response;
 use poem::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
+use poem::{Body, Response};
 
 use crate::active_links::mark_active_links_owned;
 pub use crate::boot::ClientBootConfig;
-pub(crate) use crate::boot::PreparedClientBoot;
+pub(crate) use crate::boot::{PreparedClientBoot, ScriptTiming};
 use crate::fingerprint::{AssetManifest, rewrite_img_locks_owned, with_asset_manifest};
 use crate::layout::{LayoutChain, RouteConfig};
 
@@ -166,13 +167,32 @@ fn collect_signal_refs(val: &frosh_core::serde_json::Value, out: &mut HashSet<St
     }
 }
 
-pub fn render_page_with_assets(
-    element: Element,
+pub(crate) fn resolve_client_boot(
+    options: &RenderOptions,
+    assets: &AssetManifest,
+) -> Option<Arc<PreparedClientBoot>> {
+    if let Some(config) = &options.client_boot {
+        return Some(Arc::new(PreparedClientBoot::new(config.clone())));
+    }
+    options.shared_client_boot.clone().or_else(|| {
+        ClientBootConfig::from_manifest(assets).map(|cfg| Arc::new(PreparedClientBoot::new(cfg)))
+    })
+}
+
+pub(crate) struct ComposedPage {
+    html: String,
+    state: FroshPageState,
+    pub(crate) next_ids: IslandIds,
+    pub(crate) has_client_nav: bool,
+}
+
+pub(crate) fn compose_page(
+    build: impl FnOnce() -> Element,
     layouts: &LayoutChain,
     assets: &AssetManifest,
-    mut options: RenderOptions,
-) -> Response {
-    let collected = with_asset_manifest(assets, || collect_islands(|| render_element(element)));
+    options: &RenderOptions,
+) -> ComposedPage {
+    let collected = with_asset_manifest(assets, || collect_islands(|| render_element(build())));
     let locked = rewrite_img_locks_owned(collected.html, assets);
     let with_doc = frosh_core::unwrap_document_element(locked);
     let with_partials = materialize_partial_markers_owned(with_doc);
@@ -181,54 +201,82 @@ pub fn render_page_with_assets(
         Some(path) => mark_active_links_owned(wrapped, path),
         None => wrapped,
     };
-    let with_head = inject_head_into_document(with_active);
-    let has_client_nav = with_head.contains("f-client-nav");
-    let state_script = format_state_script(&collected.state);
-    let (boot_script, preload_links) = if let Some(ref cfg) = options.client_boot {
-        (
-            cfg.render_boot_script_for_state(
-                &collected.state,
-                has_client_nav,
+    let html = inject_head_into_document(with_active);
+    ComposedPage {
+        has_client_nav: html.contains("f-client-nav"),
+        html,
+        state: collected.state,
+        next_ids: collected.next_ids,
+    }
+}
+
+impl ComposedPage {
+    pub(crate) fn into_html(
+        self,
+        boot: Option<&PreparedClientBoot>,
+        options: &RenderOptions,
+        timing: ScriptTiming,
+    ) -> String {
+        let boot_script = boot.and_then(|boot| {
+            boot.render_boot_script_for_state(
+                &self.state,
+                self.has_client_nav,
                 options.csp_nonce.as_deref(),
-            ),
-            cfg.render_preload_links(&collected.state, has_client_nav),
+                timing,
+            )
+        });
+        let preload_links =
+            boot.and_then(|boot| boot.render_preload_links(&self.state, self.has_client_nav));
+        finalize_page_html(
+            self.html,
+            preload_links.as_deref(),
+            format_state_script(&self.state).as_deref(),
+            boot_script.as_deref(),
+            options.ensure_doctype,
         )
-    } else if let Some(ref prepared) = options.shared_client_boot {
-        (
-            prepared.render_boot_script_for_state(
-                &collected.state,
-                has_client_nav,
-                options.csp_nonce.as_deref(),
-            ),
-            prepared.render_preload_links(&collected.state, has_client_nav),
-        )
-    } else if let Some(cfg) = ClientBootConfig::from_manifest(assets) {
-        (
-            cfg.render_boot_script_for_state(
-                &collected.state,
-                has_client_nav,
-                options.csp_nonce.as_deref(),
-            ),
-            cfg.render_preload_links(&collected.state, has_client_nav),
-        )
-    } else {
-        (None, None)
+    }
+}
+
+pub(crate) fn render_page_fragment(
+    element: Element,
+    first_ids: IslandIds,
+    assets: &AssetManifest,
+    current_path: Option<&str>,
+) -> CollectedRender {
+    let mut collected = with_asset_manifest(assets, || {
+        collect_islands_from(first_ids, || render_element(element))
+    });
+    let locked = rewrite_img_locks_owned(collected.html, assets);
+    let with_partials = materialize_partial_markers_owned(locked);
+    collected.html = match current_path {
+        Some(path) => mark_active_links_owned(with_partials, path),
+        None => with_partials,
     };
-    let full_html = finalize_page_html(
-        with_head,
-        preload_links.as_deref(),
-        state_script.as_deref(),
-        boot_script.as_deref(),
-        options.ensure_doctype,
-    );
-    append_vary_partial(&mut options.headers);
+    collected
+}
+
+pub(crate) fn html_response(options: &RenderOptions, body: impl Into<Body>) -> Response {
+    let mut headers = options.headers.clone();
+    append_vary_partial(&mut headers);
     let mut builder = Response::builder()
         .status(options.status)
         .content_type("text/html; charset=utf-8");
-    for (name, value) in &options.headers {
+    for (name, value) in &headers {
         builder = builder.header(name, value);
     }
-    builder.body(full_html)
+    builder.body(body)
+}
+
+pub fn render_page_with_assets(
+    element: Element,
+    layouts: &LayoutChain,
+    assets: &AssetManifest,
+    options: RenderOptions,
+) -> Response {
+    let boot = resolve_client_boot(&options, assets);
+    let page = compose_page(|| element, layouts, assets, &options);
+    let html = page.into_html(boot.as_deref(), &options, ScriptTiming::AfterDocument);
+    html_response(&options, html)
 }
 
 // [spec:frosh:req:partials.server-protocol]
@@ -236,9 +284,19 @@ pub fn render_partial_response(
     element: Element,
     layouts: &LayoutChain,
     assets: &AssetManifest,
-    mut options: RenderOptions,
+    options: RenderOptions,
 ) -> Response {
     let collected = with_asset_manifest(assets, || collect_islands(|| render_element(element)));
+    let html = render_partial_html(collected, layouts, assets, &options);
+    html_response(&options, html)
+}
+
+pub(crate) fn render_partial_html(
+    collected: CollectedRender,
+    layouts: &LayoutChain,
+    assets: &AssetManifest,
+    options: &RenderOptions,
+) -> String {
     let locked = rewrite_img_locks_owned(collected.html, assets);
     let materialized = materialize_partial_markers_owned(locked);
     let (stripped, head_elements) = extract_head_templates(&materialized);
@@ -263,16 +321,7 @@ pub fn render_partial_response(
         out.push_str("</template>");
     }
     out.push_str(&regions_html);
-    let final_html = inject_state_script(out, &scoped_state);
-
-    append_vary_partial(&mut options.headers);
-    let mut builder = Response::builder()
-        .status(options.status)
-        .content_type("text/html; charset=utf-8");
-    for (name, value) in &options.headers {
-        builder = builder.header(name, value);
-    }
-    builder.body(final_html)
+    inject_state_script(out, &scoped_state)
 }
 
 fn needs_doctype(html: &str) -> bool {

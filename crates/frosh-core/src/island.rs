@@ -84,11 +84,21 @@ mod ssr_support {
         html: String,
     }
 
+    /// The first ids a render hands out. A page rendered in several passes
+    /// starts each pass at the ids the previous one stopped at, because the
+    /// browser looks islands, slots and signals up by id across the page.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct IslandIds {
+        islands: usize,
+        js_islands: usize,
+        signals: usize,
+        slots: usize,
+    }
+
     #[derive(Default)]
     struct IslandCollector {
         depth: usize,
-        next_signal: usize,
-        next_slot: usize,
+        next: IslandIds,
         state: FroshPageState,
         rendered: Vec<RenderedIsland>,
         rendered_js: Vec<RenderedJsIsland>,
@@ -102,19 +112,20 @@ mod ssr_support {
     pub struct CollectedRender {
         pub html: String,
         pub state: FroshPageState,
+        pub next_ids: IslandIds,
     }
 
     pub fn next_signal_id() -> String {
         COLLECTOR.with(|cell| {
             let mut borrow = cell.borrow_mut();
             if let Some(collector) = borrow.as_mut() {
-                let id = collector.next_signal;
-                collector.next_signal += 1;
+                let id = collector.next.signals;
+                collector.next.signals += 1;
                 format!("sig_{id}")
             } else {
                 use std::sync::atomic::{AtomicUsize, Ordering};
                 static FALLBACK_ID: AtomicUsize = AtomicUsize::new(0);
-                format!("sig_{}", FALLBACK_ID.fetch_add(1, Ordering::Relaxed))
+                format!("sig_p_{}", FALLBACK_ID.fetch_add(1, Ordering::Relaxed))
             }
         })
     }
@@ -147,7 +158,7 @@ mod ssr_support {
             let mut borrow = cell.borrow_mut();
             let collector = borrow.as_mut()?;
 
-            let offset = collector.state.islands.len();
+            let offset = collector.next.islands;
             let mut html = raw_html.to_owned();
             if offset > 0 && !nested_state.islands.is_empty() {
                 html = rebase_slot_islands(&html, &nested_state.islands, offset);
@@ -157,7 +168,8 @@ mod ssr_support {
                 rebased.id += offset;
                 collector.state.islands.push(rebased);
             }
-            let js_offset = collector.state.js_islands.len();
+            collector.next.islands += nested_state.islands.len();
+            let js_offset = collector.next.js_islands;
             if js_offset > 0 && !nested_state.js_islands.is_empty() {
                 html = rebase_slot_js_islands(&html, &nested_state.js_islands, js_offset);
             }
@@ -166,6 +178,7 @@ mod ssr_support {
                 rebased.id += js_offset;
                 collector.state.js_islands.push(rebased);
             }
+            collector.next.js_islands += nested_state.js_islands.len();
             for (k, v) in &nested_state.signals {
                 collector
                     .state
@@ -174,8 +187,8 @@ mod ssr_support {
                     .or_insert_with(|| v.clone());
             }
 
-            let id = collector.next_slot;
-            collector.next_slot += 1;
+            let id = collector.next.slots;
+            collector.next.slots += 1;
             collector.slot_templates.push((id, html.clone()));
             Some((id, html))
         })
@@ -230,7 +243,8 @@ mod ssr_support {
         let outcome: Result<usize, String> = COLLECTOR.with(|cell| {
             let mut borrow = cell.borrow_mut();
             if let Some(collector) = borrow.as_mut() {
-                let id = collector.state.js_islands.len();
+                let id = collector.next.js_islands;
+                collector.next.js_islands += 1;
                 collector.state.js_islands.push(JsIslandInstance {
                     id,
                     module: module.to_owned(),
@@ -308,7 +322,8 @@ mod ssr_support {
         let outcome: Result<usize, String> = COLLECTOR.with(|cell| {
             let mut borrow = cell.borrow_mut();
             if let Some(collector) = borrow.as_mut() {
-                let id = collector.state.islands.len();
+                let id = collector.next.islands;
+                collector.next.islands += 1;
                 collector.state.islands.push(IslandInstance {
                     id,
                     name: name.to_owned(),
@@ -477,8 +492,12 @@ mod ssr_support {
     }
 
     impl CollectorGuard {
-        fn enter() -> Self {
-            let prev = COLLECTOR.with(|cell| cell.borrow_mut().replace(IslandCollector::default()));
+        fn enter(first_ids: IslandIds) -> Self {
+            let collector = IslandCollector {
+                next: first_ids,
+                ..IslandCollector::default()
+            };
+            let prev = COLLECTOR.with(|cell| cell.borrow_mut().replace(collector));
             Self { prev: Some(prev) }
         }
 
@@ -502,8 +521,16 @@ mod ssr_support {
 
     // [spec:frosh:req:islands.ssr-boundary+1]
     pub fn collect_islands<F: FnOnce() -> String>(render_fn: F) -> CollectedRender {
+        collect_islands_from(IslandIds::default(), render_fn)
+    }
+
+    // [spec:frosh:req:ssr.streaming-islands]
+    pub fn collect_islands_from<F: FnOnce() -> String>(
+        first_ids: IslandIds,
+        render_fn: F,
+    ) -> CollectedRender {
         use std::fmt::Write;
-        let guard = CollectorGuard::enter();
+        let guard = CollectorGuard::enter(first_ids);
         let html = render_fn();
         let collector = guard.finish();
 
@@ -537,6 +564,7 @@ mod ssr_support {
         CollectedRender {
             html,
             state: collector.state,
+            next_ids: collector.next,
         }
     }
 
@@ -571,9 +599,9 @@ mod ssr_support {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use ssr_support::{
-    CollectedRender, collect_islands, format_state_script, has_active_collector,
-    inject_state_script, is_inside_island, next_signal_id, register_signal_value, register_slot,
-    render_island_boundary, render_js_island_boundary,
+    CollectedRender, IslandIds, collect_islands, collect_islands_from, format_state_script,
+    has_active_collector, inject_state_script, is_inside_island, next_signal_id,
+    register_signal_value, register_slot, render_island_boundary, render_js_island_boundary,
 };
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -582,8 +610,9 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        FroshPageState, collect_islands, inject_state_script, is_inside_island,
-        register_signal_value, render_island_boundary,
+        FroshPageState, IslandIds, collect_islands, collect_islands_from, inject_state_script,
+        is_inside_island, next_signal_id, register_signal_value, render_island_boundary,
+        render_js_island_boundary,
     };
 
     #[derive(Clone, PartialEq)]
@@ -594,6 +623,81 @@ mod tests {
     fn inner_box(props: BoxProps) -> Element {
         let nested = is_inside_island();
         rsx! { span { "{props.label}:{nested}" } }
+    }
+
+    // [spec:frosh:req:ssr.streaming-islands/test]
+    #[test]
+    fn later_render_passes_never_reuse_ids() -> Result<(), String> {
+        struct Report {
+            signals: Vec<String>,
+            islands: Vec<usize>,
+            js_islands: Vec<usize>,
+            slots: Vec<usize>,
+        }
+
+        fn produce() -> Report {
+            let mut signals = vec![next_signal_id()];
+            let mut islands = Vec::new();
+            let mut js_islands = Vec::new();
+            let mut slots = Vec::new();
+            let mut next_ids = IslandIds::default();
+            for _ in 0..2 {
+                let pass = collect_islands_from(next_ids, || {
+                    signals.push(next_signal_id());
+                    let slot = crate::Slot::from_element(rsx! {
+                        crate::JsIsland { module: "Chart", props: json!({}) }
+                    });
+                    slots.push(slot.id());
+                    let props = BoxProps {
+                        label: "box".to_owned(),
+                    };
+                    let rust =
+                        render_island_boundary("Box", None, None, json!({}), props, inner_box);
+                    let js = render_js_island_boundary(
+                        "Chart",
+                        None,
+                        None,
+                        None,
+                        json!({}),
+                        String::new(),
+                        false,
+                    );
+                    dioxus_ssr::render_element(rsx! { {rust} {js} })
+                });
+                islands.extend(pass.state.islands.iter().map(|island| island.id));
+                js_islands.extend(pass.state.js_islands.iter().map(|island| island.id));
+                next_ids = pass.next_ids;
+            }
+            Report {
+                signals,
+                islands,
+                js_islands,
+                slots,
+            }
+        }
+
+        fn assert_report(
+            Report {
+                mut signals,
+                islands,
+                js_islands,
+                slots,
+            }: Report,
+        ) -> Result<(), String> {
+            if (&islands, &js_islands, &slots) != (&vec![0, 1], &vec![0, 1, 2, 3], &vec![0, 1]) {
+                return Err(format!(
+                    "ids repeat across passes: {islands:?} {js_islands:?} {slots:?}"
+                ));
+            }
+            signals.sort();
+            signals.dedup();
+            if signals.len() != 3 {
+                return Err(format!("signal ids repeat: {signals:?}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 
     #[test]

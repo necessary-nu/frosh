@@ -33,6 +33,8 @@ impl IslandLifecycle {
 
 struct SignalEntry {
     value: Value,
+    /// The value the server last rendered with, while it differs from `value`.
+    rendered: Option<Value>,
     subscribers: Vec<(u64, SubscriberFn)>,
 }
 
@@ -53,12 +55,20 @@ pub fn seed_signals_from_state(state: &FroshPageState) {
         let mut hub = cell.borrow_mut();
         for (id, val) in &state.signals {
             if let Some(entry) = hub.entries.get_mut(id) {
-                entry.value = val.clone();
+                // The islands bound to a signal own its value: replacing it
+                // behind them would hand the next island a different one.
+                entry.rendered = None;
+                if entry.subscribers.is_empty() {
+                    entry.value = val.clone();
+                } else if entry.value != *val {
+                    entry.rendered = Some(val.clone());
+                }
             } else {
                 hub.entries.insert(
                     id.clone(),
                     SignalEntry {
                         value: val.clone(),
+                        rendered: None,
                         subscribers: Vec::new(),
                     },
                 );
@@ -109,6 +119,7 @@ pub fn write_hub_signal_from_external(id: &str, json_val: Value) {
                 id.to_owned(),
                 SignalEntry {
                     value: json_val,
+                    rendered: None,
                     subscribers: Vec::new(),
                 },
             );
@@ -128,6 +139,13 @@ pub fn read_hub_signal<T: DeserializeOwned>(id: &str) -> Option<T> {
             .entries
             .get(id)
             .and_then(|entry| T::deserialize(&entry.value).ok())
+    })
+}
+
+fn read_rendered_signal<T: DeserializeOwned>(id: &str) -> Option<T> {
+    SIGNAL_HUB.with(|cell| {
+        let hub = cell.borrow();
+        T::deserialize(hub.entries.get(id)?.rendered.as_ref()?).ok()
     })
 }
 
@@ -156,6 +174,7 @@ fn write_hub_signal_value(id: &str, json_val: Value) {
                     id.to_owned(),
                     SignalEntry {
                         value: json_val,
+                        rendered: None,
                         subscribers: Vec::new(),
                     },
                 );
@@ -165,6 +184,7 @@ fn write_hub_signal_value(id: &str, json_val: Value) {
                     id.to_owned(),
                     SignalEntry {
                         value: json_val.clone(),
+                        rendered: None,
                         subscribers: Vec::new(),
                     },
                 );
@@ -211,6 +231,7 @@ where
                 id.to_owned(),
                 SignalEntry {
                     value: initial,
+                    rendered: None,
                     subscribers: vec![(sub_id, Rc::new(listener))],
                 },
             );
@@ -241,6 +262,7 @@ struct SignalWireRef {
 pub struct IslandSignal<T> {
     id: String,
     initial: T,
+    rendered: Option<T>,
 }
 
 impl<T> IslandSignal<T> {
@@ -270,6 +292,7 @@ impl<T: Clone + Serialize + DeserializeOwned + 'static> IslandSignal<T> {
         Self {
             id: id.into(),
             initial,
+            rendered: None,
         }
     }
 
@@ -282,9 +305,13 @@ impl<T: Clone + Serialize + DeserializeOwned + 'static> IslandSignal<T> {
         write_hub_signal(&self.id, &value);
     }
 
+    // [spec:frosh:req:islands.signal-sync]
     pub fn bind_signal(&self) -> Signal<T> {
-        let initial = self.get();
-        let sig = use_signal(move || initial);
+        // Hydration takes the server's HTML as it is, so the first render has
+        // to repeat the server's value. The live one follows as an update.
+        let is_behind = use_hook(|| Rc::new(Cell::new(self.rendered.is_some())));
+        let initial = self.rendered.clone().unwrap_or_else(|| self.get());
+        let mut sig = use_signal(move || initial);
         let from_hub = use_hook(|| Rc::new(Cell::new(false)));
         let writing_from_effect = use_hook(|| Rc::new(Cell::new(false)));
         let id = self.id.clone();
@@ -330,6 +357,13 @@ impl<T: Clone + Serialize + DeserializeOwned + 'static> IslandSignal<T> {
                 }
                 serde_json::to_value(&*current).ok()
             };
+            if is_behind.replace(false)
+                && let Some(live) = read_hub_signal::<T>(&effect_id)
+            {
+                from_hub.set(true);
+                sig.set(live);
+                return;
+            }
             if let Some(json_val) = current_json {
                 writing_from_effect.set(true);
                 write_hub_signal_value(&effect_id, json_val);
@@ -371,6 +405,7 @@ impl<'de, T: DeserializeOwned> Deserialize<'de> for IslandSignal<T> {
             )));
         };
         Ok(Self {
+            rendered: read_rendered_signal(&wire.id),
             id: wire.id,
             initial,
         })
@@ -415,6 +450,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use dioxus::prelude::*;
+    use serde::Deserialize;
 
     use super::{
         Each, If, IslandLifecycle, IslandSignal, SIGNAL_HUB, clear_signal_hub,
@@ -461,6 +497,74 @@ mod tests {
         sig_a.set(42);
         assert_eq!(sig_b.get(), 42);
         assert_eq!(*seen.lock().unwrap(), vec![42]);
+    }
+
+    // [spec:frosh:req:islands.signal-sync/test]
+    #[test]
+    fn late_islands_adopt_the_live_signal_value() -> Result<(), String> {
+        struct Report {
+            live_after_reseed: i32,
+            hydrated: String,
+            settled: String,
+        }
+
+        #[component]
+        fn Late(shared: IslandSignal<i32>) -> Element {
+            let value = shared.bind_signal();
+            rsx! { "{value}" }
+        }
+
+        fn produce() -> Report {
+            clear_signal_hub();
+            let state = collect_islands(|| {
+                let shared = IslandSignal::named("late_shared", 1i32);
+                serde_json::to_value(&shared).unwrap().to_string()
+            })
+            .state;
+            seed_signals_from_state(&state);
+            subscribe_hub_signal("late_shared", serde_json::json!(1), |_| {});
+            write_hub_signal_from_external("late_shared", serde_json::json!(5));
+
+            seed_signals_from_state(&state);
+            let wire = serde_json::json!({ "$frosh_signal": "late_shared" });
+            let shared = IslandSignal::<i32>::deserialize(wire).unwrap();
+            let live_after_reseed = shared.get();
+            let mut vdom = VirtualDom::new_with_props(Late, LateProps { shared });
+            vdom.rebuild_in_place();
+            let hydrated = dioxus_ssr::render(&vdom);
+            vdom.process_events();
+            vdom.render_immediate(&mut dioxus::dioxus_vdom::NoOpMutations);
+            Report {
+                live_after_reseed,
+                hydrated,
+                settled: dioxus_ssr::render(&vdom),
+            }
+        }
+
+        fn assert_report(
+            Report {
+                live_after_reseed,
+                hydrated,
+                settled,
+            }: Report,
+        ) -> Result<(), String> {
+            if live_after_reseed != 5 {
+                return Err(format!(
+                    "re-seeding replaced a live value: {live_after_reseed}"
+                ));
+            }
+            if hydrated != "1" {
+                return Err(format!(
+                    "hydration must repeat the server's 1, got {hydrated}"
+                ));
+            }
+            if settled != "5" {
+                return Err(format!("the island never adopted the live 5: {settled}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 
     // [spec:frosh:def:islands.control-flow-helpers/test]

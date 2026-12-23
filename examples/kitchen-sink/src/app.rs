@@ -108,6 +108,7 @@ pub fn build_kitchen_sink_app(
                     a { href: "/", "Home" }
                     a { href: "/blog/hello", "Blog" }
                     a { id: "load-partial", href: "/partials", "f-partial": "/partials", "Partials" }
+                    a { id: "load-stream", href: "/stream-islands", "f-partial": "/stream-islands", "Stream" }
                 }
                 main {
                     h1 { "Frosh Kitchen Sink" }
@@ -162,6 +163,33 @@ pub fn build_kitchen_sink_app(
                 }
             })
         })
+        .get("/stream-islands", |ctx| async move {
+            ctx.render_stream(|suspense| {
+                let shared = IslandSignal::named("stream_shared", 1i32);
+                let late_shared = shared.clone();
+                let late = suspense.boundary(
+                    rsx! { span { id: "late-fallback", "Loading..." } },
+                    async move {
+                        tokio::time::sleep(Duration::from_millis(1500)).await;
+                        rsx! {
+                            section { id: "late",
+                                Counter { initial: 42, frosh_key: "late-counter".to_owned() }
+                                SlotShell {
+                                    heading: "Late slot".to_owned(),
+                                    body: Slot::from_element(rsx! { Counter { initial: 70 } }),
+                                }
+                                SignalTrigger { shared: late_shared }
+                            }
+                        }
+                    },
+                );
+                rsx! {
+                    Counter { initial: 7, frosh_key: "shell-counter".to_owned() }
+                    SignalTrigger { shared }
+                    Partial { name: "feed", mode: PartialMode::Replace, {late} }
+                }
+            })
+        })
         .get("/partials", |ctx| async move {
             ctx.render(rsx! {
                 Head { title { "Partials View" } }
@@ -196,4 +224,52 @@ pub fn build_kitchen_sink_app(
                 .insert("x-frosh-example", HeaderValue::from_static("kitchen-sink"));
             Ok(res)
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::build_kitchen_sink_app;
+
+    #[tokio::test]
+    async fn streamed_islands_keep_their_props() -> Result<(), String> {
+        struct Report {
+            page: String,
+            partial: String,
+        }
+
+        async fn produce() -> Report {
+            let client = build_kitchen_sink_app(Path::new("static"), None, None).test_client();
+            let page = client.get("/stream-islands").send();
+            let partial = client
+                .get("/stream-islands")
+                .header("frosh-partial", "true")
+                .send();
+            let (page, partial) = tokio::join!(page, partial);
+            let (page, partial) = tokio::join!(
+                page.0.into_body().into_string(),
+                partial.0.into_body().into_string(),
+            );
+            Report {
+                page: page.unwrap(),
+                partial: partial.unwrap(),
+            }
+        }
+
+        fn assert_report(Report { page, partial }: Report) -> Result<(), String> {
+            if !page.contains("late-fallback") || !page.contains("Count: 42") {
+                return Err(format!("expected a fallback, then the late island: {page}"));
+            }
+            if partial.contains("late-fallback") || partial.contains("shell-counter") {
+                return Err(format!("the partial leaks the shell: {partial}"));
+            }
+            if !partial.contains(r#""props":{"initial":42}"#) {
+                return Err(format!("the partial lost its island props: {partial}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
 }

@@ -611,6 +611,14 @@ children (
                     islands.client-boot
                     islands.js-island
                 )
+                log (
+                    {
+                        at 2026-12-23T15:56:33.154936Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
         )
     }

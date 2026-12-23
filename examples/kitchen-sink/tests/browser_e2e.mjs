@@ -235,6 +235,62 @@ try {
     "swapped partial Counter increment 2 -> 3",
   );
 
+  const buttonText = (selector) =>
+    cdp.eval(`document.querySelector(${JSON.stringify(selector)})?.textContent.trim() ?? null`);
+  const click = (selector) => cdp.eval(`document.querySelector(${JSON.stringify(selector)}).click()`);
+  const waitForText = (selector, text, label) =>
+    cdp.waitFor(
+      `document.querySelector(${JSON.stringify(selector)})?.textContent.trim() === ${JSON.stringify(text)}`,
+      label,
+    );
+
+  // 6. Client navigation to a streamed page swaps in its resolved boundary
+  await click("#load-stream");
+  await cdp.waitFor(
+    `document.querySelector('#feed-box [data-frosh-key="late-counter"][data-frosh-hydrated="1"]') !== null`,
+    "partial swap of a streamed page",
+    6000,
+  );
+  assert.equal(await cdp.eval(`document.querySelector('#late-fallback')`), null);
+  await click('#feed-box [data-frosh-key="late-counter"] button');
+  await waitForText('#feed-box [data-frosh-key="late-counter"] button', "Count: 43", "streamed partial island");
+
+  // 7. A streamed page's shell islands work while its boundary is pending
+  await cdp.send("Page.navigate", { url: `${BASE_URL}/stream-islands` });
+  const shellCounter = '[data-frosh-key="shell-counter"] button';
+  await cdp.waitFor(
+    `document.querySelector('[data-frosh-key="shell-counter"][data-frosh-hydrated="1"]') !== null`,
+    "streamed shell hydration",
+  );
+  await click(shellCounter);
+  await waitForText(shellCounter, "Count: 8", "streamed shell island increment");
+  await click('[data-frosh-island="SignalTrigger"] button');
+  await waitForText('[data-frosh-island="SignalTrigger"] button', "Bump (2)", "shell signal increment");
+  assert.equal(
+    await cdp.eval(`document.querySelector('#late') === null && document.querySelector('#late-fallback') !== null`),
+    true,
+    "the shell must hydrate before the boundary resolves",
+  );
+
+  // 8. The boundary's islands hydrate with their own props and the live signal
+  await cdp.waitFor(
+    `document.querySelectorAll('#late [data-frosh-hydrated="1"]').length === 4`,
+    "streamed boundary hydration",
+  );
+  assert.equal(await buttonText('[data-frosh-key="late-counter"] button'), "Count: 42");
+  await click('[data-frosh-key="late-counter"] button');
+  await waitForText('[data-frosh-key="late-counter"] button', "Count: 43", "boundary island increment");
+  await click('#late [data-frosh-island="SlotShell"] [data-frosh-island="Counter"] button');
+  await waitForText(
+    '#late [data-frosh-island="SlotShell"] [data-frosh-island="Counter"] button',
+    "Count: 71",
+    "boundary slot island increment",
+  );
+  assert.equal(await buttonText(shellCounter), "Count: 8", "shell island must keep its state");
+  await waitForText('#late [data-frosh-island="SignalTrigger"] button', "Bump (2)", "live signal in a late island");
+  await click('#late [data-frosh-island="SignalTrigger"] button');
+  await waitForText('[data-frosh-island="SignalTrigger"] button', "Bump (3)", "late island updates the shell's");
+
   assert.deepEqual(errors, [], `Browser reported errors:\n${errors.join("\n")}`);
   console.log("ALL HEADLESS CHROME E2E CHECKS PASSED!");
   cdp.ws.close();

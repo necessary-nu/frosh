@@ -72,6 +72,14 @@ pub async fn get(ctx: Context<AppState>) -> frosh::poem::Response {
 
 Frosh streams the initial shell with the fallback HTML right away, then streams `<template>` chunks and tiny inline swap scripts as each async boundary resolves (automatically tagged with the request's CSP nonce when CSP is enabled).
 
+A streamed page gets the same `_app.rs`, `_layout.rs`, partials and asset handling as `ctx.render`, and islands work on both sides of a boundary:
+
+- Islands in the shell hydrate as soon as the shell arrives, without waiting for slow boundaries.
+- Islands in a boundary hydrate when it arrives. If they share an `IslandSignal` with the shell, they pick up its current value.
+- Client navigation (`f-client-nav`) to a streamed page waits for every boundary, then swaps in the finished content.
+
+Put `<Head>` tags in the shell. The document head has already been sent by the time a boundary resolves, so `<Head>` inside one has no effect.
+
 ## HTML Forms & CSRF Protection
 
 Handle standard HTML `POST` forms by exporting `pub async fn post(mut ctx: Context<S>)` in the same route file. When [CSRF middleware](../advanced/security.md#csrf-protection) is active, embed `<CsrfInput token: ... />` inside your form:

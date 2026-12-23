@@ -15,7 +15,9 @@ use crate::info::ConnectionInfo;
 use crate::layout::{LayoutChain, RouteConfig, RsxLayoutChain};
 use crate::security::{CspNonce, CsrfToken, LazyCspNonce};
 use crate::ssr::{ClientBootConfig, PreparedClientBoot, RenderOptions, render_page_with_assets};
-use crate::streaming::{SuspenseCollector, render_async_page, render_streaming_response};
+use crate::streaming::{
+    SuspenseCollector, render_streamed_partial_response, render_streaming_response,
+};
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 pub type RouteResult = poem::Result<Response>;
@@ -422,8 +424,15 @@ impl<S: Clone + Send + Sync + 'static> Context<S> {
         self.render_with(element, RenderOptions::default())
     }
 
-    // [spec:frosh:req:ssr.context-layouts]
-    pub fn render_with(&self, element: Element, mut options: RenderOptions) -> Response {
+    fn asset_manifest(&self) -> AssetManifest {
+        self.req
+            .extensions()
+            .get::<AssetManifest>()
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn page_options(&self, mut options: RenderOptions) -> RenderOptions {
         if options.current_path.is_none() {
             options.current_path = Some(self.url().path().to_owned());
         }
@@ -437,24 +446,24 @@ impl<S: Clone + Send + Sync + 'static> Context<S> {
                 options.client_boot = Some(boot.clone());
             }
         }
-        let empty = AssetManifest::default();
-        let manifest = self
-            .req
-            .extensions()
-            .get::<AssetManifest>()
-            .unwrap_or(&empty);
+        if self.rsx_layouts.has_app_wrapper()
+            && !options.route_config.skip_app_wrapper
+            && !self.is_partial()
+        {
+            options.ensure_doctype = true;
+        }
+        options
+    }
+
+    // [spec:frosh:req:ssr.context-layouts]
+    pub fn render_with(&self, element: Element, options: RenderOptions) -> Response {
+        let options = self.page_options(options);
+        let manifest = self.asset_manifest();
         if self.is_partial() {
-            crate::ssr::render_partial_response(element, &self.layouts, manifest, options)
+            crate::ssr::render_partial_response(element, &self.layouts, &manifest, options)
         } else {
-            let composed = if self.rsx_layouts.is_empty() {
-                element
-            } else {
-                if self.rsx_layouts.has_app_wrapper() && !options.route_config.skip_app_wrapper {
-                    options.ensure_doctype = true;
-                }
-                self.rsx_layouts.apply(self, element, &options.route_config)
-            };
-            render_page_with_assets(composed, &self.layouts, manifest, options)
+            let composed = self.rsx_layouts.apply(self, element, &options.route_config);
+            render_page_with_assets(composed, &self.layouts, &manifest, options)
         }
     }
 
@@ -486,35 +495,32 @@ impl<S: Clone + Send + Sync + 'static> Context<S> {
     where
         Fut: Future<Output = Element>,
     {
-        let empty = AssetManifest::default();
-        let manifest = self
-            .req
-            .extensions()
-            .get::<AssetManifest>()
-            .unwrap_or(&empty);
-        let options = RenderOptions {
-            csp_nonce: self.csp_nonce().map(ToOwned::to_owned),
-            ..RenderOptions::default()
-        };
-        render_async_page(page, &self.layouts, manifest, options).await
+        let element = page.await;
+        self.render(element)
     }
 
     // [spec:frosh:req:ssr.streaming-suspense]
+    // [spec:frosh:req:ssr.streaming-pipeline]
     pub fn render_stream<F>(&self, build_shell: F) -> Response
     where
         F: FnOnce(&SuspenseCollector) -> Element,
     {
-        let empty = AssetManifest::default();
-        let manifest = self
-            .req
-            .extensions()
-            .get::<AssetManifest>()
-            .unwrap_or(&empty);
-        let options = RenderOptions {
-            csp_nonce: self.csp_nonce().map(ToOwned::to_owned),
-            ..RenderOptions::default()
+        let options = self.page_options(RenderOptions::default());
+        let manifest = self.asset_manifest();
+        if self.is_partial() {
+            return render_streamed_partial_response(
+                build_shell,
+                &self.layouts,
+                &manifest,
+                options,
+            );
+        }
+        let route_config = options.route_config.clone();
+        let build_page = |suspense: &SuspenseCollector| {
+            let shell = build_shell(suspense);
+            self.rsx_layouts.apply(self, shell, &route_config)
         };
-        render_streaming_response(build_shell, &self.layouts, manifest, options)
+        render_streaming_response(build_page, &self.layouts, &manifest, options)
     }
 
     // [spec:frosh:sem:app.layout-hooks]

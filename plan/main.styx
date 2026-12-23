@@ -1571,12 +1571,22 @@ children (
                 id islands.signal-request-isolation
                 title "Isolate IslandSignal values between requests on the server"
                 kind @fix
+                implements {
+                    main ([spec:frosh:req:islands.signal-isolation])
+                }
                 log (
                     {
                         at 2026-12-23T17:07:01.457338Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Critical severity: one visitor's data is rendered on another visitor's page.\ncrates/frosh-core/src/signal.rs keeps SIGNAL_HUB in a thread-local. On the server bind_signal subscribes to it, which stores the first value under the signal's name, and nothing clears it, so later requests on the same thread read it through IslandSignal::get. Reproduced on origin/main as well: with IslandSignal::named(\"user\", name), a request for alice followed by one for bob rendered `Signed in as alice` in bob's HTML, while bob's state JSON said bob. Hydration keeps the server's text, so the wrong value stays on screen. Unnamed signals created inside components or streamed shells are affected too. The server must never read or write a hub that outlives one render: use the signal's own initial value there, or scope the hub to the render. Test two requests on one thread."
+                    }
+
+                    {
+                        at 2026-12-23T17:10:55.973263Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan worktree)"
                     }
                 )
             }

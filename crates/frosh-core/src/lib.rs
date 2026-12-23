@@ -20,11 +20,12 @@ pub use partial::{
 };
 pub use serde;
 pub use serde_json;
+#[cfg(not(target_arch = "wasm32"))]
+pub use signal::with_live_signals;
 pub use signal::{
-    Each, If, IslandLifecycle, IslandSignal, clear_signal_hub, read_hub_signal,
-    seed_signals_from_state, set_external_signal_notifier, subscribe_hub_signal,
-    subscribe_hub_signal_with_id, unsubscribe_hub_signal, write_hub_signal,
-    write_hub_signal_from_external,
+    Each, If, IslandLifecycle, IslandSignal, read_hub_signal, seed_signals_from_state,
+    set_external_signal_notifier, subscribe_hub_signal, subscribe_hub_signal_with_id,
+    unsubscribe_hub_signal, write_hub_signal, write_hub_signal_from_external,
 };
 pub use slot::{Slot, SlotView};
 

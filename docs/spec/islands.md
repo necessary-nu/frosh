@@ -73,6 +73,12 @@
 > referencing island to the same live Dioxus `Signal<T>` instance so
 > mutations propagate reactively across islands.
 
+> [spec:frosh:req:islands.signal-isolation]
+> The server MUST render an `IslandSignal<T>` with the initial value that
+> handle was created with. It MUST NOT store signal values outside the
+> response they belong to, so that no request can read or change a value of
+> another.
+
 > [spec:frosh:def:islands.control-flow-helpers]
 > `<If>` and `<Each>` are built-in reactive helper islands that subscribe
 > to `IslandSignal` state to conditionally render or iterate client UI.

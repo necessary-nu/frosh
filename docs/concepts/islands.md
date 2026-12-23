@@ -130,6 +130,8 @@ pub fn SignalTrigger(shared: IslandSignal<i32>) -> Element {
 }
 ```
 
+The server renders each signal with the initial value you gave it. Signals become live in the browser: on the server `set` does nothing, and no value is kept between requests.
+
 Frosh also provides `<If when: signal { ... }>` and `<Each items: list_signal, render: |item| rsx! { ... }>` helper components for signal-driven conditional and list rendering.
 
 ## Nested Islands

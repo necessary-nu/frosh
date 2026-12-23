@@ -170,17 +170,19 @@ impl IslandRegistry {
         &self,
         state: &FroshPageState,
     ) -> Result<Vec<(usize, String)>, String> {
-        frosh_core::signal::seed_signals_from_state(state);
-        let mut hydrated = Vec::with_capacity(state.islands.len());
-        for instance in &state.islands {
-            let mounter = self
-                .mounters
-                .get(&instance.name)
-                .ok_or_else(|| format!("unregistered island `{}`", instance.name))?;
-            let mounted = mounter(instance.props.clone())?;
-            hydrated.push((instance.id, mounted));
-        }
-        Ok(hydrated)
+        frosh_core::with_live_signals(|| {
+            frosh_core::signal::seed_signals_from_state(state);
+            let mut hydrated = Vec::with_capacity(state.islands.len());
+            for instance in &state.islands {
+                let mounter = self
+                    .mounters
+                    .get(&instance.name)
+                    .ok_or_else(|| format!("unregistered island `{}`", instance.name))?;
+                let mounted = mounter(instance.props.clone())?;
+                hydrated.push((instance.id, mounted));
+            }
+            Ok(hydrated)
+        })
     }
 
     // [spec:frosh:req:islands.real-hydration]
@@ -379,6 +381,7 @@ fn read_document_state(document: &web_sys::Document) -> Result<FroshPageState, S
 #[cfg(not(target_arch = "wasm32"))]
 mod tests {
     use dioxus::prelude::*;
+    use frosh_core::IslandSignal;
     use serde_json::json;
 
     use super::{
@@ -436,6 +439,65 @@ mod tests {
         .unwrap();
         let err = reg.hydrate_from_state(&state).unwrap_err();
         assert!(err.contains("Missing"));
+    }
+
+    // [spec:frosh:req:islands.signal-isolation/test]
+    #[test]
+    fn hydrating_a_state_leaves_no_signals_behind() -> Result<(), String> {
+        struct Report {
+            decoded: Vec<i32>,
+            left_behind: Option<i32>,
+        }
+
+        fn produce() -> Report {
+            use std::sync::{Arc, Mutex};
+
+            let decoded = Arc::new(Mutex::new(Vec::new()));
+            let decoded_ref = Arc::clone(&decoded);
+            let mut registry = IslandRegistry::default();
+            registry.register(
+                "Counter",
+                move |val| {
+                    let shared: IslandSignal<i32> = serde_json::from_value(val["shared"].clone())?;
+                    let initial = shared.get();
+                    decoded_ref.lock().unwrap().push(initial);
+                    Ok(CounterProps { initial })
+                },
+                counter_island,
+            );
+            for value in [1, 2] {
+                let state = json!({
+                    "islands": [
+                        { "id": 0, "name": "Counter", "props": { "shared": { "$frosh_signal": "n" } } }
+                    ],
+                    "signals": { "n": value },
+                });
+                let state = parse_frosh_state(&state.to_string()).unwrap();
+                registry.hydrate_from_state(&state).unwrap();
+            }
+            let decoded = decoded.lock().unwrap().clone();
+            Report {
+                decoded,
+                left_behind: frosh_core::read_hub_signal("n"),
+            }
+        }
+
+        fn assert_report(
+            Report {
+                decoded,
+                left_behind,
+            }: Report,
+        ) -> Result<(), String> {
+            if decoded != [1, 2] {
+                return Err(format!("each state must bring its own value: {decoded:?}"));
+            }
+            if let Some(value) = left_behind {
+                return Err(format!("the thread kept a signal value: {value}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 
     #[test]

@@ -203,3 +203,128 @@ async fn island_slot_preserves_server_children_and_nested_island() {
     let inner = islands.iter().find(|i| i["name"] == "Counter").unwrap();
     assert_eq!(inner["props"]["initial"], 9);
 }
+
+#[island]
+pub fn VisitorCard(visitor: IslandSignal<String>, basket: IslandSignal<Vec<String>>) -> Element {
+    let name = visitor.bind_signal();
+    let greeting = IslandSignal::named("greeting", format!("Hello {name}"));
+    let greeting = greeting.bind_signal();
+    let unbound = visitor.get();
+    let previous = IslandSignal::named("previous", "nobody".to_owned());
+    rsx! {
+        p { "{name}, {unbound}, {greeting}, after {previous.get()}" }
+        Each { items: basket, render: |item: String| rsx! { b { "{item}" } } }
+    }
+}
+
+fn visitor_card(visitor: &str) -> Element {
+    let shared = IslandSignal::named("visitor", visitor.to_owned());
+    IslandSignal::named("previous", String::new()).set(visitor.to_owned());
+    let basket = IslandSignal::new(vec![format!("basket of {visitor}")]);
+    rsx! { VisitorCard { visitor: shared, basket } }
+}
+
+fn visitor_app() -> App<()> {
+    App::<()>::new()
+        .get("/page/:visitor", |ctx| async move {
+            tokio::task::yield_now().await;
+            let visitor = ctx.param("visitor").unwrap_or_default();
+            ctx.render(rsx! {
+                Partial { name: "main", {visitor_card(visitor)} }
+            })
+        })
+        .get("/stream/:visitor", |ctx| async move {
+            let visitor = ctx.param("visitor").unwrap_or_default().to_owned();
+            ctx.render_stream(|suspense| {
+                let late_visitor = visitor.clone();
+                let late = suspense.boundary(rsx! { i { "wait" } }, async move {
+                    tokio::task::yield_now().await;
+                    visitor_card(&late_visitor)
+                });
+                rsx! {
+                    {visitor_card(&visitor)}
+                    Partial { name: "main", {late} }
+                }
+            })
+        })
+}
+
+async fn visit_concurrently() -> Vec<(String, String)> {
+    let client = std::sync::Arc::new(visitor_app().test_client());
+    let mut requests = tokio::task::JoinSet::new();
+    for number in 0..64 {
+        let visitor = format!("visitor-{:02}", number / 4);
+        let route = ["page", "stream"][number % 2];
+        let is_partial = number % 4 >= 2;
+        let client = std::sync::Arc::clone(&client);
+        requests.spawn(async move {
+            let mut request = client.get(format!("/{route}/{visitor}"));
+            if is_partial {
+                request = request.header("Frosh-Partial", "true");
+            }
+            let response = request.send().await;
+            (visitor, response.0.into_body().into_string().await.unwrap())
+        });
+    }
+    requests.join_all().await
+}
+
+fn find_foreign_data(visitor: &str, html: &str) -> Option<&'static str> {
+    let card = format!("<p>{visitor}, {visitor}, Hello {visitor}, after nobody</p>");
+    let has_own_card = html.contains(&card);
+    if !has_own_card || !html.contains(&format!("<b>basket of {visitor}</b>")) {
+        return Some("lacks the visitor's own card");
+    }
+    let is_foreign = html.matches("visitor-").count() != html.matches(visitor).count();
+    is_foreign.then_some("has another visitor's data")
+}
+
+// [spec:frosh:req:islands.signal-isolation/test]
+#[tokio::test]
+async fn interleaved_requests_on_one_thread_share_no_signals() -> Result<(), String> {
+    struct Report {
+        pages: Vec<(String, String)>,
+    }
+
+    async fn produce() -> Report {
+        Report {
+            pages: visit_concurrently().await,
+        }
+    }
+
+    fn assert_report(Report { pages }: Report) -> Result<(), String> {
+        for (visitor, html) in pages {
+            if let Some(problem) = find_foreign_data(&visitor, &html) {
+                return Err(format!("the page for {visitor} {problem}: {html}"));
+            }
+        }
+        Ok(())
+    }
+
+    assert_report(produce().await)
+}
+
+// [spec:frosh:req:islands.signal-isolation/test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn parallel_requests_share_no_signals() -> Result<(), String> {
+    struct Report {
+        pages: Vec<(String, String)>,
+    }
+
+    async fn produce() -> Report {
+        Report {
+            pages: visit_concurrently().await,
+        }
+    }
+
+    fn assert_report(Report { pages }: Report) -> Result<(), String> {
+        for (visitor, html) in pages {
+            if let Some(problem) = find_foreign_data(&visitor, &html) {
+                return Err(format!("the page for {visitor} {problem}: {html}"));
+            }
+        }
+        Ok(())
+    }
+
+    assert_report(produce().await)
+}

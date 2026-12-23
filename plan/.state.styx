@@ -218,6 +218,7 @@ assertions (
     {id partials.vdom-disposal, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:27:07.628316Z}
     {id partials.wasm-island-unmount, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:08:13.420436Z}
     {id routing.fs-router-fast-path, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:02:22.542833Z}
+    {id runtime-net.graphql-guide, kind @complete, author "brendan@necessary.nu", at 2026-12-23T15:41:09.020911Z}
     {id runtime-net.middleware-allocs, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:21:03.984634Z}
     {id runtime-net.otel-tracestate-bounds, kind @complete, author "brendan@necessary.nu", at 2026-12-22T01:25:37.31259Z}
     {id security.csp-static-fast-path, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:09:43.967046Z}

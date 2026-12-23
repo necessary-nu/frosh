@@ -24,6 +24,7 @@ Welcome to the documentation for **Frosh** — a Fresh 2–equivalent full-stack
 ### Advanced & Operations
 - [Security Middleware](advanced/security.md) — CORS, CSP (`{nonce}`), CSRF (`<CsrfInput>`), IP CIDR filter, `trust_proxy`, and trailing-slash canonicalization.
 - [WebSockets & OpenTelemetry](advanced/websockets-and-observability.md) — `ctx.upgrade()` WebSockets and W3C `traceparent` OpenTelemetry tracing.
+- [GraphQL](advanced/graphql.md) — Serving an API with `async-graphql`, querying one before render and from islands, and subscriptions.
 - [CLI, Deployment & Fresh 2 Migration](advanced/cli-and-deployment.md) — `frosh gen`, `frosh dev`, `frosh build --release --embed`, WASM size tuning, and a Fresh 2 → Frosh cheat sheet.
 
 ### Formal Specification

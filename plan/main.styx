@@ -1935,6 +1935,22 @@ children (
                 title "Document serving and consuming GraphQL from a frosh app"
                 kind @docs
                 deps (runtime-net.upgrade-routing runtime-net.ws-subprotocols)
+                sealed true
+                log (
+                    {
+                        at 2026-12-23T15:36:29.799395Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-23T15:41:09.020911Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
+                    }
+                )
             }
         )
     }

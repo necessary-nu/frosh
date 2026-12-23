@@ -191,6 +191,7 @@ Full guides and reference documentation live in [`docs/`](docs/README.md):
 - **Advanced & Operations**
   - [Security Middleware (CORS, CSP, CSRF, IP Filter)](docs/advanced/security.md)
   - [WebSockets & OpenTelemetry](docs/advanced/websockets-and-observability.md)
+  - [GraphQL](docs/advanced/graphql.md)
   - [CLI, Deployment & Fresh 2 Migration](docs/advanced/cli-and-deployment.md)
 - **Formal Specification**: [`docs/spec/`](docs/spec/)
 

@@ -535,7 +535,7 @@ try {
     "island hydration after late client navigation",
   );
 
-  // 18. HTML from a user cannot stand in for the page's own state, slots and hooks
+  // 19. HTML from a user cannot stand in for the page's own state, slots and hooks
   await cdp.send("Page.navigate", { url: `${BASE_URL}/user-html` });
   await cdp.waitFor(
     `document.querySelectorAll('[data-frosh-hydrated="1"]').length === 2 && window.__liveProbes === 1`,

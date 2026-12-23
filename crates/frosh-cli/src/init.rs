@@ -493,10 +493,6 @@ pub fn build_app() -> App<AppState> {
     with_client_assets(App::<AppState>::new())
         .rsx_app_wrapper(crate::routes::_app::app_wrapper)
         .fs_routes(build_fs_router())
-        .not_found(|ctx| async move {
-            let err: frosh::poem::Error = HttpError::not_found("Page not found").into();
-            crate::routes::_error::error(ctx, err).await
-        })
 }
 
 // `frosh build --embed` compiles the client assets into the binary.
@@ -565,7 +561,8 @@ mod tests {
         let missing = client.get("/does-not-exist").send().await;
         missing.assert_status(StatusCode::NOT_FOUND);
         let err_html = missing.0.into_body().into_string().await.unwrap();
-        assert!(err_html.contains("404"));
+        assert!(err_html.contains("Page not found"));
+        assert!(err_html.contains("<title>404"));
     }
 }
 "#;

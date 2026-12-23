@@ -63,6 +63,8 @@ pub struct DiscoveredRoute {
 pub struct RouteTree {
     pub routes_root: PathBuf,
     pub routes: Vec<DiscoveredRoute>,
+    /// Directories whose unmatched URLs an `_error.rs` answers.
+    pub boundaries: Vec<DiscoveredRoute>,
     pub rerun_paths: Vec<PathBuf>,
     pub convention_files: BTreeMap<String, (ConventionKind, PathBuf)>,
 }
@@ -147,6 +149,52 @@ struct ScopeContext {
     layouts: Vec<String>,
     middlewares: Vec<String>,
     error_handler: Option<String>,
+}
+
+/// The boundary `dir` needs for its unmatched URLs. A directory whose files add
+/// nothing to an ancestor's boundary shares that one.
+// [spec:frosh:req:routing.unmatched-errors]
+fn directory_boundary(
+    project_root: &Path,
+    dir: &Path,
+    scope: &ScopeContext,
+    known: &[DiscoveredRoute],
+) -> Option<DiscoveredRoute> {
+    scope.error_handler.as_ref()?;
+    let boundary = DiscoveredRoute {
+        url_pattern: format_url_pattern(&scope.segments),
+        segments: scope.segments.clone(),
+        param_names: param_names(&scope.segments),
+        source_file: dir.to_path_buf(),
+        module_path: file_to_module(project_root, dir),
+        app_wrapper: scope.app_wrapper.clone(),
+        layouts: scope.layouts.clone(),
+        middlewares: scope.middlewares.clone(),
+        error_handler: scope.error_handler.clone(),
+    };
+    let inherited = known
+        .iter()
+        .filter(|ancestor| scope.segments.starts_with(&ancestor.segments))
+        .max_by_key(|ancestor| ancestor.segments.len());
+    let adds_nothing = inherited.is_some_and(|ancestor| {
+        ancestor.app_wrapper == boundary.app_wrapper
+            && ancestor.layouts == boundary.layouts
+            && ancestor.middlewares == boundary.middlewares
+            && ancestor.error_handler == boundary.error_handler
+    });
+    (!adds_nothing).then_some(boundary)
+}
+
+fn param_names(segments: &[Segment]) -> Vec<String> {
+    segments
+        .iter()
+        .filter_map(|segment| match segment {
+            Segment::Dynamic(name) | Segment::Optional(name) | Segment::CatchAll(name) => {
+                Some(name.clone())
+            }
+            Segment::Static(_) => None,
+        })
+        .collect()
 }
 
 fn file_to_module(root: &Path, file: &Path) -> String {
@@ -311,15 +359,7 @@ fn walk_dir(
         if let Some(seg) = tail {
             segments.push(seg);
         }
-        let param_names: Vec<String> = segments
-            .iter()
-            .filter_map(|s| match s {
-                Segment::Dynamic(n) | Segment::Optional(n) | Segment::CatchAll(n) => {
-                    Some(n.clone())
-                }
-                Segment::Static(_) => None,
-            })
-            .collect();
+        let param_names = param_names(&segments);
         let mut names = BTreeSet::new();
         if let Some(twice) = param_names.iter().find(|name| !names.insert(*name)) {
             let problem = format!("uses the parameter name `{twice}` twice in one URL");
@@ -337,6 +377,14 @@ fn walk_dir(
             middlewares: scope.middlewares.clone(),
             error_handler: scope.error_handler.clone(),
         });
+    }
+
+    let dir_name = dir.file_name().and_then(|s| s.to_str()).unwrap_or_default();
+    // A route group has no URL of its own, so none is unmatched under it.
+    let is_group = matches!(parse_route_segment(dir_name), Ok(ParsedSegment::Group(_)));
+    if !is_group {
+        let boundary = directory_boundary(project_root, dir, &scope, &tree.boundaries);
+        tree.boundaries.extend(boundary);
     }
 
     for subdir in subdirs {
@@ -591,7 +639,13 @@ impl RouteModules {
 
     // [spec:frosh:req:routing.auto-router-codegen]
     // [spec:frosh:req:ssr.context-layouts]
-    fn bind_route(&self, route: &DiscoveredRoute, ident: &str, exports: &RouteExports) -> String {
+    fn bind_route(
+        &self,
+        register: &str,
+        route: &DiscoveredRoute,
+        ident: &str,
+        exports: &RouteExports,
+    ) -> String {
         let pattern = &route.url_pattern;
         let only_page = exports.contains("page") && !exports.contains("get");
         let mut expr = if only_page {
@@ -631,9 +685,9 @@ impl RouteModules {
             expr.push_str(call);
         }
         if calls.is_empty() && expr.len() <= 70 {
-            format!("    router = router.route({expr});\n")
+            format!("    router = router.{register}({expr});\n")
         } else {
-            format!("    router = router.route(\n        {expr},\n    );\n")
+            format!("    router = router.{register}(\n        {expr},\n    );\n")
         }
     }
 }
@@ -652,12 +706,14 @@ pub fn generate_routes_module(tree: &RouteTree, state_type: &str) -> io::Result<
     }
 
     let manifest = generate_routes_manifest(tree);
-    let route_bindings: String = tree
-        .routes
-        .iter()
-        .zip(&modules.routes)
-        .map(|(route, (ident, exports))| modules.bind_route(route, ident, exports))
+    let routes = tree.routes.iter().zip(&modules.routes);
+    let mut route_bindings: String = routes
+        .map(|(route, (ident, exports))| modules.bind_route("route", route, ident, exports))
         .collect();
+    let no_handlers = RouteExports::default();
+    for directory in &tree.boundaries {
+        route_bindings.push_str(&modules.bind_route("boundary", directory, "", &no_handlers));
+    }
     let router_body = if route_bindings.is_empty() {
         "    ::frosh::FsRouter::default()\n".to_owned()
     } else {
@@ -1153,6 +1209,57 @@ mod tests {
                 None if module.contains("target_arch") => Err("gated on target_arch".to_owned()),
                 None => Ok(()),
             }
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:routing.unmatched-errors/test]
+    #[test]
+    fn directories_bind_boundaries_for_unmatched_urls() -> Result<(), String> {
+        struct Report {
+            module: Result<String, String>,
+        }
+
+        fn produce() -> Report {
+            const PAGE: &str = "pub async fn page() {}";
+            const ERROR: &str = "pub async fn error() {}";
+            Report {
+                module: generate(&[
+                    ("routes/_error.rs", ERROR),
+                    ("routes/about.rs", PAGE),
+                    ("routes/plain/deeper/page.rs", PAGE),
+                    ("routes/docs/_middleware.rs", "pub fn middleware() {}"),
+                    ("routes/docs/[...path].rs", PAGE),
+                    ("routes/[lang]/blog/_error.rs", ERROR),
+                    ("routes/[lang]/blog/[slug].rs", PAGE),
+                    ("routes/(shop)/_error.rs", ERROR),
+                    ("routes/(shop)/cart.rs", PAGE),
+                    ("routes/(shop)/orders/[id].rs", PAGE),
+                ]),
+            }
+        }
+
+        fn assert_report(Report { module }: Report) -> Result<(), String> {
+            let module = module?;
+            let bindings: Vec<String> = module
+                .split("router = router.")
+                .filter_map(|binding| binding.strip_prefix("boundary("))
+                .map(|binding| binding.split(';').next().unwrap_or_default())
+                .map(|binding| binding.split_whitespace().collect())
+                .collect();
+            let expected = [
+                "::frosh::FsRoute::new(\"/\").with_error_handler(_error::error),)",
+                "::frosh::FsRoute::new(\"/orders\").with_error_handler(shop_error::error),)",
+                "::frosh::FsRoute::new(\"/:lang/blog\").with_error_handler(lang_blog_error::error),)",
+                "::frosh::FsRoute::new(\"/docs\")\
+                 .with_middlewares(docs_middleware::middleware())\
+                 .with_error_handler(_error::error),)",
+            ];
+            if bindings != expected {
+                return Err(format!("expected {expected:#?}, got {bindings:#?}"));
+            }
+            Ok(())
         }
 
         assert_report(produce())

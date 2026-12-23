@@ -55,7 +55,17 @@ pub async fn error(ctx: Context<AppState>, err: Error) -> Response {
 
 `frosh gen` fails when an `_error.rs` does not export `error` (`pub use` counts).
 
-When an error occurs inside a nested directory (for example `/blog/missing`), Frosh walks upward to find the nearest `_error.rs` (`routes/blog/_error.rs` before `routes/_error.rs`).
+When an error occurs inside a nested directory, Frosh walks upward to find the nearest `_error.rs` (`routes/blog/_error.rs` before `routes/_error.rs`).
+
+A URL that matches no route is handled the same way, starting from the deepest directory it lies in: `/blog/a/missing` gets `routes/blog/_error.rs` with a 404 error, after the middleware of `routes/` and `routes/blog/` and within their layouts. An app-level `.not_found(...)` handler takes over all of these URLs, so leave it out if you want `_error.rs` to answer them.
+
+A hand-written `FsRouter` does this with `.boundary(...)`:
+
+```rust
+let router = FsRouter::default()
+    .route(FsRoute::new("/blog/:slug").get(show_post))
+    .boundary(FsRoute::new("/blog").with_error_handler(blog_error));
+```
 
 ## Programmatic Handlers
 
@@ -66,6 +76,7 @@ use frosh::poem::{Response, http::StatusCode};
 use frosh::prelude::*;
 
 let app = App::<AppState>::new()
+    // Answers every URL that no route matches, in place of `_error.rs`.
     .not_found(|ctx| async move {
         Response::builder()
             .status(StatusCode::NOT_FOUND)

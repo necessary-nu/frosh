@@ -86,6 +86,20 @@
 > When a macro or a glob hides a file's exports from the generator, a
 > handler among them MUST fail to compile.
 
+## Unmatched URLs
+
+> [spec:frosh:req:routing.unmatched-errors]
+> When no route of an `App` matches a URL, the deepest routes directory
+> whose pattern matches the start of its path MUST answer: the middleware
+> in scope there runs, and the `_error` handler in scope there receives a
+> `404` error and renders within that directory's layouts. A route group
+> has no URL of its own and MUST NOT count as such a directory.
+> `App::not_found`, when set, MUST answer in place of these directories.
+> In a mounted sub-app they rank with its `not_found` handler (see
+> `app.mount-fallthrough`). `FsRouter::boundary` registers a directory,
+> and `frosh-build` MUST register each one whose files change what an
+> unmatched URL gets.
+
 ## Auto-Generated Router Wiring
 
 > [spec:frosh:req:routing.auto-router-codegen]

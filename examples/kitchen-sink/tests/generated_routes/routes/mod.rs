@@ -596,5 +596,60 @@ pub fn build_fs_router() -> ::frosh::FsRouter<crate::State> {
             .with_layout_export(_layout::layout)
             .with_error_handler(_error::error),
     );
+    router = router.boundary(
+        ::frosh::FsRoute::new("/")
+            .with_app_wrapper_export(_app::app_wrapper)
+            .with_layout_export(_layout::layout)
+            .with_error_handler(_error::error),
+    );
+    router = router.boundary(
+        ::frosh::FsRoute::new("/constant")
+            .with_app_wrapper_export(_app::app_wrapper)
+            .with_layout_export(_layout::layout)
+            .with_middlewares(constant_middleware::middleware())
+            .with_error_handler(_error::error),
+    );
+    router = router.boundary(
+        ::frosh::FsRoute::new("/generic")
+            .with_app_wrapper_export(_app::app_wrapper)
+            .with_layout_export(_layout::layout)
+            .with_middlewares(generic_middleware::middleware())
+            .with_error_handler(_error::error),
+    );
+    router = router.boundary(
+        ::frosh::FsRoute::new("/plural")
+            .with_app_wrapper_export(_app::app_wrapper)
+            .with_layout_export(_layout::layout)
+            .with_middlewares(plural_middleware::middlewares())
+            .with_error_handler(_error::error),
+    );
+    router = router.boundary(
+        ::frosh::FsRoute::new("/reexported")
+            .with_app_wrapper_export(_app::app_wrapper)
+            .with_layout_export(_layout::layout)
+            .with_middlewares(reexported_middleware::middleware())
+            .with_error_handler(_error::error),
+    );
+    router = router.boundary(
+        ::frosh::FsRoute::new("/renamed")
+            .with_app_wrapper_export(_app::app_wrapper)
+            .with_layout_export(_layout::layout)
+            .with_middlewares(renamed_middleware::middleware())
+            .with_error_handler(_error::error),
+    );
+    router = router.boundary(
+        ::frosh::FsRoute::new("/scoped")
+            .with_app_wrapper_export(_app::app_wrapper)
+            .with_layout_export(_layout::layout)
+            .with_middlewares(scoped_middleware::middlewares())
+            .with_error_handler(_error::error),
+    );
+    router = router.boundary(
+        ::frosh::FsRoute::new("/single")
+            .with_app_wrapper_export(_app::app_wrapper)
+            .with_layout_export(_layout::layout)
+            .with_middlewares(single_middleware::middleware())
+            .with_error_handler(_error::error),
+    );
     router
 }

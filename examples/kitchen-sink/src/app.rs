@@ -384,6 +384,8 @@ pub fn build_kitchen_sink_app(
 mod tests {
     use std::path::Path;
 
+    use frosh::App;
+
     use super::build_kitchen_sink_app;
 
     // [spec:frosh:req:kitchen-sink.fresh2-parity/test]
@@ -461,6 +463,39 @@ mod tests {
             }
             if !partial.contains(r#""props":{"initial":42}"#) {
                 return Err(format!("the partial lost its island props: {partial}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    // [spec:frosh:req:routing.unmatched-errors/test]
+    #[tokio::test]
+    async fn generated_router_answers_unmatched_urls() -> Result<(), String> {
+        struct Report {
+            in_blog: String,
+            elsewhere: String,
+        }
+
+        async fn produce() -> Report {
+            let client = App::new()
+                .fs_routes(crate::routes::build_fs_router())
+                .test_client();
+            let in_blog = client.get("/blog/no/such/post").send().await;
+            let elsewhere = client.get("/no/such/page").send().await;
+            Report {
+                in_blog: in_blog.0.into_body().into_string().await.unwrap(),
+                elsewhere: elsewhere.0.into_body().into_string().await.unwrap(),
+            }
+        }
+
+        fn assert_report(Report { in_blog, elsewhere }: Report) -> Result<(), String> {
+            if in_blog != "blog-error:404" {
+                return Err(format!("the blog's _error.rs did not answer: {in_blog:?}"));
+            }
+            if elsewhere != "file-route-error:404" {
+                return Err(format!("the root _error.rs did not answer: {elsewhere:?}"));
             }
             Ok(())
         }

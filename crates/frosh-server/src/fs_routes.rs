@@ -470,6 +470,12 @@ impl<S: Clone + Send + Sync + 'static> FsRoute<S> {
         self
     }
 
+    /// A boundary has none: it only gives unmatched URLs a middleware chain and
+    /// an error handler.
+    fn has_handlers(&self) -> bool {
+        self.page_renderer.is_some() || !self.methods.is_empty()
+    }
+
     fn allowed_methods(&self) -> Vec<String> {
         const ORDER: [Method; 6] = [
             Method::GET,
@@ -499,11 +505,15 @@ impl<S: Clone + Send + Sync + 'static> FsRoute<S> {
 
 pub struct FsRouter<S = ()> {
     routes: Vec<Arc<FsRoute<S>>>,
+    boundaries: Vec<Arc<FsRoute<S>>>,
 }
 
 impl<S> Default for FsRouter<S> {
     fn default() -> Self {
-        Self { routes: Vec::new() }
+        Self {
+            routes: Vec::new(),
+            boundaries: Vec::new(),
+        }
     }
 }
 
@@ -515,14 +525,40 @@ impl<S: Clone + Send + Sync + 'static> FsRouter<S> {
 
     pub(crate) fn merge(mut self, other: Self) -> Self {
         self.routes.extend(other.routes);
+        self.boundaries.extend(other.boundaries);
         self
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.routes.is_empty()
+        self.routes.is_empty() && !self.has_boundaries()
+    }
+
+    pub(crate) fn has_boundaries(&self) -> bool {
+        !self.boundaries.is_empty()
+    }
+
+    pub(crate) fn without_boundaries(mut self) -> Self {
+        self.boundaries.clear();
+        self
+    }
+
+    /// Answers the URLs under `directory`'s pattern that match no route: its
+    /// middleware runs, and its error handler receives a 404 error. The deepest
+    /// matching directory wins.
+    // [spec:frosh:req:routing.unmatched-errors]
+    pub fn boundary(mut self, directory: FsRoute<S>) -> Self {
+        self.boundaries.push(Arc::new(directory));
+        self
     }
 
     pub(crate) fn into_router_endpoint(mut self) -> FsRouterEndpoint<S> {
+        let boundaries = (!self.boundaries.is_empty()).then(|| {
+            let directories = FsRouter {
+                routes: std::mem::take(&mut self.boundaries),
+                boundaries: Vec::new(),
+            };
+            Arc::new(directories.into_router_endpoint())
+        });
         self.routes
             .sort_by(|a, b| compare_patterns(&a.segments, &b.segments));
         let mut static_routes = HashMap::new();
@@ -559,6 +595,7 @@ impl<S: Clone + Send + Sync + 'static> FsRouter<S> {
             routes: Arc::from(compiled),
             static_routes,
             dynamic_routes,
+            boundaries,
         }
     }
 }
@@ -616,6 +653,9 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for FsRouteLeaf<S> {
             }
         }
 
+        if !self.route.has_handlers() {
+            return Err(poem::error::NotFoundError.into());
+        }
         Err(MethodNotAllowedError::new(self.route.allowed_methods()).into())
     }
 }
@@ -624,12 +664,13 @@ pub(crate) struct FsRouterEndpoint<S> {
     routes: Arc<[CompiledFsRoute<S>]>,
     static_routes: HashMap<String, usize>,
     dynamic_routes: Vec<usize>,
+    boundaries: Option<Arc<FsRouterEndpoint<S>>>,
 }
 
 /// The index of a matched route and the parameters its pattern captured.
 pub(crate) type RouteMatch = (usize, HashMap<String, String>);
 
-impl<S> FsRouterEndpoint<S> {
+impl<S: Clone + Send + Sync + 'static> FsRouterEndpoint<S> {
     // [spec:frosh:req:routing.path-matching]
     pub(crate) fn match_route(&self, path: &str) -> Option<RouteMatch> {
         let req_parts = request_path::segments(path)?;
@@ -669,29 +710,56 @@ impl<S> FsRouterEndpoint<S> {
         })
     }
 
-    pub(crate) fn static_prefix_len(&self, (route_idx, _): &RouteMatch) -> usize {
-        self.routes[*route_idx]
-            .route
-            .segments
+    /// The boundary of the deepest directory `path` lies in.
+    // [spec:frosh:req:routing.unmatched-errors]
+    pub(crate) fn match_boundary(&self, path: &str) -> Option<(&Arc<Self>, RouteMatch)> {
+        let boundaries = self.boundaries.as_ref()?;
+        // Trying every ancestor of the URL would let a long one take quadratic
+        // time, so the search starts at the deepest directory there is.
+        let deepest = boundaries
+            .routes
             .iter()
-            .take_while(|seg| matches!(seg, PatternSegment::Static(_)))
-            .count()
+            .map(|directory| directory.route.segments.len())
+            .max()?;
+        let segments: Vec<&str> = path
+            .split('/')
+            .filter(|segment| !segment.is_empty())
+            .take(deepest)
+            .collect();
+        (0..=segments.len()).rev().find_map(|depth| {
+            let matched = boundaries.match_route(&segments[..depth].join("/"))?;
+            Some((boundaries, matched))
+        })
     }
-}
 
-impl<S: Clone + Send + Sync + 'static> FsRouterEndpoint<S> {
+    /// How many static segments the matched pattern starts with. A boundary spells
+    /// nothing out, whatever its pattern.
+    pub(crate) fn static_prefix_len(&self, (route_idx, _): &RouteMatch) -> Option<usize> {
+        let route = &self.routes[*route_idx].route;
+        let is_static = |seg: &&PatternSegment| matches!(seg, PatternSegment::Static(_));
+        route
+            .has_handlers()
+            .then(|| route.segments.iter().take_while(is_static).count())
+    }
+
     // [spec:frosh:req:ssr.context-layouts]
     pub(crate) async fn serve(
         &self,
         mut req: Request,
         (route_idx, params): RouteMatch,
     ) -> RouteResult {
-        if req.extensions().get::<RouteProbe>().is_some() {
-            return Ok(PathOwner::Route.answer());
-        }
         let compiled = &self.routes[route_idx];
         let route = &compiled.route;
-        RouteName::record(&req, route.pattern());
+        if req.extensions().get::<RouteProbe>().is_some() {
+            return if route.has_handlers() {
+                Ok(PathOwner::Route.answer())
+            } else {
+                Err(poem::error::NotFoundError.into())
+            };
+        }
+        if route.has_handlers() {
+            RouteName::record(&req, route.pattern());
+        }
 
         let RequestEnvelope {
             state,
@@ -718,8 +786,12 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for FsRouterEndpoint<S> {
 
     // [spec:frosh:sem:routing.specificity]
     async fn call(&self, req: Request) -> poem::Result<Self::Output> {
-        match self.match_route(req.uri().path()) {
-            Some(matched) => self.serve(req, matched).await,
+        let path = req.uri().path();
+        if let Some(matched) = self.match_route(path) {
+            return self.serve(req, matched).await;
+        }
+        match self.match_boundary(path) {
+            Some((directories, matched)) => directories.serve(req, matched).await,
             None => Err(poem::error::NotFoundError.into()),
         }
     }

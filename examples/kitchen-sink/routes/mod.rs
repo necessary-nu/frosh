@@ -156,5 +156,20 @@ pub fn build_fs_router() -> ::frosh::FsRouter<crate::app::AppState> {
             .with_middlewares(_middleware::middlewares())
             .with_error_handler(_error::error),
     );
+    router = router.boundary(
+        ::frosh::FsRoute::new("/")
+            .with_app_wrapper_export(_app::app_wrapper)
+            .with_layout_export(_layout::layout)
+            .with_middlewares(_middleware::middlewares())
+            .with_error_handler(_error::error),
+    );
+    router = router.boundary(
+        ::frosh::FsRoute::new("/blog")
+            .with_app_wrapper_export(_app::app_wrapper)
+            .with_layout_export(_layout::layout)
+            .with_middlewares(_middleware::middlewares())
+            .with_middlewares(blog_middleware::middleware())
+            .with_error_handler(blog_error::error),
+    );
     router
 }

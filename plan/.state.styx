@@ -90,6 +90,7 @@ rule_versions (
     {id frosh:req:routing.middleware-forms, version 1}
     {id frosh:req:routing.optional-segments, version 0}
     {id frosh:req:routing.typed-params, version 0}
+    {id frosh:req:routing.unmatched-errors, version 0}
     {id frosh:req:runtime-net.opentelemetry, version 2}
     {id frosh:req:runtime-net.upgrade-routing, version 1}
     {id frosh:req:runtime-net.websocket-limits, version 0}
@@ -910,6 +911,13 @@ impl_evidence (
         {id frosh:req:routing.codegen-determinism, version 0}
         {id frosh:req:routing.middleware-forms, version 1}
         {id frosh:syn:routing.file-conventions, version 0}
+    )}
+    {id routing.unmatched-error-boundary, covered_rules (
+        frosh:req:routing.unmatched-errors
+    ), covered_claims (
+        {impl_name main, rule frosh:req:routing.unmatched-errors}
+    ), rule_versions_seen (
+        {id frosh:req:routing.unmatched-errors, version 0}
     )}
     {id runtime-net.otel, covered_rules (
         frosh:req:runtime-net.opentelemetry

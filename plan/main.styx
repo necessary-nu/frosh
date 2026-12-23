@@ -1254,6 +1254,9 @@ children (
                 id routing.unmatched-error-boundary
                 title "Render unmatched URLs through the nearest _error.rs"
                 kind @fix
+                implements {
+                    main ([spec:frosh:req:routing.unmatched-errors])
+                }
                 deps (app.error-pages-in-chain)
                 log (
                     {
@@ -1261,6 +1264,13 @@ children (
                         author "brendan@necessary.nu"
                         kind @note
                         text "Medium severity.\nA URL that matches no file route answers with the plain text `not found`; neither the root nor a directory's _error.rs runs, contrary to docs/concepts/error-pages.md. Reproduced for /missing and /blog/missing. Choose the boundary by the longest matching directory. Depends on app.error-pages-in-chain, which settles where error pages run."
+                    }
+
+                    {
+                        at 2026-12-23T18:07:39.625084Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
                     }
                 )
             }

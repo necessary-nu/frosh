@@ -47,19 +47,23 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for Dispatcher<S> {
     // [spec:frosh:req:app.route-ownership]
     // [spec:frosh:req:runtime-net.upgrade-routing+1]
     async fn call(&self, mut req: Request) -> poem::Result<Self::Output> {
-        let Some(matched) = self.file_routes.match_route(req.uri().path()) else {
-            return self.registered.call(req).await;
+        let path = req.uri().path();
+        let probed = req.extensions().get::<RouteProbe>().is_some();
+        let (router, matched) = match self.file_routes.match_route(path) {
+            Some(_) if probed => return Ok(PathOwner::Route.answer()),
+            Some(matched) => (&self.file_routes, matched),
+            None => match self.file_routes.match_boundary(path) {
+                Some(boundary) if !probed => boundary,
+                _ => return self.registered.call(req).await,
+            },
         };
-        if req.extensions().get::<RouteProbe>().is_some() {
-            return Ok(PathOwner::Route.answer());
-        }
         match PathOwner::find(&self.registered, req.uri().clone()).await {
-            None => self.file_routes.serve(req, matched).await,
+            None => router.serve(req, matched).await,
             Some(PathOwner::Route) => self.registered.call(req).await,
             Some(PathOwner::Mount) => {
                 let fallthrough = Fallthrough::new(
                     &mut req,
-                    Arc::clone(&self.file_routes),
+                    Arc::clone(router),
                     matched,
                     self.error_pages.clone(),
                 )?;
@@ -81,7 +85,7 @@ fn segment_count(path: &str) -> usize {
 pub(crate) struct Fallthrough {
     route: Arc<BoxEndpoint<'static>>,
     path_segments: usize,
-    static_segments: usize,
+    static_segments: Option<usize>,
 }
 
 impl Fallthrough {
@@ -106,7 +110,10 @@ impl Fallthrough {
             return;
         };
         let below_mount = segment_count(req.uri().path());
-        if outer.static_segments + below_mount < outer.path_segments {
+        let spelled_out = outer
+            .static_segments
+            .is_some_and(|leading| leading + below_mount >= outer.path_segments);
+        if !spelled_out {
             req.extensions_mut().remove::<Self>();
         }
     }
@@ -220,7 +227,9 @@ mod tests {
     use poem::{Addr, Body, Endpoint, Request, RequestParts};
     use tokio::io::AsyncReadExt;
 
-    use crate::{App, FsRoute, FsRouter, IpFilterConfig, ip_filter, static_files};
+    use crate::{
+        App, Context, FsRoute, FsRouter, IpFilterConfig, ip_filter, middleware_fn, static_files,
+    };
 
     const PEER: &str = "203.0.113.7";
 
@@ -592,6 +601,108 @@ mod tests {
             }
             if !sub_app_header {
                 return Err("the sub-app's middleware did not wrap the file route".to_owned());
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    // [spec:frosh:req:routing.unmatched-errors/test]
+    #[tokio::test]
+    async fn unmatched_urls_reach_the_nearest_boundary() -> Result<(), String> {
+        struct Report {
+            answers: Vec<(&'static str, String)>,
+        }
+
+        fn directory(pattern: &str, name: &'static str) -> FsRoute<String> {
+            FsRoute::new(pattern)
+                .with_middlewares(middleware_fn(move |mut ctx: Context<String>| async move {
+                    ctx.state_mut().push_str(name);
+                    ctx.next().await
+                }))
+                .with_layout(move |inner| format!("<{name}>{inner}</{name}>"))
+                .with_error_handler(move |ctx, err| async move {
+                    let language = ctx.param("lang").unwrap_or("-");
+                    ctx.render_html(format!(
+                        "{} {} {language}",
+                        err.status().as_u16(),
+                        ctx.state()
+                    ))
+                })
+        }
+
+        async fn produce() -> Report {
+            let files = || {
+                FsRouter::default()
+                    .route(FsRoute::new("/blog/:slug").get(|_ctx| async { "post" }))
+                    .boundary(directory("/", "root"))
+                    .boundary(directory("/blog", "blog"))
+                    .boundary(directory("/:lang/docs", "docs"))
+            };
+            let app = || App::<String>::new().fs_routes(files());
+            let mixed = || {
+                app()
+                    .get("/health", |_ctx| async { "healthy" })
+                    .mount_app("/silent", App::<()>::new().get("/", |_ctx| async { "sub" }))
+                    .mount_app(
+                        "/vocal",
+                        App::<()>::new().not_found(|_ctx| async { "vocal 404" }),
+                    )
+                    .mount_app(
+                        "/files",
+                        App::<String>::new()
+                            .fs_routes(FsRouter::default().boundary(directory("/", "sub"))),
+                    )
+            };
+            let root_mount =
+                || app().mount_app("/", App::<()>::new().not_found(|_ctx| async { "site 404" }));
+            let with_not_found = app().not_found(|_ctx| async { "app 404" });
+            let deep = "/a".repeat(20_000);
+            Report {
+                answers: vec![
+                    ("route", get(app(), "/blog/hello").await),
+                    ("root", get(app(), "/missing").await),
+                    ("home", get(app(), "/").await),
+                    ("nested", get(app(), "/blog/a/b").await),
+                    ("directory itself", get(app(), "/blog/").await),
+                    ("parameter", get(app(), "/se/docs/a/b").await),
+                    ("similar name", get(app(), "/blogs/a").await),
+                    ("deep", get(app(), &deep).await),
+                    ("beside a route", get(mixed(), "/missing").await),
+                    ("registered route", get(mixed(), "/health").await),
+                    ("silent mount", get(mixed(), "/silent/missing").await),
+                    ("vocal mount", get(mixed(), "/vocal/missing").await),
+                    ("mounted boundary", get(mixed(), "/files/missing").await),
+                    (
+                        "base path",
+                        get(app().base_path("/v1"), "/v1/blog/a/b").await,
+                    ),
+                    ("app not_found", get(with_not_found, "/blog/a/b").await),
+                    ("root mount", get(root_mount(), "/missing").await),
+                    ("under a root mount", get(root_mount(), "/blog/hello").await),
+                ],
+            }
+        }
+
+        fn assert_report(Report { answers }: Report) -> Result<(), String> {
+            let root = "200 <root>404 root -</root>";
+            let blog = "200 <blog>404 blog -</blog>";
+            for (label, got) in answers {
+                let expected = match label {
+                    "route" | "under a root mount" => "200 post",
+                    "root mount" => "200 site 404",
+                    "nested" | "directory itself" | "base path" => blog,
+                    "parameter" => "200 <docs>404 docs se</docs>",
+                    "registered route" => "200 healthy",
+                    "vocal mount" => "200 vocal 404",
+                    "mounted boundary" => "200 <sub>404 sub -</sub>",
+                    "app not_found" => "200 app 404",
+                    _ => root,
+                };
+                if got != expected {
+                    return Err(format!("{label}: expected {expected:?}, got {got:?}"));
+                }
             }
             Ok(())
         }

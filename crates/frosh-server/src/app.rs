@@ -585,7 +585,12 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
     // A mounted sub-app is never compressed on its own: the outer app's
     // middlewares may still read or rewrite its response bodies.
     fn into_uncompressed_endpoint(self) -> BoxEndpoint<'static> {
-        let answers_unmatched = self.not_found.is_some();
+        let fs_router = if self.not_found.is_some() {
+            self.fs_router.without_boundaries()
+        } else {
+            self.fs_router
+        };
+        let answers_unmatched = self.not_found.is_some() || fs_router.has_boundaries();
         let error_pages = ErrorPages::new(self.not_found, self.on_error);
         let has_registered = !self.routes.is_empty() || !self.mounts.is_empty();
 
@@ -597,17 +602,17 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
             inner = inner.nest(prefix, sub_ep);
         }
 
-        let terminal = if self.fs_router.is_empty() {
+        let terminal = if fs_router.is_empty() {
             inner.boxed()
         } else if has_registered {
             Dispatcher {
                 registered: inner.boxed(),
-                file_routes: Arc::new(self.fs_router.into_router_endpoint()),
+                file_routes: Arc::new(fs_router.into_router_endpoint()),
                 error_pages: error_pages.clone(),
             }
             .boxed()
         } else {
-            self.fs_router.into_router_endpoint().boxed()
+            fs_router.into_router_endpoint().boxed()
         };
 
         let terminal = if self.base_path.is_empty() {

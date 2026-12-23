@@ -202,8 +202,8 @@ Every path under a mount prefix goes through the mounted app's middleware. Insid
 
 1. The mounted app's own routes.
 2. A file route of the outer app that spells the prefix out. With an app mounted at `/admin`, that is `routes/admin/help.rs`, but not `routes/[section]/help.rs` or `routes/[...rest].rs`.
-3. The mounted app's `.not_found(...)` handler, if it has one.
-4. Any other file route of the outer app that matches.
+3. The mounted app's `.not_found(...)` handler or its own `_error.rs`, if it has one.
+4. Any other file route of the outer app that matches, then the outer app's [error pages](error-pages.md).
 
 With an app mounted at `/`, that covers every file route: the mounted app's middleware runs for all of them, and its routes come first. Such an app also answers `/` itself, even if the outer app registers a route for it.
 

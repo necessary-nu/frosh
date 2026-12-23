@@ -529,10 +529,11 @@ fn with_client_assets(app: App<AppState>) -> App<AppState> {
 
 const LIB_RS: &str = r#"pub mod islands;
 pub mod routes;
-pub mod state;
 
 #[cfg(server)]
 pub mod app;
+#[cfg(server)]
+pub mod state;
 
 frosh::include_islands!();
 
@@ -1346,6 +1347,32 @@ mod tests {
                 if !tests.starts_with(&expected) || production.contains("test-client") {
                     return Err(format!("expected {expected:?} for tests only: {manifest}"));
                 }
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    #[test]
+    fn scaffold_keeps_state_out_of_the_browser() -> Result<(), String> {
+        struct Report {
+            lib: String,
+        }
+
+        fn produce() -> Report {
+            let dir = temp_dir("server-state");
+            run_init(&InitConfig::for_dir(&dir)).unwrap();
+            let lib = fs::read_to_string(dir.join("src/lib.rs")).unwrap();
+            let _ = fs::remove_dir_all(&dir);
+            Report { lib }
+        }
+
+        fn assert_report(Report { lib }: Report) -> Result<(), String> {
+            if !lib.contains("#[cfg(server)]\npub mod state;") {
+                return Err(format!(
+                    "a state with a JsBridge or a database pool would not compile for WASM: {lib}"
+                ));
             }
             Ok(())
         }

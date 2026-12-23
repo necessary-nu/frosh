@@ -145,7 +145,7 @@ Before any middleware runs, a path is rewritten to one spelling, so what middlew
 - `%2F` is never a separator. `/files/a%2Fb` has two segments, and both `routes/files/[name].rs` and `.get("/files/:name", ...)` get `a/b` from it. A parameter that can hold several segments (a catch-all, or a regular expression in a registered pattern) keeps it as `%2F`, so that every `/` in the parameter is one in the URL.
 - Other escaped delimiters stay escaped too: `/%40me` does not match a route named `@me`.
 - A path with an empty, `.` or `..` segment (`//admin`, `/a/../b`) matches no route.
-- A file route ignores one trailing slash. For a registered route it is part of the pattern: `/about` and `/about/` are two routes.
+- A file route ignores one trailing slash. For a registered route it is part of the pattern: `/about` and `/about/` are two routes. With [`trailing_slashes`](../advanced/security.md#trailing-slash-canonicalization-trailing_slashes), either pattern answers the form that the middleware enforces.
 
 > **Check a parameter before you use it as a file path or in a permission check.** Even a one-segment parameter can hold `/` and `..`: `/files/..%2Fsecret` gives `:name` the value `../secret`. Middleware that refuses `/files/private/` does not take `/files/private%2Fkey` for such a path.
 

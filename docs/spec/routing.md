@@ -68,7 +68,7 @@
 > parameter that can hold several of them: a catch-all or a regular
 > expression. A path with an empty, `.` or `..` segment MUST match no route.
 > `FsRouter` ignores one trailing slash; in a registered route it is part of
-> the pattern.
+> the pattern, except as `app.trailing-slashes` says.
 
 > [spec:frosh:req:routing.auto-get-and-methods]
 > A route module defining only a page component MUST register `GET` (with

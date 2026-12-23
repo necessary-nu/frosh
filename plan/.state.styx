@@ -471,7 +471,7 @@ impl_evidence (
         {impl_name main, rule frosh:req:app.trust-proxy}
         {impl_name main, rule frosh:sem:app.layout-hooks}
     ), rule_versions_seen (
-        {id frosh:req:app.base-path, version 0}
+        {id frosh:req:app.base-path, version 1}
         {id frosh:req:app.error-and-not-found, version 1}
         {id frosh:req:app.mount-app, version 0}
         {id frosh:req:app.trust-proxy, version 2}

@@ -5080,12 +5080,22 @@ children (
                 id cli.dev-signal-shutdown
                 title "Stop the server when frosh dev is signalled"
                 kind @fix
+                implements {
+                    main ([spec:frosh:req:cli.dev-shutdown])
+                }
                 log (
                     {
                         at 2026-12-23T19:17:22.627085Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "A signal sent only to the frosh dev process, not its process group, leaves the server running and holding the port (crates/frosh-cli/src/dev.rs)."
+                    }
+
+                    {
+                        at 2026-12-23T20:54:57.471654Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
                     }
                 )
             }

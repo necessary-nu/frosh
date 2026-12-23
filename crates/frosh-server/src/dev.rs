@@ -2,6 +2,8 @@
 
 use std::collections::HashMap;
 use std::io;
+#[cfg(unix)]
+use std::os::unix::process::parent_id;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -27,12 +29,34 @@ impl PageVersion {
     /// `None` for an app that `frosh dev` does not run.
     pub(crate) fn from_env() -> Option<Self> {
         let file = PathBuf::from(std::env::var_os(PAGE_VERSION_FILE_ENV)?);
-        file.is_file().then(|| Self(file.into()))
+        if !file.is_file() {
+            return None;
+        }
+        #[cfg(unix)]
+        end_with_frosh_dev();
+        Some(Self(file.into()))
     }
 
     fn read(&self) -> Option<String> {
         std::fs::read_to_string(&self.0).ok()
     }
+}
+
+/// Ends this process when `frosh dev` has. A signal may have ended it with no
+/// chance to stop its server, which would keep the port from the next one.
+// [spec:frosh:req:cli.dev-shutdown]
+#[cfg(unix)]
+fn end_with_frosh_dev() {
+    static WATCH: std::sync::Once = std::sync::Once::new();
+    WATCH.call_once(|| {
+        let frosh_dev = parent_id();
+        std::thread::spawn(move || {
+            while parent_id() == frosh_dev {
+                std::thread::sleep(POLL_INTERVAL);
+            }
+            std::process::exit(0);
+        });
+    });
 }
 
 type Hashes = HashMap<String, String>;
@@ -602,6 +626,80 @@ mod tests {
         }
 
         assert_report(produce().await)
+    }
+
+    // [spec:frosh:req:cli.dev-shutdown/test]
+    #[cfg(unix)]
+    #[test]
+    fn servers_end_with_their_frosh_dev() -> Result<(), String> {
+        use std::io::{BufRead, BufReader};
+        use std::process::{Command, Stdio};
+        use std::sync::mpsc;
+        use std::thread;
+        use std::time::Duration;
+
+        const TEST: &str = "dev::tests::servers_end_with_their_frosh_dev";
+        const ROLE: &str = "FROSH_TEST_ROLE";
+
+        struct Report {
+            started: Option<String>,
+            ended: Option<String>,
+        }
+
+        /// This test again, as another process that `produce` gives a role.
+        fn in_role(role: &str) -> Command {
+            let mut command = Command::new(std::env::current_exe().unwrap());
+            command
+                .args(["--exact", TEST, "--nocapture"])
+                .env(ROLE, role);
+            command
+        }
+
+        fn produce() -> Report {
+            match std::env::var(ROLE).as_deref() {
+                Ok("server") => {
+                    assert!(PageVersion::from_env().is_some());
+                    println!("the server is up");
+                    thread::sleep(Duration::from_secs(60));
+                }
+                Ok("frosh dev") => {
+                    in_role("server").status().unwrap();
+                }
+                _ => {}
+            }
+            let dir = temp_dir();
+            let version_file = dir.join("page-version");
+            fs::write(&version_file, "7").unwrap();
+            let mut frosh_dev = in_role("frosh dev")
+                .env(super::PAGE_VERSION_FILE_ENV, version_file)
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            // The server has it too, so it ends when both processes have.
+            let mut output = BufReader::new(frosh_dev.stdout.take().unwrap()).lines();
+            let (tx, rx) = mpsc::channel();
+            thread::spawn(move || {
+                let started = output.find(|line| line.as_ref().unwrap().contains("is up"));
+                tx.send(started.unwrap().unwrap()).unwrap();
+                output.for_each(drop);
+                tx.send("ended".to_owned()).unwrap();
+            });
+            let next = || rx.recv_timeout(Duration::from_secs(20)).ok();
+            let started = next();
+            frosh_dev.kill().unwrap();
+            frosh_dev.wait().unwrap();
+            let ended = next();
+            let _ = fs::remove_dir_all(&dir);
+            Report { started, ended }
+        }
+
+        fn assert_report(Report { started, ended }: Report) -> Result<(), String> {
+            started.ok_or("the server never started")?;
+            ended.ok_or("the server outlived frosh dev")?;
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 
     fn temp_dir() -> PathBuf {

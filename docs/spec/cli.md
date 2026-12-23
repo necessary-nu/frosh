@@ -65,6 +65,11 @@
 > MUST be reported and MUST leave the running server and its assets in
 > place, and the next edit that does build MUST make up for it.
 
+> [spec:frosh:req:cli.dev-shutdown]
+> On Unix, the server that `frosh dev` runs MUST end when `frosh dev`
+> does, whatever ends it, including a signal sent to `frosh dev` alone. It
+> would otherwise keep its port from the next one.
+
 > [spec:frosh:req:cli.live-reload]
 > While `frosh dev` runs an app, a page the app has shown MUST reload once
 > the app can answer with something newer. After a restart, that is when the

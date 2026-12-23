@@ -4,15 +4,13 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use frosh_build::{FROSH_EMBEDDED_ASSETS_ENV, JsFrameworkAdapter};
-use frosh_server::content_hash;
+use frosh_server::{client_runtime_js, content_hash};
 use serde::{Deserialize, Serialize};
 
 use crate::js_bundle::{JsBundler, bundle_js_islands_detailed};
 pub use crate::precompress::generate_embedded_module;
 use crate::precompress::precompress_assets;
 pub use crate::runner::{CommandRunner, CommandSpec, SystemRunner};
-
-pub const BUNDLED_RUNTIME_JS: &str = include_str!("../../../js/runtime.js");
 
 #[derive(Clone, Debug)]
 pub struct BuildConfig {
@@ -372,7 +370,7 @@ pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result
 
     let runtime_bytes = match &config.runtime_js {
         Some(path) => fs::read(path)?,
-        None => BUNDLED_RUNTIME_JS.as_bytes().to_vec(),
+        None => client_runtime_js().into_bytes(),
     };
     write_asset(
         &assets_dir,
@@ -843,7 +841,7 @@ mod tests {
     fn run_build_succeeds_without_expect() -> Result<(), String> {
         struct Report {
             ok: bool,
-            has_runtime: bool,
+            runtime_js: Option<String>,
         }
 
         fn produce() -> Report {
@@ -851,23 +849,21 @@ mod tests {
             let cfg = BuildConfig::for_project(&root);
             let runner = StubRunner::new();
             let outcome = run_build(&cfg, &runner);
-            let (ok, has_runtime) = match outcome {
-                Ok(out) => (
-                    true,
-                    out.manifest.entries.contains_key("/_frosh/runtime.js"),
-                ),
-                Err(_) => (false, false),
-            };
+            let ok = outcome.is_ok();
+            let runtime_js = outcome.ok().and_then(|out| {
+                let entry = out.manifest.entries.get("/_frosh/runtime.js")?;
+                fs::read_to_string(out.assets_dir.join(&entry.hashed_path[1..])).ok()
+            });
             let _ = fs::remove_dir_all(&root);
-            Report { ok, has_runtime }
+            Report { ok, runtime_js }
         }
 
-        fn assert_report(Report { ok, has_runtime }: Report) -> Result<(), String> {
+        fn assert_report(Report { ok, runtime_js }: Report) -> Result<(), String> {
             if !ok {
                 return Err("run_build failed with stub runner".to_owned());
             }
-            if !has_runtime {
-                return Err("manifest should contain /_frosh/runtime.js".to_owned());
+            if !runtime_js.is_some_and(|js| js.contains("export function installClientNav(")) {
+                return Err("/_frosh/runtime.js should hold client navigation".to_owned());
             }
             Ok(())
         }

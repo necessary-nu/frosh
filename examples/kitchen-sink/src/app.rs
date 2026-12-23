@@ -94,7 +94,8 @@ pub fn build_kitchen_sink_app(
         }
     }
 
-    app.with(static_files(static_dir))
+    crate::navigation::add_navigation_routes(app)
+        .with(static_files(static_dir))
         .with(static_files_embedded(kitchen_sink_embedded_assets()))
         .app_wrapper(|inner| {
             format!(

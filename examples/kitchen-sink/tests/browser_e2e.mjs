@@ -4,6 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { checkNavigation } from "./navigation.mjs";
+
 const BASE_URL = process.argv[2];
 assert.ok(BASE_URL, "usage: node browser.test.mjs <base_url>");
 
@@ -520,6 +522,8 @@ try {
     })`),
     200,
   );
+
+  await checkNavigation(cdp, BASE_URL);
 
   assert.deepEqual(errors, [], `Browser reported errors:\n${errors.join("\n")}`);
 

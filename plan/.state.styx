@@ -67,6 +67,7 @@ rule_versions (
     {id frosh:req:partials.server-protocol, version 0}
     {id frosh:req:partials.signal-values, version 0}
     {id frosh:req:partials.swap-modes-and-head, version 3}
+    {id frosh:req:partials.unswappable-responses, version 0}
     {id frosh:req:routing.auto-get-and-methods, version 0}
     {id frosh:req:routing.auto-router-codegen, version 0}
     {id frosh:req:routing.codegen-determinism, version 0}
@@ -720,6 +721,13 @@ impl_evidence (
         {impl_name main, rule frosh:req:partials.signal-values}
     ), rule_versions_seen (
         {id frosh:req:partials.signal-values, version 0}
+    )}
+    {id partials.unswappable-responses, covered_rules (
+        frosh:req:partials.unswappable-responses
+    ), covered_claims (
+        {impl_name runtime, rule frosh:req:partials.unswappable-responses}
+    ), rule_versions_seen (
+        {id frosh:req:partials.unswappable-responses, version 0}
     )}
     {id routing.auto-codegen, covered_rules (
         frosh:req:routing.auto-router-codegen

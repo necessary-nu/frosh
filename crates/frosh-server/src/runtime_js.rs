@@ -1,0 +1,43 @@
+const RUNTIME_JS: &str = include_str!("../../../js/runtime.js");
+const CLIENT_NAV_JS: &str = include_str!("../../../js/client_nav.js");
+
+/// The script served as `/_frosh/runtime.js`: `js/client_nav.js` joined to
+/// the module it imports from, so that a page has one runtime to load.
+pub fn client_runtime_js() -> String {
+    let (_, client_nav) = CLIENT_NAV_JS
+        .split_once("} from \"./runtime.js\";\n")
+        .expect("client_nav.js starts by importing runtime.js");
+    [RUNTIME_JS, client_nav].concat()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::client_runtime_js;
+
+    #[test]
+    fn served_runtime_holds_client_navigation() -> Result<(), String> {
+        struct Report {
+            script: String,
+        }
+
+        fn produce() -> Report {
+            Report {
+                script: client_runtime_js(),
+            }
+        }
+
+        fn assert_report(Report { script }: Report) -> Result<(), String> {
+            for export in ["applyPartialResponse", "installClientNav"] {
+                if !script.contains(&format!("export function {export}(")) {
+                    return Err(format!("the runtime lost {export}"));
+                }
+            }
+            if script.lines().any(|line| line.starts_with("import ")) {
+                return Err("the runtime would load itself a second time".to_owned());
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+}

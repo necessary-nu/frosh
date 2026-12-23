@@ -6,6 +6,9 @@ pub mod routes;
 #[cfg(server)]
 pub mod app;
 
+#[cfg(server)]
+pub mod navigation;
+
 frosh::include_islands!();
 
 #[cfg(all(test, server))]

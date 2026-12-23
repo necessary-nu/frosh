@@ -1,14 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
+import { installClientNav } from "./client_nav.js";
+import { createBrowser, htmlResponse } from "./fake_browser.mjs";
 import {
   _froshIndicator,
   applyPartialResponse,
   ensureSignalHub,
   hydrateJsIslands,
-  installClientNav,
   isClientNavEnabled,
-  performPartialNavigation,
   reconcileIslands,
   updateActiveLinks,
 } from "./runtime.js";
@@ -472,39 +472,27 @@ test("client nav handles opt-out, f-partial, transitions, indicator, and active 
   const indicatorStates = [];
   const unsub = _froshIndicator.subscribe((v) => indicatorStates.push(v));
 
-  const fetches = [];
-  const pushed = [];
   let transitions = 0;
   doc.startViewTransition = (cb) => {
     transitions += 1;
     cb();
   };
 
-  const env = {
-    document: doc,
-    location: { pathname: "/" },
-    history: { pushState: (_s, _t, url) => pushed.push(url) },
+  const browser = createBrowser(doc, {
+    url: "/",
     parseFragment: parseMiniFragment,
-    fetch: async (url, init) => {
+    respond: async (_url, init) => {
       assert.equal(doc.documentElement.getAttribute("data-frosh-loading"), "true");
-      fetches.push({ url, init });
-      return {
-        text: async () => "<!--frosh-partial:body:replace--><p>after</p><!--/frosh-partial-->",
-      };
+      assert.equal(init.headers["Frosh-Partial"], "true");
+      return htmlResponse("<!--frosh-partial:body:replace--><p>after</p><!--/frosh-partial-->");
     },
-  };
-
-  await performPartialNavigation(env, {
-    targetUrl: "/docs/intro",
-    partialUrl: "/partials/docs-intro",
-    viewTransition: true,
   });
+  const detach = installClientNav(browser.env);
+  await browser.click(navLink);
   unsub();
 
-  assert.equal(fetches.length, 1);
-  assert.equal(fetches[0].url, "/partials/docs-intro");
-  assert.equal(fetches[0].init.headers["Frosh-Partial"], "true");
-  assert.deepEqual(pushed, ["/docs/intro"]);
+  assert.deepEqual(browser.requests, ["GET /partials/docs-intro"]);
+  assert.equal(browser.address(), "/docs/intro");
   assert.equal(transitions, 1);
   assert.deepEqual(indicatorStates, [true, false]);
   assert.equal(doc.documentElement.getAttribute("data-frosh-loading"), null);
@@ -513,28 +501,9 @@ test("client nav handles opt-out, f-partial, transitions, indicator, and active 
   assert.equal(parentLink.getAttribute("data-ancestor"), "true");
   assert.equal(parentLink.getAttribute("aria-current"), "true");
 
-  let intercepted = false;
-  const navApiListeners = new Map();
-  const navEnv = {
-    ...env,
-    navigation: {
-      addEventListener: (t, fn) => navApiListeners.set(t, fn),
-      removeEventListener: (t) => navApiListeners.delete(t),
-    },
-  };
-  const detach = installClientNav(navEnv);
-  await navApiListeners.get("navigate")({
-    canIntercept: true,
-    hashChange: false,
-    downloadRequest: null,
-    sourceElement: navLink,
-    destination: { url: "/docs/intro" },
-    intercept: ({ handler }) => {
-      intercepted = true;
-      return handler();
-    },
-  });
-  assert.equal(intercepted, true);
+  await browser.click(optOutLink);
+  assert.deepEqual(browser.pageLoads, ["/full"]);
+  assert.equal(browser.requests.length, 1);
   detach();
 
   updateActiveLinks(doc, "/");
@@ -562,186 +531,172 @@ function regionText(frame) {
   return frame.children.find((n) => n.tagName === "P").childNodes[0].textContent;
 }
 
-function recordingFetch(fetches) {
-  return async (url) => {
-    fetches.push(url);
-    return {
-      text: async () => `<!--frosh-partial:main:replace--><p>${url}</p><!--/frosh-partial-->`,
-    };
-  };
-}
-
-// The Navigation API as a browser runs a navigation: listeners see it, the
-// entry commits, then an intercepting handler runs. A same-document
-// traversal commits whether or not it was intercepted.
-function createNavigation(url) {
-  const entries = [{ url, state: undefined }];
-  let index = 0;
-  const listeners = new Map();
-  const run = async (event, commit) => {
-    let handler = null;
-    listeners.get("navigate")({
-      canIntercept: true,
-      hashChange: false,
-      downloadRequest: null,
-      formData: null,
-      ...event,
-      intercept: (opts) => {
-        handler = opts.handler;
-      },
-    });
-    commit();
-    if (!handler) return false;
-    await handler();
-    return true;
-  };
-  const nav = {
-    get currentEntry() {
-      const entry = entries[index];
-      return { url: entry.url, getState: () => entry.state };
-    },
-    updateCurrentEntry({ state }) {
-      entries[index].state = state;
-    },
-    addEventListener: (t, fn) => listeners.set(t, fn),
-    removeEventListener: (t) => listeners.delete(t),
-    push(sourceElement, to) {
-      return run({ navigationType: "push", sourceElement, destination: { url: to } }, () => {
-        entries.splice(index + 1);
-        entries.push({ url: to, state: undefined });
-        index += 1;
-      });
-    },
-    pushByOtherCode(to, state) {
-      entries.splice(index + 1);
-      entries.push({ url: to, state });
-      index += 1;
-    },
-    traverse(to) {
-      const dest = entries[to];
-      return run(
-        {
-          navigationType: "traverse",
-          sourceElement: null,
-          destination: { url: dest.url, sameDocument: true, getState: () => dest.state },
-        },
-        () => {
-          index = to;
-        },
-      );
-    },
-  };
-  return nav;
-}
-
-function expectTraversalsSwap(navigation, frame, fetches) {
-  return (async () => {
-    assert.equal(await navigation.push(frame.children[0], "/ledger/drafts/7"), true);
-    assert.equal(regionText(frame), "/ledger/drafts/7");
-    assert.equal(await navigation.traverse(0), true, "back to the page load's entry");
-    assert.equal(regionText(frame), "/ledger");
-    assert.equal(await navigation.traverse(1), true, "forward to the client navigation's entry");
-    assert.equal(regionText(frame), "/ledger/drafts/7");
-    navigation.pushByOtherCode("/ledger/drafts/7?tab=lines", { tab: "lines" });
-    assert.equal(await navigation.traverse(1), true, "back from another's entry to frosh's");
-    assert.equal(await navigation.traverse(2), false, "forward to an entry other code pushed");
-    assert.deepEqual(fetches, ["/ledger/drafts/7", "/ledger", "/ledger/drafts/7", "/ledger/drafts/7"]);
-  })();
+function region(html, name = "main") {
+  return `<!--frosh-partial:${name}:replace-->${html}<!--/frosh-partial-->`;
 }
 
 // [spec:frosh:req:partials.client-nav/test]
-test("a traversal swaps the page when f-client-nav is set below body", async () => {
-  const { doc, frame } = createInnerFrameDoc();
-  const fetches = [];
-  const navigation = createNavigation("/ledger");
-  const detach = installClientNav({
-    document: doc,
-    location: { pathname: "/ledger", search: "" },
-    history: {},
+async function traversalSwapsBelowBody(navigationApi) {
+  const { doc, frame, link } = createInnerFrameDoc();
+  const browser = createBrowser(doc, {
+    url: "/ledger?year=2026",
+    navigationApi,
     parseFragment: parseMiniFragment,
-    fetch: recordingFetch(fetches),
-    navigation,
+    respond: (url) => htmlResponse(region(`<p>${url}</p>`)),
   });
-  await expectTraversalsSwap(navigation, frame, fetches);
+  const detach = installClientNav(browser.env);
+  await browser.click(link);
+  assert.equal(regionText(frame), "/ledger/drafts/7");
+  await browser.traverse(-1);
+  assert.equal(regionText(frame), "/ledger?year=2026", "back to the page load's entry");
+  await browser.traverse(1);
+  assert.equal(regionText(frame), "/ledger/drafts/7", "forward to the navigation's entry");
+
+  browser.env.history.pushState({ tab: "lines" }, "", "/ledger/drafts/7?tab=lines");
+  assert.equal(browser.requests.length, 3);
+  await browser.traverse(-1);
+  assert.equal(browser.requests.length, 4, "back from another's entry to frosh's");
+  await browser.traverse(1);
+  assert.equal(browser.requests.length, 4, "forward to an entry other code pushed");
+  assert.deepEqual([browser.pageLoads, browser.errors], [[], []]);
   detach();
-
-  const plain = createMockDoc();
-  plain.body.removeAttribute("f-client-nav");
-  const plainNav = createNavigation("/about");
-  const detachPlain = installClientNav({
-    document: plain,
-    parseFragment: parseMiniFragment,
-    fetch: recordingFetch([]),
-    navigation: plainNav,
-  });
-  plainNav.pushByOtherCode("/about?section=2", null);
-  assert.equal(await plainNav.traverse(0), false, "a page without client navigation");
-  detachPlain();
-});
-
-function createHistory(url) {
-  const entries = [{ url, state: null }];
-  let index = 0;
-  return {
-    get state() {
-      return entries[index].state;
-    },
-    pushState(state, _title, to) {
-      entries.splice(index + 1);
-      entries.push({ url: to, state });
-      index += 1;
-    },
-    replaceState(state, _title, to) {
-      entries[index] = { url: to ?? entries[index].url, state };
-    },
-    go(to) {
-      index = to;
-      return entries[to];
-    },
-  };
 }
 
-function expectPopstateSwaps(env, frame, fetches, popstate) {
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
-  const traverse = async (to) => {
-    const dest = env.history.go(to);
-    const [pathname, query] = dest.url.split("?");
-    env.location.pathname = pathname;
-    env.location.search = query ? `?${query}` : "";
-    popstate({ state: dest.state });
-    await settle();
-  };
-  return (async () => {
-    env.document.dispatch("click", { target: frame.children[0], preventDefault() {} });
-    await settle();
-    assert.equal(regionText(frame), "/ledger/drafts/7");
-    await traverse(0);
-    assert.equal(regionText(frame), "/ledger?year=2026");
-    env.history.pushState({ tab: "lines" }, "", "/ledger?year=2026&tab=lines");
-    await traverse(0);
-    await traverse(1);
-    assert.deepEqual(fetches, ["/ledger/drafts/7", "/ledger?year=2026", "/ledger?year=2026"]);
-  })();
+async function traversalIsLeftAlone(navigationApi) {
+  const doc = createMockDoc();
+  doc.body.removeAttribute("f-client-nav");
+  const browser = createBrowser(doc, { url: "/about", navigationApi, respond: assert.fail });
+  const detach = installClientNav(browser.env);
+  browser.env.history.pushState(null, "", "/about?section=2");
+  await browser.traverse(-1);
+  assert.deepEqual(browser.requests, []);
+  detach();
 }
 
-// [spec:frosh:req:partials.client-nav/test]
-test("the popstate fallback swaps frosh's entries with their query", async () => {
-  const { doc, frame } = createInnerFrameDoc();
-  const fetches = [];
-  const listeners = new Map();
-  const env = {
-    document: doc,
-    location: { pathname: "/ledger", search: "?year=2026" },
-    history: createHistory("/ledger?year=2026"),
+// [spec:frosh:syn:partials.marker-format/test]
+async function colonNamedRegionIsSwapped(navigationApi) {
+  const doc = createMockDoc();
+  const link = el("a", { href: "/thread" });
+  const frame = el("div", {}, [
+    comment("frosh-partial:comment:42:replace"),
+    el("p", {}, [text("old")]),
+    comment("/frosh-partial"),
+  ]);
+  doc.body.appendChild(link);
+  doc.body.appendChild(frame);
+  const browser = createBrowser(doc, {
+    url: "/",
+    navigationApi,
     parseFragment: parseMiniFragment,
-    fetch: recordingFetch(fetches),
-    addEventListener: (t, fn) => listeners.set(t, fn),
-    removeEventListener: (t) => listeners.delete(t),
-  };
-  const detach = installClientNav(env);
-  await expectPopstateSwaps(env, frame, fetches, (event) => listeners.get("popstate")(event));
+    respond: () => htmlResponse(region("<p>new</p>", "comment:42")),
+  });
+  const detach = installClientNav(browser.env);
+  await browser.click(link);
+  assert.equal(regionText(frame), "new");
   detach();
-});
+}
+
+// [spec:frosh:req:partials.unswappable-responses/test]
+async function unswappableResponseLoads(navigationApi) {
+  const { doc, frame, link } = createInnerFrameDoc();
+  let answer;
+  const browser = createBrowser(doc, {
+    url: "/ledger",
+    navigationApi,
+    parseFragment: parseMiniFragment,
+    respond: () => answer(),
+  });
+  const detach = installClientNav(browser.env);
+  const unswappable = {
+    "no region": () => htmlResponse("<h1>Not found</h1>", { status: 404 }),
+    "another page's region": () => htmlResponse(region("<p>x</p>", "other")),
+    "a text file": () => new Response(region("<p>source</p>")),
+    "a JSON response": () => Response.json({ comment: region("<p>markup</p>") }),
+    "a failed connection": () => Promise.reject(new TypeError("Failed to fetch")),
+  };
+  for (const [name, respond] of Object.entries(unswappable)) {
+    answer = respond;
+    browser.pageLoads.length = 0;
+    await browser.click(link);
+    assert.deepEqual(browser.pageLoads, ["/ledger/drafts/7"], name);
+    assert.equal(browser.address(), "/ledger", `${name}: the address waits for the page`);
+    assert.equal(regionText(frame), "/ledger", name);
+  }
+  assert.equal(doc.documentElement.getAttribute("data-frosh-loading"), null);
+
+  answer = () => htmlResponse("signed out", { url: "/login" });
+  browser.pageLoads.length = 0;
+  await browser.click(link);
+  assert.deepEqual(browser.pageLoads, ["/login"], "a redirect is not followed twice");
+
+  answer = () => htmlResponse(region("<p>pwn</p>"), { url: "https://evil.example/pwn" });
+  browser.pageLoads.length = 0;
+  await browser.click(link);
+  assert.deepEqual(browser.pageLoads, ["https://evil.example/pwn"], "another site's answer");
+  assert.equal(regionText(frame), "/ledger");
+
+  answer = () => htmlResponse(region("<p>Server error</p>"), { status: 500 });
+  await browser.click(link);
+  assert.equal(regionText(frame), "Server error", "an error page's own region is swapped");
+  assert.equal(browser.address(), "/ledger/drafts/7");
+
+  answer = () => new Response("gone", { status: 410 });
+  browser.pageLoads.length = 0;
+  await browser.traverse(-1);
+  assert.deepEqual(browser.pageLoads, ["reload"], "a traversal's entry is already current");
+  assert.deepEqual(browser.errors, []);
+  detach();
+}
+
+// [spec:frosh:req:partials.unswappable-responses/test]
+async function postIsSentOnce(navigationApi, t) {
+  const doc = createMockDoc();
+  const form = el("form", { action: "/export", method: "POST" });
+  doc.body.appendChild(form);
+  const saved = [];
+  doc.createElement = () => ({
+    click() {
+      saved.push(this.download);
+    },
+  });
+  let answer;
+  const browser = createBrowser(doc, { url: "/", navigationApi, respond: () => answer() });
+  const detach = installClientNav(browser.env);
+  const reported = t.mock.method(console, "error", () => {});
+
+  answer = () => Promise.reject(new TypeError("Failed to fetch"));
+  await browser.submit(form, { method: "POST" });
+  assert.equal(reported.mock.callCount(), 1);
+  answer = () => new Response(null, { status: 204 });
+  await browser.submit(form, { method: "POST" });
+  assert.deepEqual(saved, []);
+  const headers = {
+    "content-type": "text/csv",
+    "content-disposition": 'attachment; filename="report.csv"',
+  };
+  answer = () => new Response("a,b", { headers });
+  await browser.submit(form, { method: "POST" });
+  assert.deepEqual(saved, ["report.csv"]);
+  assert.equal(browser.address(), "/", "the page stays");
+
+  answer = () => htmlResponse("signed in", { url: "/home" });
+  await browser.submit(form, { method: "POST" });
+  assert.equal(browser.requests.length, 4);
+  assert.deepEqual(browser.pageLoads, ["/home"], "a redirect leads to a page to load");
+  detach();
+}
+
+const eitherWay = {
+  "a traversal swaps the page when f-client-nav is set below body": traversalSwapsBelowBody,
+  "a page without client navigation leaves traversals alone": traversalIsLeftAlone,
+  "a region whose name contains a colon is swapped": colonNamedRegionIsSwapped,
+  "a response that cannot be swapped loads as a page": unswappableResponseLoads,
+  "a POST is sent once whatever its answer": postIsSentOnce,
+};
+for (const [name, run] of Object.entries(eitherWay)) {
+  test(`${name}, by the Navigation API`, (t) => run(true, t));
+  test(`${name}, by events`, (t) => run(false, t));
+}
 
 // [spec:frosh:req:islands.js-island/test]
 test("hydrateJsIslands lazily imports, cleans up on swap, and syncs signals", async () => {
@@ -1107,42 +1062,24 @@ test("runtime blocks cross-origin urls, bad partial responses, remote imports, a
   doc.body.appendChild(el("p", {}, [text("initial")]));
   doc.body.appendChild(close);
 
-  const fetches = [];
-  const pushed = [];
-  const env = {
-    document: doc,
-    location: { origin: "https://app.example", pathname: "/" },
-    history: { pushState: (_s, _t, url) => pushed.push(url) },
+  const browser = createBrowser(doc, {
+    url: "/",
+    navigationApi: false,
     parseFragment: parseMiniFragment,
-    fetch: async (url) => {
-      fetches.push(url);
-      if (url === "/err") {
-        return { ok: false, status: 500, text: async () => "<!--frosh-partial:main:replace--><p>err</p><!--/frosh-partial-->" };
-      }
-      if (url === "/redir") {
-        return { ok: true, url: "https://evil.example/pwn", text: async () => "<!--frosh-partial:main:replace--><p>pwn</p><!--/frosh-partial-->" };
-      }
-      return { ok: true, url: "https://app.example/ok", text: async () => "<!--frosh-partial:main:replace--><p>ok</p><!--/frosh-partial-->" };
-    },
-  };
-
-  for (const bad of ["HTTPS://evil.example/x", "JavaScript:alert(1)", "data:text/html,hi", "/\\evil.example", "//evil.example"]) {
-    await performPartialNavigation(env, { targetUrl: bad });
-    await performPartialNavigation(env, { targetUrl: "/ok", partialUrl: bad });
+    respond: assert.fail,
+  });
+  const detach = installClientNav(browser.env);
+  const bad = ["HTTPS://evil.example/x", "JavaScript:alert(1)", "data:text/html,hi", "/\\evil.example", "//evil.example", "/\t/evil.example/x", "blob:https://app.example/0"];
+  for (const url of bad) {
+    const badLinks = [el("a", { href: url }), el("a", { href: "/ok", "f-partial": url })];
+    const badForm = el("form", { action: url, method: "POST" });
+    for (const node of [...badLinks, badForm]) doc.body.appendChild(node);
+    for (const link of badLinks) await browser.click(link);
+    await browser.submit(badForm, { method: "POST" });
   }
-  assert.equal(fetches.length, 0);
-
-  await performPartialNavigation(env, { targetUrl: "/err" });
-  await performPartialNavigation(env, { targetUrl: "/redir" });
-  assert.equal(pushed.length, 0);
+  assert.deepEqual(browser.requests, []);
+  assert.equal(browser.pageLoads.length, 3 * bad.length);
   assert.equal(doc.body.childNodes[1].childNodes[0].textContent, "initial");
-
-  const detach = installClientNav(env);
-  let prevented = false;
-  const badForm = el("form", { action: "HTTPS://evil.example/post", method: "POST" });
-  doc.body.appendChild(badForm);
-  doc.dispatch("submit", { target: badForm, preventDefault: () => { prevented = true; } });
-  assert.equal(prevented, false);
   detach();
 
   const hub = ensureSignalHub({});

@@ -128,7 +128,7 @@ pub fn parse_partial_regions(html: &str) -> Result<Vec<PartialRegion>, String> {
                 region.open_inside += 1;
                 continue;
             }
-            let Some((name, mode)) = spec.split_once(':') else {
+            let Some((name, mode)) = spec.rsplit_once(':') else {
                 return Err(format!("malformed partial header `{spec}`"));
             };
             if name.is_empty() {
@@ -166,7 +166,9 @@ pub fn parse_partial_regions(html: &str) -> Result<Vec<PartialRegion>, String> {
 mod tests {
     use dioxus::prelude::*;
 
-    use super::{Partial, PartialMode, materialize_partial_markers, parse_partial_regions};
+    use super::{
+        Partial, PartialMode, PartialRegion, materialize_partial_markers, parse_partial_regions,
+    };
 
     // [spec:frosh:syn:partials.marker-format/test]
     #[test]
@@ -257,6 +259,33 @@ mod tests {
                 if found != expected {
                     return Err(format!("expected {expected}\n     got {found}"));
                 }
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:syn:partials.marker-format/test]
+    #[test]
+    fn partial_names_may_contain_colons() -> Result<(), String> {
+        struct Report {
+            region: PartialRegion,
+        }
+
+        fn produce() -> Report {
+            let html = dioxus_ssr::render_element(rsx! {
+                Partial { name: "comment:42", mode: PartialMode::Append, p { "text" } }
+            });
+            let mut regions = parse_partial_regions(&materialize_partial_markers(&html)).unwrap();
+            Report {
+                region: regions.remove(0),
+            }
+        }
+
+        fn assert_report(Report { region }: Report) -> Result<(), String> {
+            if region.name != "comment:42" || region.mode != PartialMode::Append {
+                return Err(format!("the mode follows the last colon: {region:?}"));
             }
             Ok(())
         }

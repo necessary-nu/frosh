@@ -24,6 +24,18 @@
 > traversals (via the Navigation API with click, submit, and `popstate`
 > fallback) and request partial HTML with `Frosh-Partial: true`.
 
+> [spec:frosh:req:partials.unswappable-responses]
+> The client runtime MUST swap a response, whatever its status code,
+> only when it is `text/html` from the page's own origin and holds a
+> region the page has. When it cannot swap the answer to a GET, or
+> gets no answer, it MUST let the browser load the target URL. It MUST
+> NOT send a POST a second time: it shows a text answer in place of
+> the page body, saves any other as a file, and leaves the page as it
+> is when no answer comes, or an empty one (`204`). The address MUST
+> NOT change before the answer is known to be usable; on a traversal
+> the browser has already changed it, and the runtime reloads the page
+> instead.
+
 > [spec:frosh:req:partials.swap-modes-and-head+3]
 > Upon receiving a partial response, `js/runtime.js` MUST update every
 > matching `<Partial>` region according to its `replace`, `append`, or

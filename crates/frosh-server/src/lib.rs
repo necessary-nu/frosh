@@ -18,6 +18,7 @@ pub mod markdown;
 mod middleware_list;
 pub mod otel;
 mod route_name;
+mod runtime_js;
 pub mod security;
 pub mod ssr;
 pub mod streaming;
@@ -25,7 +26,6 @@ pub mod ws;
 
 pub use active_links::mark_active_links;
 pub use app::App;
-pub const FROSH_RUNTIME_JS: &str = include_str!("../../../js/runtime.js");
 pub use assets::{
     EmbeddedAsset, EmbeddedAssets, StaticFilesMiddleware, content_hash, mime_from_path,
     static_files, static_files_embedded,
@@ -60,6 +60,7 @@ pub use otel::{
     opentelemetry_with,
 };
 pub use poem;
+pub use runtime_js::client_runtime_js;
 pub use security::{
     CorsConfig, CspConfig, CspNonce, CsrfConfig, CsrfToken, IpFilterConfig, IpNet, TrailingSlash,
     cors, csp, csrf, ip_filter, trailing_slashes,

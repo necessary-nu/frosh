@@ -48,6 +48,14 @@ The page's `<Head>` elements are merged into the document. `<title>` and the can
 
 A page without a `<title>` gets the one from your app wrapper, as it would on a full load. A response fetched through `f-partial` changes the title only if it has one.
 
+### When a Response Cannot Be Swapped
+
+A response is swapped when it is `text/html` and holds a `<Partial>` the current page also has. The status code does not matter, so an error page rendered in the same layout appears in place, and a form handler can answer `422` with the form and its messages.
+
+Anything else becomes an ordinary page load of the link's URL: a page without a matching `<Partial>`, a text file or download, a redirect to another site, a failed connection. The address changes only once the response has arrived and can be shown.
+
+A `POST` is never sent twice. If its response has no matching region, Frosh shows it in place of the whole page body, or saves it when it is a file. Islands in such a page do not hydrate unless they are inside a `<Partial>`. If the connection fails, the page and the form stay as they were and the error goes to the console. Set `f-client-nav="false"` on a form whose response is a new kind of page, or whose handler redirects to another site; the browser then submits it itself.
+
 ## Detecting Partial Requests on the Server
 
 Check `ctx.is_partial()` to tell whether the request was sent with `Frosh-Partial: true`:

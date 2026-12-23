@@ -2173,12 +2173,22 @@ children (
                 id partials.unswappable-responses
                 title "Fall back to a full page load when a response cannot be swapped"
                 kind @fix
+                implements {
+                    runtime ([spec:frosh:req:partials.unswappable-responses])
+                }
                 log (
                     {
                         at 2026-12-23T17:07:02.315913Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "High severity: the address changes while the old page stays, with no message.\njs/runtime.js performPartialNavigation leaves the old content in place under the new URL for a 404, 500 or 422 response, a text file, a page without a matching Partial, a Partial whose name contains a colon, and a failed connection. All reproduced in Chrome. Swap an error page that carries matching regions, as Fresh does; otherwise load the URL normally. Do not commit the new URL before the response is usable."
+                    }
+
+                    {
+                        at 2026-12-23T17:10:56.409308Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan worktree)"
                     }
                 )
             }

@@ -1882,6 +1882,13 @@ children (
                         kind @note
                         text "High severity: every Rust island on the page dies.\ncrates/frosh-core/src/head.rs:45 renders a different tree in WASM than the server left in the page, because the server moves the Head template into <head>. Hydration panics and aborts the module. A Head added after hydration does not update the title either: crates/frosh-client/src/client_head.rs:154 reads the template's content, and Dioxus appends children to the element. Rule: ssr.head-component."
                     }
+
+                    {
+                        at 2026-12-23T18:33:10.383884Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
                 )
             }
 

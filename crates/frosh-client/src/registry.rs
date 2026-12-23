@@ -127,13 +127,27 @@ thread_local! {
     static MOUNTING: std::cell::RefCell<Option<Mounting>> = const { std::cell::RefCell::new(None) };
 }
 
-/// Island work runs from one queue, in order. Queueing this before and after an
-/// island's mount brackets its first render.
+/// Launches an island. All island work runs from one queue, in order, so the
+/// tasks before and after the launch enclose the island's first render.
 #[cfg(target_arch = "wasm32")]
-fn queue_mounting(mounting: Option<Mounting>) {
+fn launch_island(
+    mounting: Mounting,
+    vdom: VirtualDom,
+    config: dioxus_web::Config,
+) -> dioxus_web::WebMountHandle {
+    let _ = mounting
+        .element
+        .set_attribute("data-frosh-hydrated", "pending");
     wasm_bindgen_futures::spawn_local(async move {
-        MOUNTING.with(|cell| cell.replace(mounting));
+        MOUNTING.with(|cell| cell.replace(Some(mounting)));
     });
+    let mount_handle = dioxus_web::launch::launch_virtual_dom_mounted(vdom, config);
+    wasm_bindgen_futures::spawn_local(async {
+        if let Some(mounted) = MOUNTING.with(|cell| cell.take()) {
+            let _ = mounted.element.set_attribute("data-frosh-hydrated", "1");
+        }
+    });
+    mount_handle
 }
 
 // [spec:frosh:req:islands.hydration-isolation]
@@ -221,14 +235,13 @@ impl IslandRegistry {
                     .hydrate(true);
                 let abandoned = Rc::new(Cell::new(false));
                 let mount_id = store_island_lifecycle(lifecycle.clone());
-                queue_mounting(Some(Mounting {
+                let mounting = Mounting {
                     label: label.clone(),
                     element: root_el.clone(),
                     mount_id,
                     abandoned: Rc::clone(&abandoned),
-                }));
-                let mount_handle = dioxus_web::launch::launch_virtual_dom_mounted(vdom, cfg);
-                queue_mounting(None);
+                };
+                let mount_handle = launch_island(mounting, vdom, cfg);
                 lifecycle.on_unmount(move || {
                     if abandoned.get() {
                         // Its task panicked, and waking it would panic again.
@@ -351,7 +364,7 @@ impl IslandRegistry {
 
         let mut count = 0usize;
         for el in candidates {
-            if el.get_attribute("data-frosh-hydrated").as_deref() == Some("1") {
+            if el.has_attribute("data-frosh-hydrated") {
                 continue;
             }
             let Some(name) = el.get_attribute("data-frosh-island") else {
@@ -373,10 +386,7 @@ impl IslandRegistry {
                 None => Err("it is not registered".to_owned()),
             };
             match mounted {
-                Ok(()) => {
-                    let _ = el.set_attribute("data-frosh-hydrated", "1");
-                    count += 1;
-                }
+                Ok(()) => count += 1,
                 Err(err) => report_error(&format!(
                     "frosh: island `{name}` ({id}) failed to hydrate: {err}"
                 )),
@@ -908,6 +918,7 @@ export function replace_signals(state) {
             on_page: usize,
             in_partial: usize,
             in_slot: u32,
+            first_mark: Option<String>,
         }
 
         fn registry() -> IslandRegistry {
@@ -945,10 +956,12 @@ export function replace_signals(state) {
             install_global_registry(registry());
             hydrate_slot(&slot, &IslandSource::read(&document, state.clone()));
             let mounted_in_slot = slot.query_selector_all("[data-frosh-hydrated]").unwrap();
+            let sound = slot.query_selector("[data-frosh-island=Dummy]").unwrap();
             Report {
                 on_page: registry().hydrate_document().unwrap(),
                 in_partial: registry().hydrate_in_root(&region, &state).unwrap(),
                 in_slot: mounted_in_slot.length(),
+                first_mark: sound.unwrap().get_attribute("data-frosh-hydrated"),
             }
         }
 
@@ -957,8 +970,12 @@ export function replace_signals(state) {
                 on_page,
                 in_partial,
                 in_slot,
+                first_mark,
             }: Report,
         ) -> Result<(), String> {
+            if first_mark.as_deref() != Some("pending") {
+                return Err(format!("marked {first_mark:?} before it rendered"));
+            }
             if (on_page, in_partial, in_slot) != (1, 1, 1) {
                 return Err(format!(
                     "one sound island each, got {on_page} on the page, {in_partial} in a partial, {in_slot} in a slot"

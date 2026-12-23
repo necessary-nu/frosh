@@ -100,7 +100,7 @@ export async function checkSlotsAcrossNavigation(cdp, base) {
   await waitForText(cdp, "#region h1", "two", "navigation to the second page");
 
   const shell = "#region [data-frosh-island=SlotShell]";
-  await cdp.waitFor(`document.querySelectorAll("#region [data-frosh-hydrated]").length === 3`, "swapped islands");
+  await cdp.waitFor(`document.querySelectorAll("#region [data-frosh-hydrated='1']").length === 3`, "swapped islands");
   assert.equal(await textOf(cdp, `${shell} p`), "open two");
   await click(cdp, `${shell} button`);
   await waitForText(cdp, `${shell} button`, "Count: 201", "island in the new page's slot");
@@ -119,7 +119,7 @@ export async function checkFailingIslands(cdp, base) {
   await cdp.send("Page.navigate", { url: `${base}/lab/failures` });
   const gauge = "#sound [data-frosh-island=Gauge]";
   const trigger = "#sound [data-frosh-island=SignalTrigger]";
-  await cdp.waitFor(`document.querySelectorAll("#sound [data-frosh-hydrated]").length === 2`, "sound islands", 15000);
+  await cdp.waitFor(`document.querySelectorAll("#sound [data-frosh-hydrated='1']").length === 2`, "sound islands", 15000);
   await click(cdp, `${gauge} button`);
   await waitForText(cdp, gauge, "level=1.5 presses=1", "island after two that failed");
   for (const bumped of [2, 3]) {
@@ -129,7 +129,7 @@ export async function checkFailingIslands(cdp, base) {
   await waitForText(cdp, "#sound [data-frosh-js-island] button", "widget: 0", "JS island after two that failed");
   assert.equal(await textOf(cdp, "[data-frosh-island=BrowserOnly] b"), "server 1");
 
-  await cdp.waitFor(`document.querySelectorAll("[data-frosh-hydrated]").length === 2`, "failed islands left alone");
+  await cdp.waitFor(`document.querySelectorAll("[data-frosh-hydrated='1']").length === 2`, "failed islands left alone");
   const reported = cdp.errors.splice(0).filter((error) => error.includes("frosh:"));
   assert.equal(reported.length, 5, reported.join("\n"));
   for (const name of ["Gauge", "BrowserOnly", "HostsWidget", "/lab/throws.js", "/lab/missing.js"]) {

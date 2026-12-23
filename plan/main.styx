@@ -398,6 +398,20 @@ children (
                     }
                 )
             }
+
+            {
+                id app.active-links-below-prefix
+                title "Mark the current link below a base path or mount"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T20:54:12.062794Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Links are compared with the path that the handler sees, without the base path or mount prefix (crates/frosh-server/src/context.rs, active_links.rs), so a full link never gets aria-current there. Found by the dispatch agent."
+                    }
+                )
+            }
         )
     }
 
@@ -2457,6 +2471,20 @@ children (
                     }
                 )
             }
+
+            {
+                id islands.one-line-attribute
+                title "Find islands whose attribute is on the fn's line"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T20:54:12.226322Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "From reading only: extract_island_components in crates/frosh-build/src/islands.rs misses '#[island] pub fn X' on one line, so that island never hydrates and nothing says so. rustfmt splits the line, but unformatted or macro-written code has it. Parse the file with syn, which frosh-build already uses, instead of scanning lines."
+                    }
+                )
+            }
         )
     }
 
@@ -3132,6 +3160,20 @@ children (
                         author "brendan@necessary.nu"
                         kind @status
                         text "Todo → Doing (nplan start)"
+                    }
+                )
+            }
+
+            {
+                id partials.head-scripts
+                title "Run scripts in a page's Head after navigation"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T20:54:12.398912Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Elements of a new page's Head are parsed from HTML, and the browser does not run scripts made that way, so a script in <Head> runs on a full load but not after a client navigation (js/runtime.js defaultParseFragment, js/page_head.js). Recreate them with createElement and the page's nonce, once per script that is new to the page."
                     }
                 )
             }

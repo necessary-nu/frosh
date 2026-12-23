@@ -137,6 +137,7 @@ rule_versions (
 )
 
 derived_priorities (
+    {id app.active-links-below-prefix, priority 0, derived_at 2026-12-23T20:54:14.23726Z}
     {id app.base-path-scope, priority 0, derived_at 2026-12-23T17:39:03.126388Z}
     {id app.builder, priority 0, derived_at 2026-12-06T16:43:30.950911Z}
     {id app.composition, priority 1, derived_at 2026-12-06T16:43:30.950911Z}
@@ -227,6 +228,7 @@ derived_priorities (
     {id islands.lazy-wasm-client-nav, priority 8, derived_at 2026-12-21T18:48:03.993628Z}
     {id islands.lint-browser-code, priority 0, derived_at 2026-12-23T20:23:21.63167Z}
     {id islands.macro-ssr, priority 2, derived_at 2026-12-06T16:43:30.950911Z}
+    {id islands.one-line-attribute, priority 0, derived_at 2026-12-23T20:54:14.23726Z}
     {id islands.prop-serialize-errors, priority 0, derived_at 2026-12-23T17:39:03.126388Z}
     {id islands.propless-macro, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
     {id islands.signal-and-slot-clones, priority 7, derived_at 2026-12-21T19:52:36.487104Z}
@@ -256,6 +258,7 @@ derived_priorities (
     {id partials.cross-site-post-redirect, priority 0, derived_at 2026-12-23T18:30:00.619737Z}
     {id partials.form-submission, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
     {id partials.head-delta, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
+    {id partials.head-scripts, priority 0, derived_at 2026-12-23T20:54:14.23726Z}
     {id partials.history-entries, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
     {id partials.kept-island-props, priority 0, derived_at 2026-12-23T18:10:40.833428Z}
     {id partials.keyed-islands, priority 0, derived_at 2026-12-23T17:07:13.202759Z}

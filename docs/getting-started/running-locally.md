@@ -48,7 +48,16 @@ After `frosh build`, hashed client assets are written to `dist/assets/` and inde
 
 ## Integration Testing (`App::test_client()`)
 
-Because `App<S>` compiles to a Poem `Endpoint`, you can test routes, middleware, redirects, SSR output, partials, and APIs in-process without binding a TCP port:
+Because `App<S>` compiles to a Poem `Endpoint`, you can test routes, middleware, redirects, SSR output, partials, and APIs in-process without binding a TCP port.
+
+`test_client` needs Frosh's `test-client` feature. Enable it in your dev-dependencies, so that release builds leave it out. `frosh init` does this for you:
+
+```toml
+[dev-dependencies]
+frosh = { git = "https://github.com/necessary-nu/frosh", features = ["test-client"] }
+```
+
+Then write the test:
 
 ```rust
 #[cfg(all(test, server))]

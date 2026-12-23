@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-23T19:06:19.995274Z
+last_sync_at 2026-12-23T19:10:43.416823Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -18,6 +18,7 @@ rule_versions (
     {id frosh:req:app.mount-app, version 0}
     {id frosh:req:app.redirect-safety, version 0}
     {id frosh:req:app.response-compression, version 0}
+    {id frosh:req:app.test-client, version 0}
     {id frosh:req:app.trailing-slashes, version 1}
     {id frosh:req:app.trust-proxy, version 1}
     {id frosh:req:assets.auto-img-lock, version 0}
@@ -433,6 +434,13 @@ impl_evidence (
         {impl_name main, rule frosh:req:app.response-compression}
     ), rule_versions_seen (
         {id frosh:req:app.response-compression, version 0}
+    )}
+    {id app.test-client-feature, covered_rules (
+        frosh:req:app.test-client
+    ), covered_claims (
+        {impl_name main, rule frosh:req:app.test-client}
+    ), rule_versions_seen (
+        {id frosh:req:app.test-client, version 0}
     )}
     {id app.trailing-slashes, covered_rules (
         frosh:req:app.trailing-slashes

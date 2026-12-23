@@ -9,6 +9,7 @@ repository.workspace = true
 default = ["markdown"]
 markdown = ["dep:markdawn", "dep:ntreesitter-catalog", "dep:serde-saphyr", "dep:unicode-normalization"]
 markdown-all-languages = ["markdown", "markdawn/highlight-all-languages"]
+test-client = ["poem/test"]
 
 [dependencies]
 brotli.workspace = true
@@ -32,6 +33,7 @@ tracing.workspace = true
 unicode-normalization = { workspace = true, optional = true }
 
 [dev-dependencies]
+poem = { workspace = true, features = ["test"] }
 tokio.workspace = true
 
 [lints.rust]

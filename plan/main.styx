@@ -284,12 +284,22 @@ children (
                 id app.test-client-feature
                 title "Keep Poem's test client out of production builds"
                 kind @chore
+                implements {
+                    main ([spec:frosh:req:app.test-client])
+                }
                 log (
                     {
                         at 2026-12-23T17:38:46.501301Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Low severity.\nFrom the external security review of 2026-12-23. The workspace enables poem's `test` feature for everyone because App::test_client is part of the public API. Move test_client behind a `test-client` feature, and turn it on in frosh init's dev-dependencies and the docs."
+                    }
+
+                    {
+                        at 2026-12-23T19:03:13.209228Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
                     }
                 )
             }

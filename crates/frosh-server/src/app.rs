@@ -5,6 +5,7 @@ use std::sync::Arc;
 use poem::endpoint::BoxEndpoint;
 use poem::http::{HeaderMap, Method, StatusCode, Uri, Version, header};
 use poem::listener::TcpListener;
+#[cfg(any(test, feature = "test-client"))]
 use poem::test::TestClient;
 use poem::{Body, Endpoint, EndpointExt, Request, Response, Route, Server};
 
@@ -839,6 +840,10 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
         .boxed()
     }
 
+    /// Sends requests to this app in process, without a port. Needs the
+    /// `test-client` feature, which belongs in your dev-dependencies.
+    // [spec:frosh:req:app.test-client]
+    #[cfg(any(test, feature = "test-client"))]
     pub fn test_client(self) -> TestClient<BoxEndpoint<'static>> {
         TestClient::new(self.into_endpoint())
     }
@@ -855,6 +860,75 @@ mod tests {
     use poem::http::StatusCode;
 
     use crate::{App, FsRoute, FsRouter};
+
+    // [spec:frosh:req:app.test-client/test]
+    #[tokio::test]
+    async fn test_client_needs_its_own_feature() -> Result<(), String> {
+        struct Report {
+            body: String,
+            workspace_poem: String,
+            server_feature: String,
+            umbrella_feature: String,
+            defaults: [String; 2],
+        }
+
+        fn setting(manifest: &str, name: &str) -> String {
+            let value = manifest
+                .lines()
+                .find_map(|line| line.strip_prefix(name)?.strip_prefix(" = "));
+            value.unwrap_or_default().to_owned()
+        }
+
+        async fn produce() -> Report {
+            let workspace = include_str!("../../../Cargo.toml");
+            let server = include_str!("../Cargo.toml");
+            let umbrella = include_str!("../../frosh/Cargo.toml");
+            let client = App::<()>::new()
+                .get("/hello", |_ctx| async { "in process" })
+                .test_client();
+            let response = client.get("/hello").send().await;
+            Report {
+                body: response.0.into_body().into_string().await.unwrap(),
+                workspace_poem: setting(workspace, "poem"),
+                server_feature: setting(server, "test-client"),
+                umbrella_feature: setting(umbrella, "test-client"),
+                defaults: [server, umbrella].map(|manifest| setting(manifest, "default")),
+            }
+        }
+
+        fn assert_report(
+            Report {
+                body,
+                workspace_poem,
+                server_feature,
+                umbrella_feature,
+                defaults,
+            }: Report,
+        ) -> Result<(), String> {
+            if body != "in process" {
+                return Err(format!("unexpected response body {body:?}"));
+            }
+            if workspace_poem.is_empty() || workspace_poem.contains(r#""test""#) {
+                return Err(format!("every build gets poem's tests: {workspace_poem}"));
+            }
+            for (feature, expected) in [
+                (server_feature, r#"["poem/test"]"#),
+                (umbrella_feature, r#"["frosh-server/test-client"]"#),
+            ] {
+                if feature != expected {
+                    return Err(format!("expected {expected}, got {feature:?}"));
+                }
+            }
+            for default in defaults {
+                if default.is_empty() || default.contains("test-client") {
+                    return Err(format!("the feature must be off by default: {default:?}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
 
     #[test]
     fn single_fs_router_builds_without_expect() -> Result<(), String> {

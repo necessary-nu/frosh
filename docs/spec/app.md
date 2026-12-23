@@ -22,6 +22,12 @@
 > before calling `ctx.next()` and MAY inspect, modify, or replace the
 > returned response.
 
+> [spec:frosh:req:app.test-client]
+> `App::test_client` MUST exist only with the `test-client` feature of
+> `frosh-server` and `frosh`, which is off by default, so that a production
+> build does not compile Poem's test support. A project made by `frosh init`
+> MUST enable the feature in its dev-dependencies and nowhere else.
+
 > [spec:frosh:req:app.redirect-safety]
 > `Context::redirect` MUST return the requested 3xx status code with a
 > `Location` header. Protocol-relative targets beginning with `//` MUST be

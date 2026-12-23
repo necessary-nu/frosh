@@ -150,9 +150,14 @@ fn dependency(frosh: &FroshSource, crate_name: &str) -> String {
     }
 }
 
+// [spec:frosh:req:app.test-client]
 fn render_cargo_toml(package_name: &str, lib_ident: &str, frosh: &FroshSource) -> String {
     let frosh_dep = dependency(frosh, "frosh");
     let frosh_build_dep = dependency(frosh, "frosh-build");
+    let frosh_dev_dep = format!(
+        "{}, features = [\"test-client\"] }}",
+        frosh_dep.trim_end_matches(" }")
+    );
     format!(
         r#"[package]
 name = "{package_name}"
@@ -191,6 +196,9 @@ tracing-subscriber = {{ version = "0.3", features = ["env-filter"] }}
 
 [build-dependencies]
 frosh-build = {frosh_build_dep}
+
+[dev-dependencies]
+frosh = {frosh_dev_dep}
 "#
     )
 }
@@ -667,7 +675,9 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use super::{InitConfig, frosh_source, render_cargo_toml, run_init, sanitize_package_name};
+    use super::{
+        FroshSource, InitConfig, frosh_source, render_cargo_toml, run_init, sanitize_package_name,
+    };
 
     static INIT_TEST_SEQ: AtomicUsize = AtomicUsize::new(0);
 
@@ -1271,6 +1281,46 @@ mod tests {
                     .is_some_and(|text| text.contains("--frosh-path"))
                 {
                     return Err(format!("a source nobody can fetch passed: {message:?}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:app.test-client/test]
+    #[test]
+    fn scaffold_enables_the_test_client_for_tests() -> Result<(), String> {
+        struct Report {
+            manifests: [String; 2],
+        }
+
+        fn produce() -> Report {
+            let sources = [
+                FroshSource::Checkout(PathBuf::from("/workspace/frosh")),
+                FroshSource::Commit {
+                    git: "https://example.com/frosh".to_owned(),
+                    rev: "abc123".to_owned(),
+                },
+            ];
+            Report {
+                manifests: sources.map(|frosh| render_cargo_toml("app", "app", &frosh)),
+            }
+        }
+
+        fn assert_report(Report { manifests }: Report) -> Result<(), String> {
+            for manifest in manifests {
+                let (production, tests) = manifest
+                    .split_once("[dev-dependencies]\n")
+                    .ok_or_else(|| format!("no dev-dependencies in {manifest}"))?;
+                let dependency = production
+                    .lines()
+                    .find_map(|line| line.strip_suffix(" }")?.strip_prefix("frosh = "))
+                    .ok_or_else(|| format!("no frosh dependency in {production}"))?;
+                let expected = format!("frosh = {dependency}, features = [\"test-client\"] }}\n");
+                if !tests.starts_with(&expected) || production.contains("test-client") {
+                    return Err(format!("expected {expected:?} for tests only: {manifest}"));
                 }
             }
             Ok(())

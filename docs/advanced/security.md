@@ -96,19 +96,25 @@ let filter = IpFilterConfig::default()
     .deny("10.0.0.42/32".parse::<IpNet>().unwrap());
 
 let app = App::<AppState>::new()
-    .trust_proxy(true) // Honor X-Forwarded-For / Forwarded when behind a reverse proxy
+    .trust_proxies(["10.0.1.0/29".parse::<IpNet>().unwrap()]) // Where your reverse proxies are
     .with(ip_filter(filter));
 ```
 
 - IPv4 rules also cover IPv4 clients of a dual-stack listener such as `[::]:8000`, which arrive as `::ffff:a.b.c.d`. IPv6 rules, `::/0` included, match IPv6 clients only.
-- A client whose address is unknown gets `403`, even from a filter that only denies. That happens on a Unix socket without `trust_proxy`, and in `test_client()` requests that send no `X-Forwarded-For`.
+- A client whose address is unknown gets `403`, even from a filter that only denies. That happens on a Unix socket without `trust_proxy(true)`, and in `test_client()` requests, which have no peer address. In tests, use `trust_proxy(true)` and send an `X-Forwarded-For` header.
 
-With `trust_proxy(true)`, `ctx.info()` takes the client's address and scheme from the proxy's headers:
+Behind a reverse proxy, every request comes from the proxy's address. `ctx.info()` takes the client's address and scheme from the headers the proxy adds, if you say whose headers to believe:
 
-- `X-Forwarded-For` and `Forwarded` are read from right to left, over all their lines. Private, loopback, link-local and carrier-grade NAT (`100.64.0.0/10`) addresses are taken for your own proxies and skipped, so a client that itself has such an address can pretend to be another.
+| | Headers are believed from | Addresses skipped as proxies |
+| --- | --- | --- |
+| `trust_proxies([...])` | peers in the networks you name | those in the networks you name |
+| `trust_proxy(true)` | every peer | all private, loopback, link-local and carrier-grade NAT (`100.64.0.0/10`) ones |
+
+Prefer `trust_proxies`, and name your proxies as narrowly as you can. With `trust_proxy(true)`, anyone who can reach the server without the proxy can claim any address, and so can a client that itself has a private address. It is the one to use when the proxy connects over a Unix socket, which has no address to name.
+
+- `X-Forwarded-For` and `Forwarded` are read from right to left, over all their lines, and the first address that is not skipped is the client's, or the rightmost one if all are skipped.
 - The address is unknown (`None`) if a proxy recorded something other than an address, or if the two headers name different clients. Have your proxy remove the header it does not write, or any client can make its own address unknown by sending it.
-- Never enable `trust_proxy` for a server that clients can reach without the proxy.
-- A mounted app uses the client address and scheme its outer app resolved, so `.trust_proxy(true)` belongs on the outermost app.
+- A mounted app uses the client address and scheme its outer app resolved, so the setting belongs on the outermost app.
 
 ## Trailing-Slash Canonicalization (`trailing_slashes`)
 

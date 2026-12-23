@@ -22,7 +22,7 @@ Inside any middleware, handler, layout, or page:
 - `ctx.url()` returns the request `Uri`, its path in [one spelling](routing.md#dynamic-parameters--percent-decoding)
 - `ctx.query_param("q")` decodes a query parameter
 - `ctx.param("id")` reads a matched path parameter
-- `ctx.info()` exposes remote/client connection info (respecting `.trust_proxy(true)`)
+- `ctx.info()` exposes remote/client connection info (as reported by the proxies you [trust](../advanced/security.md#ip-cidr-filtering-ip_filter--proxy-trust))
 
 ## File-Based Middleware (`_middleware.rs`)
 

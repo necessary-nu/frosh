@@ -3833,6 +3833,9 @@ children (
                 id security.trusted-proxies
                 title "Let an app name the proxies it trusts"
                 kind @feat
+                implements {
+                    main ([spec:frosh:req:app.trusted-proxies])
+                }
                 deps (app.mounted-trust-proxy security.forwarded-header-lines)
                 log (
                     {
@@ -3840,6 +3843,13 @@ children (
                         author "brendan@necessary.nu"
                         kind @note
                         text "Medium severity. trust_proxy(true) believes forwarded headers from any peer and takes private addresses for proxies, so a client on the private network can still claim any address. Offer trust_proxies([IpNet]) and believe the headers only from those peers; keep trust_proxy(true) as it is."
+                    }
+
+                    {
+                        at 2026-12-23T19:35:00.591771Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan worktree)"
                     }
                 )
             }

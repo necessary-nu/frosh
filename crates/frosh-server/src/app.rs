@@ -19,11 +19,11 @@ use crate::dispatch::{Dispatcher, Fallthrough, OwnRoutes, PathOwner, RouteProbe}
 use crate::error::ErrorPages;
 use crate::fingerprint::AssetManifest;
 use crate::fs_routes::{FsRouter, MatchedParams};
-use crate::info::ConnectionInfo;
+use crate::info::{ConnectionInfo, ProxyTrust};
 use crate::layout::{LayoutChain, RsxLayoutChain};
 use crate::request_path::normalize_uri;
 use crate::route_name::RouteName;
-use crate::security::{CspNonce, CsrfToken, LazyCspNonce, answer_cors_error};
+use crate::security::{CspNonce, CsrfToken, IpNet, LazyCspNonce, answer_cors_error};
 use crate::ssr::{ClientBootConfig, PreparedClientBoot};
 
 #[derive(Clone)]
@@ -208,7 +208,7 @@ struct AppEndpoint<S> {
     middlewares: Arc<[Arc<dyn Middleware<S>>]>,
     terminal: Arc<BoxEndpoint<'static>>,
     initial_state: S,
-    trust_proxy: bool,
+    proxies: ProxyTrust,
     layouts: LayoutChain,
     rsx_layouts: RsxLayoutChain<S>,
     assets: AssetManifest,
@@ -236,8 +236,10 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for AppEndpoint<S> {
             req.extensions_mut().insert(Arc::clone(boot));
         }
         let info = match req.extensions().get::<OuterConnection>() {
-            Some(OuterConnection(outer)) if !self.trust_proxy => outer.clone(),
-            _ => ConnectionInfo::from_request(&req, self.trust_proxy),
+            Some(OuterConnection(outer)) if matches!(self.proxies, ProxyTrust::Nobody) => {
+                outer.clone()
+            }
+            _ => ConnectionInfo::from_request(&req, self.proxies.clone()),
         };
         req.extensions_mut().insert(OuterConnection(info.clone()));
         // A mounted app may share the outer app's state type, but not its state.
@@ -276,7 +278,7 @@ pub(crate) fn normalize_prefix(prefix: &str) -> String {
 pub struct App<S = ()> {
     state: S,
     base_path: String,
-    trust_proxy: bool,
+    proxies: ProxyTrust,
     routes: Vec<(String, MethodMap<S>)>,
     route_index: HashMap<String, usize>,
     mounts: Vec<(String, BoxEndpoint<'static>)>,
@@ -308,7 +310,7 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
         Self {
             state,
             base_path: String::new(),
-            trust_proxy: false,
+            proxies: ProxyTrust::Nobody,
             routes: Vec::new(),
             route_index: HashMap::new(),
             mounts: Vec::new(),
@@ -341,9 +343,21 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
         self
     }
 
+    /// Believes the `Forwarded` and `X-Forwarded-*` headers of every request.
+    /// Prefer [`trust_proxies`](Self::trust_proxies) where you know your
+    /// proxies' addresses.
     // [spec:frosh:req:app.trust-proxy+2]
     pub fn trust_proxy(mut self, trust: bool) -> Self {
-        self.trust_proxy = trust;
+        self.proxies = ProxyTrust::from(trust);
+        self
+    }
+
+    /// Believes the `Forwarded` and `X-Forwarded-*` headers of requests that
+    /// come from one of these networks, and of no others. Takes the place of an
+    /// earlier [`trust_proxy`](Self::trust_proxy) or `trust_proxies`.
+    // [spec:frosh:req:app.trusted-proxies]
+    pub fn trust_proxies(mut self, proxies: impl IntoIterator<Item = IpNet>) -> Self {
+        self.proxies = ProxyTrust::Named(proxies.into_iter().collect());
         self
     }
 
@@ -631,7 +645,7 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
             middlewares: Arc::from(self.middlewares),
             terminal: Arc::new(OwnRoutes(terminal).boxed()),
             initial_state: self.state,
-            trust_proxy: self.trust_proxy,
+            proxies: self.proxies,
             layouts: self.layouts,
             rsx_layouts: self.rsx_layouts,
             assets: self.assets,

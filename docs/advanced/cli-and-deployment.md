@@ -66,7 +66,7 @@ If you prefer serving assets from disk (or behind a CDN/reverse proxy like Nginx
 
 1. Run `frosh build --release`.
 2. Ship `target/release/my-app`, `dist/`, `static/`, and any content directories (e.g. `content/`, `locales/`).
-3. Put a reverse proxy with TLS in front of the server, and set `.trust_proxy(true)` on `App`.
+3. Put a reverse proxy with TLS in front of the server, and tell `App` its address with [`.trust_proxies([...])`](security.md#ip-cidr-filtering-ip_filter--proxy-trust), so that `ctx.info()` reports the client instead of the proxy.
 
 Like Deno, an `App` compresses compressible responses with brotli or gzip as the client prefers, adding `Vary: Accept-Encoding`. A proxy that compresses on its own leaves these responses alone, since they already carry `Content-Encoding`; to let the proxy do all of it instead, call `.compression(false)`.
 

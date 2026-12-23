@@ -60,6 +60,16 @@
 > A mounted sub-app MUST use the connection its outer app resolved, unless
 > it enables `trust_proxy` itself.
 
+> [spec:frosh:req:app.trusted-proxies]
+> `App::trust_proxies(networks)` MUST make `Context::info` read the
+> forwarded headers, in the way `App::trust_proxy(true)` does, only when
+> the socket peer lies in one of `networks`. Any other request, one
+> without a peer address included, MUST be reported with its direct peer
+> address and scheme. Among the forwarded addresses, those in `networks`
+> and no others are taken for proxies: a private address outside them is a
+> client. The later of `trust_proxy` and `trust_proxies` wins, and a
+> mounted sub-app that names proxies MUST resolve its own connection.
+
 > [spec:frosh:req:app.mount-app]
 > `App::mount_app(prefix, sub_app)` MUST mount a nested `App` at
 > `prefix`, executing parent middleware before sub-app middleware while

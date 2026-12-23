@@ -27,6 +27,8 @@ When a rebuild succeeds, `frosh dev` notifies connected browser clients over the
 
 Always build Frosh apps with `frosh build` (or `frosh dev`) rather than plain `cargo build` / `cargo run`. Plain `cargo build` skips WASM island compilation, `wasm-bindgen`, JS island bundling, and `dist/frosh-assets.json`, so `frosh_build::build()` rejects direct `cargo build` / `cargo run` early while continuing to allow `cargo check`, `cargo test`, `cargo clippy`, and `rust-analyzer`.
 
+Cargo remembers a build script's answer, so a `cargo build` that follows a `cargo check` still gets through. The server it makes warns when it starts if `dist/frosh-assets.json` is missing, or if a file in `islands/`, `js_islands/` or a route's `_islands/` was edited after that build. An edit elsewhere to code that an island uses is not noticed.
+
 To build without the watcher:
 
 ```bash

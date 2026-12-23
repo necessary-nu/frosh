@@ -203,6 +203,7 @@ impl ClientBootConfig {
     }
 
     pub fn from_build_manifest(path: &Path) -> io::Result<Self> {
+        crate::client_build::warn_unless_current(path);
         let raw = fs::read_to_string(path)?;
         let json: frosh_core::serde_json::Value =
             frosh_core::serde_json::from_str(&raw).map_err(io::Error::other)?;

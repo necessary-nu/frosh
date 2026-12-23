@@ -96,10 +96,20 @@
 > generated module under `#[cfg(frosh_embedded_assets)]` and still build
 > without `--embed`.
 
-> [spec:frosh:req:cli.guard-cargo-build]
+> [spec:frosh:req:cli.guard-cargo-build+1]
 > `frosh build` and `frosh dev` MUST set `FROSH_CLI` on every `cargo`
 > invocation they spawn, and `frosh_build::build()` MUST reject direct
 > `cargo build` / `cargo run` invocations early with a clear `cargo::error`
 > instructing the user to run `frosh build` or `frosh dev`, while
 > continuing to allow `cargo check`, `cargo test`, `cargo clippy`, and
-> `rust-analyzer` without extra configuration.
+> `rust-analyzer` without extra configuration. It MUST recognise the
+> nearest `cargo` above it when a `rustc` wrapper starts the build script
+> from a process of its own.
+
+> [spec:frosh:req:cli.stale-assets-warning]
+> Cargo reuses a build script's result, so `cargo build` after `cargo
+> check` passes the guard. `ClientBootConfig::from_build_manifest` MUST
+> therefore warn, when the server starts, if the manifest is missing or if
+> a Rust or JS island source beside it was edited after it was written,
+> and say to use `frosh build` or `frosh dev`. The warning MUST reach
+> standard error in an application without a `tracing` subscriber.

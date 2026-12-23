@@ -3,6 +3,7 @@ mod app;
 pub mod assets;
 mod boot;
 mod byte_range;
+mod client_build;
 mod compression;
 mod context;
 mod disk_files;

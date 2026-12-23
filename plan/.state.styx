@@ -36,13 +36,14 @@ rule_versions (
     {id frosh:req:cli.dual-target-build, version 0}
     {id frosh:req:cli.embedded-assets-cfg, version 0}
     {id frosh:req:cli.generated-cfgs, version 0}
-    {id frosh:req:cli.guard-cargo-build, version 0}
+    {id frosh:req:cli.guard-cargo-build, version 1}
     {id frosh:req:cli.init, version 1}
     {id frosh:req:cli.init-loopback, version 0}
     {id frosh:req:cli.init-pinned-source, version 0}
     {id frosh:req:cli.output-dir, version 0}
     {id frosh:req:cli.single-binary-output, version 1}
     {id frosh:req:cli.smart-dev-watcher, version 1}
+    {id frosh:req:cli.stale-assets-warning, version 0}
     {id frosh:req:islands.client-boot, version 0}
     {id frosh:req:islands.client-head, version 0}
     {id frosh:req:islands.discovery, version 0}
@@ -513,6 +514,13 @@ impl_evidence (
     ), rule_versions_seen (
         {id frosh:req:cli.dual-target-build, version 0}
         {id frosh:req:cli.single-binary-output, version 1}
+    )}
+    {id cli.build-guard-cache, covered_rules (
+        frosh:req:cli.stale-assets-warning
+    ), covered_claims (
+        {impl_name main, rule frosh:req:cli.stale-assets-warning}
+    ), rule_versions_seen (
+        {id frosh:req:cli.stale-assets-warning, version 0}
     )}
     {id cli.build-helper, covered_rules (
         frosh:req:cli.build-helper

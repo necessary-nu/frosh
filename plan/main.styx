@@ -4109,12 +4109,22 @@ children (
                 id cli.build-guard-cache
                 title "Run the direct cargo build guard on every build"
                 kind @fix
+                implements {
+                    main ([spec:frosh:req:cli.stale-assets-warning])
+                }
                 log (
                     {
                         at 2026-12-23T17:43:14.539752Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Medium severity.\ncrates/frosh-build/src/runner.rs refuses a plain `cargo build`, but only when the build script runs: after `cargo check` its result is cached and `cargo build` passes, giving an app without its islands. Find a check that does not depend on the build script being rerun, or remove the guard and warn at startup when the client assets are missing or out of date. Rule: cli.guard-cargo-build."
+                    }
+
+                    {
+                        at 2026-12-23T18:49:34.994208Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
                     }
                 )
             }

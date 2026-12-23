@@ -124,7 +124,7 @@ impl Builder {
     }
 
     // [spec:frosh:req:cli.build-helper]
-    // [spec:frosh:req:cli.guard-cargo-build]
+    // [spec:frosh:req:cli.guard-cargo-build+1]
     // [spec:frosh:req:cli.embedded-assets-cfg]
     pub fn run(self) -> io::Result<BuildReport> {
         let frosh_cli_val = match self.frosh_cli_override {
@@ -143,7 +143,7 @@ impl Builder {
         if self.require_frosh_cli && !has_frosh_cli {
             let parent_args = match self.parent_args_override {
                 Some(args) => Some(args),
-                None => read_parent_cmdline(),
+                None => find_cargo_args(parent_id(), read_process),
             };
             if let Some(subcmd) = parent_args
                 .as_deref()
@@ -330,40 +330,76 @@ pub fn extract_cargo_subcommand(args: &[String]) -> Option<&str> {
     None
 }
 
+struct Process {
+    parent: u32,
+    args: Vec<String>,
+}
+
+/// The command line of the nearest Cargo above `parent`. A `rustc` wrapper such
+/// as kache may start build scripts from a process of its own.
+// [spec:frosh:req:cli.guard-cargo-build+1]
+fn find_cargo_args(
+    parent: u32,
+    read_process: impl Fn(u32) -> Option<Process>,
+) -> Option<Vec<String>> {
+    const MAX_WRAPPERS: usize = 8;
+    let mut pid = parent;
+    for _ in 0..=MAX_WRAPPERS {
+        let process = read_process(pid)?;
+        if extract_cargo_subcommand(&process.args).is_some() {
+            return Some(process.args);
+        }
+        pid = process.parent;
+    }
+    None
+}
+
 #[cfg(target_os = "linux")]
-fn read_parent_cmdline() -> Option<Vec<String>> {
-    let ppid = std::os::unix::process::parent_id();
-    let bytes = fs::read(format!("/proc/{ppid}/cmdline")).ok()?;
-    let args: Vec<String> = bytes
+fn read_process(pid: u32) -> Option<Process> {
+    let cmdline = fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+    let args = cmdline
         .split(|&b| b == 0)
         .filter(|s| !s.is_empty())
         .map(|s| String::from_utf8_lossy(s).into_owned())
         .collect();
-    (!args.is_empty()).then_some(args)
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // The program's name comes before the state and the parent, in parentheses,
+    // and may itself contain spaces and parentheses.
+    let (_, state_and_parent) = stat.rsplit_once(')')?;
+    let parent = state_and_parent.split_whitespace().nth(1)?.parse().ok()?;
+    Some(Process { parent, args })
 }
 
 #[cfg(all(unix, not(target_os = "linux")))]
-fn read_parent_cmdline() -> Option<Vec<String>> {
-    let ppid = std::os::unix::process::parent_id();
+fn read_process(pid: u32) -> Option<Process> {
     let out = std::process::Command::new("ps")
-        .args(["-o", "args=", "-p", &ppid.to_string()])
+        .args(["-ww", "-o", "ppid=,args=", "-p", &pid.to_string()])
         .output()
         .ok()?;
-    if !out.status.success() {
-        return None;
-    }
     let line = String::from_utf8_lossy(&out.stdout);
-    let args: Vec<String> = line.split_whitespace().map(ToOwned::to_owned).collect();
-    (!args.is_empty()).then_some(args)
+    let mut words = line.split_whitespace();
+    let parent = words.next()?.parse().ok()?;
+    let args = words.map(ToOwned::to_owned).collect();
+    Some(Process { parent, args })
 }
 
 #[cfg(not(unix))]
-fn read_parent_cmdline() -> Option<Vec<String>> {
+fn read_process(_pid: u32) -> Option<Process> {
     None
 }
 
+#[cfg(unix)]
+fn parent_id() -> u32 {
+    std::os::unix::process::parent_id()
+}
+
+#[cfg(not(unix))]
+fn parent_id() -> u32 {
+    0
+}
+
 // [spec:frosh:req:cli.build-helper]
-// [spec:frosh:req:cli.guard-cargo-build]
+// [spec:frosh:req:cli.guard-cargo-build+1]
 pub fn build() {
     if let Err(err) = Builder::new().run() {
         println!("cargo::error={err}");
@@ -377,7 +413,7 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use super::Builder;
+    use super::{Builder, Process, find_cargo_args, parent_id, read_process};
 
     static RUNNER_SEQ: AtomicUsize = AtomicUsize::new(0);
 
@@ -505,7 +541,7 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
-    // [spec:frosh:req:cli.guard-cargo-build/test]
+    // [spec:frosh:req:cli.guard-cargo-build+1/test]
     #[test]
     fn guard_rejects_cargo_build_and_allows_check_cli() {
         let (root, out) = temp_project("guard");
@@ -565,5 +601,93 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    // [spec:frosh:req:cli.guard-cargo-build+1/test]
+    #[test]
+    fn the_guard_sees_cargo_behind_a_wrapper() -> Result<(), String> {
+        struct Report {
+            wrapped: Option<Vec<String>>,
+            nested: Option<Vec<String>>,
+            without_cargo: Option<Vec<String>>,
+        }
+
+        fn produce() -> Report {
+            let started_by = |processes: &[&str]| {
+                find_cargo_args(0, |pid| {
+                    let args = processes.get(pid as usize)?;
+                    Some(Process {
+                        parent: pid + 1,
+                        args: args.split(' ').map(ToOwned::to_owned).collect(),
+                    })
+                })
+            };
+            Report {
+                wrapped: started_by(&["/shims/kache", "sh -c kache", "/bin/cargo build", "zsh"]),
+                nested: started_by(&["cargo check", "/target/xtask", "cargo run -p xtask"]),
+                without_cargo: started_by(&["/shims/kache", "zsh"]),
+            }
+        }
+
+        fn assert_report(
+            Report {
+                wrapped,
+                nested,
+                without_cargo,
+            }: Report,
+        ) -> Result<(), String> {
+            let nearest = |found: &Option<Vec<String>>| found.as_ref().map(|args| args.join(" "));
+            if nearest(&wrapped).as_deref() != Some("/bin/cargo build") {
+                return Err(format!("the wrapper hid Cargo: {wrapped:?}"));
+            }
+            if nearest(&nested).as_deref() != Some("cargo check") {
+                return Err(format!("expected the nearest Cargo, got {nested:?}"));
+            }
+            if without_cargo.is_some() {
+                return Err(format!("found Cargo in {without_cargo:?}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn processes_report_their_parent_and_arguments() -> Result<(), String> {
+        struct Report {
+            parent: Option<u32>,
+            expected_parent: u32,
+            args: Vec<String>,
+        }
+
+        fn produce() -> Report {
+            let (parent, args) = read_process(std::process::id())
+                .map(|process| (process.parent, process.args))
+                .unzip();
+            Report {
+                parent,
+                expected_parent: parent_id(),
+                args: args.unwrap_or_default(),
+            }
+        }
+
+        fn assert_report(
+            Report {
+                parent,
+                expected_parent,
+                args,
+            }: Report,
+        ) -> Result<(), String> {
+            if parent != Some(expected_parent) {
+                return Err(format!("expected parent {expected_parent}, got {parent:?}"));
+            }
+            if !args.iter().any(|arg| arg.contains("frosh_build")) {
+                return Err(format!("not this test's command line: {args:?}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 }

@@ -35,6 +35,20 @@
 > outer or earlier ones, and MUST inject the deduplicated tags into
 > `_app`'s `<head>`.
 
+> [spec:frosh:req:ssr.head-placement]
+> On a page without a `<head>`, the tags of `<Head>` MUST go into one added
+> right after the page's `<html>` tag. On a page without an `<html>` either,
+> they MUST go after its doctype, or first when it has none.
+
+## Reading Rendered HTML
+
+> [spec:frosh:req:ssr.html-scanning]
+> A pass that reads or edits rendered HTML MUST find tags, attributes and
+> comments where a browser's parser finds them, in any case and quoting, and
+> MUST NOT take text for markup: not in an attribute's value, a comment, or
+> the content of `<script>`, `<style>`, `<textarea>`, `<title>` and the
+> other raw text elements. An edit MUST NOT let such text out as markup.
+
 ## Async Pages & Streaming
 
 > [spec:frosh:req:ssr.async-pages]

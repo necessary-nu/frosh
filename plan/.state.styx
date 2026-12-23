@@ -82,6 +82,8 @@ rule_versions (
     {id frosh:req:ssr.async-pages, version 0}
     {id frosh:req:ssr.context-layouts, version 0}
     {id frosh:req:ssr.head-dedup, version 0}
+    {id frosh:req:ssr.head-placement, version 0}
+    {id frosh:req:ssr.html-scanning, version 0}
     {id frosh:req:ssr.markdown, version 0}
     {id frosh:req:ssr.markdown.frontmatter-limits, version 0}
     {id frosh:req:ssr.markdown.optional, version 1}
@@ -803,6 +805,16 @@ impl_evidence (
     ), rule_versions_seen (
         {id frosh:def:ssr.head-component, version 0}
         {id frosh:req:ssr.head-dedup, version 0}
+    )}
+    {id ssr.html-scanning, covered_rules (
+        frosh:req:ssr.head-placement
+        frosh:req:ssr.html-scanning
+    ), covered_claims (
+        {impl_name main, rule frosh:req:ssr.head-placement}
+        {impl_name main, rule frosh:req:ssr.html-scanning}
+    ), rule_versions_seen (
+        {id frosh:req:ssr.head-placement, version 0}
+        {id frosh:req:ssr.html-scanning, version 0}
     )}
     {id ssr.markdown, covered_rules (
         frosh:req:ssr.markdown

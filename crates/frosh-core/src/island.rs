@@ -70,6 +70,7 @@ mod ssr_support {
     use serde_json::Value;
 
     use super::{FroshPageState, IslandInstance, JsIslandInstance, escape_json_for_script};
+    use crate::html_scan::{Edits, Token, Tokens, shell_ends};
 
     struct RenderedIsland {
         id: usize,
@@ -495,11 +496,7 @@ mod ssr_support {
         out.push('>');
     }
 
-    const RAW_ISLAND_PREFIX: &str = "<template data-frosh-raw-island=\"";
-    const RAW_JS_ISLAND_PREFIX: &str = "<template data-frosh-raw-js-island=\"";
-    const RAW_PLACEHOLDER_COMMON: &str = "<template data-frosh-raw-";
-    const RAW_PLACEHOLDER_SUFFIX: &str = "\"></template>";
-
+    // [spec:frosh:req:ssr.html-scanning]
     fn expand_island_placeholders(
         html: String,
         rendered: &[RenderedIsland],
@@ -508,44 +505,29 @@ mod ssr_support {
         if rendered.is_empty() && rendered_js.is_empty() {
             return html;
         }
-        let extra: usize = rendered.iter().map(|i| i.html.len() + 96).sum::<usize>()
-            + rendered_js
-                .iter()
-                .map(|i| i.html.len() + 128)
-                .sum::<usize>();
-        let mut out = String::with_capacity(html.len() + extra);
-        let mut pos = 0;
-
-        while let Some(rel) = html[pos..].find(RAW_PLACEHOLDER_COMMON) {
-            let start = pos + rel;
-            out.push_str(&html[pos..start]);
-            let rest = &html[start..];
-
-            if let Some(after) = rest.strip_prefix(RAW_ISLAND_PREFIX)
-                && let Some(end_rel) = after.find(RAW_PLACEHOLDER_SUFFIX)
-                && let Ok(id) = after[..end_rel].parse::<usize>()
+        let mut edits = Edits::new(&html);
+        let mut tokens = Tokens::new(&html);
+        while let Some(token) = tokens.next() {
+            let Token::Open(tag) = token else {
+                continue;
+            };
+            if !tag.is("template") {
+                continue;
+            }
+            let id = |marker: &str| tag.attr(marker)?.value.parse::<usize>().ok();
+            if let Some(id) = id("data-frosh-raw-island")
                 && let Ok(idx) = rendered.binary_search_by_key(&id, |i| i.id)
+                && let Some(range) = tokens.take_if_childless(tag)
             {
-                write_wrapper_html(&mut out, &rendered[idx]);
-                pos = start + RAW_ISLAND_PREFIX.len() + end_rel + RAW_PLACEHOLDER_SUFFIX.len();
-                continue;
-            }
-
-            if let Some(after) = rest.strip_prefix(RAW_JS_ISLAND_PREFIX)
-                && let Some(end_rel) = after.find(RAW_PLACEHOLDER_SUFFIX)
-                && let Ok(id) = after[..end_rel].parse::<usize>()
+                write_wrapper_html(edits.replace(range), &rendered[idx]);
+            } else if let Some(id) = id("data-frosh-raw-js-island")
                 && let Ok(idx) = rendered_js.binary_search_by_key(&id, |i| i.id)
+                && let Some(range) = tokens.take_if_childless(tag)
             {
-                write_js_wrapper_html(&mut out, &rendered_js[idx]);
-                pos = start + RAW_JS_ISLAND_PREFIX.len() + end_rel + RAW_PLACEHOLDER_SUFFIX.len();
-                continue;
+                write_js_wrapper_html(edits.replace(range), &rendered_js[idx]);
             }
-
-            out.push_str(RAW_PLACEHOLDER_COMMON);
-            pos = start + RAW_PLACEHOLDER_COMMON.len();
         }
-        out.push_str(&html[pos..]);
-        out
+        edits.finish().unwrap_or(html)
     }
 
     struct CollectorGuard {
@@ -611,7 +593,7 @@ mod ssr_support {
                     "<template data-frosh-slot=\"{id}\">{slot_html}</template>"
                 );
             }
-            if let Some(pos) = html.rfind("</body>") {
+            if let Some(pos) = shell_ends(&html).body {
                 let mut out = String::with_capacity(html.len() + templates.len());
                 out.push_str(&html[..pos]);
                 out.push_str(&templates);
@@ -645,7 +627,7 @@ mod ssr_support {
         let Some(script) = format_state_script(state) else {
             return html;
         };
-        if let Some(pos) = html.rfind("</body>") {
+        if let Some(pos) = shell_ends(&html).body {
             let mut out = String::with_capacity(html.len() + script.len());
             out.push_str(&html[..pos]);
             out.push_str(&script);
@@ -995,6 +977,63 @@ mod tests {
             }
             if roundtrip != "</script><!--\u{2028}\u{2029}-->" {
                 return Err(format!("JSON roundtrip mismatch: {roundtrip:?}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:ssr.html-scanning/test]
+    #[test]
+    fn island_markup_lands_only_in_real_markup() -> Result<(), String> {
+        struct Report {
+            pages: Vec<(String, &'static str)>,
+        }
+
+        fn produce() -> Report {
+            let collected = collect_islands(|| {
+                let props = BoxProps {
+                    label: "hi".to_owned(),
+                };
+                let island = render_island_boundary("Box", None, None, json!({}), props, inner_box);
+                let island = dioxus_ssr::render_element(island);
+                format!("<BODY><!-- {island} -->{island}</BODY><!-- </body> -->")
+            });
+            let page = inject_state_script(collected.html, &collected.state);
+            let slot_page = collect_islands(|| {
+                let _ = crate::Slot::from_element(rsx! { b { "s" } });
+                "<body></BODY><!-- </body> -->".to_owned()
+            });
+            Report {
+                pages: vec![
+                    (
+                        page,
+                        concat!(
+                            "<BODY><!-- <template data-frosh-raw-island=\"0\"></template> -->",
+                            "<frosh-island data-frosh-island=\"Box\" data-frosh-id=\"0\" style=\"display:contents\">",
+                            "<span>hi:true</span></frosh-island>",
+                            "<script id=\"__FROSH_STATE__\" type=\"application/json\">",
+                            "{\"islands\":[{\"id\":0,\"name\":\"Box\",\"props\":{}}]}</script>",
+                            "</BODY><!-- </body> -->",
+                        ),
+                    ),
+                    (
+                        slot_page.html,
+                        concat!(
+                            "<body><template data-frosh-slot=\"0\"><b>s</b></template></BODY>",
+                            "<!-- </body> -->",
+                        ),
+                    ),
+                ],
+            }
+        }
+
+        fn assert_report(Report { pages }: Report) -> Result<(), String> {
+            for (found, expected) in pages {
+                if found != expected {
+                    return Err(format!("expected {expected}\n     got {found}"));
+                }
             }
             Ok(())
         }

@@ -787,12 +787,22 @@ children (
                 id ssr.html-scanning
                 title "Scan rendered HTML with a tokenizer that knows quotes, raw text and comments"
                 kind @fix
+                implements {
+                    main ([spec:frosh:req:ssr.html-scanning] [spec:frosh:req:ssr.head-placement])
+                }
                 log (
                     {
                         at 2026-12-23T17:38:41.119239Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "High severity: escaped text can become markup.\nFrom the external security review of 2026-12-23. The passes that rewrite rendered HTML look for literal substrings. Confirmed:\n1) crates/frosh-server/src/active_links.rs ends an <a> at the first `>`, quoted or not. An active link with title=\"a > b <img src=q onerror=alert(1)>\", valid HTML from a JS island's SSR, a string layout or raw HTML, has its attributes spliced into the title, which closes the tag and makes the img live.\n2) crates/frosh-core/src/head.rs takes <header> for <head>, so on a page without a head the tags land before <html>.\nReported, reproduce first: <template data-frosh-head> inside a comment, <style> or raw HTML is promoted into the head; a tag's closing search is case-sensitive; crates/frosh-server/src/fingerprint.rs rewrites <img inside <script> and <style>; document.rs matches <frosh-html-demo>; </body> is matched case-sensitively; ssr.rs treats prose containing `f-client-nav` as an opt-in and sends the runtime and full island manifest.\nWrite one small tokenizer in frosh-core and use it in every pass. Keep the no-change fast paths (test noop_ssr_passes_reuse_input_buffer)."
+                    }
+
+                    {
+                        at 2026-12-23T17:39:23.420758Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan worktree)"
                     }
                 )
             }

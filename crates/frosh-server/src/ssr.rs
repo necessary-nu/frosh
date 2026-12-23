@@ -6,6 +6,7 @@ use frosh_core::head::{
     deduplicate_head_elements, extract_head_templates, inject_head_into_document,
     split_head_elements,
 };
+use frosh_core::html_scan::{ShellEnds, Token, Tokens, shell_ends};
 pub use frosh_core::island::render_element;
 use frosh_core::island::{
     CollectedRender, FroshPageState, IslandIds, collect_islands, collect_islands_from,
@@ -183,6 +184,18 @@ pub(crate) fn resolve_client_boot(
     })
 }
 
+/// Whether any element turns client navigation on. A page that only turns it
+/// off, or that writes about it, needs no runtime.
+// [spec:frosh:req:ssr.html-scanning]
+pub(crate) fn opts_into_client_nav(html: &str) -> bool {
+    Tokens::new(html).any(|token| match token {
+        Token::Open(tag) => tag
+            .attr("f-client-nav")
+            .is_some_and(|attr| attr.value != "false"),
+        _ => false,
+    })
+}
+
 pub(crate) struct ComposedPage {
     html: String,
     pub(crate) state: FroshPageState,
@@ -225,7 +238,7 @@ pub(crate) fn compose_page(
     let shell_title = find_shell_title(&with_active);
     let html = inject_head_into_document(with_active);
     ComposedPage {
-        has_client_nav: html.contains("f-client-nav"),
+        has_client_nav: opts_into_client_nav(&html),
         shell_title,
         html,
         state: collected.state,
@@ -379,11 +392,8 @@ pub(crate) fn render_partial_html(
 }
 
 fn needs_doctype(html: &str) -> bool {
-    let trimmed = html.trim_start();
-    trimmed
-        .as_bytes()
-        .get(..5)
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"<html"))
+    let html = html.trim_start();
+    matches!(Tokens::new(html).next(), Some(Token::Open(tag)) if tag.start == 0 && tag.is("html"))
 }
 
 fn finalize_page_html(
@@ -397,16 +407,13 @@ fn finalize_page_html(
     let preload_str = preload_links.unwrap_or("");
     let state_str = state_script.unwrap_or("");
     let boot_str = boot_script.unwrap_or("");
-    let head_pos = if preload_str.is_empty() {
-        None
+    let ends = if preload_str.is_empty() && state_str.is_empty() && boot_str.is_empty() {
+        ShellEnds::default()
     } else {
-        html.rfind("</head>")
+        shell_ends(&html)
     };
-    let body_pos = if state_str.is_empty() && boot_str.is_empty() {
-        None
-    } else {
-        html.rfind("</body>")
-    };
+    let head_pos = ends.head.filter(|_| !preload_str.is_empty());
+    let body_pos = ends.body;
     if !add_doctype && head_pos.is_none() && state_str.is_empty() && boot_str.is_empty() {
         return html;
     }
@@ -985,17 +992,105 @@ mod tests {
 
     #[test]
     fn noop_ssr_passes_reuse_input_buffer() {
-        let html = String::from("<html><body><p>plain page</p></body></html>");
+        let html = String::from(concat!(
+            "<html><head><title>t</title></head><body><a href=\"/other\">x</a>",
+            "<img src=\"/unknown.png\"><p>frosh-html, data-frosh-head</p></body></html>",
+        ));
         let ptr = html.as_ptr();
 
-        let manifest = crate::AssetManifest::default();
+        let mut manifest = crate::AssetManifest::default();
+        manifest.insert("/known.png", "h");
         let after_img = crate::fingerprint::rewrite_img_locks_owned(html, &manifest);
         assert_eq!(after_img.as_ptr(), ptr);
 
-        let after_partials = frosh_core::materialize_partial_markers_owned(after_img);
+        let after_document = frosh_core::unwrap_document_element(after_img);
+        assert_eq!(after_document.as_ptr(), ptr);
+
+        let after_partials = frosh_core::materialize_partial_markers_owned(after_document);
         assert_eq!(after_partials.as_ptr(), ptr);
 
         let after_links = crate::active_links::mark_active_links_owned(after_partials, "/");
         assert_eq!(after_links.as_ptr(), ptr);
+
+        let after_head = frosh_core::inject_head_into_document(after_links);
+        assert_eq!(after_head.as_ptr(), ptr);
+    }
+
+    // [spec:frosh:req:ssr.html-scanning/test]
+    #[tokio::test]
+    async fn quoted_page_text_never_steers_the_shell() -> Result<(), String> {
+        struct Report {
+            prose: String,
+            refused: String,
+            framed: String,
+        }
+
+        async fn produce() -> Report {
+            let mut manifest = crate::AssetManifest::default();
+            manifest.insert("/_frosh/runtime.js", "rt");
+            let client = App::<()>::new()
+                .asset_manifest(manifest)
+                .app_wrapper(|inner| {
+                    format!("<html><head></HEAD><body>{inner}</BODY><!-- </body> --></html>")
+                })
+                .get("/prose", |ctx| async move {
+                    ctx.render(rsx! { p { "Set f-client-nav on <body>" } })
+                })
+                .get("/refused", |ctx| async move {
+                    ctx.render(rsx! { p { "f-client-nav": false, "x" } })
+                })
+                .get("/framed", |ctx| async move {
+                    ctx.render(rsx! {
+                        div {
+                            "f-client-nav": "true",
+                            dangerous_inner_html: "<iframe srcdoc='</head></body>'></iframe>",
+                        }
+                    })
+                })
+                .test_client();
+            let page = async |path: &'static str| {
+                let response = client.get(path).send().await;
+                response
+                    .0
+                    .into_body()
+                    .into_string()
+                    .await
+                    .unwrap_or_default()
+            };
+            Report {
+                prose: page("/prose").await,
+                refused: page("/refused").await,
+                framed: page("/framed").await,
+            }
+        }
+
+        fn assert_report(
+            Report {
+                prose,
+                refused,
+                framed,
+            }: Report,
+        ) -> Result<(), String> {
+            for page in [prose, refused] {
+                if page.contains("<script") || page.contains("modulepreload") {
+                    return Err(format!("a page without client navigation got: {page}"));
+                }
+            }
+            if !framed
+                .contains("<iframe srcdoc='</head></body>'></iframe></div><script type=\"module\">")
+            {
+                return Err(format!(
+                    "the boot script is not at the end of the body: {framed}"
+                ));
+            }
+            if !framed.starts_with("<html><head><link rel=\"modulepreload\"")
+                || !framed.ends_with("</script></BODY><!-- </body> --></html>")
+            {
+                return Err(format!("the shell's own tags were not used: {framed}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
     }
 }

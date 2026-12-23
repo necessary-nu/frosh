@@ -1,8 +1,11 @@
 use std::collections::HashMap;
+use std::ops::Range;
 #[cfg(target_arch = "wasm32")]
 use std::sync::RwLock;
 
 use dioxus::prelude::*;
+
+use crate::html_scan::{Edits, Token, Tokens};
 
 #[cfg(target_arch = "wasm32")]
 static CLIENT_HEAD_SYNC: RwLock<Option<fn()>> = RwLock::new(None);
@@ -56,120 +59,61 @@ pub struct HeadElement {
     pub dedup_key: Option<String>,
 }
 
-fn find_attr_value(tag_open: &str, name: &str) -> Option<String> {
-    let bytes = tag_open.as_bytes();
-    let needle = format!("{name}=\"");
-    let mut pos = 0;
-    while let Some(rel) = tag_open[pos..].find(&needle) {
-        let abs = pos + rel;
-        let boundary_ok = abs == 0 || bytes[abs - 1].is_ascii_whitespace();
-        if !boundary_ok {
-            pos = abs + needle.len();
-            continue;
-        }
-        let val_start = abs + needle.len();
-        let rel_end = tag_open[val_start..].find('"')?;
-        return Some(tag_open[val_start..val_start + rel_end].to_owned());
-    }
-    None
-}
-
-fn parse_tag_name(raw: &str) -> Option<String> {
-    let after_lt = raw.strip_prefix('<')?;
-    let name: String = after_lt
-        .chars()
-        .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
-        .collect();
-    if name.is_empty() {
-        None
-    } else {
-        Some(name.to_ascii_lowercase())
-    }
-}
-
 // [spec:frosh:req:ssr.head-dedup]
 pub fn compute_head_dedup_key(raw_element: &str) -> Option<String> {
-    let open_end = raw_element.find('>')?;
-    let open_tag = &raw_element[..=open_end];
-    let tag_name = parse_tag_name(open_tag)?;
+    let tag = Tokens::new(raw_element).find_map(|token| match token {
+        Token::Open(tag) => Some(tag),
+        _ => None,
+    })?;
+    let value = |name: &str| {
+        tag.attr(name)
+            .map(|attr| attr.value)
+            .filter(|value| !value.is_empty())
+    };
 
-    if tag_name == "title" {
+    if tag.is("title") {
         return Some("title".to_owned());
     }
-    if let Some(k) =
-        find_attr_value(open_tag, "data-frosh-key").or_else(|| find_attr_value(open_tag, "key"))
-    {
-        return Some(format!("key:{k}"));
+    if let Some(key) = value("data-frosh-key").or_else(|| value("key")) {
+        return Some(format!("key:{key}"));
     }
-    if let Some(id) = find_attr_value(open_tag, "id") {
+    if let Some(id) = value("id") {
         return Some(format!("id:{id}"));
     }
-    if tag_name == "meta" {
-        if let Some(name) = find_attr_value(open_tag, "name") {
+    if tag.is("meta") {
+        if let Some(name) = value("name") {
             return Some(format!("meta:name:{}", name.to_ascii_lowercase()));
         }
-        if let Some(prop) = find_attr_value(open_tag, "property") {
-            return Some(format!("meta:property:{}", prop.to_ascii_lowercase()));
+        if let Some(property) = value("property") {
+            return Some(format!("meta:property:{}", property.to_ascii_lowercase()));
         }
     }
-    if tag_name == "link"
-        && let Some(rel) = find_attr_value(open_tag, "rel")
-        && rel.eq_ignore_ascii_case("canonical")
-    {
+    if tag.is("link") && value("rel").is_some_and(|rel| rel.eq_ignore_ascii_case("canonical")) {
         return Some("link:canonical".to_owned());
     }
     None
 }
 
-fn is_void_head_tag(tag: &str) -> bool {
-    matches!(tag, "meta" | "link" | "base")
-}
-
+/// The elements at the top level of `fragment`. One that is never closed runs
+/// to the end of it, as it would in a browser.
+// [spec:frosh:req:ssr.html-scanning]
 pub fn split_head_elements(fragment: &str) -> Vec<HeadElement> {
     let mut elements = Vec::new();
-    let mut pos = 0;
-    while let Some(rel_lt) = fragment[pos..].find('<') {
-        let start = pos + rel_lt;
-        let rest = &fragment[start..];
-        if rest.starts_with("<!--") {
-            if let Some(end_c) = rest.find("-->") {
-                pos = start + end_c + 3;
-                continue;
-            }
-            break;
-        }
-        if rest.starts_with("</") {
-            if let Some(gt) = rest.find('>') {
-                pos = start + gt + 1;
-                continue;
-            }
-            break;
-        }
-        let Some(gt) = rest.find('>') else {
-            break;
-        };
-        let open_end = start + gt + 1;
-        let open_slice = &fragment[start..open_end];
-        let Some(tag_name) = parse_tag_name(open_slice) else {
-            pos = open_end;
+    let mut tokens = Tokens::new(fragment);
+    while let Some(token) = tokens.next() {
+        let Token::Open(tag) = token else {
             continue;
         };
-
-        let elem_end = if open_slice.ends_with("/>") || is_void_head_tag(&tag_name) {
-            open_end
+        let end = if tag.is_empty {
+            tag.end
         } else {
-            let close_tag = format!("</{tag_name}>");
-            if let Some(rel_close) = fragment[open_end..].find(&close_tag) {
-                open_end + rel_close + close_tag.len()
-            } else {
-                open_end
-            }
+            tokens
+                .close_of(tag)
+                .map_or(fragment.len(), |close| close.end)
         };
-
-        let raw = fragment[start..elem_end].to_owned();
+        let raw = fragment[tag.start..end].to_owned();
         let dedup_key = compute_head_dedup_key(&raw);
         elements.push(HeadElement { raw, dedup_key });
-        pos = elem_end;
     }
     elements
 }
@@ -195,82 +139,98 @@ pub fn deduplicate_head_elements(elements: Vec<HeadElement>) -> Vec<HeadElement>
     out.into_iter().flatten().collect()
 }
 
-const HEAD_OPEN_MARKER: &str = "<template data-frosh-head=\"true\">";
-const TEMPLATE_CLOSE: &str = "</template>";
+const HEAD_MARKER: &str = "data-frosh-head";
 
-pub fn extract_head_templates(html: &str) -> (String, Vec<HeadElement>) {
-    if !html.contains(HEAD_OPEN_MARKER) {
-        return (html.to_owned(), Vec::new());
-    }
-    let mut stripped = String::with_capacity(html.len());
-    let mut collected = Vec::new();
-    let mut pos = 0;
-
-    while let Some(rel_start) = html[pos..].find(HEAD_OPEN_MARKER) {
-        let start = pos + rel_start;
-        stripped.push_str(&html[pos..start]);
-        let inner_start = start + HEAD_OPEN_MARKER.len();
-        let Some(rel_end) = html[inner_start..].find(TEMPLATE_CLOSE) else {
-            stripped.push_str(&html[start..]);
-            return (stripped, collected);
-        };
-        let inner_end = inner_start + rel_end;
-        let inner = &html[inner_start..inner_end];
-        collected.extend(split_head_elements(inner));
-        pos = inner_end + TEMPLATE_CLOSE.len();
-    }
-    stripped.push_str(&html[pos..]);
-    (stripped, collected)
-}
-
-fn find_ascii_case_insensitive(haystack: &str, needle_lower: &str) -> Option<usize> {
-    let h = haystack.as_bytes();
-    let n = needle_lower.as_bytes();
-    if n.is_empty() || n.len() > h.len() {
+// [spec:frosh:req:ssr.html-scanning]
+fn take_head_templates(html: &str) -> Option<(String, Vec<HeadElement>)> {
+    if !html.contains(HEAD_MARKER) {
         return None;
     }
-    h.windows(n.len()).position(|w| w.eq_ignore_ascii_case(n))
+    let mut edits = Edits::new(html);
+    let mut collected = Vec::new();
+    let mut tokens = Tokens::new(html);
+    while let Some(token) = tokens.next() {
+        let Token::Open(open) = token else {
+            continue;
+        };
+        if !open.is("template") || !open.attr(HEAD_MARKER).is_some_and(|a| a.value == "true") {
+            continue;
+        }
+        let Some(close) = tokens.close_of(open) else {
+            break;
+        };
+        collected.extend(split_head_elements(&html[open.end..close.start]));
+        edits.replace(open.start..close.end);
+    }
+    Some((edits.finish()?, collected))
+}
+
+pub fn extract_head_templates(html: &str) -> (String, Vec<HeadElement>) {
+    take_head_templates(html).unwrap_or_else(|| (html.to_owned(), Vec::new()))
+}
+
+#[derive(Debug, Default)]
+struct HeadPlace {
+    /// The content of the page's `<head>`, or an empty range where the tags go
+    /// without one.
+    inner: Range<usize>,
+    needs_element: bool,
+}
+
+// [spec:frosh:req:ssr.head-placement]
+fn find_head_place(page: &str) -> HeadPlace {
+    let mut place = HeadPlace::default();
+    let mut tokens = Tokens::new(page);
+    for token in tokens.by_ref() {
+        match token {
+            Token::Doctype { end } => place.inner = end..end,
+            Token::Open(tag) if tag.is("html") => {
+                place.inner = tag.end..tag.end;
+                place.needs_element = true;
+            }
+            Token::Open(tag) if tag.is("head") => {
+                place.inner = tag.end..tag.end;
+                place.needs_element = false;
+                break;
+            }
+            Token::Open(tag) if tag.is("body") => return place,
+            _ => {}
+        }
+    }
+    // A page may leave out `</head>`, and the head then ends at the body.
+    let end = tokens.find_map(|token| match token {
+        Token::Close(tag) if tag.is("head") => Some(tag.start),
+        Token::Open(tag) if tag.is("body") => Some(tag.start),
+        _ => None,
+    });
+    place.inner.end = end.unwrap_or(place.inner.start);
+    place
 }
 
 // [spec:frosh:req:ssr.head-dedup]
 pub fn inject_head_into_document(html: String) -> String {
-    let (body_stripped, collected) = extract_head_templates(&html);
+    let Some((page, collected)) = take_head_templates(&html) else {
+        return html;
+    };
     if collected.is_empty() {
-        return body_stripped;
+        return page;
     }
 
-    if let Some(head_open_start) = find_ascii_case_insensitive(&body_stripped, "<head")
-        && let Some(rel_gt) = body_stripped[head_open_start..].find('>')
-    {
-        let head_inner_start = head_open_start + rel_gt + 1;
-        if let Some(rel_close) =
-            find_ascii_case_insensitive(&body_stripped[head_inner_start..], "</head>")
-        {
-            let head_close_start = head_inner_start + rel_close;
-            let existing_inner = &body_stripped[head_inner_start..head_close_start];
-            let mut combined = split_head_elements(existing_inner);
-            combined.extend(collected);
-            let deduped = deduplicate_head_elements(combined);
-            let merged_len: usize = deduped.iter().map(|e| e.raw.len()).sum();
-            let mut out =
-                String::with_capacity(body_stripped.len() - existing_inner.len() + merged_len);
-            out.push_str(&body_stripped[..head_inner_start]);
-            for elem in deduped {
-                out.push_str(&elem.raw);
-            }
-            out.push_str(&body_stripped[head_close_start..]);
-            return out;
-        }
+    let place = find_head_place(&page);
+    let mut elements = split_head_elements(&page[place.inner.clone()]);
+    elements.extend(collected);
+    let mut edits = Edits::new(&page);
+    let head = edits.replace(place.inner);
+    if place.needs_element {
+        head.push_str("<head>");
     }
-
-    let deduped = deduplicate_head_elements(collected);
-    let head_len: usize = deduped.iter().map(|e| e.raw.len()).sum();
-    let mut out = String::with_capacity(head_len + body_stripped.len());
-    for elem in deduped {
-        out.push_str(&elem.raw);
+    for element in deduplicate_head_elements(elements) {
+        head.push_str(&element.raw);
     }
-    out.push_str(&body_stripped);
-    out
+    if place.needs_element {
+        head.push_str("</head>");
+    }
+    edits.finish().unwrap_or(page)
 }
 
 #[cfg(test)]
@@ -326,5 +286,104 @@ mod tests {
         let extra =
             split_head_elements("<meta charset=\"utf-8\"><link rel=\"icon\" href=\"/a.ico\">");
         assert_eq!(deduplicate_head_elements(extra).len(), 2);
+    }
+
+    // [spec:frosh:req:ssr.html-scanning/test]
+    #[test]
+    fn head_templates_are_only_taken_from_markup() -> Result<(), String> {
+        struct Report {
+            pages: Vec<(String, &'static str)>,
+        }
+
+        fn produce() -> Report {
+            const TEXT: [&str; 4] = [
+                "<head></head><!-- <template data-frosh-head=\"true\"><title>x</title></template> -->",
+                "<head></head><style>/* <template data-frosh-head=\"true\"><title>x</title></template> */</style>",
+                "<head></head><script>t='<template data-frosh-head=\"true\"><title>x</title></template>'</script>",
+                "<head></head><p title='<template data-frosh-head=\"true\"><title>x</title></template>'>t</p>",
+            ];
+            const PAGE: (&str, &str) = (
+                concat!(
+                    "<HEAD><TITLE>Old</TITLE><meta name=description content='a > b'></HEAD>",
+                    "<template data-frosh-head=\"true\"><title>New</title>",
+                    "<meta name=\"description\" content=\"new\">",
+                    "<noscript><template><i>n</i></template></noscript></template><p>x</p>",
+                ),
+                concat!(
+                    "<HEAD><title>New</title><meta name=\"description\" content=\"new\">",
+                    "<noscript><template><i>n</i></template></noscript></HEAD><p>x</p>",
+                ),
+            );
+            let pages = [PAGE]
+                .into_iter()
+                .chain(TEXT.map(|html| (html, html)))
+                .map(|(page, expected)| (inject_head_into_document(page.to_owned()), expected))
+                .collect();
+            Report { pages }
+        }
+
+        fn assert_report(Report { pages }: Report) -> Result<(), String> {
+            for (found, expected) in pages {
+                if found != expected {
+                    return Err(format!("expected {expected}\n     got {found}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:ssr.head-placement/test]
+    #[test]
+    fn head_tags_land_inside_any_document() -> Result<(), String> {
+        struct Report {
+            pages: Vec<(String, &'static str)>,
+        }
+
+        fn produce() -> Report {
+            let pages = [
+                (
+                    "<!doctype html><html lang=en><body><header>H</header>HEAD</body></html>",
+                    "<!doctype html><html lang=en><head><title>T</title></head><body><header>H</header></body></html>",
+                ),
+                (
+                    "<!doctype html><header>H</header>HEAD",
+                    "<!doctype html><title>T</title><header>H</header>",
+                ),
+                (
+                    "<header>H</header>HEAD",
+                    "<title>T</title><header>H</header>",
+                ),
+                (
+                    "<html><head><title>Old</title><body>HEAD</body></html>",
+                    "<html><head><title>T</title><body></body></html>",
+                ),
+                (
+                    "<html><head><i>HEAD</html>",
+                    "<html><head><title>T</title><i></html>",
+                ),
+            ]
+            .map(|(page, expected)| {
+                let page = page.replace(
+                    "HEAD",
+                    "<template data-frosh-head=\"true\"><title>T</title></template>",
+                );
+                (inject_head_into_document(page), expected)
+            })
+            .to_vec();
+            Report { pages }
+        }
+
+        fn assert_report(Report { pages }: Report) -> Result<(), String> {
+            for (found, expected) in pages {
+                if found != expected {
+                    return Err(format!("expected {expected}\n     got {found}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 }

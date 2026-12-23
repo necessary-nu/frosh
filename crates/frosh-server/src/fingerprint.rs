@@ -6,6 +6,8 @@ use std::io;
 use std::path::Path;
 use std::sync::Arc;
 
+use frosh_core::html_scan::{Edits, Token, Tokens};
+
 use crate::assets::{EmbeddedAssets, content_hash};
 
 #[derive(Clone, Debug, Default)]
@@ -183,88 +185,73 @@ pub fn asset_srcset(srcset: &str) -> String {
     })
 }
 
-fn write_rewritten_img_tag(out: &mut String, tag: &str, manifest: &AssetManifest) {
-    let bytes = tag.as_bytes();
-    let mut pos = 0;
-    while pos < tag.len() {
-        let next_src = tag[pos..].find("src=\"").map(|i| pos + i);
-        let next_srcset = tag[pos..].find("srcset=\"").map(|i| pos + i);
-        let (attr_start, prefix_len, is_srcset) = match (next_src, next_srcset) {
-            (Some(a), Some(b)) if a <= b => (a, 5, false),
-            (Some(_), Some(b)) => (b, 8, true),
-            (Some(a), None) => (a, 5, false),
-            (None, Some(b)) => (b, 8, true),
-            (None, None) => break,
-        };
-        let boundary_ok = attr_start == 0 || bytes[attr_start - 1].is_ascii_whitespace();
-        let val_start = attr_start + prefix_len;
-        if !boundary_ok {
-            out.push_str(&tag[pos..val_start]);
-            pos = val_start;
-            continue;
-        }
-        let Some(rel_end) = tag[val_start..].find('"') else {
-            break;
-        };
-        let val_end = val_start + rel_end;
-        out.push_str(&tag[pos..val_start]);
-        let val = &tag[val_start..val_end];
-        if is_srcset {
-            out.push_str(&manifest.asset_srcset(val));
-        } else {
-            out.push_str(&manifest.asset(val));
-        }
-        out.push('"');
-        pos = val_end + 1;
+/// Spells the numeric references that escaping writes by name instead, because
+/// the `#` in them would be read as the start of a URL's fragment. `None` if a
+/// numeric reference is left.
+fn name_references(value: &str) -> Option<Cow<'_, str>> {
+    if !value.contains("&#") {
+        return Some(Cow::Borrowed(value));
     }
-    out.push_str(&tag[pos..]);
+    let mut named = value.to_owned();
+    for (number, name) in [
+        ("&#38;", "&amp;"),
+        ("&#34;", "&quot;"),
+        ("&#39;", "&apos;"),
+        ("&#60;", "&lt;"),
+        ("&#62;", "&gt;"),
+    ] {
+        named = named.replace(number, name);
+    }
+    (!named.contains("&#")).then_some(Cow::Owned(named))
 }
 
 // [spec:frosh:req:assets.auto-img-lock]
 pub fn rewrite_img_locks(html: &str, manifest: &AssetManifest) -> String {
-    if manifest.is_empty() || !html.contains("<img") {
-        return html.to_owned();
-    }
-    rewrite_img_locks_inner(html, manifest)
+    write_img_locks(html, manifest).unwrap_or_else(|| html.to_owned())
 }
 
 pub fn rewrite_img_locks_owned(html: String, manifest: &AssetManifest) -> String {
-    if manifest.is_empty() || !html.contains("<img") {
+    if manifest.is_empty() || !(html.contains("<i") || html.contains("<I")) {
         return html;
     }
-    rewrite_img_locks_inner(&html, manifest)
+    write_img_locks(&html, manifest).unwrap_or(html)
 }
 
-fn rewrite_img_locks_inner(html: &str, manifest: &AssetManifest) -> String {
-    let mut out = String::with_capacity(html.len() + 64);
-    let mut pos = 0;
-    while let Some(rel_start) = html[pos..].find("<img") {
-        let start = pos + rel_start;
-        let after = start + 4;
-        let valid_tag = html
-            .as_bytes()
-            .get(after)
-            .is_some_and(|b| b.is_ascii_whitespace() || *b == b'>' || *b == b'/');
-        if !valid_tag {
-            out.push_str(&html[pos..after]);
-            pos = after;
+// [spec:frosh:req:ssr.html-scanning]
+fn write_img_locks(html: &str, manifest: &AssetManifest) -> Option<String> {
+    let mut edits = Edits::new(html);
+    for token in Tokens::new(html) {
+        let Token::Open(tag) = token else {
+            continue;
+        };
+        if !tag.is("img") || tag.attr("data-frosh-disable-lock").is_some() {
             continue;
         }
-        let Some(rel_end) = html[start..].find('>') else {
-            break;
-        };
-        let end = start + rel_end + 1;
-        out.push_str(&html[pos..start]);
-        let tag = &html[start..end];
-        if tag.contains("data-frosh-disable-lock") {
-            out.push_str(tag);
-        } else {
-            write_rewritten_img_tag(&mut out, tag, manifest);
+        for attr in tag.attrs() {
+            let is_srcset = attr.name.eq_ignore_ascii_case("srcset");
+            if !is_srcset && !attr.name.eq_ignore_ascii_case("src") {
+                continue;
+            }
+            let Some(value) = name_references(attr.value) else {
+                continue;
+            };
+            let locked = if is_srcset {
+                manifest.asset_srcset(&value)
+            } else {
+                manifest.asset(&value)
+            };
+            if locked == value || !locked.contains("__frosh=") {
+                continue;
+            }
+            let end = attr.value_start + attr.value.len();
+            let out = edits.replace(attr.value_start..end);
+            let quote = if attr.is_quoted { "" } else { "\"" };
+            for part in [quote, &locked, quote] {
+                out.push_str(part);
+            }
         }
-        pos = end;
     }
-    out.push_str(&html[pos..]);
-    out
+    edits.finish()
 }
 
 #[cfg(test)]
@@ -390,6 +377,68 @@ mod tests {
                 return Err(format!(
                     "expected cleared manifest after panic, got {cleared_after_outer_panic}"
                 ));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:ssr.html-scanning/test]
+    #[test]
+    fn img_locks_only_change_image_elements() -> Result<(), String> {
+        struct Report {
+            images: Vec<(String, &'static str)>,
+        }
+
+        fn produce() -> Report {
+            const UNCHANGED: [&str; 8] = [
+                "<img src=/a.png data-frosh-disable-lock>",
+                "<img src=\"/a.png?q=&#233;#f\">",
+                "<img srcset=\"https://cdn.example/w_1,h_2/b.png 1x\">",
+                "<script>s = '<img src=\"/a.png\">'</script>",
+                "<style>/* <img src=\"/a.png\"> */</style>",
+                "<!-- <img src=\"/a.png\"> -->",
+                "<p title='<img src=\"/a.png\">'>",
+                "<img alt=' src=\"/a.png\"'>",
+            ];
+            const LOCKED: [(&str, &str); 5] = [
+                (
+                    "<img alt=\"1 > 0\" src=\"/a.png\">",
+                    "<img alt=\"1 > 0\" src=\"/a.png?__frosh=h\">",
+                ),
+                (
+                    "<IMG SRC='/a.png' srcset='/a.png 2x'>",
+                    "<IMG SRC='/a.png?__frosh=h' srcset='/a.png?__frosh=h 2x'>",
+                ),
+                (
+                    "<img src=/a.png srcset=/a.png,/b.png>",
+                    "<img src=\"/a.png?__frosh=h\" srcset=\"/a.png?__frosh=h, /b.png\">",
+                ),
+                (
+                    "<img src=\"/a.png?w=1&#38;h=2#f\">",
+                    "<img src=\"/a.png?w=1&amp;h=2&__frosh=h#f\">",
+                ),
+                (
+                    "<img alt=\"no data-frosh-disable-lock\" src=\"/a.png\">",
+                    "<img alt=\"no data-frosh-disable-lock\" src=\"/a.png?__frosh=h\">",
+                ),
+            ];
+            let mut manifest = AssetManifest::default();
+            manifest.insert("/a.png", "h");
+            let images = LOCKED
+                .into_iter()
+                .chain(UNCHANGED.map(|html| (html, html)))
+                .map(|(html, expected)| (super::rewrite_img_locks(html, &manifest), expected))
+                .collect();
+            Report { images }
+        }
+
+        fn assert_report(Report { images }: Report) -> Result<(), String> {
+            for (found, expected) in images {
+                if found != expected {
+                    return Err(format!("expected {expected}\n     got {found}"));
+                }
             }
             Ok(())
         }

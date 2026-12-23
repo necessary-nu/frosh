@@ -333,6 +333,27 @@ pub fn build_kitchen_sink_app(
                 }
             })
         })
+        .get("/quoted-markup", |ctx| async move {
+            let link = concat!(
+                "<a href=\"/quoted-markup\" title=\"a > b <img src=/none>\">Here</a>",
+                "<style>/* <template data-frosh-head=\"true\"><title>No</title></template> */</style>",
+            );
+            let options = RenderOptions::default().route_config(RouteConfig {
+                skip_app_wrapper: true,
+                skip_inherited_layouts: true,
+            });
+            ctx.render_with(
+                rsx! {
+                    Document { lang: "en",
+                        body {
+                            header { dangerous_inner_html: link }
+                            Head { title { "Quoted" } }
+                        }
+                    }
+                },
+                options,
+            )
+        })
         .get("/redirect-check", |ctx| async move {
             ctx.redirect("//evil.example/bounce", StatusCode::FOUND)
         })
@@ -553,6 +574,34 @@ mod tests {
                 .ok_or("the navigation never arrived")?;
             if shell.contains("f-client-nav") || !boundary.contains("f-client-nav") {
                 return Err(format!("the navigation is not in the boundary: {nav}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    #[tokio::test]
+    async fn quoted_markup_page_keeps_its_text() -> Result<(), String> {
+        struct Report {
+            page: String,
+        }
+
+        async fn produce() -> Report {
+            let client = build_kitchen_sink_app(Path::new("static"), None, None).test_client();
+            let response = client.get("/quoted-markup").send().await;
+            Report {
+                page: response.0.into_body().into_string().await.unwrap(),
+            }
+        }
+
+        fn assert_report(Report { page }: Report) -> Result<(), String> {
+            let start = "<!DOCTYPE html><html lang=\"en\"><head><title>Quoted</title></head><body>";
+            if !page.starts_with(start) {
+                return Err(format!("the page needs a head of its own: {page}"));
+            }
+            if !page.contains("title=\"a > b <img src=/none>\" data-current=\"true\"") {
+                return Err(format!("the link's title was cut: {page}"));
             }
             Ok(())
         }

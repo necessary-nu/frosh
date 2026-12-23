@@ -1,5 +1,7 @@
 use std::borrow::Cow;
 
+use frosh_core::html_scan::{Edits, Token, Tokens};
+
 fn normalize_pathname(path: &str) -> Cow<'_, str> {
     let without_frag = path.split('#').next().unwrap_or("");
     let without_query = without_frag.split('?').next().unwrap_or("");
@@ -27,24 +29,6 @@ fn is_local_href(href: &str) -> bool {
         && !href.starts_with("javascript:")
 }
 
-fn extract_href(tag: &str) -> Option<&str> {
-    let needle = "href=\"";
-    let bytes = tag.as_bytes();
-    let mut pos = 0;
-    while let Some(rel) = tag[pos..].find(needle) {
-        let abs = pos + rel;
-        let boundary_ok = abs == 0 || bytes[abs - 1].is_ascii_whitespace();
-        if !boundary_ok {
-            pos = abs + needle.len();
-            continue;
-        }
-        let val_start = abs + needle.len();
-        let rel_end = tag[val_start..].find('"')?;
-        return Some(&tag[val_start..val_start + rel_end]);
-    }
-    None
-}
-
 fn is_ancestor(link_path: &str, current_path: &str) -> bool {
     if link_path == current_path {
         return false;
@@ -57,104 +41,54 @@ fn is_ancestor(link_path: &str, current_path: &str) -> bool {
         .is_some_and(|rest| rest.starts_with('/'))
 }
 
-fn write_tag_with_attrs(out: &mut String, tag: &str, attrs: &[&str]) {
-    if let Some(prefix) = tag.strip_suffix("/>") {
-        out.push_str(prefix);
-        for attr in attrs {
-            out.push_str(attr);
-        }
-        out.push_str("/>");
-    } else if let Some(prefix) = tag.strip_suffix('>') {
-        out.push_str(prefix);
-        for attr in attrs {
-            out.push_str(attr);
-        }
-        out.push('>');
-    } else {
-        out.push_str(tag);
-    }
-}
-
 // [spec:frosh:req:partials.indicator-and-active-links]
 // [spec:frosh:req:partials.ancestor-aria-current]
 pub fn mark_active_links(html: &str, current_path: &str) -> String {
-    if !html.contains("<a") {
-        return html.to_owned();
-    }
-    mark_active_links_inner(html, current_path)
+    write_link_marks(html, current_path).unwrap_or_else(|| html.to_owned())
 }
 
 pub fn mark_active_links_owned(html: String, current_path: &str) -> String {
-    if !html.contains("<a") {
+    if !html.contains("<a") && !html.contains("<A") {
         return html;
     }
-    mark_active_links_inner(&html, current_path)
+    write_link_marks(&html, current_path).unwrap_or(html)
 }
 
-fn mark_active_links_inner(html: &str, current_path: &str) -> String {
+// [spec:frosh:req:ssr.html-scanning]
+fn write_link_marks(html: &str, current_path: &str) -> Option<String> {
     let current = normalize_pathname(current_path);
-    let mut out = String::with_capacity(html.len() + 64);
-    let mut pos = 0;
-
-    while let Some(rel_start) = html[pos..].find("<a") {
-        let start = pos + rel_start;
-        let after = start + 2;
-        let valid_tag = html
-            .as_bytes()
-            .get(after)
-            .is_some_and(|b| b.is_ascii_whitespace() || *b == b'>');
-        if !valid_tag {
-            out.push_str(&html[pos..after]);
-            pos = after;
+    let mut edits = Edits::new(html);
+    for token in Tokens::new(html) {
+        let Token::Open(tag) = token else {
+            continue;
+        };
+        if !tag.is("a") {
             continue;
         }
-        let Some(rel_end) = html[start..].find('>') else {
-            break;
+        let Some(href) = tag.attr("href").map(|attr| attr.value) else {
+            continue;
         };
-        let end = start + rel_end + 1;
-        out.push_str(&html[pos..start]);
-        let tag = &html[start..end];
-
-        if let Some(href) = extract_href(tag)
-            && is_local_href(href)
-        {
-            let target = normalize_pathname(href);
-            if target == current {
-                let mut attrs = ["", ""];
-                let mut n = 0;
-                if !tag.contains("data-current=") {
-                    attrs[n] = " data-current=\"true\"";
-                    n += 1;
-                }
-                if !tag.contains("aria-current=") {
-                    attrs[n] = " aria-current=\"page\"";
-                    n += 1;
-                }
-                write_tag_with_attrs(&mut out, tag, &attrs[..n]);
-            } else if is_ancestor(&target, &current) {
-                let mut attrs = ["", ""];
-                let mut n = 0;
-                if !tag.contains("data-ancestor=") {
-                    attrs[n] = " data-ancestor=\"true\"";
-                    n += 1;
-                }
-                if !tag.contains("aria-current=") {
-                    attrs[n] = " aria-current=\"true\"";
-                    n += 1;
-                }
-                write_tag_with_attrs(&mut out, tag, &attrs[..n]);
-            } else {
-                out.push_str(tag);
-            }
-        } else {
-            out.push_str(tag);
+        if !is_local_href(href) {
+            continue;
         }
-
-        pos = end;
+        let target = normalize_pathname(href);
+        let marks = if target == current {
+            [("data-current", "true"), ("aria-current", "page")]
+        } else if is_ancestor(&target, &current) {
+            [("data-ancestor", "true"), ("aria-current", "true")]
+        } else {
+            continue;
+        };
+        for (name, value) in marks {
+            if tag.attr(name).is_none() {
+                let out = edits.replace(tag.attrs_end..tag.attrs_end);
+                for part in [" ", name, "=\"", value, "\""] {
+                    out.push_str(part);
+                }
+            }
+        }
     }
-
-    out.push_str(&html[pos..]);
-    out
+    edits.finish()
 }
 
 #[cfg(test)]
@@ -198,5 +132,63 @@ mod tests {
         ));
         assert!(html.contains("<a href=\"/blog/other\">Other</a>"));
         assert!(html.contains("<a href=\"https://external.example/blog/rust-ssr\">Ext</a>"));
+    }
+
+    // [spec:frosh:req:ssr.html-scanning/test]
+    #[test]
+    fn active_links_keep_quoted_and_raw_text_inert() -> Result<(), String> {
+        struct Report {
+            links: Vec<(String, String)>,
+        }
+
+        fn produce() -> Report {
+            const TEXT: [&str; 6] = [
+                "<script>s = '<a href=\"/x\">'</script>",
+                "<!-- <a href=\"/x\"> -->",
+                "<textarea><a href=\"/x\"></textarea>",
+                "<p title='<a href=\"/x\">'>",
+                "<a data-href=\"/x\">X</a><abbr href=\"/x\">",
+                "<a href=\"/x\"",
+            ];
+            const LINKS: [(&str, &str); 6] = [
+                (
+                    "<a href=\"/x\" title=\"a > b <img src=q onerror=alert(1)>\">X</a>",
+                    "<a href=\"/x\" title=\"a > b <img src=q onerror=alert(1)>\"@>X</a>",
+                ),
+                (
+                    "<A title='href=\"/no\"' HREF='/x' download >X</A>",
+                    "<A title='href=\"/no\"' HREF='/x' download@ >X</A>",
+                ),
+                ("<a href=/x/>X</a>", "<a href=/x/@>X</a>"),
+                ("<a href=\"/x\"/>", "<a href=\"/x\"@/>"),
+                ("<a href=/x title=>X</a>", "<a href=/x@ title=>X</a>"),
+                (
+                    "<a href=\"/x\" title=\"aria-current=\" data-current=no>X</a>",
+                    "<a href=\"/x\" title=\"aria-current=\" data-current=no aria-current=\"page\">X</a>",
+                ),
+            ];
+            let links = LINKS
+                .into_iter()
+                .chain(TEXT.map(|html| (html, html)))
+                .map(|(html, expected)| {
+                    (
+                        super::mark_active_links(html, "/x"),
+                        expected.replace('@', " data-current=\"true\" aria-current=\"page\""),
+                    )
+                })
+                .collect();
+            Report { links }
+        }
+
+        fn assert_report(Report { links }: Report) -> Result<(), String> {
+            for (found, expected) in links {
+                if found != expected {
+                    return Err(format!("expected {expected}\n     got {found}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 }

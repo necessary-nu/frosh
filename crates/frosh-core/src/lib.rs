@@ -1,5 +1,6 @@
 pub mod document;
 pub mod head;
+pub mod html_scan;
 pub mod island;
 pub mod js_island;
 pub mod lifecycle;

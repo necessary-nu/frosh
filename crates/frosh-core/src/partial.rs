@@ -1,6 +1,9 @@
+use std::ops::Range;
 use std::str::FromStr;
 
 use dioxus::prelude::*;
+
+use crate::html_scan::{Edits, Token, Tokens};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PartialMode {
@@ -44,50 +47,53 @@ pub fn Partial(name: String, #[props(default)] mode: PartialMode, children: Elem
     }
 }
 
-const PARTIAL_TPL_COMMON: &str = "<template data-frosh-partial-";
-const OPEN_TPL_PREFIX: &str = "<template data-frosh-partial-open=\"";
-const OPEN_TPL_SUFFIX: &str = "\"></template>";
-const CLOSE_TPL: &str = "<template data-frosh-partial-close=\"1\"></template>";
+const OPEN_MARKER: &str = "data-frosh-partial-open";
+const CLOSE_MARKER: &str = "data-frosh-partial-close";
 
 // [spec:frosh:syn:partials.marker-format]
 pub fn materialize_partial_markers(html: &str) -> String {
-    if !html.contains(PARTIAL_TPL_COMMON) {
-        return html.to_owned();
-    }
-    materialize_partial_markers_inner(html)
+    write_partial_comments(html).unwrap_or_else(|| html.to_owned())
 }
 
 pub fn materialize_partial_markers_owned(html: String) -> String {
-    if !html.contains(PARTIAL_TPL_COMMON) {
+    if !html.contains("data-frosh-partial-") {
         return html;
     }
-    materialize_partial_markers_inner(&html)
+    write_partial_comments(&html).unwrap_or(html)
 }
 
-fn materialize_partial_markers_inner(html: &str) -> String {
-    let mut out = String::with_capacity(html.len());
-    let mut pos = 0;
-    while let Some(rel) = html[pos..].find(PARTIAL_TPL_COMMON) {
-        let start = pos + rel;
-        out.push_str(&html[pos..start]);
-        let rest = &html[start..];
-        if let Some(after_open) = rest.strip_prefix(OPEN_TPL_PREFIX)
-            && let Some(rel_end) = after_open.find(OPEN_TPL_SUFFIX)
+// [spec:frosh:req:ssr.html-scanning]
+fn write_partial_comments(html: &str) -> Option<String> {
+    let mut edits = Edits::new(html);
+    let mut tokens = Tokens::new(html);
+    while let Some(token) = tokens.next() {
+        let Token::Open(tag) = token else {
+            continue;
+        };
+        if !tag.is("template") {
+            continue;
+        }
+        if let Some(spec) = tag.attr(OPEN_MARKER) {
+            // A `>` could end the comment early and let the rest out as markup.
+            if !spec.value.contains('>')
+                && let Some(range) = tokens.take_if_childless(tag)
+            {
+                let out = edits.replace(range);
+                out.push_str("<!--");
+                out.push_str(OPEN_COMMENT);
+                out.push_str(spec.value);
+                out.push_str("-->");
+            }
+        } else if tag.attr(CLOSE_MARKER).is_some()
+            && let Some(range) = tokens.take_if_childless(tag)
         {
-            out.push_str("<!--frosh-partial:");
-            out.push_str(&after_open[..rel_end]);
+            let out = edits.replace(range);
+            out.push_str("<!--");
+            out.push_str(CLOSE_COMMENT);
             out.push_str("-->");
-            pos = start + OPEN_TPL_PREFIX.len() + rel_end + OPEN_TPL_SUFFIX.len();
-        } else if rest.starts_with(CLOSE_TPL) {
-            out.push_str("<!--/frosh-partial-->");
-            pos = start + CLOSE_TPL.len();
-        } else {
-            out.push_str(PARTIAL_TPL_COMMON);
-            pos = start + PARTIAL_TPL_COMMON.len();
         }
     }
-    out.push_str(&html[pos..]);
-    out
+    edits.finish()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -98,82 +104,62 @@ pub struct PartialRegion {
     pub raw_html: String,
 }
 
-const COMMENT_OPEN_PREFIX: &str = "<!--frosh-partial:";
-const COMMENT_CLOSE: &str = "<!--/frosh-partial-->";
+const OPEN_COMMENT: &str = "frosh-partial:";
+const CLOSE_COMMENT: &str = "/frosh-partial";
+
+struct OpenRegion<'a> {
+    name: &'a str,
+    mode: PartialMode,
+    span: Range<usize>,
+    open_inside: usize,
+}
 
 // [spec:frosh:syn:partials.marker-format]
+// [spec:frosh:req:ssr.html-scanning]
 pub fn parse_partial_regions(html: &str) -> Result<Vec<PartialRegion>, String> {
     let mut regions = Vec::new();
-    let mut pos = 0;
-
-    while pos < html.len() {
-        let next_open = html[pos..].find(COMMENT_OPEN_PREFIX).map(|i| pos + i);
-        let next_close = html[pos..].find(COMMENT_CLOSE).map(|i| pos + i);
-
-        match (next_open, next_close) {
-            (None, None) => break,
-            (None, Some(_)) => return Err("unexpected closing <!--/frosh-partial-->".to_owned()),
-            (Some(o), Some(c)) if c < o => {
-                return Err("unexpected closing <!--/frosh-partial--> before open".to_owned());
+    let mut open: Option<OpenRegion<'_>> = None;
+    for token in Tokens::new(html) {
+        let Token::Comment { text, span } = token else {
+            continue;
+        };
+        if let Some(spec) = text.strip_prefix(OPEN_COMMENT) {
+            if let Some(region) = &mut open {
+                region.open_inside += 1;
+                continue;
             }
-            (Some(open_start), _) => {
-                let spec_start = open_start + COMMENT_OPEN_PREFIX.len();
-                let Some(rel_gt) = html[spec_start..].find("-->") else {
-                    return Err("unterminated <!--frosh-partial: comment".to_owned());
-                };
-                let spec = &html[spec_start..spec_start + rel_gt];
-                let Some((name, mode_str)) = spec.split_once(':') else {
-                    return Err(format!("malformed partial header `{spec}`"));
-                };
-                if name.is_empty() {
-                    return Err("empty partial name".to_owned());
+            let Some((name, mode)) = spec.split_once(':') else {
+                return Err(format!("malformed partial header `{spec}`"));
+            };
+            if name.is_empty() {
+                return Err("empty partial name".to_owned());
+            }
+            open = Some(OpenRegion {
+                name,
+                mode: PartialMode::from_str(mode)?,
+                span,
+                open_inside: 0,
+            });
+        } else if text == CLOSE_COMMENT {
+            match open.take() {
+                None => return Err(format!("unexpected closing <!--{CLOSE_COMMENT}-->")),
+                Some(mut region) if region.open_inside > 0 => {
+                    region.open_inside -= 1;
+                    open = Some(region);
                 }
-                let mode = PartialMode::from_str(mode_str)?;
-                let inner_start = spec_start + rel_gt + 3;
-
-                let mut depth = 1usize;
-                let mut scan = inner_start;
-                let mut close_start = None;
-                while depth > 0 && scan < html.len() {
-                    let o = html[scan..].find(COMMENT_OPEN_PREFIX).map(|i| scan + i);
-                    let c = html[scan..].find(COMMENT_CLOSE).map(|i| scan + i);
-                    match (o, c) {
-                        (Some(oi), Some(ci)) if oi < ci => {
-                            let Some(end_o) = html[oi..].find("-->") else {
-                                return Err("unterminated nested partial open".to_owned());
-                            };
-                            depth += 1;
-                            scan = oi + end_o + 3;
-                        }
-                        (_, Some(ci)) => {
-                            depth -= 1;
-                            if depth == 0 {
-                                close_start = Some(ci);
-                            }
-                            scan = ci + COMMENT_CLOSE.len();
-                        }
-                        (_, None) => {
-                            return Err(format!("unclosed partial `{name}`"));
-                        }
-                    }
-                }
-
-                let Some(close_idx) = close_start else {
-                    return Err(format!("unclosed partial `{name}`"));
-                };
-                let raw_end = close_idx + COMMENT_CLOSE.len();
-                regions.push(PartialRegion {
-                    name: name.to_owned(),
-                    mode,
-                    inner_html: html[inner_start..close_idx].to_owned(),
-                    raw_html: html[open_start..raw_end].to_owned(),
-                });
-                pos = raw_end;
+                Some(region) => regions.push(PartialRegion {
+                    name: region.name.to_owned(),
+                    mode: region.mode,
+                    inner_html: html[region.span.end..span.start].to_owned(),
+                    raw_html: html[region.span.start..span.end].to_owned(),
+                }),
             }
         }
     }
-
-    Ok(regions)
+    match open {
+        Some(region) => Err(format!("unclosed partial `{}`", region.name)),
+        None => Ok(regions),
+    }
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -237,5 +223,44 @@ mod tests {
                 "expected err for {bad}"
             );
         }
+    }
+
+    // [spec:frosh:req:ssr.html-scanning/test]
+    #[test]
+    fn partial_markers_are_only_read_from_markup() -> Result<(), String> {
+        struct Report {
+            pages: Vec<(String, &'static str)>,
+        }
+
+        fn produce() -> Report {
+            let mut pages = [
+                "<!-- <template data-frosh-partial-close=\"1\"></template> -->",
+                "<textarea><template data-frosh-partial-close=\"1\"></template></textarea>",
+                "<template data-frosh-partial-open=\"--><img src=x onerror=alert(1)>\"></template>",
+                "<template data-frosh-partial-open=\"a:replace\"><p>kept</p></template>",
+            ]
+            .map(|html| (materialize_partial_markers(html), html))
+            .to_vec();
+            let regions = parse_partial_regions(concat!(
+                "<script>'<!--/frosh-partial-->'</script>",
+                "<!--frosh-partial:a:replace--><p title='<!--/frosh-partial-->'>x</p><!--/frosh-partial-->",
+            ));
+            pages.push((
+                regions.map_or_else(|err| err, |mut regions| regions.remove(0).inner_html),
+                "<p title='<!--/frosh-partial-->'>x</p>",
+            ));
+            Report { pages }
+        }
+
+        fn assert_report(Report { pages }: Report) -> Result<(), String> {
+            for (found, expected) in pages {
+                if found != expected {
+                    return Err(format!("expected {expected}\n     got {found}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 }

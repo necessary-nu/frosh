@@ -5,6 +5,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
 use dioxus::prelude::*;
+use frosh_core::html_scan::shell_ends;
 use frosh_core::island::{CollectedRender, FroshPageState, IslandIds, collect_islands};
 use poem::{Body, Response};
 use tokio::sync::mpsc;
@@ -15,8 +16,8 @@ use crate::fingerprint::{AssetManifest, with_asset_manifest};
 use crate::layout::LayoutChain;
 use crate::ssr::{
     PreparedClientBoot, RenderOptions, ScriptTiming, compose_page, filter_state_to_html,
-    html_response, render_element, render_page_fragment, render_page_with_assets,
-    render_partial_html, resolve_client_boot, suspended_response,
+    html_response, opts_into_client_nav, render_element, render_page_fragment,
+    render_page_with_assets, render_partial_html, resolve_client_boot, suspended_response,
 };
 
 type BoundaryFuture = Pin<Box<dyn Future<Output = Element> + Send>>;
@@ -179,7 +180,7 @@ fn extend_state(page: &mut FroshPageState, part: FroshPageState) {
 }
 
 fn split_before_body_close(mut html: String) -> (String, String) {
-    if let Some(pos) = html.rfind("</body>") {
+    if let Some(pos) = shell_ends(&html).body {
         let tail = html.split_off(pos);
         (html, tail)
     } else {
@@ -281,7 +282,7 @@ async fn send_streamed_page(
         let Some((id, rendered)) = rendered else {
             break;
         };
-        let installs_client_nav = !has_client_nav && rendered.html.contains("f-client-nav");
+        let installs_client_nav = !has_client_nav && opts_into_client_nav(&rendered.html);
         has_client_nav |= installs_client_nav;
         // Islands in a slot that was built with the shell are in its state only.
         let mut state = filter_state_to_html(&rendered.html, &shell_state);
@@ -1032,5 +1033,45 @@ mod tests {
         }
 
         assert_report(produce())
+    }
+
+    // [spec:frosh:req:ssr.html-scanning/test]
+    #[tokio::test]
+    async fn streamed_text_is_never_read_as_markup() -> Result<(), String> {
+        struct Report {
+            page: String,
+        }
+
+        async fn produce() -> Report {
+            let mut manifest = crate::AssetManifest::default();
+            manifest.insert("/_frosh/runtime.js", "rt");
+            let client = App::<()>::new()
+                .asset_manifest(manifest)
+                .app_wrapper(|inner| format!("<body>{inner}</BODY><!-- </body> -->"))
+                .get("/", |ctx| async move {
+                    ctx.render_stream(|suspense| {
+                        suspense.boundary(rsx! { "wait" }, async {
+                            rsx! { p { "f-client-nav" } }
+                        })
+                    })
+                })
+                .test_client();
+            let response = client.get("/").send().await;
+            Report {
+                page: response.0.into_body().into_string().await.unwrap(),
+            }
+        }
+
+        fn assert_report(Report { page }: Report) -> Result<(), String> {
+            if !page.ends_with("</script></BODY><!-- </body> -->") {
+                return Err(format!("the boundary is outside the body: {page}"));
+            }
+            if page.contains("runtime.js") {
+                return Err(format!("prose loaded the runtime: {page}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
     }
 }

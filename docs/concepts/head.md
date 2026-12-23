@@ -37,6 +37,8 @@ When `_app.rs`, layouts, and pages all emit `<Head>` tags, **later (innermost) t
 
 All other `<Head>` tags (such as multiple stylesheets or preload hints) are preserved in order.
 
+The tags go into the page's own `<head>`. If the page has none, Frosh adds one after the `<html>` tag.
+
 ## Client-Side `<Head>` in Islands & Partials
 
 - **Partials:** When a `<Partial>` navigation returns new `<Head>` elements, the client runtime applies the exact same deduplication rules to `document.head` live.

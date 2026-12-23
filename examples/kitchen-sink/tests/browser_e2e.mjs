@@ -209,6 +209,33 @@ try {
     "row-alpha",
   );
 
+  // 4b. Text that looks like markup stays text, and <Head> finds its place without a <head>
+  assert.deepEqual(
+    await cdp.eval(`(async () => {
+      const frame = document.createElement('iframe');
+      frame.src = '/quoted-markup';
+      await new Promise((loaded) => { frame.onload = loaded; document.body.append(frame); });
+      const page = frame.contentDocument;
+      const link = page.querySelector('header a');
+      const seen = {
+        images: page.images.length,
+        title: link.title,
+        current: link.getAttribute('aria-current'),
+        head: page.head.innerHTML,
+        mode: page.compatMode,
+      };
+      frame.remove();
+      return seen;
+    })()`),
+    {
+      images: 0,
+      title: "a > b <img src=/none>",
+      current: "page",
+      head: "<title>Quoted</title>",
+      mode: "CSS1Compat",
+    },
+  );
+
   // 5. f-client-nav + f-partial live swap without full page reload + partial island hydration
   await cdp.eval(`window.__froshNoReload = true`);
   await cdp.eval(`document.querySelector('#load-partial').click()`);

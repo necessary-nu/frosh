@@ -128,7 +128,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:islands.signal-references/test]
+    // [spec:frosh:req:islands.signal-references+1/test]
     #[test]
     fn comment_thread_shows_a_look_alike_as_data() -> Result<(), String> {
         struct Report {

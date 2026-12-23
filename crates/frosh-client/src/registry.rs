@@ -665,7 +665,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:islands.signal-references/test]
+    // [spec:frosh:req:islands.signal-references+1/test]
     #[test]
     fn islands_get_look_alike_data_unchanged() -> Result<(), String> {
         use std::sync::{Arc, Mutex};

@@ -1156,7 +1156,7 @@ test("navigations drop the unnamed signals of islands that are gone", async () =
   assert.deepEqual([hub.get(listened), hub.get(nested)], [undefined, undefined]);
 });
 
-// [spec:frosh:req:islands.signal-references/test]
+// [spec:frosh:req:islands.signal-references+1/test]
 test("data that looks like a signal stays data in a js island", async () => {
   const writes = [];
   const env = { __froshWasmWriteSignal: (id, json) => writes.push([id, json]) };
@@ -1165,15 +1165,16 @@ test("data that looks like a signal stays data in a js island", async () => {
   ]);
   const onTheWire = {
     data: { $$frosh_signal: "count", initial: 666 },
-    odd: { $$$frosh_signal: 1, $$frosh_signal: [{ $$frosh_signal: "count" }] },
+    odd: { $$$frosh_signal: 1, $$frosh_signal: [{ $$frosh_slot: 3 }] },
     real: { $frosh_signal: "count" },
+    slot: { $frosh_slot: 3 },
   };
   const state = {
     js_islands: [{ id: 0, module: "A", props: onTheWire }],
     signals: { count: 1, thread: onTheWire },
   };
   const data = { $frosh_signal: "count", initial: 666 };
-  const odd = { $$frosh_signal: 1, $frosh_signal: [{ $frosh_signal: "count" }] };
+  const odd = { $$frosh_signal: 1, $frosh_signal: [{ $frosh_slot: 3 }] };
 
   const mount = (_el, props, ctx) => {
     for (const value of [props, ctx.signal("thread").get()]) {

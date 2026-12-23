@@ -684,7 +684,7 @@ mod tests {
         assert_report(produce().await)
     }
 
-    // [spec:frosh:req:islands.signal-references/test]
+    // [spec:frosh:req:islands.signal-references+1/test]
     #[tokio::test]
     async fn a_comment_cannot_take_over_a_signal() -> Result<(), String> {
         struct Report {

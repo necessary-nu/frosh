@@ -115,12 +115,12 @@
 > response they belong to, so that no request can read or change a value of
 > another.
 
-> [spec:frosh:req:islands.signal-references]
-> Only `IslandSignal` makes a signal. All other JSON in island props and in
-> signal values MUST reach Rust and JS islands unchanged and MUST NOT name or
-> change a signal, whatever its keys are, because it can come from another
-> visitor. The page MUST NOT contain anything that makes data pass for a
-> signal in another response.
+> [spec:frosh:req:islands.signal-references+1]
+> Only `IslandSignal` makes a signal, and only `Slot` a slot. All other JSON in
+> island props and in signal values MUST reach Rust and JS islands unchanged
+> and MUST NOT name or change either, whatever its keys are, because it can
+> come from another visitor. The page MUST NOT contain anything that makes
+> data pass for one in another response.
 
 > [spec:frosh:req:islands.unnamed-signals]
 > Each signal made with `IslandSignal::new` MUST get an identifier that no

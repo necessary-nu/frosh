@@ -9,17 +9,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use dioxus::prelude::*;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde_json::{Map, Value};
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::head::extract_head_templates;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::island::{CollectedRender, collect_islands, register_slot, render_element};
-
-#[derive(Serialize, Deserialize)]
-struct SlotWireRef {
-    #[serde(rename = "$frosh_slot")]
-    id: usize,
-}
+use crate::signal_ref::{SLOT_KEY, SlotRef, genuine};
 
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug)]
@@ -149,14 +145,19 @@ impl Slot {
 
 impl Serialize for Slot {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        SlotWireRef { id: self.id() }.serialize(serializer)
+        SlotRef::new(self.id()).serialize(serializer)
     }
 }
 
 impl<'de> Deserialize<'de> for Slot {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let wire = SlotWireRef::deserialize(deserializer)?;
-        Ok(Self::placeholder(wire.id))
+        let fields = Map::<String, Value>::deserialize(deserializer)?;
+        match genuine(&fields, SLOT_KEY).and_then(Value::as_u64) {
+            Some(id) => Ok(Self::placeholder(id as usize)),
+            None => Err(serde::de::Error::custom(
+                "expected a slot that `Slot` made, and got other data",
+            )),
+        }
     }
 }
 
@@ -247,6 +248,7 @@ mod tests {
     use std::collections::HashSet;
 
     use dioxus::prelude::*;
+    use serde::{Deserialize, Serialize};
     use serde_json::{Value, json};
 
     use super::{Slot, SlotView, SlotViewProps};
@@ -305,6 +307,7 @@ mod tests {
                 dioxus_ssr::render(&view)
             });
             let decoded: Slot = serde_json::from_value(wire.clone()).unwrap();
+            crate::signal_ref::remove_marks(&mut wire);
             Report {
                 wire,
                 decoded_as_sent: decoded.eq(&Slot::placeholder(0)),
@@ -578,6 +581,76 @@ mod tests {
         fn assert_report(Report { renders }: Report) -> Result<(), String> {
             if renders != [(2, 4, 2), (2, 4, 2)] {
                 return Err(format!("(islands, slots, uses) per render: {renders:?}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:islands.signal-references+1/test]
+    #[test]
+    fn data_that_looks_like_a_slot_stays_data() -> Result<(), String> {
+        struct Report {
+            before: Value,
+            after: Vec<Value>,
+            slots: Value,
+            forged: Result<Slot, String>,
+        }
+
+        fn produce() -> Report {
+            let data = json!({ "$frosh_slot": 0, "deep": [{ "$$frosh_slot": 1 }] });
+            let island = |slot: Slot, data: &Value| {
+                let body = slot.serialize(serde_json::value::Serializer).unwrap();
+                let wire = json!({ "body": body, "data": data });
+                render_island_boundary("Shell", None, None, wire, (), |_: ()| rsx! {})
+            };
+            let page = collect_islands(|| {
+                let first = Slot::from_element(rsx! { p { "first" } });
+                let inner = collect_islands(|| {
+                    let deep = Slot::from_element(rsx! { p { "deep" } });
+                    dioxus_ssr::render_element(island(deep, &data))
+                });
+                let second = Slot::from_content(inner);
+                let first = island(first, &data);
+                let second = island(second, &data);
+                dioxus_ssr::render_element(rsx! { {first} {second} })
+            });
+            let props = page.state.islands.into_iter().map(|island| island.props);
+            let props: Vec<Value> = props.collect();
+            let slots = props
+                .iter()
+                .map(|props| props["body"]["$frosh_slot"].clone());
+            Report {
+                slots: slots.collect(),
+                after: props
+                    .into_iter()
+                    .map(|mut props| {
+                        crate::signal_ref::from_wire(&mut props);
+                        props["data"].take()
+                    })
+                    .collect(),
+                forged: Slot::deserialize(data.clone()).map_err(|err| err.to_string()),
+                before: data,
+            }
+        }
+
+        fn assert_report(
+            Report {
+                before,
+                after,
+                slots,
+                forged,
+            }: Report,
+        ) -> Result<(), String> {
+            if after.len() != 3 || after.iter().any(|data| *data != before) {
+                return Err(format!("the data changed on its way: {after:?}"));
+            }
+            if slots != json!([0, 1, 2]) {
+                return Err(format!("the islands lost their slots: {slots}"));
+            }
+            if let Ok(slot) = forged {
+                return Err(format!("plain JSON became a slot: {slot:?}"));
             }
             Ok(())
         }

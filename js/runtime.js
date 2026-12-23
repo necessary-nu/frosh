@@ -507,15 +507,16 @@ export function applyPartialResponse(doc, html, options = {}, { isFragment = fal
   return parsed;
 }
 
-const REF_KEY_RE = /^\$+frosh_signal$/;
+const REF_KEY_RE = /^\$+frosh_(?:signal|slot)$/;
 
-// JSON cannot make one, so data that looks like a signal is not taken for one.
+// JSON cannot make these, so data that looks like one is not taken for one.
 class SignalRef {}
+class SlotRef {}
 
-// In page state and in messages from WASM, `$frosh_signal` is always a signal,
-// and other data with such a key has one more `$` on it. Never read a value
-// twice: the second pass would take that data for a signal.
-// [spec:frosh:req:islands.signal-references]
+// In page state and in messages from WASM, `$frosh_signal` is always a signal
+// and `$frosh_slot` a slot. Other data with such a key has one more `$` on it.
+// Never read a value twice: the second pass would take that data for a signal.
+// [spec:frosh:req:islands.signal-references+1]
 function fromWire(value) {
   if (Array.isArray(value)) return value.map(fromWire);
   if (!value || typeof value !== "object") return value;
@@ -524,6 +525,7 @@ function fromWire(value) {
     if ("initial" in ref) ref.initial = fromWire(ref.initial);
     return ref;
   }
+  if (Object.hasOwn(value, "$frosh_slot")) return Object.assign(new SlotRef(), value);
   const fields = [];
   for (const [key, field] of Object.entries(value)) {
     fields.push([REF_KEY_RE.test(key) ? key.slice(1) : key, fromWire(field)]);
@@ -534,7 +536,7 @@ function fromWire(value) {
 function toWire(value) {
   const wire = JSON.stringify(value, (_key, item) => {
     const isObject = item && typeof item === "object" && !Array.isArray(item);
-    if (!isObject || item instanceof SignalRef) return item;
+    if (!isObject || item instanceof SignalRef || item instanceof SlotRef) return item;
     const fields = Object.entries(item);
     for (const field of fields) {
       if (REF_KEY_RE.test(field[0])) field[0] = `$${field[0]}`;

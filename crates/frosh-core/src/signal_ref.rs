@@ -1,9 +1,9 @@
-//! The JSON forms of a signal.
+//! The JSON forms of signals and slots.
 //!
-//! Between the server, WASM and JS, `{"$frosh_signal": id}` is always a signal,
-//! and other data with such a key carries one more `$` on it. Inside a process
-//! an app can put signals and a visitor's data into the same `Value`, so there
-//! a signal has a mark that only this process can make.
+//! Between the server, WASM and JS, `{"$frosh_signal": id}` is always a signal
+//! and `{"$frosh_slot": id}` a slot. Other data with such a key carries one more
+//! `$` on it. Inside a process an app can put them and a visitor's data into the
+//! same `Value`, so there they have a mark that only this process can make.
 
 use std::collections::HashSet;
 use std::hash::{BuildHasher, RandomState};
@@ -12,7 +12,8 @@ use std::sync::{LazyLock, OnceLock};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-const REF_KEY: &str = "$frosh_signal";
+const SIGNAL_KEY: &str = "$frosh_signal";
+pub(crate) const SLOT_KEY: &str = "$frosh_slot";
 pub(crate) const INITIAL_KEY: &str = "initial";
 const MARK_KEY: &str = "$frosh_mark";
 
@@ -28,15 +29,15 @@ pub fn set_browser_key(random: u64) {
 
 /// A mark covers the value, so an app that shows a marked signal to a visitor
 /// has not given them the means to give any signal another value.
-// [spec:frosh:req:islands.signal-references]
-fn make_mark(id: &str, initial: Option<&Value>) -> u64 {
-    PROCESS_KEY.hash_one((BROWSER_KEY.get(), id, initial))
+// [spec:frosh:req:islands.signal-references+1]
+fn make_mark(key: &str, id: &Value, initial: Option<&Value>) -> u64 {
+    PROCESS_KEY.hash_one((BROWSER_KEY.get(), key, id, initial))
 }
 
 #[derive(Serialize)]
 pub(crate) struct SignalRef {
     #[serde(rename = "$frosh_signal")]
-    id: String,
+    id: Value,
     #[serde(skip_serializing_if = "Option::is_none")]
     initial: Option<Value>,
     #[serde(rename = "$frosh_mark")]
@@ -45,19 +46,41 @@ pub(crate) struct SignalRef {
 
 impl SignalRef {
     pub(crate) fn new(id: String, initial: Option<Value>) -> Self {
-        let mark = make_mark(&id, initial.as_ref());
+        let id = Value::from(id);
+        let mark = make_mark(SIGNAL_KEY, &id, initial.as_ref());
         Self { id, initial, mark }
     }
 }
 
-pub(crate) fn genuine_id(fields: &Map<String, Value>) -> Option<&str> {
-    let id = fields.get(REF_KEY)?.as_str()?;
+#[derive(Serialize)]
+pub(crate) struct SlotRef {
+    #[serde(rename = "$frosh_slot")]
+    id: Value,
+    #[serde(rename = "$frosh_mark")]
+    mark: u64,
+}
+
+impl SlotRef {
+    pub(crate) fn new(id: usize) -> Self {
+        let id = Value::from(id);
+        let mark = make_mark(SLOT_KEY, &id, None);
+        Self { id, mark }
+    }
+}
+
+pub(crate) fn genuine<'a>(fields: &'a Map<String, Value>, key: &str) -> Option<&'a Value> {
+    let id = fields.get(key)?;
     let mark = fields.get(MARK_KEY)?.as_u64()?;
-    (mark == make_mark(id, fields.get(INITIAL_KEY))).then_some(id)
+    (mark == make_mark(key, id, fields.get(INITIAL_KEY))).then_some(id)
+}
+
+pub(crate) fn genuine_id(fields: &Map<String, Value>) -> Option<&str> {
+    genuine(fields, SIGNAL_KEY)?.as_str()
 }
 
 fn is_ref_key(key: &str) -> bool {
     key.strip_suffix("frosh_signal")
+        .or_else(|| key.strip_suffix("frosh_slot"))
         .is_some_and(|prefix| !prefix.is_empty() && prefix.bytes().all(|byte| byte == b'$'))
 }
 
@@ -74,7 +97,7 @@ fn rename_ref_keys(fields: &mut Map<String, Value>, rename: impl Fn(&str) -> Str
 /// Turns JSON of this process into what the page and the JS hub read.
 /// `take_initial` gets the value of each signal and returns it if it has to
 /// stay with the reference.
-// [spec:frosh:req:islands.signal-references]
+// [spec:frosh:req:islands.signal-references+1]
 pub(crate) fn to_wire(
     value: &mut Value,
     take_initial: &mut dyn FnMut(&str, Value) -> Option<Value>,
@@ -96,6 +119,10 @@ pub(crate) fn to_wire(
                 }
                 return;
             }
+            if genuine(fields, SLOT_KEY).is_some() {
+                fields.remove(MARK_KEY);
+                return;
+            }
             rename_ref_keys(fields, |key| format!("${key}"));
             for field in fields.values_mut() {
                 to_wire(field, take_initial);
@@ -107,14 +134,17 @@ pub(crate) fn to_wire(
 
 /// Undoes `to_wire`. Never call it on JSON from anywhere else: it trusts every
 /// reference in there.
-// [spec:frosh:req:islands.signal-references]
+// [spec:frosh:req:islands.signal-references+1]
 pub fn from_wire(value: &mut Value) {
     match value {
         Value::Array(items) => items.iter_mut().for_each(from_wire),
         Value::Object(fields) => {
             fields.values_mut().for_each(from_wire);
-            if let Some(Value::String(id)) = fields.get(REF_KEY) {
-                let mark = make_mark(id, fields.get(INITIAL_KEY));
+            let mark = [SIGNAL_KEY, SLOT_KEY].into_iter().find_map(|key| {
+                let id = fields.get(key)?;
+                Some(make_mark(key, id, fields.get(INITIAL_KEY)))
+            });
+            if let Some(mark) = mark {
                 fields.insert(MARK_KEY.to_owned(), mark.into());
             } else {
                 rename_ref_keys(fields, |key| key[1..].to_owned());
@@ -158,7 +188,7 @@ pub fn remove_marks(value: &mut Value) {
     match value {
         Value::Array(items) => items.iter_mut().for_each(remove_marks),
         Value::Object(fields) => {
-            if genuine_id(fields).is_some() {
+            if genuine(fields, SIGNAL_KEY).is_some() || genuine(fields, SLOT_KEY).is_some() {
                 fields.remove(MARK_KEY);
             }
             fields.values_mut().for_each(remove_marks);
@@ -176,7 +206,7 @@ mod tests {
     use crate::IslandSignal;
     use crate::island::{collect_islands, render_island_boundary, render_js_island_boundary};
 
-    // [spec:frosh:req:islands.signal-references/test]
+    // [spec:frosh:req:islands.signal-references+1/test]
     #[test]
     fn data_that_looks_like_a_signal_stays_data() -> Result<(), String> {
         struct Report {
@@ -252,7 +282,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:islands.signal-references/test]
+    // [spec:frosh:req:islands.signal-references+1/test]
     #[test]
     fn marks_bind_a_signal_to_its_value() -> Result<(), String> {
         struct Report {
@@ -270,7 +300,8 @@ mod tests {
             other_id["$frosh_signal"] = json!("admin");
             let [made_here, other_value, other_id] = [made_here, other_value, other_id]
                 .map(|value| genuine_id(value.as_object().unwrap()).is_some());
-            let mut unmarked = json!([IslandSignal::named("user", 1), { "$frosh_mark": 2 }]);
+            let slot = crate::Slot::placeholder(3);
+            let mut unmarked = json!([IslandSignal::named("user", 1), { "$frosh_mark": 2 }, slot]);
             remove_marks(&mut unmarked);
             Report {
                 made_here,
@@ -294,9 +325,9 @@ mod tests {
             if other_value || other_id {
                 return Err(format!("a mark was reused: {other_value} {other_id}"));
             }
-            let expected = json!([{ "$frosh_signal": "user", "initial": 1 }, { "$frosh_mark": 2 }]);
-            if unmarked != expected {
-                return Err(format!("only the signal's mark must go: {unmarked}"));
+            let signal = json!({ "$frosh_signal": "user", "initial": 1 });
+            if unmarked != json!([signal, { "$frosh_mark": 2 }, { "$frosh_slot": 3 }]) {
+                return Err(format!("only the marks made here must go: {unmarked}"));
             }
             Ok(())
         }

@@ -369,7 +369,7 @@ mod tests {
     use crate::island::FroshPageState;
     use crate::{IslandLifecycle, IslandSignal};
 
-    // [spec:frosh:req:islands.signal-references/test]
+    // [spec:frosh:req:islands.signal-references+1/test]
     #[test]
     fn both_hubs_agree_on_what_is_a_signal() -> Result<(), String> {
         #[derive(Clone, PartialEq, Serialize, Deserialize)]

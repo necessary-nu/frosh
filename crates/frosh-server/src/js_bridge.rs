@@ -904,7 +904,7 @@ export function crash() {
         root
     }
 
-    // [spec:frosh:req:islands.signal-references/test]
+    // [spec:frosh:req:islands.signal-references+1/test]
     #[tokio::test]
     async fn the_js_worker_never_sees_signal_marks() -> Result<(), String> {
         struct Report {

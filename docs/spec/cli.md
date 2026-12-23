@@ -54,6 +54,21 @@
 > was not written. A relative `--frosh-path` MUST be resolved against the
 > directory `frosh init` was invoked from.
 
+> [spec:frosh:req:cli.init-pinned-source]
+> `frosh init` MUST write frosh dependencies that name one fixed source,
+> never a moving branch: the commit the CLI was built from and the
+> repository it was fetched from. It MUST NOT write a commit that the new
+> app may be unable to fetch. A CLI built from a checkout that has local
+> edits, or whose commit is not on a branch of the public repository, MUST
+> write path dependencies on that checkout and say so. When there is
+> neither a published commit nor such a checkout, `frosh init` MUST write
+> nothing and ask for `--frosh-path`.
+
+> [spec:frosh:req:cli.init-loopback]
+> A scaffolded server MUST listen on `127.0.0.1` unless the `HOST`
+> environment variable names another address, and MUST log the address it
+> listens on.
+
 ## Build Script Helper & Target Cfgs
 
 > [spec:frosh:req:cli.build-helper]

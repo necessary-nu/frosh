@@ -58,6 +58,8 @@ If the app never includes the module, `frosh build --embed` ends with a warning,
 
 Then deploy the single compiled binary (`target/release/my-app`) anywhere with zero runtime filesystem dependencies (unless you also run `JsBridge`, which needs Deno/Bun/Node installed on the host).
 
+An app made by `frosh init` only accepts connections from its own machine. That suits a reverse proxy on the same host; in a container, set `HOST=0.0.0.0`. `PORT` chooses the port.
+
 ### Standard Deployment (Binary + `dist/` + `static/`)
 
 If you prefer serving assets from disk (or behind a CDN/reverse proxy like Nginx/Cloudflare):

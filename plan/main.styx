@@ -4002,6 +4002,9 @@ children (
                 id cli.init-defaults
                 title "Scaffold apps with safer defaults"
                 kind @fix
+                implements {
+                    main ([spec:frosh:req:cli.init-pinned-source] [spec:frosh:req:cli.init-loopback])
+                }
                 log (
                     {
                         at 2026-12-23T17:38:46.186759Z

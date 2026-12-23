@@ -63,7 +63,7 @@ name = "my-app"
 path = "src/main.rs"
 
 [dependencies]
-frosh = { git = "https://github.com/necessary-nu/frosh" }
+frosh = { git = "https://github.com/necessary-nu/frosh", rev = "<commit>" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
@@ -71,8 +71,10 @@ serde_json = "1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 
 [build-dependencies]
-frosh-build = { git = "https://github.com/necessary-nu/frosh" }
+frosh-build = { git = "https://github.com/necessary-nu/frosh", rev = "<commit>" }
 ```
+
+Replace `<commit>` with a full commit hash of [Frosh](https://github.com/necessary-nu/frosh/commits/main), the same in both places. Without `rev`, Cargo builds whatever was pushed last. `frosh init` pins the commit its CLI was built from.
 
 Dioxus comes with `frosh`: reach it through `frosh::prelude::*` or `frosh::dioxus`. Frosh builds on a fork of Dioxus, so a direct `dioxus` dependency would link a second, incompatible copy.
 

@@ -39,7 +39,15 @@ You can run `frosh init .` in a directory that already has files, such as a fres
 
 `--force` replaces exactly those files and prints each one it replaced. It never replaces a directory, and it replaces a symlink itself rather than the file it points to.
 
-You can immediately run `cargo test`, `frosh dev`, or `frosh build --release` in the generated directory.
+The new app depends on one fixed version of Frosh, so nothing pushed later reaches your build until you change it:
+
+| How the `frosh` CLI was installed | Dependency in the new app |
+| --- | --- |
+| `cargo install --git <url>` | That repository, at the commit the CLI was built from |
+| From a checkout without local edits, at a commit pushed to the public repository | The public repository, at that commit |
+| From any other checkout | The checkout itself, by path |
+
+You can immediately run `cargo test`, `frosh dev`, or `frosh build --release` in the generated directory. The server listens on `127.0.0.1:8000`; set `HOST` and `PORT` to change that, for example `HOST=0.0.0.0` in a container.
 
 ## Project Structure
 
@@ -96,7 +104,7 @@ name = "my-app"
 path = "src/main.rs"
 
 [dependencies]
-frosh = { git = "https://github.com/necessary-nu/frosh" }
+frosh = { git = "https://github.com/necessary-nu/frosh", rev = "<commit>" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
@@ -108,8 +116,10 @@ wasm-bindgen = "0.2"
 web-sys = { version = "0.3", features = ["Window", "Document"] }
 
 [build-dependencies]
-frosh-build = { git = "https://github.com/necessary-nu/frosh" }
+frosh-build = { git = "https://github.com/necessary-nu/frosh", rev = "<commit>" }
 ```
+
+Replace `<commit>` with a full commit hash of [Frosh](https://github.com/necessary-nu/frosh/commits/main), the same in both places. Without `rev`, Cargo builds whatever was pushed last. `frosh init` pins the commit its CLI was built from.
 
 Dioxus comes with `frosh`: reach it through `frosh::prelude::*` or `frosh::dioxus`. Frosh builds on a fork of Dioxus, so a direct `dioxus` dependency would link a second, incompatible copy.
 

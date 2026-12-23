@@ -4,7 +4,6 @@ use std::path::{Path, PathBuf};
 
 use crate::scaffold::{GITIGNORE_PATH, ScaffoldWriter};
 
-const DEFAULT_FROSH_GIT: &str = "https://github.com/necessary-nu/frosh";
 const STATE_TYPE: &str = "crate::state::AppState";
 const ROUTES_MODULE_PATH: &str = "src/routes/mod.rs";
 
@@ -27,10 +26,27 @@ impl InitConfig {
     }
 }
 
+/// Where a scaffolded app gets the frosh crates.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FroshSource {
+    Commit { git: String, rev: String },
+    Checkout(PathBuf),
+}
+
+impl FroshSource {
+    pub fn describe(&self) -> String {
+        match self {
+            Self::Commit { git, rev } => format!("{git} at commit {rev}"),
+            Self::Checkout(path) => path.display().to_string(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InitOutput {
     pub project_dir: PathBuf,
     pub package_name: String,
+    pub frosh: FroshSource,
     pub created_files: Vec<PathBuf>,
     pub replaced_files: Vec<PathBuf>,
     /// Lines an existing `.gitignore` lacked.
@@ -79,38 +95,64 @@ fn resolve_package_name(config: &InitConfig) -> String {
     sanitize_package_name(&dir_name)
 }
 
-fn resolve_frosh_path(path: &Path) -> io::Result<PathBuf> {
-    let absolute = std::path::absolute(path)?;
-    if !absolute.join("crates/frosh/Cargo.toml").is_file() {
-        return Err(io::Error::new(
-            io::ErrorKind::NotFound,
-            format!("--frosh-path {} is not a frosh checkout", path.display()),
-        ));
+fn is_frosh_checkout(path: &Path) -> bool {
+    path.join("crates/frosh/Cargo.toml").is_file()
+}
+
+/// `published` is the commit this CLI was built from, if others can fetch it,
+/// and `built_from` the directory that held its source.
+// [spec:frosh:req:cli.init-pinned-source]
+fn frosh_source(
+    frosh_path: Option<&Path>,
+    published: Option<(&str, &str)>,
+    built_from: &Path,
+) -> io::Result<FroshSource> {
+    if let Some(path) = frosh_path {
+        let checkout = std::path::absolute(path)?;
+        return if is_frosh_checkout(&checkout) {
+            Ok(FroshSource::Checkout(checkout))
+        } else {
+            Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("--frosh-path {} is not a frosh checkout", path.display()),
+            ))
+        };
     }
-    Ok(absolute)
+    if let Some((git, rev)) = published {
+        return Ok(FroshSource::Commit {
+            git: git.to_owned(),
+            rev: rev.to_owned(),
+        });
+    }
+    // Cargo deletes its own checkouts when it cleans its cache.
+    if is_frosh_checkout(built_from) && !built_from.join(".cargo-ok").exists() {
+        return Ok(FroshSource::Checkout(built_from.to_path_buf()));
+    }
+    Err(io::Error::new(
+        io::ErrorKind::NotFound,
+        "cannot tell which frosh the app should depend on, because this CLI was not built from a \
+         commit that can be fetched; pass --frosh-path <checkout>",
+    ))
 }
 
-fn path_dependency(checkout: &Path, crate_dir: &str) -> String {
-    let path = checkout
-        .join(crate_dir)
-        .to_string_lossy()
-        .replace('\\', "/");
+fn dependency(frosh: &FroshSource, crate_name: &str) -> String {
     // Every JSON string is a TOML basic string; Rust's `{:?}` escapes are not.
-    format!("{{ path = {} }}", serde_json::Value::String(path))
+    let quote = |text: &str| serde_json::Value::from(text).to_string();
+    match frosh {
+        FroshSource::Commit { git, rev } => {
+            format!("{{ git = {}, rev = {} }}", quote(git), quote(rev))
+        }
+        FroshSource::Checkout(checkout) => {
+            let path = checkout.join("crates").join(crate_name);
+            let path = path.to_string_lossy().replace('\\', "/");
+            format!("{{ path = {} }}", quote(&path))
+        }
+    }
 }
 
-fn render_cargo_toml(package_name: &str, lib_ident: &str, frosh_path: Option<&Path>) -> String {
-    let (frosh_dep, frosh_build_dep) = match frosh_path {
-        Some(checkout) => (
-            path_dependency(checkout, "crates/frosh"),
-            path_dependency(checkout, "crates/frosh-build"),
-        ),
-        None => (
-            format!("{{ git = \"{DEFAULT_FROSH_GIT}\" }}"),
-            format!("{{ git = \"{DEFAULT_FROSH_GIT}\" }}"),
-        ),
-    };
-
+fn render_cargo_toml(package_name: &str, lib_ident: &str, frosh: &FroshSource) -> String {
+    let frosh_dep = dependency(frosh, "frosh");
+    let frosh_build_dep = dependency(frosh, "frosh-build");
     format!(
         r#"[package]
 name = "{package_name}"
@@ -520,6 +562,7 @@ mod tests {
 }
 "#;
 
+// [spec:frosh:req:cli.init-loopback]
 fn render_main_rs(lib_ident: &str) -> String {
     format!(
         r#"use {lib_ident}::app::build_app;
@@ -533,9 +576,11 @@ async fn main() -> std::io::Result<()> {{
         )
         .init();
 
+    // Set HOST=0.0.0.0 to accept connections from other machines.
+    let host = std::env::var("HOST").unwrap_or_else(|_| "127.0.0.1".to_owned());
     let port = std::env::var("PORT").unwrap_or_else(|_| "8000".to_owned());
-    let addr = format!("0.0.0.0:{{port}}");
-    tracing::info!("Listening on http://127.0.0.1:{{port}}");
+    let addr = format!("{{host}}:{{port}}");
+    tracing::info!("Listening on http://{{addr}}");
     build_app().listen(&addr).await
 }}
 "#
@@ -544,13 +589,13 @@ async fn main() -> std::io::Result<()> {{
 
 fn scaffold_files(
     package_name: &str,
-    frosh_path: Option<&Path>,
+    frosh: &FroshSource,
 ) -> Vec<(&'static str, Cow<'static, str>)> {
     let lib_ident = package_name.replace('-', "_");
     vec![
         (
             "Cargo.toml",
-            render_cargo_toml(package_name, &lib_ident, frosh_path).into(),
+            render_cargo_toml(package_name, &lib_ident, frosh).into(),
         ),
         ("build.rs", BUILD_RS.into()),
         ("assets/styles.scss", STYLES_SCSS.into()),
@@ -586,13 +631,14 @@ fn write_scaffold(
 // [spec:frosh:req:cli.init+1]
 pub fn run_init(config: &InitConfig) -> io::Result<InitOutput> {
     let root = &config.target_dir;
-    let frosh_path = config
-        .frosh_path
-        .as_deref()
-        .map(resolve_frosh_path)
-        .transpose()?;
+    let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let frosh = frosh_source(
+        config.frosh_path.as_deref(),
+        option_env!("FROSH_SOURCE").and_then(|source| source.rsplit_once('#')),
+        crate_dir.ancestors().nth(2).unwrap_or(crate_dir),
+    )?;
     let package_name = resolve_package_name(config);
-    let files = scaffold_files(&package_name, frosh_path.as_deref());
+    let files = scaffold_files(&package_name, &frosh);
     let planned = files
         .iter()
         .map(|(rel, _)| *rel)
@@ -605,6 +651,7 @@ pub fn run_init(config: &InitConfig) -> io::Result<InitOutput> {
     Ok(InitOutput {
         project_dir: root.clone(),
         package_name,
+        frosh,
         created_files: writer.created_files(),
         replaced_files: writer.replaced_files(),
         gitignore_additions,
@@ -620,7 +667,7 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use super::{InitConfig, run_init, sanitize_package_name};
+    use super::{InitConfig, frosh_source, render_cargo_toml, run_init, sanitize_package_name};
 
     static INIT_TEST_SEQ: AtomicUsize = AtomicUsize::new(0);
 
@@ -1089,6 +1136,141 @@ mod tests {
                     return Err(format!(
                         "an embedded build of the scaffold lacks {part}: {embedded}"
                     ));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:cli.init-pinned-source/test]
+    #[test]
+    fn scaffold_never_follows_a_moving_branch() -> Result<(), String> {
+        struct Report {
+            manifest: String,
+        }
+
+        fn produce() -> Report {
+            let dir = temp_dir("pinned");
+            run_init(&InitConfig::for_dir(&dir)).unwrap();
+            let manifest = fs::read_to_string(dir.join("Cargo.toml")).unwrap();
+            let _ = fs::remove_dir_all(&dir);
+            Report { manifest }
+        }
+
+        fn assert_report(Report { manifest }: Report) -> Result<(), String> {
+            for dep in ["frosh = ", "frosh-build = "] {
+                let line = manifest
+                    .lines()
+                    .find(|line| line.starts_with(dep))
+                    .ok_or_else(|| format!("no dependency {dep}: {manifest}"))?;
+                if !line.contains("rev = \"") && !line.contains("path = \"") {
+                    return Err(format!("the dependency follows a branch: {line}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:cli.init-loopback/test]
+    #[test]
+    fn scaffold_listens_on_loopback_by_default() -> Result<(), String> {
+        struct Report {
+            main: String,
+        }
+
+        fn produce() -> Report {
+            let dir = temp_dir("loopback");
+            run_init(&InitConfig::for_dir(&dir)).unwrap();
+            let main = fs::read_to_string(dir.join("src/main.rs")).unwrap();
+            let _ = fs::remove_dir_all(&dir);
+            Report { main }
+        }
+
+        fn assert_report(Report { main }: Report) -> Result<(), String> {
+            if !main.contains("var(\"HOST\").unwrap_or_else(|_| \"127.0.0.1\"") {
+                return Err(format!("HOST does not choose the address: {main}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:cli.init-pinned-source/test]
+    #[test]
+    fn each_kind_of_cli_build_names_its_source() -> Result<(), String> {
+        struct Report {
+            published: String,
+            checkout: String,
+            expected_checkout: String,
+            refused: Vec<Option<String>>,
+        }
+
+        fn produce() -> Report {
+            let root = temp_dir("sources");
+            let checkout = root.join("my \"frosh\"");
+            let cargo_cache = root.join("cache");
+            for source in [&checkout, &cargo_cache] {
+                fs::create_dir_all(source.join("crates/frosh")).unwrap();
+                fs::write(source.join("crates/frosh/Cargo.toml"), "").unwrap();
+            }
+            fs::write(cargo_cache.join(".cargo-ok"), "").unwrap();
+            let manifest = |published: Option<(&str, &str)>, built_from: &Path| {
+                let source = frosh_source(None, published, built_from)?;
+                std::io::Result::Ok(render_cargo_toml("app", "app", &source))
+            };
+            let commit = Some(("https://example.com/frosh", "abc1234"));
+            let missing = root.join("missing");
+            let report = Report {
+                published: manifest(commit, &checkout).unwrap(),
+                checkout: manifest(None, &checkout).unwrap(),
+                expected_checkout: checkout.display().to_string().replace('"', "\\\""),
+                refused: vec![
+                    manifest(None, &cargo_cache).err(),
+                    manifest(None, &missing).err(),
+                    frosh_source(Some(&missing), commit, &checkout).err(),
+                ]
+                .into_iter()
+                .map(|err| err.map(|err| err.to_string()))
+                .collect(),
+            };
+            let _ = fs::remove_dir_all(&root);
+            report
+        }
+
+        fn assert_report(
+            Report {
+                published,
+                checkout,
+                expected_checkout,
+                refused,
+            }: Report,
+        ) -> Result<(), String> {
+            let commit = "{ git = \"https://example.com/frosh\", rev = \"abc1234\" }";
+            for (manifest, frosh, frosh_build) in [
+                (published, commit.to_owned(), commit.to_owned()),
+                (
+                    checkout,
+                    format!("{{ path = \"{expected_checkout}/crates/frosh\" }}"),
+                    format!("{{ path = \"{expected_checkout}/crates/frosh-build\" }}"),
+                ),
+            ] {
+                if !manifest.contains(&format!("\nfrosh = {frosh}\n"))
+                    || !manifest.contains(&format!("\nfrosh-build = {frosh_build}\n"))
+                {
+                    return Err(format!("expected {frosh} in {manifest}"));
+                }
+            }
+            for message in refused {
+                if !message
+                    .as_ref()
+                    .is_some_and(|text| text.contains("--frosh-path"))
+                {
+                    return Err(format!("a source nobody can fetch passed: {message:?}"));
                 }
             }
             Ok(())

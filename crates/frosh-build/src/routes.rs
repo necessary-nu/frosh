@@ -708,6 +708,15 @@ pub fn write_routes_module(
         fs::write(&target, generated)?;
         return Ok(Some(target));
     }
+    if target.is_symlink() {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!(
+                "refusing to write through `{}`, a link to something that is not a file",
+                target.display()
+            ),
+        ));
+    }
     let generated = generate_routes_module(&tree, &resolved_state)?;
     fs::write(&target, generated)?;
     Ok(Some(target))
@@ -1342,5 +1351,48 @@ mod tests {
         assert!(write_routes_module(&dir, None).is_err());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn routes_module_is_not_written_through_a_link() -> Result<(), String> {
+        struct Report {
+            refused: bool,
+            wrote_outside: bool,
+        }
+
+        fn produce() -> Report {
+            let dir =
+                std::env::temp_dir().join(format!("frosh_routes_link_{}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(dir.join("src/routes")).unwrap();
+            fs::write(dir.join("src/routes/index.rs"), "pub async fn page() {}\n").unwrap();
+            let outside = dir.join("outside.rs");
+            std::os::unix::fs::symlink(&outside, dir.join("src/routes/mod.rs")).unwrap();
+            let refused = write_routes_module(&dir, None).is_err();
+            let wrote_outside = outside.exists();
+            let _ = fs::remove_dir_all(&dir);
+            Report {
+                refused,
+                wrote_outside,
+            }
+        }
+
+        fn assert_report(
+            Report {
+                refused,
+                wrote_outside,
+            }: Report,
+        ) -> Result<(), String> {
+            if wrote_outside {
+                return Err("the routes module was written through a dangling link".to_owned());
+            }
+            if !refused {
+                return Err("nothing was written, but no error says so".to_owned());
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 }

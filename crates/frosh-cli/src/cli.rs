@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use crate::build::{BuildConfig, CommandRunner, run_build};
 use crate::dev::{DevConfig, run_dev_loop};
-use crate::init::{InitConfig, run_init};
+use crate::init::{FroshSource, InitConfig, run_init};
 use crate::precompress::unused_embed_warning;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -203,6 +203,7 @@ pub fn dispatch(command: CliCommand, runner: &dyn CommandRunner) -> io::Result<S
             force,
             frosh_path,
         } => {
+            let chose_frosh = frosh_path.is_some();
             let cfg = InitConfig {
                 target_dir,
                 name,
@@ -216,6 +217,15 @@ pub fn dispatch(command: CliCommand, runner: &dyn CommandRunner) -> io::Result<S
                 out.project_dir.display(),
                 out.created_files.len() + out.replaced_files.len(),
             );
+            if !chose_frosh {
+                let reason = match out.frosh {
+                    FroshSource::Commit { .. } => "the commit this CLI was built from",
+                    FroshSource::Checkout(_) => {
+                        "where this CLI was built, from code that is not published"
+                    }
+                };
+                summary.push_str(&format!("\nDepends on {}\n  ({reason})\n", out.frosh.describe()));
+            }
             if !out.replaced_files.is_empty() {
                 summary.push_str("\nReplaced:\n");
                 for file in &out.replaced_files {
@@ -420,8 +430,8 @@ mod tests {
             std::fs::create_dir_all(dir.join("src")).unwrap();
             std::fs::write(dir.join("src/lib.rs"), "// mine\n").unwrap();
             std::fs::write(dir.join(".gitignore"), "/dist\n").unwrap();
-            let command =
-                parse_args(["init", &dir.to_string_lossy(), "--force"].map(str::to_owned));
+            let target = dir.to_string_lossy();
+            let command = parse_args(["init", &target, "--force", "--frosh-path", "../.."]);
             let summary = dispatch(command.unwrap(), &NoopRunner).unwrap();
             let replaced = dir.join("src/lib.rs").display().to_string();
             let _ = std::fs::remove_dir_all(&dir);
@@ -474,7 +484,8 @@ mod tests {
         fn produce() -> Report {
             let dir = std::env::temp_dir().join(format!("frosh cli embed {}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::create_dir_all(dir.join("src")).unwrap();
+            std::fs::write(dir.join("src/main.rs"), "fn main() {}\n").unwrap();
             std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"demo\"\n").unwrap();
             let build = |embed: bool, includes_module: bool| {
                 let command = CliCommand::Build {
@@ -508,6 +519,38 @@ mod tests {
                 if summary.contains("warning") {
                     return Err(format!("a false warning: {summary}"));
                 }
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:cli.init-pinned-source/test]
+    #[test]
+    fn init_prints_the_frosh_it_chose() -> Result<(), String> {
+        struct Report {
+            summary: String,
+            manifest: String,
+        }
+
+        fn produce() -> Report {
+            let dir = std::env::temp_dir().join(format!("frosh-cli-source-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            let command = parse_args(["init", &dir.to_string_lossy()]).unwrap();
+            let summary = dispatch(command, &NoopRunner).unwrap();
+            let manifest = std::fs::read_to_string(dir.join("Cargo.toml")).unwrap();
+            let _ = std::fs::remove_dir_all(&dir);
+            Report { summary, manifest }
+        }
+
+        fn assert_report(Report { summary, manifest }: Report) -> Result<(), String> {
+            let source = summary
+                .split_once("\nDepends on ")
+                .and_then(|(_, rest)| rest.split_whitespace().next())
+                .ok_or_else(|| format!("the summary does not name the source: {summary}"))?;
+            if !manifest.contains(source) {
+                return Err(format!("Cargo.toml does not use {source}: {manifest}"));
             }
             Ok(())
         }

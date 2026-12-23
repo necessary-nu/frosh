@@ -38,6 +38,8 @@ rule_versions (
     {id frosh:req:cli.generated-cfgs, version 0}
     {id frosh:req:cli.guard-cargo-build, version 0}
     {id frosh:req:cli.init, version 1}
+    {id frosh:req:cli.init-loopback, version 0}
+    {id frosh:req:cli.init-pinned-source, version 0}
     {id frosh:req:cli.output-dir, version 0}
     {id frosh:req:cli.single-binary-output, version 1}
     {id frosh:req:cli.smart-dev-watcher, version 1}
@@ -319,7 +321,6 @@ assertions (
     {id cli.dev-os-watcher, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:23:11.109263Z}
     {id cli.dev-workspace-target, kind @complete, author "brendan@necessary.nu", at 2026-12-23T16:16:37.68812Z}
     {id cli.embed-scaffold, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:10:23.209533Z}
-    {id cli.init-defaults, kind @doing, author "brendan@necessary.nu", at 2026-12-23T18:10:25.596211Z}
     {id cli.init-overwrites, kind @complete, author "brendan@necessary.nu", at 2026-12-23T17:58:10.381433Z}
     {id cli.macos-guard-build, kind @complete, author "brendan@necessary.nu", at 2026-12-10T10:56:53.255051Z}
     {id cli.module-size-hygiene, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:15:18.242578Z}
@@ -510,7 +511,7 @@ impl_evidence (
         {impl_name main, rule frosh:req:cli.single-binary-output}
     ), rule_versions_seen (
         {id frosh:req:cli.dual-target-build, version 0}
-        {id frosh:req:cli.single-binary-output, version 0}
+        {id frosh:req:cli.single-binary-output, version 1}
     )}
     {id cli.build-helper, covered_rules (
         frosh:req:cli.build-helper
@@ -553,6 +554,16 @@ impl_evidence (
         {impl_name main, rule frosh:req:cli.init}
     ), rule_versions_seen (
         {id frosh:req:cli.init, version 1}
+    )}
+    {id cli.init-defaults, covered_rules (
+        frosh:req:cli.init-loopback
+        frosh:req:cli.init-pinned-source
+    ), covered_claims (
+        {impl_name main, rule frosh:req:cli.init-loopback}
+        {impl_name main, rule frosh:req:cli.init-pinned-source}
+    ), rule_versions_seen (
+        {id frosh:req:cli.init-loopback, version 0}
+        {id frosh:req:cli.init-pinned-source, version 0}
     )}
     {id cli.relative-out-dir, covered_rules (
         frosh:req:cli.output-dir

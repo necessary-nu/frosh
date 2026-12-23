@@ -66,6 +66,7 @@ impl PreparedClientBoot {
     pub(crate) fn render_boundary_script(
         &self,
         state: &FroshPageState,
+        page_has_islands: bool,
         installs_client_nav: bool,
         csp_nonce: Option<&str>,
     ) -> Option<String> {
@@ -78,11 +79,14 @@ impl PreparedClientBoot {
         let raw_state =
             frosh_core::serde_json::to_string(state).unwrap_or_else(|_| "{}".to_owned());
         let state_literal = encode_js_string(&raw_state);
+        let rust_boot = self
+            .config
+            .wasm_start()
+            .map(|start| format!("{start}frosh_hydrate_root(document,{state_literal});"));
         if !state.islands.is_empty()
-            && let Some(start) = self.config.wasm_start()
+            && let Some(boot) = &rust_boot
         {
-            body.push_str(&start);
-            body.push_str(&format!("frosh_hydrate_root(document,{state_literal});"));
+            body.push_str(boot);
         } else if installs_client_nav && let Some(start) = self.config.lazy_wasm_start() {
             body.push_str(&start);
         }
@@ -90,6 +94,13 @@ impl PreparedClientBoot {
             body.push_str(&format!(
                 "await hydrateJsIslands(document,JSON.parse({state_literal}),window.__froshJsManifest);"
             ));
+            // A Rust island of the page mounts the ones in its closed slots.
+            if state.islands.is_empty()
+                && page_has_islands
+                && let Some(boot) = &rust_boot
+            {
+                body.push_str(boot);
+            }
         }
         module_script(&body, csp_nonce, ScriptTiming::Immediate)
     }
@@ -505,7 +516,7 @@ mod tests {
                 document: config.render_boot_script(true, false, None).unwrap(),
                 client_nav: config.render_boot_script(false, true, None).unwrap(),
                 boundary: PreparedClientBoot::new(config)
-                    .render_boundary_script(&state, false, None)
+                    .render_boundary_script(&state, false, false, None)
                     .unwrap(),
             }
         }
@@ -547,7 +558,7 @@ mod tests {
             let state = frosh_core::island::FroshPageState::default();
             Report {
                 boundary: PreparedClientBoot::new(config)
-                    .render_boundary_script(&state, true, None)
+                    .render_boundary_script(&state, false, true, None)
                     .unwrap(),
             }
         }
@@ -557,6 +568,54 @@ mod tests {
                 || !boundary.contains("window.__froshHydrateRoot=")
             {
                 return Err(format!("the next page's islands stay dead: {boundary}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:ssr.streaming-late-content/test]
+    #[test]
+    fn late_js_islands_are_known_to_rust_ones() -> Result<(), String> {
+        struct Report {
+            beside_rust: String,
+            alone: String,
+        }
+
+        fn produce() -> Report {
+            let mut manifest = AssetManifest::default();
+            manifest.insert("/_frosh/app.js", "js1");
+            let config = ClientBootConfig::from_manifest(&manifest).unwrap();
+            let boot = PreparedClientBoot::new(config);
+            let mut state = frosh_core::island::FroshPageState::default();
+            state.js_islands.push(frosh_core::JsIslandInstance {
+                id: 0,
+                module: "/chart.js".to_owned(),
+                export: None,
+                props: frosh_core::serde_json::Value::Null,
+                key: None,
+            });
+            let script = |page_has_islands| {
+                boot.render_boundary_script(&state, page_has_islands, false, None)
+                    .unwrap()
+            };
+            Report {
+                beside_rust: script(true),
+                alone: script(false),
+            }
+        }
+
+        fn assert_report(Report { beside_rust, alone }: Report) -> Result<(), String> {
+            let mount = beside_rust.find("await hydrateJsIslands(document,");
+            let share = beside_rust.find("frosh_hydrate_root(document,");
+            if mount.is_none() || share < mount {
+                return Err(format!(
+                    "JS islands should not wait for WASM: {beside_rust}"
+                ));
+            }
+            if alone.contains("frosh_hydrate_root") {
+                return Err(format!("a page without Rust islands loads WASM: {alone}"));
             }
             Ok(())
         }

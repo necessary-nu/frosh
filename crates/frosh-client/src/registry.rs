@@ -313,10 +313,13 @@ impl IslandRegistry {
         let window = web_sys::window().ok_or("missing window")?;
         let document = window.document().ok_or("missing document")?;
         let source = IslandSource::read(&document, read_document_state(&document)?);
-        frosh_core::signal::seed_signals_from_state(&source.state);
+        frosh_core::signal::seed_signals_from_state(&source.state());
+        PAGE_SOURCE.with(|cell| cell.replace(Some(Rc::clone(&source))));
         Ok(self.mount_islands(&document.into(), &source))
     }
 
+    /// Hydrates what a client navigation put under `root`, or, when `root` is
+    /// the document, a boundary that was streamed into the page.
     #[cfg(target_arch = "wasm32")]
     pub fn hydrate_in_root(
         &self,
@@ -325,8 +328,15 @@ impl IslandRegistry {
     ) -> Result<usize, String> {
         let window = web_sys::window().ok_or("missing window")?;
         let document = window.document().ok_or("missing document")?;
-        let source = IslandSource::read(&document, state.clone());
-        frosh_core::signal::seed_signals_from_state(&source.state);
+        frosh_core::signal::seed_signals_from_state(state);
+        let page = PAGE_SOURCE.with(|cell| cell.borrow().clone());
+        let source = match page.filter(|_| root.is_same_node(Some(&document))) {
+            Some(page) => {
+                page.extend(&document, state.clone());
+                page
+            }
+            None => IslandSource::read(&document, state.clone()),
+        };
         Ok(self.mount_islands(root, &source))
     }
 
@@ -337,8 +347,9 @@ impl IslandRegistry {
     fn mount_islands(&self, root: &web_sys::Node, source: &Rc<IslandSource>) -> usize {
         use wasm_bindgen::JsCast;
 
+        let state = source.state();
         let by_id: HashMap<usize, &IslandInstance> =
-            source.state.islands.iter().map(|i| (i.id, i)).collect();
+            state.islands.iter().map(|i| (i.id, i)).collect();
 
         let mut candidates: Vec<web_sys::Element> = Vec::new();
         if let Some(el) = root.dyn_ref::<web_sys::Element>()
@@ -405,6 +416,9 @@ impl IslandRegistry {
 #[cfg(target_arch = "wasm32")]
 thread_local! {
     static GLOBAL_REGISTRY: std::cell::RefCell<Option<IslandRegistry>> =
+        const { std::cell::RefCell::new(None) };
+    /// What the document came with, including the boundaries streamed so far.
+    static PAGE_SOURCE: std::cell::RefCell<Option<Rc<IslandSource>>> =
         const { std::cell::RefCell::new(None) };
 }
 
@@ -475,7 +489,7 @@ pub fn hydrate_root_with_json(root: &web_sys::Node, state_json: &str) -> Result<
 // [spec:frosh:req:islands.slot-reviver+1]
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn hydrate_slot(target: &web_sys::Element, source: &Rc<IslandSource>) {
-    frosh_core::signal::seed_signals_from_state(&source.state);
+    frosh_core::signal::seed_signals_from_state(&source.state());
     GLOBAL_REGISTRY.with(|cell| {
         if let Some(reg) = cell.borrow().as_ref() {
             reg.mount_islands(target, source);
@@ -772,7 +786,7 @@ mod wasm_tests {
     use serde_json::json;
 
     use super::{
-        IslandRegistry, hydrate_document_global, hydrate_root_with_json, hydrate_slot,
+        IslandRegistry, PAGE_SOURCE, hydrate_document_global, hydrate_root_with_json, hydrate_slot,
         install_global_registry, parse_frosh_state, store_island_lifecycle, unmount_island_by_id,
     };
     use crate::slot_reviver::IslandSource;
@@ -1023,6 +1037,61 @@ export function replace_signals(state) {
         fn assert_report(Report { mounted }: Report) -> Result<(), String> {
             if mounted != 1 {
                 return Err(format!("expected one mounted island, got {mounted}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:ssr.streaming-late-content/test]
+    #[test]
+    fn boundaries_join_the_record_of_their_page() -> Result<(), String> {
+        struct Report {
+            after_boundary: usize,
+            after_swap: usize,
+        }
+
+        fn produce() -> Report {
+            let state = |id: usize| {
+                let island = json!({ "id": id, "name": "Dummy", "props": {} });
+                json!({ "islands": [island] }).to_string()
+            };
+            let known = || {
+                PAGE_SOURCE.with(|cell| {
+                    let source = cell.borrow().clone().unwrap();
+                    source.state().islands.len()
+                })
+            };
+            let mut reg = IslandRegistry::default();
+            reg.register("Dummy", |_| Ok(DummyProps), dummy_island);
+            let document = web_sys::window().unwrap().document().unwrap();
+            document.body().unwrap().set_inner_html(&format!(
+                "<script id=\"__FROSH_STATE__\" type=\"application/json\">{}</script>",
+                state(0)
+            ));
+            reg.hydrate_document().unwrap();
+            let late = parse_frosh_state(&state(1)).unwrap();
+            reg.hydrate_in_root(&document, &late).unwrap();
+            let after_boundary = known();
+            let region = document.create_element("div").unwrap();
+            reg.hydrate_in_root(&region, &late).unwrap();
+            Report {
+                after_boundary,
+                after_swap: known(),
+            }
+        }
+
+        fn assert_report(
+            Report {
+                after_boundary,
+                after_swap,
+            }: Report,
+        ) -> Result<(), String> {
+            if (after_boundary, after_swap) != (2, 2) {
+                return Err(format!(
+                    "the page knows {after_boundary} islands, and {after_swap} after a swap"
+                ));
             }
             Ok(())
         }

@@ -4,6 +4,7 @@
 //! it is. A slot that opens later, or again, is copied from the page's
 //! `<template data-frosh-slot>`.
 
+use std::cell::{Ref, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -11,7 +12,7 @@ use dioxus::prelude::MountedData;
 use frosh_core::island::FroshPageState;
 use frosh_core::slot::SlotHost;
 use wasm_bindgen::JsCast;
-use web_sys::{Document, Element, HtmlTemplateElement};
+use web_sys::{Document, Element, HtmlTemplateElement, NodeList};
 
 // [spec:frosh:req:islands.slot-events]
 #[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
@@ -86,30 +87,69 @@ extern "C" {
     fn hydrate_js_islands(root: &Element, state_json: &str);
 }
 
+type SlotTemplates = HashMap<usize, HtmlTemplateElement>;
+
 /// What one server response sent for the islands in it. An island holds on to
 /// it, because a client navigation replaces the page's state and templates with
 /// others that use the same ids.
 pub(crate) struct IslandSource {
-    pub(crate) state: FroshPageState,
-    slots: HashMap<usize, HtmlTemplateElement>,
+    state: RefCell<FroshPageState>,
+    slots: RefCell<SlotTemplates>,
 }
 
 impl IslandSource {
     pub(crate) fn read(document: &Document, state: FroshPageState) -> Rc<Self> {
-        let mut slots = HashMap::new();
-        if let Ok(templates) = document.query_selector_all("template[data-frosh-slot]") {
-            for idx in 0..templates.length() {
-                if let Some(node) = templates.item(idx)
-                    && let Ok(template) = node.dyn_into::<HtmlTemplateElement>()
-                    && let Some(id) = template.get_attribute("data-frosh-slot")
-                    && let Ok(id) = id.parse()
-                {
-                    slots.insert(id, template);
-                }
-            }
-        }
-        Rc::new(Self { state, slots })
+        let templates = document.query_selector_all(SLOT_TEMPLATES).ok();
+        Rc::new(Self {
+            state: RefCell::new(state),
+            slots: RefCell::new(find_templates(templates)),
+        })
     }
+
+    pub(crate) fn state(&self) -> Ref<'_, FroshPageState> {
+        self.state.borrow()
+    }
+
+    /// Takes in a boundary of the same response that arrived later. A closed
+    /// slot from before can hold the boundary's islands.
+    // [spec:frosh:req:ssr.streaming-late-content]
+    pub(crate) fn extend(&self, document: &Document, late: FroshPageState) {
+        let mut state = self.state.borrow_mut();
+        state.islands.extend(late.islands);
+        state.js_islands.extend(late.js_islands);
+        state.signals.extend(late.signals);
+        let mut slots = self.slots.borrow_mut();
+        for (id, template) in find_templates(document.query_selector_all(SLOT_TEMPLATES).ok()) {
+            slots.entry(id).or_insert(template);
+        }
+    }
+}
+
+const SLOT_TEMPLATES: &str = "template[data-frosh-slot]";
+
+/// The last template with an id counts, since a navigation adds its own at the
+/// end of the page. One inside another came with a boundary in a closed slot.
+fn find_templates(templates: Option<NodeList>) -> SlotTemplates {
+    let mut found = SlotTemplates::new();
+    let Some(templates) = templates else {
+        return found;
+    };
+    for node in (0..templates.length()).filter_map(|idx| templates.item(idx)) {
+        let template: HtmlTemplateElement = node.unchecked_into();
+        if let Some(id) = template.get_attribute("data-frosh-slot")
+            && let Ok(id) = id.parse()
+        {
+            found.insert(id, template);
+        }
+    }
+    let outer: Vec<_> = found.values().cloned().collect();
+    for template in outer {
+        let inner = template.content().query_selector_all(SLOT_TEMPLATES).ok();
+        for (id, template) in find_templates(inner) {
+            found.entry(id).or_insert(template);
+        }
+    }
+    found
 }
 
 pub(crate) struct IslandSlots(pub(crate) Rc<IslandSource>);
@@ -123,7 +163,7 @@ impl SlotHost for IslandSlots {
         if target.has_child_nodes() {
             return;
         }
-        let Some(template) = self.0.slots.get(&slot_id) else {
+        let Some(template) = self.0.slots.borrow().get(&slot_id).cloned() else {
             return;
         };
         let Ok(content) = template.content().clone_node_with_deep(true) else {
@@ -134,7 +174,7 @@ impl SlotHost for IslandSlots {
         }
         crate::registry::hydrate_slot(target, &self.0);
         if let Ok(Some(_)) = target.query_selector("[data-frosh-js-island]")
-            && let Ok(state) = frosh_core::serde_json::to_string(&self.0.state)
+            && let Ok(state) = frosh_core::serde_json::to_string(&*self.0.state())
         {
             hydrate_js_islands(target, &state);
         }
@@ -156,7 +196,7 @@ mod wasm_tests {
 
     use dioxus::html::RenderedElementBacking;
     use dioxus::prelude::MountedData;
-    use frosh_core::island::FroshPageState;
+    use frosh_core::island::{FroshPageState, IslandInstance};
     use frosh_core::slot::SlotHost;
     use wasm_bindgen::JsCast;
     use wasm_bindgen::closure::Closure;
@@ -220,6 +260,58 @@ mod wasm_tests {
             }
             if !cleared.is_empty() {
                 return Err(format!("a cleared slot still holds {cleared:?}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:ssr.streaming-late-content/test]
+    #[test]
+    fn closed_slots_take_late_content() -> Result<(), String> {
+        struct Report {
+            filled: Vec<String>,
+            islands: usize,
+        }
+
+        fn produce() -> Report {
+            let (document, holder) = page();
+            holder.set_inner_html("<template data-frosh-slot=\"0\"><i></i></template>");
+            let source = IslandSource::read(&document, FroshPageState::default());
+            let late = "<p>late</p><template data-frosh-slot=\"1\"><b>nested</b></template>";
+            let closed = holder.first_element_child().unwrap();
+            closed.set_inner_html(late);
+            let mut state = FroshPageState::default();
+            state.islands.push(IslandInstance {
+                id: 0,
+                name: "Late".to_owned(),
+                props: frosh_core::serde_json::Value::Null,
+                key: None,
+            });
+            source.extend(&document, state);
+
+            let slots = IslandSlots(Rc::clone(&source));
+            let filled = [0, 1].map(|id| {
+                let element = document.create_element("div").unwrap();
+                slots.fill(id, &MountedData::new(Target(element.clone())));
+                element.inner_html()
+            });
+            holder.remove();
+            Report {
+                filled: filled.to_vec(),
+                islands: source.state().islands.len(),
+            }
+        }
+
+        fn assert_report(Report { filled, islands }: Report) -> Result<(), String> {
+            if !filled[0].starts_with("<p>late</p>") || filled[1] != "<b>nested</b>" {
+                return Err(format!("a closed slot missed its late content: {filled:?}"));
+            }
+            if islands != 1 {
+                return Err(format!(
+                    "the page knows {islands} islands, not the late one"
+                ));
             }
             Ok(())
         }

@@ -22,6 +22,32 @@ pub fn add_lab_routes(app: App<AppState>) -> App<AppState> {
             |ctx| async move { ctx.render(failures_page()) },
         )
         .get("/lab/head", |ctx| async move { ctx.render(head_page()) })
+        .get("/lab/late-slots", |ctx| async move {
+            ctx.render_stream(|suspense| {
+                let late = suspense.boundary(rsx! { p { "Loading" } }, async {
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                    rsx! {
+                        Counter { initial: 300 }
+                        Disclosure {
+                            start_open: false,
+                            body: Slot::from_element(rsx! { p { class: "deep", "deep" } Counter { initial: 400 } }),
+                        }
+                    }
+                });
+                let widget = suspense.boundary(rsx! { p { "Loading" } }, async {
+                    let props = json!({ "label": "late" });
+                    rsx! { JsIsland { module: "/lab/widget.js", props } }
+                });
+                rsx! {
+                    section { id: "late-slot",
+                        Disclosure { start_open: false, body: Slot::from_element(late) }
+                    }
+                    section { id: "late-widget",
+                        Disclosure { start_open: false, body: Slot::from_element(widget) }
+                    }
+                }
+            })
+        })
         .get("/lab/late-head", |ctx| async move {
             ctx.render_stream(|suspense| {
                 let late = suspense.boundary(rsx! { p { "Loading" } }, async {
@@ -311,6 +337,44 @@ mod tests {
             }
             if late_templates != 1 {
                 return Err(format!("{late_templates} templates for one late Head"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    #[tokio::test]
+    async fn lab_boundaries_wait_in_closed_slots() -> Result<(), String> {
+        struct Report {
+            waiting: usize,
+            in_templates: usize,
+            arrived: usize,
+        }
+
+        async fn produce() -> Report {
+            let client = build_kitchen_sink_app(Path::new("static"), None, None).test_client();
+            let page = client.get("/lab/late-slots").send().await;
+            let html = page.0.into_body().into_string().await.unwrap();
+            let count = |text: &str| html.matches(text).count();
+            Report {
+                waiting: count("<div id=\"__frosh_s_"),
+                in_templates: count("\"><div id=\"__frosh_s_"),
+                arrived: count("<template id=\"__frosh_r_"),
+            }
+        }
+
+        fn assert_report(
+            Report {
+                waiting,
+                in_templates,
+                arrived,
+            }: Report,
+        ) -> Result<(), String> {
+            if (waiting, in_templates, arrived) != (2, 2, 2) {
+                return Err(format!(
+                    "{waiting} placeholders, {in_templates} of them in templates, {arrived} arrivals"
+                ));
             }
             Ok(())
         }

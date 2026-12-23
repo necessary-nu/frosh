@@ -169,3 +169,22 @@ export async function checkHeadInIslands(cdp, base) {
   await click(cdp, "#late button");
   await waitForTitle("(1) Late");
 }
+
+export async function checkLateSlots(cdp, base) {
+  await open(cdp, `${base}/lab/late-slots`);
+  await cdp.waitFor(`document.querySelector("[id^=__frosh_r_]") === null`, "the boundary's arrival");
+
+  const disclosure = "#late-slot > [data-frosh-island=Disclosure]";
+  await click(cdp, `${disclosure} button`);
+  const counter = `${disclosure} [data-frosh-slot-target] > [data-frosh-island=Counter]`;
+  await waitForText(cdp, counter, "Count: 300", "a boundary in a slot that was closed when it arrived");
+  await cdp.waitFor(`document.querySelectorAll("#late-slot [data-frosh-hydrated='1']").length === 3`, "its islands");
+  await click(cdp, `${counter} button`);
+  await waitForText(cdp, counter, "Count: 301", "an island in it");
+
+  await click(cdp, `${disclosure} ${disclosure.split(" > ")[1]} button`);
+  await waitForText(cdp, "#late-slot .deep", "deep", "a slot the boundary brought");
+
+  await click(cdp, "#late-widget button");
+  await waitForText(cdp, "#late-widget [data-frosh-js-island]", "late: 0", "a JS island the boundary brought");
+}

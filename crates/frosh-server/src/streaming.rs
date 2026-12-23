@@ -252,6 +252,7 @@ where
         options.current_path.as_deref(),
     );
     let has_client_nav = shell.has_client_nav;
+    let has_islands = !shell.state.islands.is_empty();
     let shell_html = shell.into_html(boot.as_deref(), &options, ScriptTiming::Immediate);
     let (tx, rx) = mpsc::channel::<Result<Vec<u8>, io::Error>>(16);
     tokio::spawn(send_streamed_page(
@@ -259,6 +260,7 @@ where
         shell_html,
         renders,
         boot,
+        has_islands,
         has_client_nav,
         options.csp_nonce.clone(),
     ));
@@ -270,6 +272,7 @@ async fn send_streamed_page(
     shell_html: String,
     mut renders: BoundaryRenders,
     boot: Option<Arc<PreparedClientBoot>>,
+    mut has_islands: bool,
     mut has_client_nav: bool,
     csp_nonce: Option<String>,
 ) {
@@ -294,8 +297,14 @@ async fn send_streamed_page(
         has_client_nav |= installs_client_nav;
         let mut chunk = format_boundary_chunk(id, &html, csp_nonce.as_deref());
         let script = boot.as_ref().and_then(|boot| {
-            boot.render_boundary_script(&rendered.state, installs_client_nav, csp_nonce.as_deref())
+            boot.render_boundary_script(
+                &rendered.state,
+                has_islands,
+                installs_client_nav,
+                csp_nonce.as_deref(),
+            )
         });
+        has_islands |= !rendered.state.islands.is_empty();
         chunk.push_str(script.as_deref().unwrap_or_default());
         if tx.send(Ok(chunk.into_bytes())).await.is_err() {
             return;

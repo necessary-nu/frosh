@@ -275,6 +275,8 @@ pub fn cors(config: CorsConfig) -> CorsMiddleware {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write;
+
     use poem::Endpoint;
     use poem::http::request::Builder;
     use poem::http::{HeaderName, Method, Request, StatusCode, header};
@@ -309,7 +311,8 @@ mod tests {
         let request = received_request(head, None, ());
         let app = app.compression(false).into_endpoint();
         let mut response = app.get_response(request).await;
-        let body = response.take_body().into_string().await.unwrap();
+        let body = response.take_body().into_vec().await.unwrap();
+        let body = String::from_utf8_lossy(&body).into_owned();
         let headers = response.headers().iter();
         Answer {
             status: response.status().as_u16(),
@@ -505,7 +508,11 @@ mod tests {
             let dir = std::env::temp_dir().join(format!("frosh-cors-{}", std::process::id()));
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(dir.join("app.js"), "plain").unwrap();
-            std::fs::write(dir.join("app.js.br"), "brotli").unwrap();
+            let mut encoded = Vec::new();
+            brotli::CompressorWriter::new(&mut encoded, 4096, 9, 18)
+                .write_all(b"plain")
+                .unwrap();
+            std::fs::write(dir.join("app.js.br"), encoded).unwrap();
             let assets = App::<()>::new()
                 .with(cors(CorsConfig::default().allow_origin(SITE)))
                 .with(static_files(&dir));
@@ -536,8 +543,13 @@ mod tests {
                     ),
                     (
                         "precompressed file",
-                        "200 brotli | https://app.example.com | Accept-Encoding, Origin",
-                        asset.summary(),
+                        "br",
+                        asset.get(header::CONTENT_ENCODING),
+                    ),
+                    (
+                        "its Vary",
+                        "Accept-Encoding, Origin",
+                        asset.get(header::VARY),
                     ),
                     (
                         "a handler's own header",

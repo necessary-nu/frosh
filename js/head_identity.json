@@ -1,0 +1,17 @@
+[
+  ["<title>Inbox</title>", "title"],
+  ["<title data-frosh-key=\"name\">Inbox</title>", "title"],
+  ["<script data-frosh-key=\"Stats\" id=\"stats\" src=\"/stats.js\"></script>", "key:Stats"],
+  ["<style key=\"theme\">p {}</style>", "key:theme"],
+  ["<meta id=\"scheme\" name=\"color-scheme\" content=\"dark\">", "id:scheme"],
+  ["<meta name=\"Description\" property=\"og:description\" content=\"d\">", "meta:name:description"],
+  ["<meta property=\"OG:Title\" content=\"t\">", "meta:property:og:title"],
+  ["<meta http-equiv=\"Refresh\" content=\"30\">", "meta:http-equiv:refresh"],
+  ["<meta http-equiv=\"Content-Security-Policy\" content=\"img-src 'self'\">", null],
+  ["<meta charset=\"utf-8\">", null],
+  ["<meta name=\"\" content=\"x\">", null],
+  ["<link rel=\"Canonical\" href=\"/a\">", "link:canonical"],
+  ["<link rel=\"stylesheet\" href=\"/a.css\">", null],
+  ["<link name=\"description\" rel=\"alternate\" href=\"/a\">", null],
+  ["<style>p {}</style>", null]
+]

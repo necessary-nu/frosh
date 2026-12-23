@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use dioxus::prelude::Element;
 use frosh_core::head::{
-    deduplicate_head_elements, extract_head_templates, head_content, inject_head_into_document,
-    split_head_elements,
+    PageHead, deduplicate_head_elements, extract_head_templates, inject_head_into_document,
+    inject_page_head,
 };
 use frosh_core::html_scan::{ShellEnds, Token, Tokens, shell_ends};
 pub use frosh_core::island::render_element;
@@ -231,19 +231,9 @@ pub(crate) struct ComposedPage {
     pub(crate) state: FroshPageState,
     pub(crate) next_ids: IslandIds,
     pub(crate) has_client_nav: bool,
-    shell_title: Option<String>,
+    /// The head elements of the shell that the page replaced.
+    shell_head: String,
     pub(crate) suspended: bool,
-}
-
-/// The `<title>` a page without its own would show. Injecting the page's
-/// `<Head>` replaces it, so nothing in the finished document still tells.
-// [spec:frosh:req:partials.swap-modes-and-head+3]
-fn find_shell_title(document: &str) -> Option<String> {
-    let (shell_head, _) = extract_head_templates(head_content(document));
-    split_head_elements(&shell_head)
-        .into_iter()
-        .find(|element| element.dedup_key.as_deref() == Some("title"))
-        .map(|element| element.raw)
 }
 
 pub(crate) fn compose_page(
@@ -262,11 +252,16 @@ pub(crate) fn compose_page(
         Some(path) => mark_active_links_owned(wrapped, path),
         None => wrapped,
     };
-    let shell_title = find_shell_title(&with_active);
-    let html = inject_head_into_document(with_active);
+    let has_client_nav = opts_into_client_nav(&with_active);
+    let (html, shell_head) = if has_client_nav {
+        let PageHead { html, replaced } = inject_page_head(with_active);
+        (html, replaced)
+    } else {
+        (inject_head_into_document(with_active), String::new())
+    };
     ComposedPage {
-        has_client_nav: opts_into_client_nav(&html),
-        shell_title,
+        has_client_nav,
+        shell_head,
         html,
         state: collected.state,
         next_ids: collected.next_ids,
@@ -285,7 +280,7 @@ impl ComposedPage {
             boot.render_boot_script_for_state(
                 &self.state,
                 self.has_client_nav,
-                self.shell_title.as_deref(),
+                &self.shell_head,
                 options.csp_nonce.as_deref(),
                 timing,
             )
@@ -416,9 +411,14 @@ pub(crate) fn render_partial_html(
     html = frosh_core::unwrap_document_element(html);
     finish(&mut html);
     slots.iter_mut().for_each(|slot| finish(&mut slot.html));
-    let deduped_head = deduplicate_head_elements(head_elements);
 
     let wrapped = layouts.apply(html, &options.route_config);
+    let (wrapped, mut head) = extract_head_templates(&wrapped);
+    head.extend(head_elements);
+    // The browser reads what islands have from the islands themselves, because
+    // it knows which of them come into the page and which are there already.
+    head.retain(|element| !element.is_in_island);
+    let deduped_head = deduplicate_head_elements(head);
     let regions_html = match parse_partial_regions(&wrapped) {
         Ok(regions) if !regions.is_empty() => regions
             .into_iter()
@@ -629,7 +629,7 @@ mod tests {
     }
 
     // [spec:frosh:def:ssr.head-component/test]
-    // [spec:frosh:req:ssr.head-dedup/test]
+    // [spec:frosh:req:ssr.head-dedup+1/test]
     #[tokio::test]
     async fn head_component_injects_and_deduplicates_into_app_shell() {
         let client = App::<()>::new()
@@ -661,9 +661,9 @@ mod tests {
         assert!(html.contains("<body><article>Post Body</article></body>"));
     }
 
-    // [spec:frosh:req:partials.swap-modes-and-head+3/test]
+    // [spec:frosh:req:partials.page-head/test]
     #[tokio::test]
-    async fn boot_names_the_title_a_page_replaced() -> Result<(), String> {
+    async fn boot_names_the_head_a_page_replaced() -> Result<(), String> {
         struct Report {
             replaced: String,
             untitled_shell: String,
@@ -678,7 +678,10 @@ mod tests {
                 .rsx_app_wrapper(|_ctx, children| {
                     rsx! {
                         frosh_core::Document {
-                            head { title { "Shell & Co" } }
+                            head {
+                                title { "Shell & Co" }
+                                meta { charset: "utf-8" }
+                            }
                             body { {children} }
                         }
                     }
@@ -699,7 +702,9 @@ mod tests {
                         header { "f-client-nav": "true" }
                     })
                 })
-                .get("/plain", |ctx| async move { ctx.render(rsx! { p {} }) })
+                .get("/plain", |ctx| async move {
+                    ctx.render(rsx! { frosh_core::Head { title { "Page" } } })
+                })
                 .test_client();
             let mut pages = Vec::new();
             for (client, path) in [
@@ -725,16 +730,21 @@ mod tests {
                 without_nav,
             }: Report,
         ) -> Result<(), String> {
-            for (page, title) in [(&replaced, "Shell &#38; Co"), (&untitled_shell, "")] {
-                let global = format!(
-                    r#"window.__froshShellTitle="\u003ctitle\u003e{title}\u003c/title\u003e""#
-                );
-                if !page.contains(&global) || !page.contains("<title>Page</title>") {
-                    return Err(format!("expected {global} beside the page's title: {page}"));
-                }
+            const GLOBAL: &str =
+                r#"window.__froshShellHead="\u003ctitle\u003eShell &#38; Co\u003c/title\u003e";"#;
+            const HEAD: &str = "<!--frosh-head--><title>Page</title><!--/frosh-head-->";
+            if !replaced.contains(GLOBAL) || !replaced.contains(HEAD) {
+                return Err(format!("expected {GLOBAL} and {HEAD} in {replaced}"));
             }
-            if without_nav.contains("__froshShellTitle") {
-                return Err(format!("a page that never swaps names it: {without_nav}"));
+            if untitled_shell.contains("__froshShellHead") || !untitled_shell.contains(HEAD) {
+                return Err(format!(
+                    "this shell had nothing to replace: {untitled_shell}"
+                ));
+            }
+            if without_nav.contains("frosh-head") || !without_nav.contains("<title>Page</title>") {
+                return Err(format!(
+                    "a page that never swaps marks its head: {without_nav}"
+                ));
             }
             Ok(())
         }
@@ -1236,18 +1246,18 @@ mod tests {
     // [spec:frosh:req:ssr.html-scanning/test]
     #[tokio::test]
     async fn shell_title_comes_from_the_real_head() -> Result<(), String> {
-        const SHELLS: [(&str, &str); 4] = [
-            ("<HEAD><title>Shell</title></HEAD><body>", "Shell"),
-            ("<head><title>Shell</title><body>", "Shell"),
+        const SHELLS: [(&str, Option<&str>); 4] = [
+            ("<HEAD><title>Shell</title></HEAD><body>", Some("Shell")),
+            ("<head><title>Shell</title><body>", Some("Shell")),
             (
                 "<head><!-- </head> --><title>Shell</title></head><body>",
-                "Shell",
+                Some("Shell"),
             ),
-            ("<body><header>H</header><title>No</title></head>", ""),
+            ("<body><header>H</header><title>No</title></head>", None),
         ];
 
         struct Report {
-            pages: Vec<(&'static str, String)>,
+            pages: Vec<(Option<&'static str>, String)>,
         }
 
         async fn produce() -> Report {
@@ -1273,11 +1283,16 @@ mod tests {
 
         fn assert_report(Report { pages }: Report) -> Result<(), String> {
             for (title, page) in pages {
-                let global = format!(
-                    r#"window.__froshShellTitle="\u003ctitle\u003e{title}\u003c/title\u003e""#
-                );
-                if !page.contains(&global) {
-                    return Err(format!("expected {global} in {page}"));
+                let global = title.map(|title| {
+                    format!(r#"__froshShellHead="\u003ctitle\u003e{title}\u003c/title\u003e""#)
+                });
+                let is_named = global
+                    .as_ref()
+                    .map_or(!page.contains("__froshShellHead"), |global| {
+                        page.contains(global)
+                    });
+                if !is_named {
+                    return Err(format!("expected {global:?} in {page}"));
                 }
             }
             Ok(())

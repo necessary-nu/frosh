@@ -1,5 +1,6 @@
 #[cfg(target_arch = "wasm32")]
 use std::any::Any;
+use std::borrow::Cow;
 #[cfg(target_arch = "wasm32")]
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -9,14 +10,15 @@ use std::rc::Rc;
 
 use dioxus::prelude::*;
 
-use crate::html_scan::{Edits, Token, Tokens};
+use crate::html_scan::{Edits, Tag, Token, Tokens};
 
 /// Puts the elements of a mounted `Head` in the document's head.
 /// `frosh-client` provides it in the root context of every island.
 #[cfg(target_arch = "wasm32")]
 pub trait HeadHost {
     /// Takes `container` out of the page and keeps the document's head in step
-    /// with its children until the returned value is dropped.
+    /// with its children until the returned value is dropped. The first change
+    /// to the container has to be the one that fills it.
     fn attach(&self, container: &MountedData) -> Option<Box<dyn Any>>;
 }
 
@@ -25,13 +27,14 @@ pub trait HeadHost {
 pub fn Head(children: Element) -> Element {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        // The first template moves to the document's head. An island hydrates
-        // the second one, which stays.
+        // The first template moves to the document's head. The second one stays,
+        // for the island to hydrate and to tell which elements came from it.
         let in_island = crate::island::is_inside_island();
+        let origin = if in_island { "island" } else { "true" };
         rsx! {
-            template { "data-frosh-head": "true", {children} }
+            template { "data-frosh-head": origin, {children.clone()} }
             if in_island {
-                template { "data-frosh-client-head": "true" }
+                template { "data-frosh-client-head": "true", {children} }
             }
         }
     }
@@ -50,7 +53,10 @@ pub fn Head(children: Element) -> Element {
                 if is_hydrated() {
                     // The elements render after the container has left the page:
                     // a script or stylesheet in the page would load from here.
+                    // The attribute tells the host that they have, even if
+                    // there are none.
                     div {
+                        "data-frosh-attached": is_attached(),
                         onmounted: move |event| {
                             let host = host.as_ref();
                             attached.replace(host.and_then(|host| host.attach(&event.data())));
@@ -70,17 +76,69 @@ pub fn Head(children: Element) -> Element {
 pub struct HeadElement {
     pub raw: String,
     pub dedup_key: Option<String>,
+    /// Whether it comes from a `Head` inside an island.
+    pub is_in_island: bool,
 }
 
-// [spec:frosh:req:ssr.head-dedup]
-pub fn compute_head_dedup_key(raw_element: &str) -> Option<String> {
-    let tag = Tokens::new(raw_element).find_map(|token| match token {
+impl HeadElement {
+    /// What a `Head` with only this element renders.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn to_template(&self) -> String {
+        let origin = if self.is_in_island { "island" } else { "true" };
+        format!(
+            "<template {HEAD_MARKER}=\"{origin}\">{}</template>",
+            self.raw
+        )
+    }
+}
+
+fn first_tag(raw_element: &str) -> Option<Tag<'_>> {
+    Tokens::new(raw_element).find_map(|token| match token {
         Token::Open(tag) => Some(tag),
         _ => None,
-    })?;
+    })
+}
+
+/// Two spellings of one attribute value have to compare equal.
+fn decode_attr(value: &str) -> Cow<'_, str> {
+    const REFERENCES: [(&str, char); 9] = [
+        ("&#34;", '"'),
+        ("&#38;", '&'),
+        ("&#39;", '\''),
+        ("&#60;", '<'),
+        ("&#62;", '>'),
+        ("&amp;", '&'),
+        ("&gt;", '>'),
+        ("&lt;", '<'),
+        ("&quot;", '"'),
+    ];
+    if !value.contains('&') {
+        return Cow::Borrowed(value);
+    }
+    let mut decoded = String::with_capacity(value.len());
+    let mut rest = value;
+    while let Some(at) = rest.find('&') {
+        decoded.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let reference = REFERENCES
+            .iter()
+            .find_map(|(name, meaning)| Some((rest.strip_prefix(name)?, *meaning)));
+        let (after, meaning) = reference.unwrap_or((&rest[1..], '&'));
+        decoded.push(meaning);
+        rest = after;
+    }
+    decoded.push_str(rest);
+    Cow::Owned(decoded)
+}
+
+/// The name under which an element stands in for another. `computeHeadKey` in
+/// `js/page_head.js` gives the same ones.
+// [spec:frosh:req:ssr.head-dedup+1]
+pub fn compute_head_dedup_key(raw_element: &str) -> Option<String> {
+    let tag = first_tag(raw_element)?;
     let value = |name: &str| {
         tag.attr(name)
-            .map(|attr| attr.value)
+            .map(|attr| decode_attr(attr.value))
             .filter(|value| !value.is_empty())
     };
 
@@ -99,6 +157,12 @@ pub fn compute_head_dedup_key(raw_element: &str) -> Option<String> {
         }
         if let Some(property) = value("property") {
             return Some(format!("meta:property:{}", property.to_ascii_lowercase()));
+        }
+        // Every policy in the page applies, so one does not stand in for another.
+        if let Some(pragma) = value("http-equiv")
+            && !pragma.eq_ignore_ascii_case("content-security-policy")
+        {
+            return Some(format!("meta:http-equiv:{}", pragma.to_ascii_lowercase()));
         }
     }
     if tag.is("link") && value("rel").is_some_and(|rel| rel.eq_ignore_ascii_case("canonical")) {
@@ -126,30 +190,59 @@ pub fn split_head_elements(fragment: &str) -> Vec<HeadElement> {
         };
         let raw = fragment[tag.start..end].to_owned();
         let dedup_key = compute_head_dedup_key(&raw);
-        elements.push(HeadElement { raw, dedup_key });
+        elements.push(HeadElement {
+            raw,
+            dedup_key,
+            is_in_island: false,
+        });
     }
     elements
 }
 
-// [spec:frosh:req:ssr.head-dedup]
-pub fn deduplicate_head_elements(elements: Vec<HeadElement>) -> Vec<HeadElement> {
-    let mut out: Vec<Option<HeadElement>> = Vec::with_capacity(elements.len());
-    let mut key_positions: HashMap<String, usize> = HashMap::new();
+/// What an element without a key is known by: all of it but its nonce, which
+/// belongs to one response.
+fn whole_identity(raw_element: &str) -> String {
+    let Some(tag) = first_tag(raw_element) else {
+        return raw_element.to_owned();
+    };
+    let mut attrs: Vec<_> = tag
+        .attrs()
+        .map(|attr| (attr.name.to_ascii_lowercase(), decode_attr(attr.value)))
+        .filter(|(name, _)| name != "nonce")
+        .collect();
+    attrs.sort();
+    let name = tag.name.to_ascii_lowercase();
+    format!("<{name} {attrs:?}>{}", &raw_element[tag.end..])
+}
 
-    for elem in elements {
-        if let Some(key) = &elem.dedup_key {
-            if let Some(&prev_idx) = key_positions.get(key) {
-                out[prev_idx] = None;
+/// The indices of the elements that count: the last of those with one key, and
+/// the first of several equal ones. Each comes with whether only islands have
+/// that element.
+// [spec:frosh:req:ssr.head-dedup+1]
+fn find_winners(elements: &[HeadElement]) -> HashMap<usize, bool> {
+    let mut winners = HashMap::new();
+    for (index, element) in elements.iter().enumerate() {
+        match &element.dedup_key {
+            Some(key) => {
+                winners.insert(key.clone(), (index, element.is_in_island));
             }
-            let idx = out.len();
-            key_positions.insert(key.clone(), idx);
-            out.push(Some(elem));
-        } else {
-            out.push(Some(elem));
+            None => {
+                let winner = winners
+                    .entry(whole_identity(&element.raw))
+                    .or_insert((index, true));
+                winner.1 &= element.is_in_island;
+            }
         }
     }
+    winners.into_values().collect()
+}
 
-    out.into_iter().flatten().collect()
+pub fn deduplicate_head_elements(elements: Vec<HeadElement>) -> Vec<HeadElement> {
+    let winners = find_winners(&elements);
+    let elements = elements.into_iter().enumerate();
+    elements
+        .filter_map(|(index, element)| winners.contains_key(&index).then_some(element))
+        .collect()
 }
 
 const HEAD_MARKER: &str = "data-frosh-head";
@@ -166,13 +259,22 @@ fn take_head_templates(html: &str) -> Option<(String, Vec<HeadElement>)> {
         let Token::Open(open) = token else {
             continue;
         };
-        if !open.is("template") || !open.attr(HEAD_MARKER).is_some_and(|a| a.value == "true") {
+        if !open.is("template") {
             continue;
         }
+        let is_in_island = match open.attr(HEAD_MARKER).map(|attr| attr.value) {
+            Some("true") => false,
+            Some("island") => true,
+            _ => continue,
+        };
         let Some(close) = tokens.close_of(open) else {
             break;
         };
-        collected.extend(split_head_elements(&html[open.end..close.start]));
+        let elements = split_head_elements(&html[open.end..close.start]);
+        collected.extend(elements.into_iter().map(|element| HeadElement {
+            is_in_island,
+            ..element
+        }));
         edits.replace(open.start..close.end);
     }
     Some((edits.finish()?, collected))
@@ -220,36 +322,73 @@ fn find_head_place(page: &str) -> HeadPlace {
     place
 }
 
-/// What is inside the page's `<head>`, which is nothing if it has none.
-// [spec:frosh:req:ssr.html-scanning]
-pub fn head_content(page: &str) -> &str {
-    &page[find_head_place(page).inner]
+/// Puts the elements of all `Head`s on the page into its `<head>`.
+pub fn inject_head_into_document(html: String) -> String {
+    inject_head(html, ["", ""]).html
 }
 
-// [spec:frosh:req:ssr.head-dedup]
-pub fn inject_head_into_document(html: String) -> String {
+pub struct PageHead {
+    pub html: String,
+    /// The elements of the application shell that the page replaced.
+    pub replaced: String,
+}
+
+/// Does the same on a page that client navigation can leave, and encloses what
+/// goes away with the page then in two comments.
+// [spec:frosh:req:partials.page-head]
+pub fn inject_page_head(html: String) -> PageHead {
+    inject_head(html, ["<!--frosh-head-->", "<!--/frosh-head-->"])
+}
+
+// [spec:frosh:req:ssr.head-dedup+1]
+fn inject_head(html: String, [start, end]: [&str; 2]) -> PageHead {
+    let mut replaced = String::new();
     let Some((page, collected)) = take_head_templates(&html) else {
-        return html;
+        return PageHead { html, replaced };
     };
     if collected.is_empty() {
-        return page;
+        return PageHead {
+            html: page,
+            replaced,
+        };
     }
 
     let place = find_head_place(&page);
     let mut elements = split_head_elements(&page[place.inner.clone()]);
+    let shell_count = elements.len();
     elements.extend(collected);
+    let winners = find_winners(&elements);
     let mut edits = Edits::new(&page);
     let head = edits.replace(place.inner);
     if place.needs_element {
         head.push_str("<head>");
     }
-    for element in deduplicate_head_elements(elements) {
-        head.push_str(&element.raw);
+    for (index, element) in elements.iter().enumerate() {
+        if index == shell_count {
+            head.push_str(start);
+        }
+        match winners.get(&index) {
+            Some(is_in_island) => {
+                // The browser takes the element away together with the island.
+                if *is_in_island {
+                    head.push_str("<!--frosh-island-head-->");
+                }
+                head.push_str(&element.raw);
+            }
+            None if index < shell_count && element.dedup_key.is_some() => {
+                replaced.push_str(&element.raw);
+            }
+            None => {}
+        }
     }
+    head.push_str(end);
     if place.needs_element {
         head.push_str("</head>");
     }
-    edits.finish().unwrap_or(page)
+    PageHead {
+        html: edits.finish().unwrap_or(page),
+        replaced,
+    }
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -258,7 +397,8 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        Head, HeadProps, deduplicate_head_elements, inject_head_into_document, split_head_elements,
+        Head, HeadProps, PageHead, compute_head_dedup_key, deduplicate_head_elements,
+        inject_head_into_document, inject_page_head, split_head_elements,
     };
     use crate::island::{collect_islands, render_island_boundary};
 
@@ -292,7 +432,8 @@ mod tests {
             let expected = concat!(
                 "<head><title>Page</title></head>",
                 "<frosh-island data-frosh-island=\"Inbox\" data-frosh-id=\"0\" style=\"display:contents\">",
-                "<template data-frosh-client-head=\"true\"></template><button>Read</button>",
+                "<template data-frosh-client-head=\"true\"><title>Inbox (3)</title></template>",
+                "<button>Read</button>",
                 "</frosh-island>",
             );
             if page != expected {
@@ -304,7 +445,101 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:ssr.head-dedup/test]
+    // [spec:frosh:req:ssr.head-dedup+1/test]
+    #[test]
+    fn head_elements_go_by_shared_names() -> Result<(), String> {
+        const NAMES: &str = include_str!("../../../js/head_identity.json");
+
+        struct Report {
+            names: Vec<(String, Option<String>, Option<String>)>,
+            quoted: Option<String>,
+        }
+
+        fn produce() -> Report {
+            let names: Vec<(String, Option<String>)> = serde_json::from_str(NAMES).unwrap();
+            let names = names.into_iter().map(|(html, name)| {
+                let found = compute_head_dedup_key(&html);
+                (html, name, found)
+            });
+            Report {
+                names: names.collect(),
+                quoted: compute_head_dedup_key("<meta name='A &#38;lt; &quot;B&quot; &'>"),
+            }
+        }
+
+        fn assert_report(Report { names, quoted }: Report) -> Result<(), String> {
+            for (html, name, found) in names {
+                if name != found {
+                    return Err(format!("expected {name:?} for {html}, got {found:?}"));
+                }
+            }
+            if quoted.as_deref() != Some("meta:name:a &lt; \"b\" &") {
+                return Err(format!("the browser reads another name: {quoted:?}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:ssr.head-dedup+1/test]
+    // [spec:frosh:req:partials.page-head/test]
+    #[test]
+    fn page_head_marks_what_goes_away_again() -> Result<(), String> {
+        struct Report {
+            page: PageHead,
+        }
+
+        fn produce() -> Report {
+            const SHELL: &str = concat!(
+                "<head><title>Shell</title><link rel=\"stylesheet\" href=\"/a.css?x&amp;y\">",
+                "<style>b {}</style><style>b {}</style></head>",
+            );
+            fn themed() -> Element {
+                Head(HeadProps {
+                    children: rsx! {
+                        style { nonce: "n1", "i {{}}" }
+                        style { "p {{}}" }
+                        link { rel: "stylesheet", href: "/a.css?x&y" }
+                    },
+                })
+            }
+            let page = collect_islands(|| {
+                let island = |name| render_island_boundary(name, None, None, json!({}), (), themed);
+                let (first, second) = (island("A"), island("B"));
+                dioxus_ssr::render_element(rsx! {
+                    {first}
+                    Head {
+                        title { "Page" }
+                        style { nonce: "n2", "p {{}}" }
+                    }
+                    {second}
+                })
+            });
+            Report {
+                page: inject_page_head(format!("{SHELL}{}", page.html)),
+            }
+        }
+
+        fn assert_report(Report { page }: Report) -> Result<(), String> {
+            let head = concat!(
+                "<head><link rel=\"stylesheet\" href=\"/a.css?x&amp;y\"><style>b {}</style>",
+                "<!--frosh-head--><!--frosh-island-head--><style nonce=\"n1\">i {}</style>",
+                "<style>p {}</style><title>Page</title><!--/frosh-head--></head>",
+            );
+            if !page.html.starts_with(head) {
+                return Err(format!("expected {head}\n     got {}", page.html));
+            }
+            if page.replaced != "<title>Shell</title>" {
+                return Err(format!("the page replaced only a title: {}", page.replaced));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:ssr.head-dedup+1/test]
     #[test]
     fn head_deduplicates_title_meta_canonical_id_and_key() {
         let html = concat!(

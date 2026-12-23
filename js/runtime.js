@@ -1,3 +1,7 @@
+// Served joined to page_head.js and client_nav.js as one script, without this
+// import.
+import { applyHeadDelta } from "./page_head.js";
+
 const PARTIAL_OPEN_RE = /<!--frosh-partial:([^>]+?):(replace|append|prepend)-->/g;
 const PARTIAL_CLOSE = "<!--/frosh-partial-->";
 
@@ -83,29 +87,6 @@ export function updateActiveLinks(doc, currentUrlPath) {
   }
 }
 
-export function computeHeadKey(el) {
-  const tag = (el.tagName || "").toLowerCase();
-  if (tag === "title") return "title";
-  const key = el.getAttribute("data-frosh-key") || el.getAttribute("key");
-  if (key) return `key:${key}`;
-  const id = el.getAttribute("id");
-  if (id) return `id:${id}`;
-  if (tag === "meta") {
-    const name = el.getAttribute("name");
-    if (name) return `meta:name:${name.toLowerCase()}`;
-    const prop = el.getAttribute("property");
-    if (prop) return `meta:property:${prop.toLowerCase()}`;
-    const pragma = el.getAttribute("http-equiv")?.toLowerCase();
-    // Every policy in the page applies, so one does not stand in for another.
-    if (pragma && pragma !== "content-security-policy") return `meta:http-equiv:${pragma}`;
-  }
-  if (tag === "link") {
-    const rel = el.getAttribute("rel");
-    if (rel && rel.toLowerCase() === "canonical") return "link:canonical";
-  }
-  return null;
-}
-
 const TAG_REST = String.raw`(?:[^>=]|=(?!\s*["'])|=\s*(?:"[^"]*"|'[^']*'))*>`;
 const MARKUP_RE = new RegExp(
   String.raw`<!--(?<comment>[^]*?)-->|<(script|style|textarea|title)\b${TAG_REST}[^]*?</\2\s*>|</?[a-z]${TAG_REST}`,
@@ -159,42 +140,6 @@ export function parsePartialResponse(html) {
   return { headDelta, regions, slots, state, stateJson };
 }
 
-// A nonce belongs to one response, and the browser hides it once it is in the page.
-function isSameElement(a, b) {
-  const [left, right] = [a, b].map((el) => {
-    const copy = el.cloneNode(true);
-    copy.removeAttribute("nonce");
-    return copy;
-  });
-  return left.isEqualNode(right);
-}
-
-function applyHeadDelta(doc, headDeltaHtml, parseFragment, isFragment) {
-  if (!doc.head) return;
-  const parseElements = (html) => parseFragment(doc, html).filter((node) => node.nodeType === 1);
-  const incoming = parseElements(headDeltaHtml);
-  const shellTitle = globalThis.__froshShellTitle;
-  if (!isFragment && shellTitle && !incoming.some((el) => computeHeadKey(el) === "title")) {
-    incoming.push(...parseElements(shellTitle));
-  }
-
-  const present = [...doc.head.children];
-  // A page's own elements come after the shell's, so the last one is the page's.
-  const presentByKey = new Map(present.map((el) => [computeHeadKey(el), el]));
-  for (const el of incoming) {
-    const key = computeHeadKey(el);
-    const existing = key
-      ? presentByKey.get(key)
-      : present.find((other) => computeHeadKey(other) === null && isSameElement(other, el));
-    // Putting an equal stylesheet or script back would load it again.
-    if (existing && isSameElement(existing, el)) continue;
-    if (existing) doc.head.replaceChild(el, existing);
-    else doc.head.appendChild(el);
-    if (key) presentByKey.set(key, el);
-    else present.push(el);
-  }
-}
-
 const ANY_ISLAND = "[data-frosh-island], [data-frosh-js-island]";
 
 function isAnyIsland(el) {
@@ -216,6 +161,14 @@ function isMounted(island) {
     island.getAttribute("data-frosh-hydrated") === "1" ||
     island.getAttribute("data-frosh-js-hydrated") === "1"
   );
+}
+
+// The elements of islands that have yet to hydrate. The delta leaves them out,
+// because only the page knows which of its islands stay.
+function readAwaitedHeads(doc) {
+  return [...doc.querySelectorAll("template[data-frosh-client-head]")]
+    .filter((template) => !isMounted(template.closest(ANY_ISLAND)))
+    .flatMap((template) => [...template.content.children]);
 }
 
 // A key tells instances of one component apart. Two components may share one.
@@ -433,8 +386,6 @@ function replaceSlotTemplates(doc, slots, parseFragment) {
 export function applyPartialResponse(doc, html, options = {}, { isFragment = false } = {}) {
   const parseFragment = options.parseFragment || defaultParseFragment;
   const parsed = parsePartialResponse(html);
-  applyHeadDelta(doc, parsed.headDelta, parseFragment, isFragment);
-
   const ranges = findPartialRanges(doc);
   const bootedContainers = [];
 
@@ -471,6 +422,10 @@ export function applyPartialResponse(doc, html, options = {}, { isFragment = fal
       bootedContainers.push(...incomingNodes);
     }
   }
+
+  // Which islands go and come is known only now.
+  const awaited = readAwaitedHeads(doc);
+  applyHeadDelta(doc, parsed, { awaited, parseFragment, isFragment });
 
   const { state, stateJson } = parsed;
   ensureSignalHub(options.env).replace(state?.signals || {}, stateJson ?? "{}");

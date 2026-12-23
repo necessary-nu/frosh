@@ -87,9 +87,13 @@ A new page scrolls to the address's `#fragment`, or to the top, and going back r
 
 ### What Happens to `<head>`
 
-The page's `<Head>` elements are merged into the document. `<title>` and the canonical link replace the one that is there. So does an element with the same `data-frosh-key`, `id`, `<meta name>`, `<meta property>` or `<meta http-equiv>`. An element that is already in the head, such as a shared stylesheet, is left alone and does not load again. Everything else is added, and stays on later pages.
+After a navigation the head holds what it would after a full load of the new page:
 
-A page without a `<title>` gets the one from your app wrapper, as it would on a full load. A response fetched through `f-partial` changes the title only if it has one.
+- The page's `<Head>` elements are added, by the same [deduplication rules](head.md#deduplication-rules) as on the server. An element that is already in the head, such as a shared stylesheet, is left alone and does not load again.
+- The `<Head>` elements of the earlier page are removed. Those that they replaced in your app wrapper, such as its `<title>`, return.
+- Elements that your own scripts added stay. So do those of an island that stays on the page.
+
+If the response appends or prepends to a `<Partial>`, the earlier page's stylesheets and other elements without a key stay too, because its content does. A response fetched through `f-partial` only adds and replaces elements.
 
 ### When a Response Cannot Be Swapped
 

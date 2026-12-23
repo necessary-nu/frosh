@@ -28,12 +28,16 @@
 > (`<title>`, `<meta>`, `<link>`, `<style>`, `<script>`) from layouts,
 > pages, and child components for injection into the HTML `<head>`.
 
-> [spec:frosh:req:ssr.head-dedup]
-> Server-side `<Head>` rendering MUST deduplicate collected elements by
-> `<title>`, explicit `key`, `id`, `<meta name>`, `<meta property>`, and
-> `<link rel="canonical">`, letting inner or later declarations replace
-> outer or earlier ones, and MUST inject the deduplicated tags into
-> `_app`'s `<head>`.
+> [spec:frosh:req:ssr.head-dedup+1]
+> Server-side `<Head>` rendering MUST deduplicate the collected elements and
+> inject them into `_app`'s `<head>`. Of elements with the same key, the
+> inner or later one MUST replace the outer or earlier one. The key is the
+> first of these that the element has: `<title>`, a `data-frosh-key` or
+> `key` attribute, `id`, `<meta name>`, `<meta property>`,
+> `<meta http-equiv>` other than a content security policy, and
+> `<link rel="canonical">`. Of elements without a key that are equal, apart
+> from their nonces, only the first MUST stay. Partial navigation and
+> islands MUST go by the same keys.
 
 > [spec:frosh:req:ssr.head-placement]
 > On a page without a `<head>`, the tags of `<Head>` MUST go into one added

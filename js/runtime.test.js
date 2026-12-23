@@ -14,10 +14,14 @@ import {
   updateActiveLinks,
 } from "./runtime.js";
 
+import { readFileSync } from "node:fs";
+import { computeHeadKey } from "./page_head.js";
+
 class MiniNode {
   constructor(nodeType, opts = {}) {
     this.nodeType = nodeType;
-    this.tagName = (opts.tagName || "").toUpperCase();
+    this.localName = (opts.tagName || "").toLowerCase();
+    this.tagName = this.localName.toUpperCase();
     this.data = opts.data || "";
     this.attrs = new Map(Object.entries(opts.attrs || {}));
     this.childNodes = [];
@@ -116,7 +120,7 @@ class MiniNode {
   closest(selector) {
     for (let cur = this; cur; cur = cur.parentElement) {
       if (selector === "a[href]" && cur.tagName === "A" && cur.getAttribute("href") !== null) return cur;
-      if (selector === "[data-frosh-island]" && cur.getAttribute("data-frosh-island") !== null) return cur;
+      if (selector.startsWith("[data-frosh-island]") && cur.getAttribute("data-frosh-island") !== null) return cur;
     }
     return null;
   }
@@ -127,6 +131,7 @@ class MiniNode {
       if (n.nodeType !== 1) return false;
       if (selector === "a[href]") return n.tagName === "A" && n.getAttribute("href") !== null;
       if (selector === "[data-frosh-island]") return n.getAttribute("data-frosh-island") !== null;
+      if (selector === "template[data-frosh-client-head]") return n.getAttribute("data-frosh-client-head") !== null;
       if (selector === "[f-client-nav]") return n.getAttribute("f-client-nav") !== null;
       if (selector === "[data-frosh-island], [data-frosh-js-island]") {
         return n.getAttribute("data-frosh-island") !== null || n.getAttribute("data-frosh-js-island") !== null;
@@ -215,6 +220,7 @@ function createMockDoc() {
     head,
     body,
     querySelectorAll: (sel) => htmlEl.querySelectorAll(sel),
+    importNode: (node) => node.cloneNode(true),
     addEventListener: (t, fn) => body.addEventListener(t, fn),
     removeEventListener: (t, fn) => body.removeEventListener(t, fn),
     dispatch: (t, ev) => body.dispatch(t, ev),
@@ -341,17 +347,123 @@ test("a head delta replaces what the head already has", () => {
   assert.deepEqual(sheets.map((n) => n.getAttribute("href")), ["/app.css", "/more.css"]);
   assert.equal(sheets[0], sheet, "an equal stylesheet must not load again");
 
+  swap("", { isFragment: true });
+  assert.equal(title(), "Page 3");
   swap("");
-  assert.equal(title(), "Page 3", "a page without client navigation names no shell title");
-  globalThis.__froshShellTitle = "<title>Shell</title>";
-  try {
-    swap("", { isFragment: true });
-    assert.equal(title(), "Page 3");
-    swap("");
-    assert.equal(title(), "Shell");
-  } finally {
-    delete globalThis.__froshShellTitle;
+  assert.equal(title(), "Initial");
+  assert.deepEqual(contents("refresh"), ["9000", "100"]);
+  assert.deepEqual(contents("Content-Security-Policy"), ["img-src 'self'"]);
+  assert.deepEqual(doc.head.children.filter((n) => n.tagName === "LINK"), [sheet]);
+});
+
+// [spec:frosh:req:ssr.head-dedup+1/test]
+test("head elements go by the same names as on the server", () => {
+  const names = JSON.parse(readFileSync(new URL("./head_identity.json", import.meta.url), "utf8"));
+  for (const [html, name] of names) {
+    assert.equal(computeHeadKey(parseMiniFragment(null, html)[0]), name, html);
   }
+});
+
+const readHead = (doc) =>
+  doc.head.children.map((n) => n.childNodes[0]?.textContent ?? n.getAttribute("content") ?? n.getAttribute("href"));
+
+// A page as the server sends it. Its Heads replaced the shell's title.
+const createDocWithPageHead = () => {
+  const doc = createMockDoc();
+  const nodes = [
+    el("link", { rel: "icon", href: "/logo.svg" }),
+    comment("frosh-head"),
+    el("title", {}, [text("One")]),
+    el("meta", { name: "robots", content: "noindex" }),
+    el("link", { rel: "stylesheet", href: "/shared.css" }),
+    el("style", {}, [text("one {}")]),
+    comment("frosh-island-head"),
+    el("style", {}, [text("island {}")]),
+    comment("/frosh-head"),
+    el("style", {}, [text("by a script {}")]),
+  ];
+  for (const node of [...doc.head.childNodes]) doc.head.removeChild(node);
+  for (const node of nodes) doc.head.appendChild(node);
+  return doc;
+};
+
+const navigate = (doc, delta, { body = "", isFragment = false } = {}) => {
+  globalThis.__froshShellHead = "<title>Shell</title>";
+  try {
+    const html = `<template data-frosh-head-delta="true">${delta}</template>${body}`;
+    applyPartialResponse(doc, html, { parseFragment: parseMiniFragment }, { isFragment });
+  } finally {
+    delete globalThis.__froshShellHead;
+  }
+};
+
+// [spec:frosh:req:partials.page-head/test]
+test("a page takes its head elements along", () => {
+  const doc = createDocWithPageHead();
+  const shared = doc.head.children[3];
+  const sheet = '<link rel="stylesheet" href="/shared.css">';
+  navigate(doc, sheet);
+  assert.deepEqual(readHead(doc), ["/logo.svg", "Shell", "/shared.css", "by a script {}"]);
+  assert.equal(doc.head.children[2], shared, "a stylesheet that stays must not load again");
+
+  navigate(doc, "<title>Two</title><style>two {}</style>");
+  assert.deepEqual(readHead(doc), ["/logo.svg", "Two", "by a script {}", "two {}"]);
+  navigate(doc, `${sheet}<title>Late</title>`, { isFragment: true });
+  assert.deepEqual(readHead(doc), ["/logo.svg", "Late", "by a script {}", "two {}", "/shared.css"]);
+
+  const more = "<!--frosh-partial:feed:append--><li>more</li><!--/frosh-partial-->";
+  navigate(doc, "", { body: more });
+  assert.deepEqual(readHead(doc), ["/logo.svg", "Shell", "by a script {}", "two {}", "/shared.css"]);
+  navigate(doc, "");
+  assert.deepEqual(readHead(doc), ["/logo.svg", "Shell", "by a script {}"]);
+});
+
+// [spec:frosh:req:partials.page-head/test]
+test("a page without a head tag takes its head elements along", () => {
+  const doc = createDocWithPageHead();
+  // The browser starts the head at the first element that belongs there.
+  for (const node of doc.head.childNodes.slice(0, 2)) doc.head.removeChild(node);
+  navigate(doc, "<title>Two</title>");
+  assert.deepEqual(readHead(doc), ["Two", "by a script {}"]);
+});
+
+// [spec:frosh:req:partials.page-head/test]
+// [spec:frosh:req:islands.client-head+2/test]
+test("islands keep their head elements over a page's", () => {
+  const doc = createDocWithPageHead();
+  const pageTitle = doc.head.children[1];
+  const own = (content, below) => {
+    const style = content.startsWith("(") ? el("title", {}, [text(content)]) : el("style", {}, [text(content)]);
+    style.__froshIslandHead = { users: 1, awaited: 0, below };
+    return style;
+  };
+  const title = own("(3) One", pageTitle);
+  doc.head.replaceChild(title, pageTitle);
+  const theme = own("theme {}", null);
+  doc.head.appendChild(theme);
+
+  const template = el("template", { "data-frosh-client-head": "true" });
+  template.content = el("div", {}, [
+    el("style", {}, [text("theme {}")]),
+    el("style", {}, [text("late {}")]),
+    el("script", { src: "/late.js" }),
+  ]);
+  const late = el("frosh-island", { "data-frosh-island": "Late" }, [template]);
+  doc.body.appendChild(late);
+
+  navigate(doc, "<title>Two</title>");
+  const kept = ["/logo.svg", "(3) One", "by a script {}", "theme {}"];
+  assert.deepEqual(readHead(doc), [...kept, "late {}"]);
+  assert.equal(title.__froshIslandHead.below.childNodes[0].textContent, "Two");
+  assert.deepEqual(theme.__froshIslandHead, { users: 2, awaited: 1, below: null });
+
+  doc.body.removeChild(late);
+  navigate(doc, "<style>theme {}</style>");
+  assert.deepEqual(readHead(doc), kept);
+  assert.equal(title.__froshIslandHead.below.childNodes[0].textContent, "Shell");
+  assert.deepEqual(theme.__froshIslandHead, { users: 1, awaited: 0, below: theme });
+  navigate(doc, "");
+  assert.deepEqual(theme.__froshIslandHead, { users: 1, awaited: 0, below: null });
 });
 
 const HEAD_DELTA = '<template data-frosh-head-delta="true"><title>Forged</title></template>';

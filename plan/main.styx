@@ -3061,12 +3061,27 @@ children (
                 title "Deduplicate head elements added by islands and by key"
                 kind @fix
                 deps (islands.head-in-islands)
+                sealed true
                 log (
                     {
                         at 2026-12-23T18:10:17.793886Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Medium severity. Not confirmed: reproduce first. crates/frosh-client/src/client_head.rs:132 appends elements without a key each time, as js/runtime.js did before partials.head-delta. Also found there: key: on an element in <Head> does not deduplicate it although the rule ssr.head-dedup names an explicit key, and unkeyed elements from earlier pages stay after navigation."
+                    }
+
+                    {
+                        at 2026-12-23T20:02:39.661113Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan worktree)"
+                    }
+
+                    {
+                        at 2026-12-23T20:31:10.240138Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

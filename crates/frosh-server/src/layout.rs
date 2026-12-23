@@ -236,6 +236,56 @@ mod tests {
 
     use crate::{App, RenderOptions, RouteConfig};
 
+    // [spec:frosh:req:partials.page-head/test]
+    #[tokio::test]
+    async fn delta_holds_every_head_outside_islands() -> Result<(), String> {
+        struct Report {
+            partial: String,
+        }
+
+        async fn produce() -> Report {
+            #[component]
+            fn Themed() -> Element {
+                let content = || rsx! { frosh_core::Head { style { "island {{}}" } } };
+                let props = frosh_core::serde_json::json!({});
+                frosh_core::island::render_island_boundary("Themed", None, None, props, (), content)
+            }
+            let client = App::<()>::new()
+                .layout(|inner| {
+                    let head = "<title>Layout</title><style>layout {}</style>";
+                    format!("<template data-frosh-head=\"true\">{head}</template>{inner}")
+                })
+                .get("/", |ctx| async move {
+                    ctx.render(rsx! {
+                        frosh_core::Head { title { "Page" } }
+                        frosh_core::Partial { name: "main",
+                            Themed {}
+                        }
+                    })
+                })
+                .test_client();
+            let response = client.get("/").header("Frosh-Partial", "true").send().await;
+            Report {
+                partial: response.0.into_body().into_string().await.unwrap(),
+            }
+        }
+
+        fn assert_report(Report { partial }: Report) -> Result<(), String> {
+            let delta = "<template data-frosh-head-delta=\"true\"><style>layout {}</style><title>Page</title></template>";
+            if !partial.starts_with(delta) {
+                return Err(format!("expected {delta} first in {partial}"));
+            }
+            let island =
+                "<template data-frosh-client-head=\"true\"><style>island {}</style></template>";
+            if !partial.contains(island) {
+                return Err(format!("the island does not say what it has: {partial}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
     // [spec:frosh:req:partials.layout-regions/test]
     #[tokio::test]
     async fn partial_requests_render_regions_in_layouts() -> Result<(), String> {

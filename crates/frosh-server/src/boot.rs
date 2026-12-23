@@ -44,15 +44,15 @@ impl PreparedClientBoot {
         &self,
         state: &FroshPageState,
         has_client_nav: bool,
-        shell_title: Option<&str>,
+        shell_head: &str,
         csp_nonce: Option<&str>,
         timing: ScriptTiming,
     ) -> Option<String> {
         let js_modules: Vec<&str> = state.js_islands.iter().map(|i| i.module.as_str()).collect();
         let mut body = String::new();
-        if has_client_nav {
-            let title = encode_js_string(shell_title.unwrap_or("<title></title>"));
-            body.push_str(&format!("window.__froshShellTitle={title};"));
+        if !shell_head.is_empty() {
+            let head = encode_js_string(shell_head);
+            body.push_str(&format!("window.__froshShellHead={head};"));
         }
         body.push_str(&self.config.document_boot_body(
             !state.islands.is_empty(),

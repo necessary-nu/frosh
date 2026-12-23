@@ -5,7 +5,7 @@ use frosh::serde_json::json;
 
 use crate::app::AppState;
 use crate::islands::failures::{BrowserOnly, Gauge, HostsWidget};
-use crate::islands::head::{PanelTitle, UnreadTitle};
+use crate::islands::head::{PanelTitle, ThemeSheet, UnreadTitle};
 use crate::islands::slots::{Disclosure, SearchBox, SelectableCard, Tabs, ThemeToggle};
 use crate::islands::{Counter, SignalDisplay, SignalTrigger, SlotShell};
 
@@ -22,6 +22,16 @@ pub fn add_lab_routes(app: App<AppState>) -> App<AppState> {
             |ctx| async move { ctx.render(failures_page()) },
         )
         .get("/lab/head", |ctx| async move { ctx.render(head_page()) })
+        .get("/lab/theme", |ctx| async move {
+            ctx.render(rsx! {
+                section { id: "first", ThemeSheet {} }
+                section { id: "second", ThemeSheet {} }
+            })
+        })
+        .get("/lab/heads/:name", |ctx| async move {
+            let name = ctx.param("name").unwrap_or_default().to_owned();
+            ctx.render(head_navigation_page(&name))
+        })
         .get("/lab/late-slots", |ctx| async move {
             ctx.render_stream(|suspense| {
                 let late = suspense.boundary(rsx! { p { "Loading" } }, async {
@@ -57,6 +67,41 @@ pub fn add_lab_routes(app: App<AppState>) -> App<AppState> {
                 rsx! { h1 { "Shell" } {late} }
             })
         })
+}
+
+/// `one` has head elements of its own and an island's, `also` has only that
+/// island, `two` only its own, and `bare` neither. The theme is on every page.
+fn head_navigation_page(name: &str) -> Element {
+    rsx! {
+        if name == "one" {
+            Head {
+                title { "One" }
+                meta { name: "description", content: "About one" }
+                meta { name: "robots", content: "noindex" }
+                meta { http_equiv: "refresh", content: "9000" }
+                link { rel: "stylesheet", href: "/styles.css" }
+                style { "h1 {{ color: teal }}" }
+            }
+        }
+        if name == "two" {
+            Head {
+                title { "Two" }
+                link { rel: "stylesheet", href: "/styles.css" }
+                link { rel: "stylesheet", href: "/styles.css" }
+            }
+        }
+        nav { "f-client-nav": "true",
+            for target in ["one", "also", "two", "bare"] {
+                a { id: "to-{target}", href: "/lab/heads/{target}", "{target}" }
+            }
+            ThemeSheet {}
+        }
+        Partial { name: "heads",
+            h1 { "{name}" }
+            if name == "one" || name == "also" { UnreadTitle { name } }
+            if name == "one" { ThemeSheet {} }
+        }
+    }
 }
 
 fn head_page() -> Element {
@@ -322,10 +367,11 @@ mod tests {
             let html = page.0.into_body().into_string().await.unwrap();
             let late_page = client.get("/lab/late-head").send().await;
             let late_html = late_page.0.into_body().into_string().await.unwrap();
-            let placeholder = "<template data-frosh-client-head=\"true\"></template>";
+            let title = "<title>(0) Inbox</title>";
+            let placeholder = format!("<template data-frosh-client-head=\"true\">{title}");
             Report {
-                titles: html.matches("<title>(0) Inbox</title>").count(),
-                placeholders: html.matches(placeholder).count(),
+                titles: html.matches(title).count(),
+                placeholders: html.matches(&placeholder).count(),
                 late_templates: late_html.matches("<template data-frosh-").count(),
             }
         }
@@ -337,11 +383,46 @@ mod tests {
                 late_templates,
             }: Report,
         ) -> Result<(), String> {
-            if (titles, placeholders) != (1, 1) {
+            if (titles, placeholders) != (2, 1) {
                 return Err(format!("{titles} titles, {placeholders} placeholders"));
             }
             if late_templates != 1 {
                 return Err(format!("{late_templates} templates for one late Head"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    #[tokio::test]
+    async fn lab_heads_tell_pages_from_islands() -> Result<(), String> {
+        struct Report {
+            page: String,
+            partial: String,
+        }
+
+        async fn produce() -> Report {
+            let client = build_kitchen_sink_app(Path::new("static"), None, None).test_client();
+            let page = client.get("/lab/heads/two").send().await;
+            let request = client.get("/lab/heads/one").header("Frosh-Partial", "true");
+            let partial = request.send().await;
+            Report {
+                page: page.0.into_body().into_string().await.unwrap(),
+                partial: partial.0.into_body().into_string().await.unwrap(),
+            }
+        }
+
+        fn assert_report(Report { page, partial }: Report) -> Result<(), String> {
+            if page.matches("href=\"/styles.css\"").count() != 1 {
+                return Err(format!("two equal sheets are not one: {page}"));
+            }
+            if !page.contains("<!--frosh-island-head--><style>:root") {
+                return Err(format!("the theme is not marked as an island's: {page}"));
+            }
+            let (delta, _) = partial.split_once("</template>").unwrap_or_default();
+            if !delta.contains("About one") || delta.contains("color-scheme") {
+                return Err(format!("not the head of the page alone: {delta}"));
             }
             Ok(())
         }

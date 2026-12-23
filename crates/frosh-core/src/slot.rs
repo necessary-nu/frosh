@@ -12,7 +12,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 
 #[cfg(not(target_arch = "wasm32"))]
-use crate::head::extract_head_templates;
+use crate::head::{HeadElement, extract_head_templates};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::island::{CollectedRender, collect_islands, register_slot, render_element};
 use crate::signal_ref::{SLOT_KEY, SlotRef, genuine};
@@ -125,7 +125,7 @@ impl Slot {
         // The page gets the slot's HTML twice, but its head elements only once.
         let (html, head) = extract_head_templates(&content.html);
         content.html = html;
-        content.head = head.into_iter().map(|element| element.raw).collect();
+        content.head = head.iter().map(HeadElement::to_template).collect();
         Self::from_content(content)
     }
 
@@ -283,6 +283,12 @@ mod tests {
             ShellProps { body, footer },
             shell,
         )
+    }
+
+    #[component]
+    fn TitledIsland() -> Element {
+        let content = || rsx! { crate::Head { title { "Slotted" } } };
+        render_island_boundary("Titled", None, None, json!({}), (), content)
     }
 
     // [spec:frosh:def:islands.slot-type/test]
@@ -513,6 +519,7 @@ mod tests {
             let collected = collect_islands(|| {
                 let inner = Slot::from_element(rsx! {
                     crate::Head { script { src: "/inner.js" } }
+                    TitledIsland {}
                     b { "inner" }
                 });
                 let body = Slot::from_element(rsx! {
@@ -533,7 +540,10 @@ mod tests {
             if slot_html.contains("<script") || !slot_html.contains("<b>inner</b>") {
                 return Err(format!("only the content belongs in a slot: {slot_html}"));
             }
-            let head = "<head><script src=\"/outer.js\"></script><script src=\"/inner.js\"></script></head>";
+            let head = concat!(
+                "<head><script src=\"/outer.js\"></script><script src=\"/inner.js\"></script>",
+                "<!--frosh-island-head--><title>Slotted</title></head>",
+            );
             if !page.starts_with(head) || page.matches("<script").count() != 2 {
                 return Err(format!("a slot's head elements are misplaced: {page}"));
             }

@@ -55,7 +55,7 @@ rule_versions (
     {id frosh:req:cli.staged-output, version 0}
     {id frosh:req:cli.stale-assets-warning, version 0}
     {id frosh:req:islands.client-boot, version 0}
-    {id frosh:req:islands.client-head, version 1}
+    {id frosh:req:islands.client-head, version 2}
     {id frosh:req:islands.discovery, version 0}
     {id frosh:req:islands.js-bridge-isolation, version 0}
     {id frosh:req:islands.js-bridge-packages, version 1}
@@ -116,7 +116,7 @@ rule_versions (
     {id frosh:req:security.user-html, version 0}
     {id frosh:req:ssr.async-pages, version 0}
     {id frosh:req:ssr.context-layouts, version 0}
-    {id frosh:req:ssr.head-dedup, version 0}
+    {id frosh:req:ssr.head-dedup, version 1}
     {id frosh:req:ssr.head-placement, version 0}
     {id frosh:req:ssr.html-scanning, version 0}
     {id frosh:req:ssr.markdown, version 0}
@@ -399,6 +399,7 @@ assertions (
     {id islands.wasm-unit-tests, kind @complete, author "brendan@necessary.nu", at 2026-12-23T20:14:11.833997Z}
     {id islands.zero-clone-wire-props, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:57:58.272559Z}
     {id kitchen-sink.runtime-tests-in-checks, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:53:06.846567Z}
+    {id partials.client-head-dedupe, kind @complete, author "brendan@necessary.nu", at 2026-12-23T20:31:10.240138Z}
     {id partials.client-runtime-hardening, kind @complete, author "brendan@necessary.nu", at 2026-12-22T01:33:19.86847Z}
     {id partials.client-runtime-perf, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:19:25.058402Z}
     {id partials.head-delta, kind @complete, author "brendan@necessary.nu", at 2026-12-23T17:52:47.299995Z}

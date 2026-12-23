@@ -633,11 +633,7 @@ mod ssr_support {
         let mut html =
             expand_island_placeholders(html, &collector.rendered, &collector.rendered_js);
         if !collector.slot_heads.is_empty() {
-            let head = format!(
-                "<template data-frosh-head=\"true\">{}</template>",
-                collector.slot_heads
-            );
-            html = insert_at_body_end(html, &head);
+            html = insert_at_body_end(html, &collector.slot_heads);
         }
         CollectedRender {
             html,

@@ -208,3 +208,45 @@ export async function checkLateSlots(cdp, base) {
   await click(cdp, "#late-widget button");
   await waitForText(cdp, "#late-widget [data-frosh-js-island]", "late: 0", "a JS island the boundary brought");
 }
+
+export async function checkHeadsWithoutKeys(cdp, base) {
+  await open(cdp, `${base}/lab/theme`);
+  const dark = [":root { color-scheme: dark }"];
+  const waitForThemes = (wanted, label) =>
+    cdp.waitFor(
+      `JSON.stringify([...document.head.querySelectorAll("style")].map((e) => e.textContent)) === ${JSON.stringify(JSON.stringify(wanted))}`,
+      label,
+    );
+  await waitForThemes(dark, "one sheet for two islands, without the server's guess");
+  await click(cdp, "#first button");
+  await click(cdp, "#second button");
+  await waitForThemes([], "no sheet once neither island has one");
+  await click(cdp, "#first button");
+  await click(cdp, "#second button");
+  await waitForThemes(dark, "one sheet again");
+  await click(cdp, "#first button");
+  await waitForThemes(dark, "the sheet of the island that kept it");
+}
+
+export async function checkHeadsAcrossNavigation(cdp, base) {
+  const readHead = `JSON.stringify([...document.head.children]
+    .filter((e) => !/preload/.test(e.rel))
+    .map((e) => e.outerHTML.replace(/ nonce=""/, ""))
+    .sort())`;
+  const heads = {};
+  for (const page of ["one", "also", "two", "bare"]) {
+    await open(cdp, `${base}/lab/heads/${page}`);
+    await cdp.waitFor(`document.head.innerHTML.includes("scheme: dark")`, "the theme of a loaded page");
+    heads[page] = await cdp.eval(readHead);
+    assert.equal(heads[page].split("scheme:").length, 2, "two islands share a sheet");
+  }
+  assert.equal(heads.two.split("stylesheet").length, 2, "two equal sheets are one");
+
+  for (const page of ["one", "also", "two", "bare", "two", "also", "bare", "one", "two"]) {
+    await click(cdp, `#to-${page}`);
+    await waitForText(cdp, "h1", page, "navigation");
+    await cdp.waitFor(`${readHead} === ${JSON.stringify(heads[page])}`, `the head of ${page}`).catch(async (err) => {
+      throw new Error(`${err.message}\nwanted ${heads[page]}\n   got ${await cdp.eval(readHead)}`);
+    });
+  }
+}

@@ -128,6 +128,16 @@
 > document MUST show the title of the application shell; a response fetched
 > through `f-partial` without a title leaves the title as it is.
 
+> [spec:frosh:req:partials.page-head]
+> After a navigation to a page, `document.head` MUST hold what it would
+> after loading that page. The elements of the earlier page's `<Head>`s MUST
+> go, unless the new page has them too, and the elements of the application
+> shell that they replaced MUST return. What a script added MUST stay, and
+> so MUST the elements of islands that stay on the page, even if the new
+> page has one of the same key. If the response adds to a region instead of
+> replacing it, the earlier page's elements without a key MUST stay as well.
+> A response fetched through `f-partial` MUST only add and replace elements.
+
 > [spec:frosh:req:partials.island-reconciliation+1]
 > When a partial swap replaces a region containing a live island, Rust or
 > JavaScript, whose component and `data-frosh-key` match an island in the

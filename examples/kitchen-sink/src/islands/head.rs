@@ -27,6 +27,20 @@ pub fn PanelTitle() -> Element {
     }
 }
 
+/// Learns the visitor's theme in the browser, after the server guessed one.
+#[island]
+pub fn ThemeSheet() -> Element {
+    let mut theme = use_signal(|| "light");
+    let mut is_shown = use_signal(|| true);
+    use_effect(move || theme.set("dark"));
+    rsx! {
+        if is_shown() {
+            Head { style { ":root {{ color-scheme: {theme} }}" } }
+        }
+        button { onclick: move |_| is_shown.toggle(), "Theme" }
+    }
+}
+
 #[cfg(test)]
 #[cfg(server)]
 mod tests {
@@ -54,6 +68,35 @@ mod tests {
             if !page.starts_with("<head><title>(0) Inbox</title>") || page.contains("Panel</title>")
             {
                 return Err(format!("the head should name the inbox: {page}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    #[test]
+    fn theme_sheets_share_one_element() -> Result<(), String> {
+        struct Report {
+            page: String,
+        }
+
+        fn produce() -> Report {
+            let sheets = [(); 2].map(|()| ThemeSheet(ThemeSheetProps { frosh_key: None }));
+            let body = frosh::render_element(rsx! {
+                for sheet in sheets {
+                    {sheet}
+                }
+            });
+            Report {
+                page: frosh::inject_head_into_document(format!("<head></head>{body}")),
+            }
+        }
+
+        fn assert_report(Report { page }: Report) -> Result<(), String> {
+            let head = "<head><style>:root { color-scheme: light }</style></head>";
+            if !page.starts_with(head) {
+                return Err(format!("expected {head} in {page}"));
             }
             Ok(())
         }

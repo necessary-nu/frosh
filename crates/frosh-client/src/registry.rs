@@ -1063,7 +1063,7 @@ mod wasm_tests {
             let region = document.create_element("div").unwrap();
             region.set_inner_html(
                 "<i data-frosh-island=\"Titled\" data-frosh-id=\"0\">\
-                 <template data-frosh-client-head=\"true\"></template></i>",
+                 <template data-frosh-client-head=\"true\"><title>Island</title></template></i>",
             );
             let state = json!({ "islands": [{ "id": 0, "name": "Titled", "props": {} }] });
             Report {

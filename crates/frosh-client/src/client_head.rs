@@ -13,21 +13,79 @@ use dioxus::prelude::MountedData;
 use frosh_core::head::{HeadHost, compute_head_dedup_key};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
-use web_sys::{Element, HtmlHeadElement, MutationObserver, MutationObserverInit};
+use web_sys::{
+    Element, HtmlCollection, HtmlHeadElement, HtmlTemplateElement, MutationObserver,
+    MutationObserverInit,
+};
+
+#[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
+// `islandHead` in js/page_head.js tells what these records say. A navigation
+// reads and changes them.
+function record_of(node) {
+    if (!node.__froshIslandHead) {
+        const mark = node.previousSibling;
+        const is_from_island = mark?.nodeType === 8 && mark.data === "frosh-island-head";
+        if (is_from_island) mark.remove();
+        node.__froshIslandHead = { users: 0, awaited: 0, below: is_from_island ? null : node };
+    }
+    return node.__froshIslandHead;
+}
+
+function skip_unused(node) {
+    while (node) {
+        const { users, below } = record_of(node);
+        if (users > 0 || below === node) return node;
+        node = below;
+    }
+}
+
+export function count_users(node) {
+    return record_of(node).users;
+}
+
+export function add_user(node) {
+    const record = record_of(node);
+    if (record.awaited > 0) record.awaited -= 1;
+    else record.users += 1;
+}
+
+export function remove_user(node) {
+    record_of(node).users -= 1;
+}
+
+export function find_below(node) {
+    return skip_unused(record_of(node).below);
+}
+
+export function put_above(node, below) {
+    node.__froshIslandHead = { users: 1, awaited: 0, below: skip_unused(below) ?? null };
+}
+"#)]
+extern "C" {
+    fn count_users(node: &Element) -> u32;
+    fn add_user(node: &Element);
+    fn remove_user(node: &Element);
+    fn find_below(node: &Element) -> Option<Element>;
+    fn put_above(node: &Element, below: Option<&Element>);
+}
 
 pub(crate) struct DocumentHead;
 
-// [spec:frosh:req:islands.client-head+1]
+// [spec:frosh:req:islands.client-head+2]
 impl HeadHost for DocumentHead {
     fn attach(&self, container: &MountedData) -> Option<Box<dyn Any>> {
         let container = container.downcast::<Element>()?.clone();
         let head = web_sys::window()?.document()?.head()?;
+        let template = container.parent_element()?;
         container.remove();
-        let mirror = Rc::new(RefCell::new(HeadMirror {
+        let mut mirror = HeadMirror {
             head,
             container: container.clone(),
             placed: Vec::new(),
-        }));
+        };
+        let template: &HtmlTemplateElement = template.unchecked_ref();
+        mirror.claim(&template.content().children());
+        let mirror = Rc::new(RefCell::new(mirror));
         let on_change = {
             let mirror = Rc::clone(&mirror);
             Closure::<dyn Fn()>::new(move || mirror.borrow_mut().sync())
@@ -66,12 +124,12 @@ struct HeadMirror {
     placed: Vec<PlacedElement>,
 }
 
-/// An element that an island's `Head` put in the document's head.
+/// An element that an island's `Head` has in the document's head.
 struct PlacedElement {
-    source: Element,
+    /// What it was cloned from, or `None` if the server sent it.
+    source: Option<Element>,
     key: Option<String>,
     node: Element,
-    replaced: Option<Element>,
 }
 
 fn dedup_key(element: &Element) -> Option<String> {
@@ -90,97 +148,149 @@ fn is_same_element(a: &Element, b: &Element) -> bool {
     without_nonce(a).is_some_and(|a| a.is_equal_node(without_nonce(b).as_ref()))
 }
 
+fn list(elements: &HtmlCollection) -> impl Iterator<Item = Element> {
+    (0..elements.length()).filter_map(|index| elements.item(index))
+}
+
+/// The index of the element that stood for `source` so far.
+fn find_previous(before: &[PlacedElement], source: &Element, key: Option<&str>) -> Option<usize> {
+    if key.is_some() {
+        return before
+            .iter()
+            .position(|placed| placed.key.as_deref() == key);
+    }
+    let find = |is_match: &dyn Fn(&PlacedElement) -> bool| {
+        before
+            .iter()
+            .position(|placed| placed.key.is_none() && is_match(placed))
+    };
+    find(&|placed| placed.source.as_ref() == Some(source))
+        .or_else(|| find(&|placed| is_same_element(&placed.node, source)))
+        // The browser may have changed what the server rendered.
+        .or_else(|| {
+            find(&|placed| placed.source.is_none() && placed.node.tag_name() == source.tag_name())
+        })
+}
+
+// [spec:frosh:req:islands.client-head+2]
 impl HeadMirror {
+    /// Takes over the elements that the server put in the head for the island.
+    fn claim(&mut self, from_server: &HtmlCollection) {
+        for element in list(from_server) {
+            let key = dedup_key(&element);
+            if let Some(node) = self.find_equal(&element, key.as_deref()) {
+                add_user(&node);
+                self.placed.push(PlacedElement {
+                    source: None,
+                    key,
+                    node,
+                });
+            }
+        }
+    }
+
     fn sync(&mut self) {
         let mut before = std::mem::take(&mut self.placed);
-        let sources = self.container.children();
-        for source in (0..sources.length()).filter_map(|idx| sources.item(idx)) {
+        for source in list(&self.container.children()) {
             let key = dedup_key(&source);
-            let previous = before.iter().position(|placed| {
-                self.holds(&placed.node)
-                    && match (&key, &placed.key) {
-                        (None, None) => placed.source.is_same_node(Some(&source)),
-                        (key, placed) => key == placed,
-                    }
-            });
-            let previous = previous.map(|idx| before.remove(idx));
-            if let Some(placed) = self.place(source, key, previous) {
-                self.placed.push(placed);
+            let previous = find_previous(&before, &source, key.as_deref());
+            let previous = previous.map(|index| before.remove(index));
+            if let Some(node) = self.place(&source, key.as_deref(), previous) {
+                self.placed.push(PlacedElement {
+                    source: Some(source),
+                    key,
+                    node,
+                });
             }
         }
         for placed in before {
-            self.release(placed);
+            self.release(&placed);
         }
     }
 
+    /// Answers the element that has `source` in the head from now on, where
+    /// `previous` had it before.
     fn place(
         &self,
-        source: Element,
-        key: Option<String>,
+        source: &Element,
+        key: Option<&str>,
         previous: Option<PlacedElement>,
-    ) -> Option<PlacedElement> {
-        let was_placed = previous.is_some();
-        let (current, replaced) = match previous {
-            Some(placed) => (Some(placed.node), placed.replaced),
-            None => (self.find_existing(&source, key.as_deref()), None),
-        };
-        if let Some(current) = &current
-            && is_same_element(current, &source)
+    ) -> Option<Element> {
+        if let Some(previous) = &previous
+            && self.holds(&previous.node)
+            && is_same_element(&previous.node, source)
         {
-            return Some(PlacedElement {
-                source,
-                key,
-                node: current.clone(),
-                replaced,
-            });
+            return Some(previous.node.clone());
+        }
+        if let Some(equal) = self.find_equal(source, key) {
+            add_user(&equal);
+            if let Some(previous) = &previous {
+                self.release(previous);
+            }
+            return Some(equal);
+        }
+
+        let previous = previous.map(|placed| placed.node);
+        let current = match key {
+            Some(key) => self.find_keyed(key),
+            None => previous.clone().filter(|node| self.is_only_ours(node)),
+        };
+        if let Some(previous) = &previous {
+            remove_user(previous);
         }
         let clone: Element = source.clone_node_with_deep(true).ok()?.unchecked_into();
-        let placed = match &current {
+        put_above(&clone, current.as_ref());
+        match &current {
             Some(current) => self.head.replace_child(&clone, current),
             None => self.head.append_child(&clone),
-        };
-        placed.ok()?;
-        Some(PlacedElement {
-            source,
-            key,
-            node: clone,
-            replaced: if was_placed { replaced } else { current },
-        })
+        }
+        .ok()?;
+        Some(clone)
     }
 
-    /// What the server or another island has in the head for the same thing.
-    /// An element without a key is only that when it is equal in full.
-    fn find_existing(&self, source: &Element, key: Option<&str>) -> Option<Element> {
-        let children = self.head.children();
-        (0..children.length())
-            .filter_map(|idx| children.item(idx))
-            .find(|child| match key {
-                Some(key) => dedup_key(child).as_deref() == Some(key),
-                None => {
-                    is_same_element(child, source)
-                        && !self.placed.iter().any(|placed| placed.node == *child)
-                }
-            })
+    fn find_equal(&self, element: &Element, key: Option<&str>) -> Option<Element> {
+        match key {
+            Some(key) => self
+                .find_keyed(key)
+                .filter(|node| is_same_element(node, element)),
+            None => list(&self.head.children()).find(|node| is_same_element(node, element)),
+        }
+    }
+
+    /// A page's own elements come after the shell's, so the last one counts.
+    fn find_keyed(&self, key: &str) -> Option<Element> {
+        list(&self.head.children())
+            .filter(|node| dedup_key(node).as_deref() == Some(key))
+            .last()
     }
 
     fn holds(&self, element: &Element) -> bool {
         element.parent_node().as_ref() == Some(self.head.as_ref())
     }
 
+    fn is_only_ours(&self, node: &Element) -> bool {
+        self.holds(node) && count_users(node) == 1 && find_below(node).is_none()
+    }
+
     fn release_all(&mut self) {
         for placed in std::mem::take(&mut self.placed) {
-            self.release(placed);
+            self.release(&placed);
         }
     }
 
-    fn release(&self, placed: PlacedElement) {
-        if !self.holds(&placed.node) {
+    fn release(&self, PlacedElement { key, node, .. }: &PlacedElement) {
+        remove_user(node);
+        if count_users(node) > 0 || !self.holds(node) {
             return;
         }
-        if let Some(replaced) = &placed.replaced {
-            let _ = self.head.replace_child(replaced, &placed.node);
-        } else if placed.key.as_deref() != Some("title") {
-            placed.node.remove();
+        match find_below(node) {
+            Some(below) if below == *node => {}
+            Some(below) => {
+                let _ = self.head.replace_child(&below, node);
+            }
+            // The document keeps the last title it had.
+            None if key.as_deref() == Some("title") => {}
+            None => node.remove(),
         }
     }
 }
@@ -205,7 +315,18 @@ mod wasm_tests {
         }
     }
 
-    // [spec:frosh:req:islands.client-head+1/test]
+    fn mirror(html: &str) -> HeadMirror {
+        let document = web_sys::window().unwrap().document().unwrap();
+        let container = document.create_element("div").unwrap();
+        container.set_inner_html(html);
+        HeadMirror {
+            head: document.head().unwrap(),
+            container,
+            placed: Vec::new(),
+        }
+    }
+
+    // [spec:frosh:req:islands.client-head+2/test]
     #[test]
     fn head_mirror_replaces_updates_and_restores() -> Result<(), String> {
         struct Report {
@@ -216,18 +337,11 @@ mod wasm_tests {
         }
 
         fn produce() -> Report {
-            let document = web_sys::window().unwrap().document().unwrap();
-            let head = document.head().unwrap();
-            head.set_inner_html("<title>Page</title><style>b {}</style>");
-            let container = document.create_element("div").unwrap();
-            container.set_inner_html(
+            let mut mirror = mirror(
                 "<title>Island</title><style>b {}</style><meta name=\"a\" content=\"1 &gt; 0\">",
             );
-            let mut mirror = HeadMirror {
-                head: head.clone(),
-                container: container.clone(),
-                placed: Vec::new(),
-            };
+            let (head, container) = (mirror.head.clone(), mirror.container.clone());
+            head.set_inner_html("<title>Page</title><style>b {}</style>");
             mirror.sync();
             let placed = head.inner_html();
             let title: Element = container.first_element_child().unwrap();
@@ -236,7 +350,10 @@ mod wasm_tests {
             let updated = head.inner_html();
             mirror.release_all();
 
-            document.body().unwrap().append_child(&container).unwrap();
+            let document = web_sys::window().unwrap().document().unwrap();
+            let template = document.create_element("template").unwrap();
+            template.append_child(&container).unwrap();
+            document.body().unwrap().append_child(&template).unwrap();
             let attached = DocumentHead.attach(&MountedData::new(Container(container.clone())));
             let still_in_page = container.is_connected();
             drop(attached);
@@ -266,8 +383,51 @@ mod wasm_tests {
             if !updated.starts_with(&format!("<title>Renamed</title>{style}<meta ")) {
                 return Err(format!("the island's title was not updated: {updated}"));
             }
-            if released != "<title>Page</title>" {
+            if released != format!("<title>Page</title>{style}") {
                 return Err(format!("the page's head was not restored: {released}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:islands.client-head+2/test]
+    #[test]
+    fn islands_share_equal_head_elements() -> Result<(), String> {
+        struct Report {
+            both: String,
+            one: String,
+            none: String,
+        }
+
+        fn produce() -> Report {
+            let mut first = mirror("<style>light</style>");
+            let mut second = mirror("<style>dark</style>");
+            let head = first.head.clone();
+            head.set_inner_html("<!--frosh-island-head--><style>light</style>");
+            first.claim(&first.container.children());
+            first.container.set_inner_html("<style>dark</style>");
+            first.sync();
+            second.sync();
+            let both = head.inner_html();
+            first.release_all();
+            let one = head.inner_html();
+            second.release_all();
+            Report {
+                both,
+                one,
+                none: head.inner_html(),
+            }
+        }
+
+        fn assert_report(Report { both, one, none }: Report) -> Result<(), String> {
+            let dark = "<style>dark</style>";
+            if (both.as_str(), one.as_str()) != (dark, dark) {
+                return Err(format!("two islands have one sheet: {both}, then {one}"));
+            }
+            if !none.is_empty() {
+                return Err(format!("no island is left to have it: {none}"));
             }
             Ok(())
         }

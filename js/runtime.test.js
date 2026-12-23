@@ -1197,7 +1197,7 @@ function navigationWithSignals(signalsJson) {
   return { doc, html, state };
 }
 
-// [spec:frosh:req:islands.signal-lifetime+1/test]
+// [spec:frosh:req:islands.signal-lifetime+2/test]
 test("navigations drop the unnamed signals of islands that are gone", async () => {
   const env = {};
   const unnamed = (number) => `sig_${String(number).padStart(16, "0")}`;

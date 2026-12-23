@@ -603,7 +603,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:islands.signal-lifetime+1/test]
+    // [spec:frosh:req:islands.signal-lifetime+2/test]
     #[test]
     fn mounted_islands_hold_the_signals_they_got() -> Result<(), String> {
         use std::sync::{Arc, Mutex};

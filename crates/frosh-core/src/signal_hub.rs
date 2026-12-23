@@ -22,6 +22,8 @@ struct SignalEntry {
     /// How many islands on the page have the signal. They may read and write it
     /// without a component that is bound to it.
     holders: usize,
+    /// JS cannot know this signal, and must not gather its values.
+    is_private: bool,
     subscribers: Vec<(u64, SubscriberFn)>,
 }
 
@@ -65,6 +67,7 @@ impl SignalHub {
             rendered: None,
             page: self.page,
             holders: 0,
+            is_private: false,
             subscribers: Vec::new(),
         };
         self.entries
@@ -75,7 +78,7 @@ impl SignalHub {
 
     /// No later response can ask for an unnamed signal of this page again, so
     /// it stays only while something on the page can still reach it.
-    // [spec:frosh:req:islands.signal-lifetime+1]
+    // [spec:frosh:req:islands.signal-lifetime+2]
     fn drop_unused(&mut self, sent: &BTreeMap<String, Value>) {
         let is_kept = |id: &str, entry: &SignalEntry| {
             !is_unnamed(id) || entry.is_in_use() || sent.contains_key(id)
@@ -190,14 +193,14 @@ pub fn replace_signals_from_state(state: &FroshPageState) {
 }
 
 /// Keeps signals until it is dropped, even while no component is bound to them.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct SignalHold {
     ids: Vec<String>,
 }
 
 impl SignalHold {
     /// Seed the signals first: one that the hub does not have is not held.
-    // [spec:frosh:req:islands.signal-lifetime+1]
+    // [spec:frosh:req:islands.signal-lifetime+2]
     pub fn new<'a>(ids: impl IntoIterator<Item = &'a String>) -> Self {
         with_hub(|hub| {
             let mut held = Vec::new();
@@ -231,10 +234,40 @@ pub(crate) fn hold_signal(id: &String, island: &IslandLifecycle) {
     }
 }
 
+pub(crate) fn hold_private_signal(id: &String, initial: Value) -> SignalHold {
+    with_hub(|hub| {
+        if !hub.entries.contains_key(id) {
+            hub.insert(id, initial).is_private = true;
+        }
+    });
+    SignalHold::new([id])
+}
+
+pub(crate) fn forget_signal(id: &str) {
+    with_hub(|hub| {
+        if hub.entries.get(id).is_some_and(|entry| !entry.is_in_use()) {
+            hub.entries.remove(id);
+        }
+    });
+}
+
+/// Call this before JS sees a reference to the signal, which has no value in it.
+pub(crate) fn publish_signal(id: &str) {
+    let known = with_hub(|hub| {
+        let entry = hub.entries.get_mut(id)?;
+        entry.is_private = false;
+        Some((entry.value.clone(), hub.external_notifier.clone()?))
+    });
+    if let Some((mut value, notify)) = known {
+        to_wire(&mut value, &mut |_, initial| Some(initial));
+        notify(id, &value);
+    }
+}
+
 /// The JS hub drops signals that a closed slot still needs, and has to take
 /// them over from here when the slot opens. That includes signals that are
 /// inside the value of another.
-// [spec:frosh:req:islands.signal-lifetime+1]
+// [spec:frosh:req:islands.signal-lifetime+2]
 pub fn with_live_values(state: &FroshPageState) -> FroshPageState {
     let mut state = state.clone();
     with_hub(|hub| {
@@ -293,7 +326,12 @@ pub(crate) fn read_rendered_signal<T: DeserializeOwned>(id: &str) -> Option<T> {
 }
 
 pub(crate) fn write_hub_signal_value(id: &str, mut json_val: Value) {
-    let changed = with_hub(|hub| Some((hub.store(id, &json_val)?, hub.external_notifier.clone())));
+    let changed = with_hub(|hub| {
+        let listeners = hub.store(id, &json_val)?;
+        let is_private = hub.entries.get(id)?.is_private;
+        let notifier = hub.external_notifier.clone();
+        Some((listeners, notifier.filter(|_| !is_private)))
+    });
     let Some((listeners, notifier)) = changed else {
         return;
     };
@@ -347,10 +385,14 @@ where
 }
 
 pub fn unsubscribe_hub_signal(id: &str, sub_id: u64) {
-    with_hub(|hub| {
-        if let Some(entry) = hub.entries.get_mut(id) {
-            entry.subscribers.retain(|(sid, _)| *sid != sub_id);
-        }
+    // Dropped outside `with_hub`, since a listener can own a signal's last handle.
+    let _listener = with_hub(|hub| {
+        let entry = hub.entries.get_mut(id)?;
+        let index = entry
+            .subscribers
+            .iter()
+            .position(|(sid, _)| *sid == sub_id)?;
+        Some(entry.subscribers.remove(index))
     });
 }
 
@@ -468,7 +510,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:islands.signal-lifetime+1/test]
+    // [spec:frosh:req:islands.signal-lifetime+2/test]
     #[test]
     fn navigations_drop_signals_that_nothing_has() -> Result<(), String> {
         struct Report {

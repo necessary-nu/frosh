@@ -2411,12 +2411,27 @@ children (
                 id islands.component-made-signals
                 title "Drop signals a component makes on each mount"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-23T20:17:38.413544Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "From reading only, reproduce first. A component that calls IslandSignal::new itself leaves one hub entry per mount until its island goes, so opening and closing part of an island grows the hub slowly (crates/frosh-core/src/signal.rs, signal_hub.rs)."
+                    }
+
+                    {
+                        at 2026-12-23T20:23:28.84886Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan worktree)"
+                    }
+
+                    {
+                        at 2026-12-23T20:33:30.297039Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

@@ -1,5 +1,6 @@
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use dioxus::dioxus_vdom::Runtime;
 use dioxus::prelude::*;
@@ -13,6 +14,7 @@ use crate::signal_hub::{
     read_rendered_signal, subscribe_hub_signal_with_id, unsubscribe_hub_signal, write_hub_signal,
     write_hub_signal_value,
 };
+use crate::signal_id::SignalId;
 use crate::signal_ref::{INITIAL_KEY, SignalRef, genuine_id};
 
 /// There is none in a timer or another callback that runs outside Dioxus.
@@ -24,13 +26,21 @@ fn current_island() -> Option<IslandLifecycle> {
 // [spec:frosh:def:islands.shared-signal]
 #[derive(Clone, Debug, PartialEq)]
 pub struct IslandSignal<T> {
-    id: String,
+    pub(crate) id: Arc<SignalId>,
     initial: T,
 }
 
 impl<T> IslandSignal<T> {
+    /// Whoever gets the id can use the signal without a handle to it, so the
+    /// island keeps the signal from then on.
+    // [spec:frosh:req:islands.signal-lifetime+2]
     pub fn id(&self) -> &str {
-        &self.id
+        if self.id.publish()
+            && let Some(island) = current_island()
+        {
+            hold_signal(self.id.name(), &island);
+        }
+        self.id.name()
     }
 
     pub fn initial(&self) -> &T {
@@ -48,27 +58,35 @@ impl<T: Clone + Serialize + DeserializeOwned + 'static> IslandSignal<T> {
             static CLIENT_ID: AtomicUsize = AtomicUsize::new(0);
             format!("sig_c_{}", CLIENT_ID.fetch_add(1, Ordering::Relaxed))
         };
-        Self::named(id, initial)
+        Self {
+            id: SignalId::new(id, has_live_signals()),
+            initial,
+        }
     }
 
     pub fn named(id: impl Into<String>, initial: T) -> Self {
         Self {
-            id: id.into(),
+            id: SignalId::new(id.into(), false),
             initial,
         }
     }
 
     // [spec:frosh:req:islands.signal-isolation]
     pub fn get(&self) -> T {
-        read_hub_signal::<T>(&self.id).unwrap_or_else(|| self.initial.clone())
+        read_hub_signal::<T>(self.id.name()).unwrap_or_else(|| self.initial.clone())
     }
 
     // [spec:frosh:req:islands.signal-sync+1]
     pub fn set(&self, value: T) {
-        write_hub_signal(&self.id, &value);
-        if let Some(island) = current_island() {
-            hold_signal(&self.id, &island);
+        let is_kept = self.id.claim(|| self.initial_json());
+        write_hub_signal(self.id.name(), &value);
+        if !is_kept && let Some(island) = current_island() {
+            hold_signal(self.id.name(), &island);
         }
+    }
+
+    fn initial_json(&self) -> Value {
+        serde_json::to_value(&self.initial).unwrap_or(Value::Null)
     }
 
     // [spec:frosh:req:islands.signal-sync+1]
@@ -93,14 +111,15 @@ impl<T: Clone + Serialize + DeserializeOwned + 'static> IslandSignal<T> {
         });
         let from_hub = use_hook(|| Rc::new(Cell::new(false)));
         let writing_from_effect = use_hook(|| Rc::new(Cell::new(false)));
-        let id = self.id.clone();
-        let effect_id = self.id.clone();
-        let init_json = serde_json::to_value(&self.initial).unwrap_or(Value::Null);
+        let id = Arc::clone(&self.id);
+        let effect_id = Arc::clone(&self.id);
+        let init_json = self.initial_json();
         let sub_from_hub = Rc::clone(&from_hub);
         let sub_writing = Rc::clone(&writing_from_effect);
         let subscription = use_hook(move || {
             let runtime = dioxus::dioxus_vdom::Runtime::try_current();
-            let sub_id = subscribe_hub_signal_with_id(&id, init_json, move |val| {
+            let is_kept = id.claim(|| init_json.clone());
+            let sub_id = subscribe_hub_signal_with_id(id.name(), init_json, move |val| {
                 if sub_writing.get() {
                     return;
                 }
@@ -120,8 +139,10 @@ impl<T: Clone + Serialize + DeserializeOwned + 'static> IslandSignal<T> {
             });
             // Without an island, this one lives and ends with the component.
             let lifecycle = current_island().unwrap_or_default();
-            hold_signal(&id, &lifecycle);
-            let cleanup = lifecycle.on_unmount(move || unsubscribe_hub_signal(&id, sub_id));
+            if !is_kept {
+                hold_signal(id.name(), &lifecycle);
+            }
+            let cleanup = lifecycle.on_unmount(move || unsubscribe_hub_signal(id.name(), sub_id));
             (lifecycle, cleanup)
         });
         use_drop(move || {
@@ -141,7 +162,7 @@ impl<T: Clone + Serialize + DeserializeOwned + 'static> IslandSignal<T> {
                 return;
             };
             if is_hydrating.replace(false)
-                && let Some(live) = live_value_after(&effect_id, &current_json)
+                && let Some(live) = live_value_after(effect_id.name(), &current_json)
                 && let Ok(live) = T::deserialize(live)
             {
                 from_hub.set(true);
@@ -149,7 +170,7 @@ impl<T: Clone + Serialize + DeserializeOwned + 'static> IslandSignal<T> {
                 return;
             }
             writing_from_effect.set(true);
-            write_hub_signal_value(&effect_id, current_json);
+            write_hub_signal_value(effect_id.name(), current_json);
             writing_from_effect.set(false);
         });
         sig
@@ -159,33 +180,37 @@ impl<T: Clone + Serialize + DeserializeOwned + 'static> IslandSignal<T> {
 // [spec:frosh:req:islands.signal-sync+1]
 impl<T: Serialize> Serialize for IslandSignal<T> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let initial = if is_in_hub(&self.id) {
+        self.id.publish();
+        let initial = if is_in_hub(self.id.name()) {
             None
         } else {
             Some(serde_json::to_value(&self.initial).map_err(serde::ser::Error::custom)?)
         };
-        SignalRef::new(self.id.clone(), initial).serialize(serializer)
+        SignalRef::new(self.id.name().clone(), initial).serialize(serializer)
     }
 }
 
 impl<'de, T: DeserializeOwned> Deserialize<'de> for IslandSignal<T> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let mut fields = Map::<String, Value>::deserialize(deserializer)?;
-        let Some(id) = genuine_id(&fields).map(ToOwned::to_owned) else {
+        let Some(name) = genuine_id(&fields).map(ToOwned::to_owned) else {
             return Err(serde::de::Error::custom(
                 "expected a signal that `IslandSignal` made, and got other data",
             ));
         };
         let initial = if let Some(inline) = fields.remove(INITIAL_KEY) {
             serde_json::from_value(inline).map_err(serde::de::Error::custom)?
-        } else if let Some(val) = read_rendered_signal::<T>(&id) {
+        } else if let Some(val) = read_rendered_signal::<T>(&name) {
             val
         } else {
             return Err(serde::de::Error::custom(format!(
-                "missing signal `{id}` in __FROSH_STATE__.signals"
+                "missing signal `{name}` in __FROSH_STATE__.signals"
             )));
         };
-        Ok(Self { id, initial })
+        Ok(Self {
+            id: SignalId::new(name, false),
+            initial,
+        })
     }
 }
 
@@ -475,7 +500,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:islands.signal-lifetime+1/test]
+    // [spec:frosh:req:islands.signal-lifetime+2/test]
     #[test]
     fn a_kept_island_keeps_unbound_signals() -> Result<(), String> {
         struct Report {
@@ -506,7 +531,7 @@ mod tests {
             };
             let mut panel = hydrate(VirtualDom::new_with_props(Panel, props));
             panel.dom.in_scope(ScopeId::APP, || only_set.set(2));
-            write_hub_signal(shared.id(), &5);
+            write_hub_signal(shared.id.name(), &5);
             write_hub_signal("is_open", &false);
             let closed = panel.settle();
 
@@ -515,13 +540,14 @@ mod tests {
             let reopened = panel.settle();
             let only_set_value = only_set.get();
 
+            let ids = [&shared, &only_set].map(|signal| signal.id.name().clone());
             panel.lifecycle.teardown();
-            replace_signals_from_state(&FroshPageState::default());
+            drop((panel, shared, only_set));
             Report {
                 closed,
                 reopened,
                 only_set: only_set_value,
-                after_unmount: [&shared, &only_set].map(|signal| read_hub_signal(signal.id())),
+                after_unmount: ids.map(|id| read_hub_signal(&id)),
             }
         }
 

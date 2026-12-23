@@ -138,10 +138,12 @@
 > other signal shares: not one inside a `Slot`, in another boundary of a
 > streamed page, or in another response.
 
-> [spec:frosh:req:islands.signal-lifetime+1]
+> [spec:frosh:req:islands.signal-lifetime+2]
 > A signal that an island or the content of its slots has MUST keep its value
 > for as long as the island is on the page, even while no component is bound
-> to the signal or the slot is closed. When a client navigation has removed
+> to the signal or the slot is closed. A signal that a component made with
+> `IslandSignal::new` in the browser MUST stay while a handle to it is left,
+> and MUST go with the last one, unless it was serialized or its id was read. When a client navigation has removed
 > the last such island of an unnamed signal, the Rust and the JS signal hub
 > MUST drop it. The JS hub MAY drop one that no JS island on the page has, and
 > MUST then take the live value from the Rust hub when a slot opens. A signal

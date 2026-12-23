@@ -7,6 +7,7 @@ pub mod lifecycle;
 pub mod partial;
 pub mod signal;
 pub mod signal_hub;
+mod signal_id;
 pub mod signal_ref;
 pub mod slot;
 

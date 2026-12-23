@@ -289,7 +289,7 @@ mod wasm_tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:islands.signal-lifetime+1/test]
+    // [spec:frosh:req:islands.signal-lifetime+2/test]
     #[test]
     fn slots_hold_signals_until_the_island_goes() -> Result<(), String> {
         struct Report {

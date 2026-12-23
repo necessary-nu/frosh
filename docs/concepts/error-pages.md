@@ -99,4 +99,4 @@ For a middleware this means that `ctx.next().await` returns the finished error p
 
 ## Method Not Allowed (`405`)
 
-When a path matches a route that does not implement the requested HTTP method, Frosh automatically returns `405 Method Not Allowed` with an `Allow` header listing the valid methods for that path.
+When a path matches a route that does not implement the requested HTTP method, Frosh automatically returns `405 Method Not Allowed` with an `Allow` header listing the valid methods for that path. `ctx.render_error` keeps that header on an `_error.rs` page. If one of your own error types needs another header, such as `Retry-After`, set it with `ctx.render_with` and `RenderOptions::default().status(...).header(...)`.

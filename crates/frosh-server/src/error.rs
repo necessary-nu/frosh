@@ -315,6 +315,7 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    use dioxus::prelude::*;
     use poem::Response;
     use poem::http::{HeaderMap, StatusCode, header};
 
@@ -612,6 +613,74 @@ mod tests {
             ] {
                 if got != expected {
                     return Err(format!("{label}: expected {expected:?}, got {got:?}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    // [spec:frosh:req:routing.auto-get-and-methods/test]
+    #[tokio::test]
+    async fn rendered_405_pages_keep_the_allow_header() -> Result<(), String> {
+        struct Report {
+            route_page: (u16, HeaderMap, String),
+            app_page: (u16, HeaderMap, String),
+            other_page: (u16, HeaderMap, String),
+        }
+
+        async fn produce() -> Report {
+            let post_only =
+                |pattern: &str| FsRoute::<()>::new(pattern).post(|_ctx| async { "saved" });
+            let render = |ctx: Context<()>, err: poem::Error| async move {
+                ctx.render_error(&err, rsx! { h1 { "{err}" } })
+            };
+            let client = App::<()>::new()
+                .on_error(render)
+                .fs_routes(
+                    FsRouter::default()
+                        .route(post_only("/route").with_error_handler(render))
+                        .route(post_only("/app"))
+                        .route(FsRoute::new("/broken").get(|_ctx| async {
+                            Err::<String, poem::Error>(HttpError::internal("broken").into())
+                        })),
+                )
+                .test_client();
+            let get = async |path: &str| {
+                let response = client.get(path).send().await.0;
+                let head = (response.status().as_u16(), response.headers().clone());
+                let page = response.into_body().into_string().await.unwrap();
+                (head.0, head.1, page)
+            };
+            Report {
+                route_page: get("/route").await,
+                app_page: get("/app").await,
+                other_page: get("/broken").await,
+            }
+        }
+
+        fn assert_report(
+            Report {
+                route_page,
+                app_page,
+                other_page,
+            }: Report,
+        ) -> Result<(), String> {
+            for (label, got, status, allow, title) in [
+                ("route", route_page, 405, Some("POST"), "Method Not Allowed"),
+                ("app", app_page, 405, Some("POST"), "Method Not Allowed"),
+                ("other", other_page, 500, None, "broken"),
+            ] {
+                let (got_status, headers, page) = got;
+                let got_allow = headers.get(header::ALLOW).and_then(|v| v.to_str().ok());
+                if (got_status, got_allow) != (status, allow) {
+                    return Err(format!(
+                        "{label}: got {got_status} with Allow {got_allow:?}"
+                    ));
+                }
+                if page != format!("<h1>{title}</h1>") {
+                    return Err(format!("{label}: got the page {page:?}"));
                 }
             }
             Ok(())

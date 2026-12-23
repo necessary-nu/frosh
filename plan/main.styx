@@ -775,12 +775,27 @@ children (
                 id ssr.render-error-headers
                 title "Keep the error's headers in ctx.render_error"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-23T16:57:59.031128Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Low severity.\ncrates/frosh-server/src/context.rs Context::render_error copies only the status, so a 405 rendered through _error.rs loses its Allow header. Rule: routing.auto-get-and-methods."
+                    }
+
+                    {
+                        at 2026-12-23T18:29:11.111366Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-23T18:30:32.750537Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

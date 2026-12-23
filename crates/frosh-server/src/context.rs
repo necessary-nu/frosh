@@ -3,13 +3,14 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use dioxus::prelude::Element;
+use poem::error::ResponseError;
 use poem::http::{StatusCode, Uri, header};
 use poem::{IntoResponse, Request, Response};
 
 use crate::app::{RenderExtensionsSnap, RequestHeadSnap};
 use crate::chain::ErrorStateSlot;
 pub use crate::chain::Next;
-use crate::error::HttpError;
+use crate::error::{HttpError, MethodNotAllowedError};
 use crate::fingerprint::AssetManifest;
 use crate::fs_routes::{FromParams, MatchedParams};
 use crate::info::ConnectionInfo;
@@ -422,9 +423,16 @@ impl<S: Clone + Send + Sync + 'static> Context<S> {
         Ok(render_ctx.render_with(element, options))
     }
 
+    /// Renders `element` with the error's status, and with the `Allow` header of a
+    /// 405. A `poem::Error` hands out no other headers without being consumed.
     // [spec:frosh:req:ssr.shell-and-layouts]
+    // [spec:frosh:req:routing.auto-get-and-methods]
     pub fn render_error(&self, err: &poem::Error, element: Element) -> Response {
-        self.render_with(element, RenderOptions::default().status(err.status()))
+        let mut options = RenderOptions::default().status(err.status());
+        if let Some(not_allowed) = err.downcast_ref::<MethodNotAllowedError>() {
+            options.headers = not_allowed.as_response().headers().clone();
+        }
+        self.render_with(element, options)
     }
 
     // [spec:frosh:req:ssr.async-pages]

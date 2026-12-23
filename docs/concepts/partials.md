@@ -42,6 +42,12 @@ nav { "f-client-nav": "true", "f-view-transition": "true",
 }
 ```
 
+### When a Response Cannot Be Swapped
+
+A redirect is followed, and the address bar shows where it led. An error, a file, or a page with none of the current page's `<Partial>` names (a sign-in page, say) is loaded in full instead of being swapped in. The response to a form that was refused is shown as it came, and the form is not sent twice.
+
+Forms are sent urlencoded, as browsers send them, unless they set `enctype="multipart/form-data"`.
+
 ## Detecting Partial Requests on the Server
 
 Check `ctx.is_partial()` to tell whether the request was sent with `Frosh-Partial: true`:

@@ -1425,6 +1425,16 @@ children (
                     }
                 )
             }
+
+            {
+                id partials.landing
+                title "End a client navigation where the browser's own would: take a redirect's address, load an error or a page without this page's partials in full rather than leave the old page under the new address, send forms in the encoding they name, and drop a navigation the user replaced (found on cicada, 2026-12-23)"
+                kind @fix
+                implements {
+                    runtime ([spec:frosh:req:partials.landing])
+                }
+                deps (partials.client)
+            }
         )
     }
 

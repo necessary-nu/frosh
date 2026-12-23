@@ -824,3 +824,210 @@ test("runtime blocks cross-origin urls, bad partial responses, remote imports, a
   assert.deepEqual(imported, ["/_frosh/js/Local.js"]);
   assert.equal(mounted, 0);
 });
+
+const REGION = "<!--frosh-partial:main:replace--><p>new</p><!--/frosh-partial-->";
+
+// A page with one region, whose server answers every fetch with `answer`.
+function landingEnv(answer) {
+  const doc = createMockDoc();
+  const link = el("a", { href: "/next" });
+  doc.body.appendChild(link);
+  doc.body.appendChild(comment("frosh-partial:main:replace"));
+  doc.body.appendChild(el("p", {}, [text("old")]));
+  doc.body.appendChild(comment("/frosh-partial"));
+  const seen = { pushed: [], replaced: [], loaded: [], sent: [] };
+  const env = {
+    document: doc,
+    location: {
+      origin: "https://app.example",
+      pathname: "/",
+      assign: (url) => seen.loaded.push(["assign", url]),
+      reload: () => seen.loaded.push(["reload", seen.replaced.at(-1)]),
+    },
+    history: {
+      pushState: (_s, _t, url) => seen.pushed.push(url),
+      replaceState: (_s, _t, url) => seen.replaced.push(url),
+    },
+    parseFragment: parseMiniFragment,
+    fetch: async (url, init) => {
+      seen.sent.push({ url, init });
+      return typeof answer === "function" ? answer(init) : answer;
+    },
+  };
+  return { env, doc, link, seen, shown: () => regionText(doc.body) };
+}
+
+const page = (html, more = {}) => ({
+  ok: true,
+  headers: new Headers({ "content-type": "text/html; charset=utf-8" }),
+  text: async () => html,
+  ...more,
+});
+
+// [spec:frosh:req:partials.landing/test]
+test("a redirect's end is the address, and the listener leaves that change alone", async () => {
+  const landed = { redirected: true, url: "https://app.example/acme/builds/8" };
+  const clicked = landingEnv(page(REGION, landed));
+  await performPartialNavigation(clicked.env, { targetUrl: "/builds/x" });
+  assert.equal(clicked.shown(), "new");
+  assert.deepEqual(clicked.seen.pushed, [landed.url]);
+
+  const committed = landingEnv(page(REGION, landed));
+  let onNavigate;
+  let intercepted = 0;
+  committed.env.navigation = {
+    addEventListener: (_t, fn) => { onNavigate = fn; },
+    removeEventListener: () => {},
+  };
+  const intercept = ({ handler }) => {
+    intercepted += 1;
+    return handler();
+  };
+  const destination = { url: "https://app.example/builds/x" };
+  committed.env.history.replaceState = (_s, _t, url) => {
+    committed.seen.replaced.push(url);
+    onNavigate({ canIntercept: true, navigationType: "replace", destination: { url }, intercept });
+  };
+  const detach = installClientNav(committed.env);
+  committed.seen.replaced.length = 0;
+  await new Promise((done) => {
+    onNavigate({
+      canIntercept: true,
+      navigationType: "push",
+      sourceElement: committed.link,
+      destination,
+      intercept: (opts) => intercept(opts).then(done),
+    });
+  });
+  detach();
+  assert.equal(committed.shown(), "new");
+  assert.deepEqual(committed.seen.replaced, [landed.url]);
+  assert.equal(intercepted, 1);
+});
+
+// [spec:frosh:req:partials.landing/test]
+test("a GET that cannot be swapped is loaded in full", async () => {
+  const signIn = "https://app.example/login";
+  const cases = [
+    [page("<h1>Sign in</h1>", { redirected: true, url: signIn }), signIn],
+    [page(REGION, { ok: false, status: 404 }), "/next"],
+    [page("%PDF", { headers: new Headers({ "content-type": "application/pdf" }) }), "/next"],
+    [() => Promise.reject(new TypeError("blocked by CORS")), "/next"],
+  ];
+  for (const [answer, address] of cases) {
+    for (const skipHistory of [false, true]) {
+      const { env, seen, shown } = landingEnv(answer);
+      await performPartialNavigation(env, { targetUrl: "/next", skipHistory });
+      assert.equal(shown(), "old");
+      assert.deepEqual(seen.pushed, []);
+      assert.deepEqual(seen.loaded, [[skipHistory ? "reload" : "assign", address]]);
+    }
+  }
+});
+
+// [spec:frosh:req:partials.landing/test]
+test("a reload is the browser's own", () => {
+  const { env, link } = landingEnv(page(REGION));
+  let onNavigate;
+  env.navigation = {
+    addEventListener: (_t, fn) => { onNavigate = fn; },
+    removeEventListener: () => {},
+  };
+  const detach = installClientNav(env);
+  let intercepted = false;
+  for (const navigationType of ["reload", "push"]) {
+    onNavigate({
+      canIntercept: true,
+      navigationType,
+      sourceElement: link,
+      destination: { url: "https://app.example/" },
+      intercept: () => { intercepted = navigationType; },
+    });
+    assert.equal(intercepted, navigationType === "push" ? "push" : false);
+  }
+  detach();
+});
+
+// [spec:frosh:req:partials.landing/test]
+test("a refused form shows its answer and is sent once", async () => {
+  const { env, doc, seen } = landingEnv(
+    page("token missing", {
+      ok: false,
+      status: 403,
+      headers: new Headers({ "content-type": "text/plain" }),
+    }),
+  );
+  const answer = { body: el("body"), createElement: (tag) => el(tag), documentElement: el("html") };
+  env.DOMParser = class {
+    parseFromString() {
+      return answer;
+    }
+  };
+  let shownInstead = null;
+  doc.adoptNode = (node) => node;
+  doc.replaceChild = (next) => { shownInstead = next; };
+  await performPartialNavigation(env, { targetUrl: "/trigger", method: "POST", body: "a=1" });
+  assert.equal(seen.sent.length, 1);
+  assert.deepEqual(seen.loaded, []);
+  assert.equal(shownInstead, answer.documentElement);
+  assert.equal(answer.body.children[0].textContent, "token missing");
+});
+
+// [spec:frosh:req:partials.landing/test]
+test("a form is sent as its enctype says, with the fallback's fields too", async () => {
+  const fields = new FormData();
+  fields.append("git_ref", "main & more");
+  const { env, link, seen } = landingEnv(page(REGION));
+  let onNavigate;
+  env.navigation = {
+    addEventListener: (_t, fn) => { onNavigate = fn; },
+    removeEventListener: () => {},
+  };
+  const detach = installClientNav(env);
+  const submit = (form) =>
+    new Promise((done) => {
+      onNavigate({
+        canIntercept: true,
+        navigationType: "push",
+        sourceElement: form,
+        formData: fields,
+        destination: { url: "https://app.example/trigger" },
+        intercept: ({ handler }) => handler().then(done),
+      });
+    });
+  const plain = el("form", { method: "post" });
+  const upload = el("form", { method: "post", enctype: "multipart/form-data" });
+  link.parentNode.appendChild(plain);
+  link.parentNode.appendChild(upload);
+  await submit(plain);
+  await submit(upload);
+  detach();
+  assert.equal(String(seen.sent[0].init.body), "git_ref=main+%26+more");
+  assert.equal(seen.sent[1].init.body, fields);
+
+  const old = landingEnv(page(REGION));
+  old.env.FormData = class {
+    constructor() {
+      return fields;
+    }
+  };
+  const search = el("form", { action: "/builds?stale=1", method: "get" });
+  old.doc.body.appendChild(search);
+  const undo = installClientNav(old.env);
+  old.doc.dispatch("submit", { target: search, preventDefault: () => {} });
+  undo();
+  assert.equal(old.seen.sent[0].url, "/builds?git_ref=main+%26+more");
+});
+
+// [spec:frosh:req:partials.landing/test]
+test("a navigation the user already replaced does not swap", async () => {
+  const controller = new AbortController();
+  const { env, seen, shown } = landingEnv(async (init) => {
+    assert.equal(init.signal, controller.signal);
+    controller.abort();
+    return page(REGION);
+  });
+  await performPartialNavigation(env, { targetUrl: "/next", signal: controller.signal });
+  assert.equal(shown(), "old");
+  assert.deepEqual([seen.pushed, seen.loaded], [[], []]);
+});

@@ -460,7 +460,64 @@ export function applyPartialResponse(doc, html, options = {}) {
   return parsed;
 }
 
+// The body a browser would send for `formData`: urlencoded, unless the form
+// asks for multipart. A server that parses the one does not parse the other.
+function formBody(formData, form, submitter) {
+  const enctype = submitter?.getAttribute?.("formenctype") || form?.getAttribute?.("enctype") || "";
+  if (enctype.toLowerCase() === "multipart/form-data") return formData;
+  const pairs = new URLSearchParams();
+  for (const [name, value] of formData) {
+    pairs.append(name, typeof value === "string" ? value : value.name);
+  }
+  return pairs;
+}
+
+function hasRegionFor(doc, html) {
+  const ranges = findPartialRanges(doc);
+  return parsePartialResponse(html).regions.some((region) => ranges.has(region.name));
+}
+
+// Put `address` on the current history entry. The Navigation API announces
+// this too, and `settlingAddress` tells its listener not to swap for it.
+let settlingAddress = false;
+function settleAddress(env, address) {
+  if (typeof env.history?.replaceState !== "function") return;
+  settlingAddress = true;
+  try {
+    env.history.replaceState({ frosh: true }, "", address);
+  } finally {
+    settlingAddress = false;
+  }
+}
+
+// Show an answer that cannot be swapped in, an error or one with no region
+// for this page, as the browser would have: load where a GET ended, and put a POST's own answer on screen,
+// because loading it again would send the form twice.
+function leavePage(env, { method, address, html, isHtml, skipHistory }) {
+  if (method === "GET") {
+    if (!skipHistory) {
+      env.location?.assign?.(address);
+      return;
+    }
+    // The browser is on the new entry already. A reload loads it even when
+    // its address differs from the old one's by a fragment alone.
+    settleAddress(env, address);
+    env.location?.reload?.();
+    return;
+  }
+  const doc = env.document;
+  if (!doc?.body || typeof env.DOMParser !== "function") return;
+  const page = new env.DOMParser().parseFromString(isHtml ? html : "", "text/html");
+  if (!isHtml) {
+    const pre = page.createElement("pre");
+    pre.textContent = html;
+    page.body.appendChild(pre);
+  }
+  doc.replaceChild(doc.adoptNode(page.documentElement), doc.documentElement);
+}
+
 // [spec:frosh:req:partials.f-partial-and-transitions]
+// [spec:frosh:req:partials.landing]
 export async function performPartialNavigation(env, requestSpec) {
   const { document: doc, fetch: fetchFn, history } = env;
   const fetchUrl = requestSpec.partialUrl || requestSpec.targetUrl;
@@ -479,22 +536,52 @@ export async function performPartialNavigation(env, requestSpec) {
   try {
     const headers = { ...(requestSpec.headers || {}), "Frosh-Partial": "true" };
     const fetchInit = { method, headers };
+    if (requestSpec.signal) fetchInit.signal = requestSpec.signal;
     if (requestSpec.body !== undefined && method !== "GET" && method !== "HEAD") {
       fetchInit.body = requestSpec.body;
     }
-    const resp = await fetchFn.call(env, fetchUrl, fetchInit);
-    if (!resp || resp.ok === false) return resp;
+    let resp;
+    try {
+      resp = await fetchFn.call(env, fetchUrl, fetchInit);
+    } catch (error) {
+      // A redirect to another origin that fetch may not follow ends here too:
+      // the browser itself can.
+      if (method !== "GET" || requestSpec.signal?.aborted) throw error;
+      leavePage(env, { method, address: targetUrl, skipHistory: requestSpec.skipHistory });
+      return null;
+    }
+    if (!resp) return resp;
+    // Where a redirect led is the page's address, and what a GET falls back to.
+    const redirectedTo = resp.redirected && !requestSpec.partialUrl ? resp.url : "";
+    const address = redirectedTo || targetUrl;
     if (resp.url && env?.location?.origin && !isSameOriginUrl(resp.url, env)) {
+      if (method === "GET") {
+        leavePage(env, { method, address: targetUrl, skipHistory: requestSpec.skipHistory });
+      }
       return resp;
     }
+    const isHtml = /^text\/html\b/i.test(resp.headers?.get?.("content-type") ?? "text/html");
     const html = await resp.text();
+    if (requestSpec.signal?.aborted) return resp;
+    if (resp.ok === false || !isHtml || !hasRegionFor(doc, html)) {
+      leavePage(env, {
+        method: redirectedTo ? "GET" : method,
+        address,
+        html,
+        isHtml,
+        skipHistory: requestSpec.skipHistory,
+      });
+      return resp;
+    }
 
     const commitSwap = () => {
       applyPartialResponse(doc, html, env);
       if (!requestSpec.skipHistory && history && typeof history.pushState === "function") {
-        history.pushState({ frosh: true }, "", targetUrl);
+        history.pushState({ frosh: true }, "", address);
+      } else if (redirectedTo) {
+        settleAddress(env, address);
       }
-      updateActiveLinks(doc, targetUrl);
+      updateActiveLinks(doc, address);
     };
 
     if (useTransition && typeof doc.startViewTransition === "function") {
@@ -553,7 +640,9 @@ export function installClientNav(env = globalThis) {
     };
     if (clientNavOnLoad) markCurrentEntry();
     const onNavigate = (event) => {
+      if (settlingAddress) return;
       if (!event.canIntercept || event.hashChange || event.downloadRequest) return;
+      if (event.navigationType === "reload") return;
       if (event.navigationType === "traverse") {
         if (!isFroshEntry(event.destination?.getState?.())) return;
         const targetUrl = event.destination.url;
@@ -563,6 +652,7 @@ export function installClientNav(env = globalThis) {
               targetUrl,
               method: "GET",
               skipHistory: true,
+              signal: event.signal,
               viewTransition: isViewTransitionEnabled(doc.body),
             }),
         });
@@ -578,6 +668,7 @@ export function installClientNav(env = globalThis) {
       if (partialUrl && !isSameOriginUrl(partialUrl, env)) return;
       if (!isSameOriginUrl(targetUrl, env)) return;
       const viewTransition = isViewTransitionEnabled(sourceEl);
+      const form = sourceEl?.form || sourceEl;
       event.intercept({
         async handler() {
           markCurrentEntry();
@@ -585,9 +676,10 @@ export function installClientNav(env = globalThis) {
             targetUrl,
             partialUrl: partialUrl || undefined,
             method: event.formData ? "POST" : "GET",
-            body: event.formData || undefined,
+            body: event.formData ? formBody(event.formData, form, sourceEl) : undefined,
             viewTransition,
             skipHistory: true,
+            signal: event.signal,
           });
         },
       });
@@ -607,11 +699,13 @@ export function installClientNav(env = globalThis) {
     if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
       return;
     }
+    if (event.button) return;
     const link = event.target?.closest ? event.target.closest("a[href]") : null;
     if (!link || !isClientNavEnabled(link)) return;
     const href = link.getAttribute("href");
     const partialUrl = link.getAttribute("f-partial") || undefined;
     if (!isLocalHref(href) || link.getAttribute("target") === "_blank") return;
+    if (link.getAttribute("download") !== null && link.getAttribute("download") !== undefined) return;
     if (partialUrl && !isLocalHref(partialUrl)) return;
     event.preventDefault();
     performPartialNavigation(env, {
@@ -624,15 +718,15 @@ export function installClientNav(env = globalThis) {
 
   const onSubmit = (event) => {
     const form = event.target;
-    if (!form || !isClientNavEnabled(form)) return;
+    if (event.defaultPrevented || !form || !isClientNavEnabled(form)) return;
     const action = form.getAttribute("action") || env.location?.pathname || "/";
     const partialUrl = form.getAttribute("f-partial") || undefined;
     if (!isLocalHref(action) || (partialUrl && !isLocalHref(partialUrl))) return;
     event.preventDefault();
     const method = (form.getAttribute("method") || "GET").toUpperCase();
-    const body = method === "GET" ? undefined : form._body;
-    const targetUrl =
-      method === "GET" && form._query ? `${action}?${form._query}` : action;
+    const sent = formBody(new env.FormData(form, event.submitter), form, event.submitter);
+    const body = method === "GET" ? undefined : sent;
+    const targetUrl = method === "GET" ? `${action.split("?")[0]}?${sent}` : action;
     performPartialNavigation(env, {
       targetUrl,
       partialUrl,

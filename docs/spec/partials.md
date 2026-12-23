@@ -44,6 +44,16 @@
 > `document.startViewTransition()` when available and fall back to a
 > direct swap otherwise.
 
+> [spec:frosh:req:partials.landing]
+> A client navigation MUST end where the browser's own would. When the
+> server redirects, the address the response came from MUST become the
+> history entry's address. A response that is an error, is not HTML, or
+> holds no `<Partial>` of the current page MUST NOT leave the old page
+> under the new address: a GET is loaded in full, and a POST's response is
+> shown as it is, never sent again. A form MUST be sent in the encoding its
+> `enctype` names, urlencoded by default, and a navigation the user has
+> already replaced with another MUST NOT swap.
+
 > [spec:frosh:req:partials.indicator-and-active-links]
 > During in-flight partial fetches, the client runtime MUST expose loading
 > state through `_froshIndicator` and `data-frosh-loading` on `<html>`.

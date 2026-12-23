@@ -44,10 +44,7 @@ impl PathOwner {
         response
     }
 
-    pub(crate) async fn find(
-        endpoint: &impl Endpoint<Output = Response>,
-        probe: Request,
-    ) -> Option<Self> {
+    async fn find(endpoint: &BoxEndpoint<'static>, probe: Request) -> Option<Self> {
         endpoint.call(probe).await.ok()?.data::<Self>().copied()
     }
 }

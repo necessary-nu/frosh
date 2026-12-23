@@ -30,7 +30,7 @@ pub trait FromParams: Sized {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum PatternSegment {
+pub(crate) enum PatternSegment {
     Static(String),
     Dynamic(String),
     Optional(String),
@@ -38,7 +38,7 @@ enum PatternSegment {
 }
 
 // [spec:frosh:req:routing.optional-segments]
-fn parse_pattern(pattern: &str) -> Vec<PatternSegment> {
+pub(crate) fn parse_pattern(pattern: &str) -> Vec<PatternSegment> {
     let trimmed = pattern.trim_matches('/');
     if trimmed.is_empty() {
         return Vec::new();
@@ -69,7 +69,7 @@ fn segment_rank(seg: &PatternSegment) -> u8 {
 }
 
 // [spec:frosh:sem:routing.specificity]
-fn compare_patterns(a: &[PatternSegment], b: &[PatternSegment]) -> std::cmp::Ordering {
+pub(crate) fn compare_patterns(a: &[PatternSegment], b: &[PatternSegment]) -> std::cmp::Ordering {
     for (sa, sb) in a.iter().zip(b.iter()) {
         let ord = segment_rank(sa).cmp(&segment_rank(sb));
         if ord != std::cmp::Ordering::Equal {

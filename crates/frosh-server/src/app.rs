@@ -7,7 +7,7 @@ use poem::http::{HeaderMap, Method, StatusCode, Uri, Version, header};
 use poem::listener::TcpListener;
 #[cfg(any(test, feature = "test-client"))]
 use poem::test::TestClient;
-use poem::{Body, Endpoint, EndpointExt, Request, Response, Route, Server};
+use poem::{Body, Endpoint, EndpointExt, PathPattern, Request, Response, Route, Server};
 
 use crate::chain::{ErrorStateSlot, Next, RequestEnvelope};
 use crate::compression::CompressionEndpoint;
@@ -164,7 +164,11 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for PathEndpoint<S> {
     // [spec:frosh:req:app.method-routing]
     async fn call(&self, mut req: Request) -> poem::Result<Self::Output> {
         if req.extensions().get::<RouteProbe>().is_some() {
-            return Ok(PathOwner::Route.answer());
+            let mut answer = PathOwner::Route.answer();
+            if let Some(pattern) = req.data::<PathPattern>() {
+                answer.set_data(pattern.clone());
+            }
+            return Ok(answer);
         }
         SentUri::restore(&mut req);
         RouteName::record(&req, "");

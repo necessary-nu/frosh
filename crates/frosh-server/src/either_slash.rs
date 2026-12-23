@@ -1,8 +1,11 @@
+use std::cmp::Ordering;
+
 use poem::http::Uri;
 use poem::http::uri::PathAndQuery;
-use poem::{Endpoint, Request, Response, Route};
+use poem::{Endpoint, PathPattern, Request, Response, Route};
 
 use crate::dispatch::{PathOwner, RouteProbe};
+use crate::fs_routes::{PatternSegment, compare_patterns, parse_pattern};
 
 /// On a request whose path `trailing_slashes` has settled. Its trailing slash
 /// follows from the mode, not from how the route was registered, so it does not
@@ -32,20 +35,47 @@ impl Endpoint for RegisteredRoutes {
     // [spec:frosh:req:app.trailing-slashes+2]
     async fn call(&self, mut req: Request) -> poem::Result<Self::Output> {
         if req.extensions().get::<EitherSlash>().is_some()
-            && !self.has_route(req.uri().clone()).await
             && let Some(other) = other_form(req.uri())
-            && self.has_route(other.clone()).await
+            && let Some(theirs) = self.route_of(&other).await
         {
-            let sent = std::mem::replace(req.uri_mut(), other);
-            req.extensions_mut().insert(SentUri(sent));
+            let ours = self.route_of(req.uri()).await;
+            if ours.is_none_or(|ours| theirs.cmp(&ours).is_lt()) {
+                let sent = std::mem::replace(req.uri_mut(), other);
+                req.extensions_mut().insert(SentUri(sent));
+            }
         }
         self.0.call(req).await
     }
 }
 
 impl RegisteredRoutes {
-    async fn has_route(&self, uri: Uri) -> bool {
-        PathOwner::find(&self.0, RouteProbe::of_uri(uri)).await == Some(PathOwner::Route)
+    fn route_of(&self, uri: &Uri) -> impl Future<Output = Option<FoundRoute>> {
+        let has_slash = uri.path().ends_with('/');
+        let answer = self.0.call(RouteProbe::of_uri(uri.clone()));
+        async move {
+            let answer = answer.await.ok()?;
+            let owner = answer.data::<PathOwner>()?;
+            let PathPattern(pattern) = answer.data::<PathPattern>()?;
+            (*owner == PathOwner::Route).then(|| FoundRoute {
+                pattern: parse_pattern(pattern),
+                takes_slash: pattern.ends_with('/') != has_slash,
+            })
+        }
+    }
+}
+
+/// The route that one form of a path belongs to.
+struct FoundRoute {
+    pattern: Vec<PatternSegment>,
+    /// Whether the slash differs from the pattern's, and so has ended up in the
+    /// parameter of a catch-all.
+    takes_slash: bool,
+}
+
+impl FoundRoute {
+    fn cmp(&self, other: &Self) -> Ordering {
+        compare_patterns(&self.pattern, &other.pattern)
+            .then(self.takes_slash.cmp(&other.takes_slash))
     }
 }
 
@@ -112,7 +142,11 @@ mod tests {
                 .get("/about", seen)
                 .get("/legal/", seen)
                 .get("/users/:id", seen)
+                .get("/users/me/", |_ctx| async { "myself" })
                 .get("/n/<\\d+>", seen)
+                .get("/files/*id", seen)
+                .get("/files/new", |_ctx| async { "new file" })
+                .get("/files/old/", |_ctx| async { "old file" })
                 .post("/save", seen)
         }
 
@@ -145,8 +179,12 @@ mod tests {
                 ("/about/?q=1", "200 /about/?q=1 -"),
                 ("/legal", "200 /legal/ -"),
                 ("/users/7", "200 /users/7/ 7"),
+                ("/users/me", "200 myself"),
                 ("/n/42", "200 /n/42/ -"),
                 ("/save", "405 "),
+                ("/files/a/b", "200 /files/a/b/ a/b"),
+                ("/files/new", "200 new file"),
+                ("/files/old", "200 old file"),
                 ("/docs", "200 home"),
                 ("/docs/about", "200 /about/ -"),
                 ("/docs/health", "200 /docs/health/ -"),
@@ -158,7 +196,11 @@ mod tests {
                 ("/about/", "200 /about -"),
                 ("/legal/?q=1", "200 /legal?q=1 -"),
                 ("/users/7/", "200 /users/7 7"),
+                ("/users/me/", "200 myself"),
                 ("/docs/", "200 home"),
+                ("/files/a/b/", "200 /files/a/b a/b"),
+                ("/files/new/", "200 new file"),
+                ("/files/old/", "200 old file"),
                 ("/docs/legal/", "200 /legal -"),
                 ("/docs/health/", "200 /docs/health -"),
             ];

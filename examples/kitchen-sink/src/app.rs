@@ -61,7 +61,7 @@ pub fn build_kitchen_sink_app(
         .trust_proxy(true)
         .asset_manifest(manifest)
         .with(otel)
-        .with(cors(CorsConfig::default()))
+        .with(cors(CorsConfig::default().allow_origin("https://partner.example")))
         .with(csp(CspConfig::new(
             "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'nonce-{nonce}'; style-src 'self' 'unsafe-inline'",
         )))

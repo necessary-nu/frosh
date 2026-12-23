@@ -19,7 +19,12 @@ let app = App::<AppState>::new().with(cors(
 ));
 ```
 
-Handles preflight `OPTIONS` requests and sets `Access-Control-Allow-*` + `Vary: Origin` headers automatically.
+A listed origin gets its preflight `OPTIONS` requests answered and `Access-Control-Allow-*` headers on every response, errors included. `Vary: Origin` is added so that caches keep the responses apart.
+
+- With no `allow_origin`, no other site gets access. `allow_origin("*")` lets every site read responses that need no credentials.
+- Requests from other origins, your own pages included, are served normally, only without CORS headers: the browser then keeps the response from the page that asked. CORS does not stop a request from being carried out; [`csrf`](#csrf-protection-csrf) does.
+- Without `allow_methods`, preflights allow `GET`, `HEAD`, `POST`, `PUT`, `PATCH` and `DELETE`; without `allow_headers`, any header the browser asks for. Preflights are cached for a day unless `max_age` says otherwise.
+- `cors` panics while the app is being built if the configuration cannot work: `allow_credentials(true)` without naming each trusted site, an origin with a path, upper case or a `*.` pattern, or an invalid header name.
 
 ## Content Security Policy (`csp`)
 

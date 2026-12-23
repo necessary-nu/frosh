@@ -1,9 +1,19 @@
 # Security & Normalization Middleware
 
-> [spec:frosh:req:security.cors]
-> `cors(CorsConfig)` MUST handle CORS preflight (`OPTIONS`) and standard
-> requests via Poem, enforcing configured `origin`, `allow_headers`,
-> `allow_methods`, `expose_headers`, `max_age`, and `credentials`.
+> [spec:frosh:req:security.cors+1]
+> `cors(CorsConfig)` MUST answer a CORS preflight (an `OPTIONS` request
+> with `Origin` and `Access-Control-Request-Method`) from an origin listed
+> with `allow_origin`, and MUST add CORS headers to every other response
+> to such an origin, enforcing the configured `allow_headers`,
+> `allow_methods`, `expose_headers`, `max_age`, and `credentials`. `*`
+> lists every origin; with no origin listed there is no cross-origin
+> access. A request from an origin that is not listed, the app's own
+> included, MUST reach its handler and get its ordinary response without
+> CORS headers. `App::not_found` and `App::on_error` MUST keep answering
+> requests that carry an `Origin`, and `Vary` MUST be appended to, never
+> replaced. Building the middleware MUST fail when credentials are allowed
+> for `*`, for `null` or without a listed origin, and when an origin or a
+> header name is one no browser can send.
 
 > [spec:frosh:req:security.csrf]
 > `csrf(CsrfConfig)` MUST reject cross-origin state-changing requests

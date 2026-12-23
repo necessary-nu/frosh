@@ -299,3 +299,38 @@ async fn kitchen_sink_verifies_assets_security_ws_and_packaging() {
     assert!(embed_mod.contains("include_bytes!("));
     let _ = fs::remove_dir_all(&out_dir);
 }
+
+// [spec:frosh:req:kitchen-sink.fresh2-parity/test]
+#[tokio::test]
+async fn kitchen_sink_shares_responses_with_its_partner() -> Result<(), String> {
+    struct Report {
+        partner: Option<String>,
+        stranger: Option<String>,
+    }
+
+    async fn produce() -> Report {
+        let client = build_kitchen_sink_app(&static_dir(), None, None).test_client();
+        let allowed_origin = async |origin: &str| {
+            let request = client.get("/logo.svg").header(header::ORIGIN, origin);
+            let response = request.send().await.0;
+            let allowed = response.headers().get(header::ACCESS_CONTROL_ALLOW_ORIGIN);
+            allowed.map(|v| v.to_str().unwrap().to_owned())
+        };
+        Report {
+            partner: allowed_origin("https://partner.example").await,
+            stranger: allowed_origin("https://evil.example").await,
+        }
+    }
+
+    fn assert_report(Report { partner, stranger }: Report) -> Result<(), String> {
+        if partner.as_deref() != Some("https://partner.example") {
+            return Err(format!("the partner must be admitted, got {partner:?}"));
+        }
+        if stranger.is_some() {
+            return Err(format!("no other site is admitted, got {stranger:?}"));
+        }
+        Ok(())
+    }
+
+    assert_report(produce().await)
+}

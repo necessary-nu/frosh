@@ -4,6 +4,7 @@ mod csrf;
 mod ip_filter;
 mod trailing_slashes;
 
+pub(crate) use cors::answer_cors_error;
 pub use cors::{CorsConfig, CorsMiddleware, cors};
 pub(crate) use csp::LazyCspNonce;
 pub use csp::{CspConfig, CspMiddleware, CspNonce, csp};
@@ -76,7 +77,7 @@ mod tests {
         ip_filter, trailing_slashes,
     };
 
-    // [spec:frosh:req:security.cors/test]
+    // [spec:frosh:req:security.cors+1/test]
     #[tokio::test]
     async fn cors_handles_preflight_and_actual_requests() {
         let cfg = CorsConfig::default()

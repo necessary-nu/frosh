@@ -17,7 +17,7 @@ use crate::fingerprint::AssetManifest;
 use crate::fs_routes::{FsRouter, FsRouterEndpoint, MatchedParams};
 use crate::info::ConnectionInfo;
 use crate::layout::{LayoutChain, RsxLayoutChain};
-use crate::security::{CspNonce, CsrfToken, LazyCspNonce};
+use crate::security::{CspNonce, CsrfToken, LazyCspNonce, answer_cors_error};
 use crate::ssr::{ClientBootConfig, PreparedClientBoot};
 
 pub(crate) struct RequestHeadSnap {
@@ -725,7 +725,10 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
     // [spec:frosh:req:app.response-compression]
     pub fn into_endpoint(self) -> BoxEndpoint<'static> {
         let compression = self.compression;
-        let endpoint = self.into_uncompressed_endpoint();
+        let endpoint = self
+            .into_uncompressed_endpoint()
+            .around(|app, req| async move { app.call(req).await.or_else(answer_cors_error) })
+            .boxed();
         if compression {
             CompressionEndpoint { inner: endpoint }.boxed()
         } else {

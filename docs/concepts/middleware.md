@@ -79,7 +79,7 @@ Attach closure middleware with `.use_middleware(...)` or reusable `Middleware<S>
 ```rust
 let app = App::<AppState>::new()
     .with(opentelemetry())
-    .with(cors(CorsConfig::default()))
+    .with(cors(CorsConfig::default().allow_origin("https://app.example.com")))
     .with(static_files("static"))
     .use_middleware(|ctx| async move {
         let start = std::time::Instant::now();

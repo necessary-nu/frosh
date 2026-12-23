@@ -2999,12 +2999,27 @@ children (
                 id security.cors-own-implementation
                 title "Replace Poem's CORS middleware with one that leaves non-CORS traffic alone"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-23T16:57:57.503232Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "High severity: the middleware breaks the app's own site.\ncrates/frosh-server/src/security/cors.rs:140 delegates to poem::middleware::Cors. For any request with an Origin header:\n1) the site's own POST gets 403 unless its own origin is listed;\n2) allow_origin(\"*\") answers 403 to every origin;\n3) on_error and not_found are skipped, exposing raw error text;\n4) Vary: Accept-Encoding is overwritten on precompressed files;\n5) exact origins get no Vary: Origin.\nImplement it here: same-origin requests pass through, an unlisted origin gets a normal response without CORS headers, `*` works without credentials, and Vary is appended. Rule: security.cors."
+                    }
+
+                    {
+                        at 2026-12-23T17:39:30.577101Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-23T17:47:09.201451Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

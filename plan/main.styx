@@ -208,6 +208,63 @@ children (
                     }
                 )
             }
+
+            {
+                id app.fallback-dispatch
+                title "Dispatch by route ownership instead of retrying the request on file routes"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T16:57:56.794582Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "High severity: an ip_filter deny list can be bypassed.\ncrates/frosh-server/src/app.rs FallbackEndpoint::call rebuilds the request when a registered route or mount and a file route could both match, then retries on NotFoundError. Consequences, all reproduced:\n1) The rebuilt request has no peer address, so a mounted sub-app sees remote_addr None. `ip_filter` deny 127.0.0.1/32 on /admin answered 200 once the app also had a `/*rest` file route; an allow list blocks everyone instead.\n2) A registered handler that returns NotFoundError shows the visitor the matching file route instead of a 404.\n3) A registered regex route such as `/d/<\\\\d+>` is absent from PrimaryMatcher and answers 404 once any file route exists.\n4) The whole request body is buffered in memory with no limit.\nRouteProbe (added for Upgrade requests) already answers which side owns a path: use it for every request, pass the original request on, and remove PrimaryMatcher and the retry."
+                    }
+                )
+            }
+
+            {
+                id app.error-pages-in-chain
+                title "Run not_found and on_error inside the middleware chain"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T16:57:57.729067Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Medium severity.\ncrates/frosh-server/src/app.rs AppEndpoint::call runs the not_found and on_error handlers after the middleware chain has returned, so their pages lack the CSP header, the CORS headers, and anything else middleware adds. Reproduced: an app with csp(..) sends no policy on its 404 page. Rule: app.error-and-not-found."
+                    }
+                )
+            }
+
+            {
+                id app.redirect-encoding
+                title "Percent-encode redirect targets"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T16:57:58.541205Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Medium severity.\ncrates/frosh-server/src/context.rs Context::redirect passes the target to the header builder as it is. redirect(\"/søk\") sends 302 with no Location header, so the browser shows an empty page. Percent-encode non-ASCII characters, and answer 500 rather than send a redirect without a target."
+                    }
+                )
+            }
+
+            {
+                id app.mounted-trust-proxy
+                title "Apply the parent's trust_proxy setting to mounted sub-apps"
+                kind @fix
+                deps (app.fallback-dispatch)
+                log (
+                    {
+                        at 2026-12-23T16:57:59.795169Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "High severity.\ncrates/frosh-server/src/app.rs AppEndpoint::call resolves ConnectionInfo from the sub-app's own trust_proxy, which defaults to false. Behind a proxy, a sub-app's ip_filter and csrf see the proxy's address and scheme: a sub-app denying 198.51.100.5 answered 200 to X-Forwarded-For: 198.51.100.5 although the outer app trusts the proxy. Resolve the connection once, in the outermost app, and hand it to mounts. Depends on app.fallback-dispatch, which settles how a mount receives the original request."
+                    }
+                )
+            }
         )
     }
 
@@ -620,6 +677,34 @@ children (
                     }
                 )
             }
+
+            {
+                id ssr.render-error-headers
+                title "Keep the error's headers in ctx.render_error"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T16:57:59.031128Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Low severity.\ncrates/frosh-server/src/context.rs Context::render_error copies only the status, so a 405 rendered through _error.rs loses its Allow header. Rule: routing.auto-get-and-methods."
+                    }
+                )
+            }
+
+            {
+                id ssr.suspense-outside-islands
+                title "Settle suspending server components on ordinary pages"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T16:57:59.16399Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Medium severity.\nA server component that suspends (use_resource(..).suspend()?) on a page rendered with ctx.render shows its fallback for ever, with no error or log line. Only islands and render_stream boundaries settle. Wait for it before responding, or fail with a message naming render_stream."
+                    }
+                )
+            }
         )
     }
 
@@ -740,6 +825,105 @@ children (
                         author "brendan@necessary.nu"
                         kind @status
                         text "Doing → Done (nplan complete)"
+                    }
+                )
+            }
+
+            {
+                id routing.middleware-exports
+                title "Wire every documented _middleware.rs export into the generated router and refuse a file with none"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T16:57:56.56762Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Critical severity: access checks silently missing.\ncrates/frosh-build/src/routes.rs:776 wires only a function literally named `middleware`. docs/concepts/middleware.md documents `pub fn middlewares() -> Vec<SharedMiddleware<S>>`, and `pub use crate::auth::middleware;` is ordinary Rust; both generate a router with no middleware and no warning, so a guarded route answers 200 where 401 is expected. Wire `middlewares()`, recognise re-exports, and fail generation when a _middleware.rs offers neither. The same silence applies to _layout, _app and _error files whose function is not found: fail for those too. Rule: routing.middleware-forms."
+                    }
+                )
+            }
+
+            {
+                id routing.path-normalisation
+                title "Match file routes on the same path that middleware sees"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T16:57:56.679702Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "High severity: middleware path checks can be bypassed.\ncrates/frosh-server/src/fs_routes.rs match_route joins percent-decoded segments and drops empty ones. With a middleware refusing paths under `/admin/`, `GET /admin%2Fusers` and `GET //admin/users` both reached the /admin/users route (200) while `GET /admin/users` got 401. Compare segment by segment, never let an encoded slash act as a separator, and do not match a path with empty inner segments."
+                    }
+                )
+            }
+
+            {
+                id routing.route-module-exports
+                title "Wire config, head and patch exports from route files"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T16:57:57.862599Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "High severity: documented exports are ignored.\ncrates/frosh-build/src/routes.rs:735 generates only get, post, put and delete. `pub fn config() -> RouteConfig` never reaches the router, so skip_app_wrapper and skip_inherited_layouts do nothing; `head` is ignored; `patch` answers 405, and FsRoute and App have no patch method. The docs also show RouteConfig { route_override }, a field that does not exist: implement it or remove it from docs/concepts/routing.md and app-wrapper-and-layouts.md. Fail generation on a public async function whose name is not a known export."
+                    }
+                )
+            }
+
+            {
+                id routing.catch-all-suffix
+                title "Match the segments after a catch-all"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T16:57:57.979004Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Medium severity.\ncrates/frosh-server/src/fs_routes.rs:290 stops matching at a catch-all, so [...path]/edit.rs also serves /a/b, with params.path holding the whole path. Reproduced: GET /a/b returned the edit page. Match the remaining pattern against the end of the path and bind the rest."
+                    }
+                )
+            }
+
+            {
+                id routing.generated-names
+                title "Generate valid, unique Rust names for route params"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T16:57:58.116285Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Medium severity: the generated module does not compile.\ncrates/frosh-build/src/routes.rs:351. [slug].rs beside [...slug].rs emits RoutesDocsSlugParams twice, and [type].rs emits `pub type: String`. Escape keywords with r#, make colliding struct names distinct, and compile the generated module in a test."
+                    }
+                )
+            }
+
+            {
+                id routing.multiple-routers
+                title "Rank routes by specificity across every mounted FsRouter"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T16:57:58.246481Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Low severity.\ncrates/frosh-server/src/app.rs MultiFsRouterEndpoint takes the first router that matches, so a catch-all in one FsRouter beats a static route in the next. Merge the routers before sorting. Rule: routing.specificity."
+                    }
+                )
+            }
+
+            {
+                id routing.unmatched-error-boundary
+                title "Render unmatched URLs through the nearest _error.rs"
+                kind @fix
+                deps (app.error-pages-in-chain)
+                log (
+                    {
+                        at 2026-12-23T16:57:59.915936Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Medium severity.\nA URL that matches no file route answers with the plain text `not found`; neither the root nor a directory's _error.rs runs, contrary to docs/concepts/error-pages.md. Reproduced for /missing and /blog/missing. Choose the boundary by the longest matching directory. Depends on app.error-pages-in-chain, which settles where error pages run."
                     }
                 )
             }
@@ -1283,6 +1467,20 @@ children (
                     }
                 )
             }
+
+            {
+                id islands.slot-signal-ids
+                title "Give unnamed IslandSignals inside a Slot their own ids"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T16:57:59.556713Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "High severity.\ncrates/frosh-core/src/slot.rs Slot::from_element collects in a fresh collector whose signal ids start at sig_0 again, and register_slot merges signals by id. An IslandSignal::new(1) outside the slot and IslandSignal::new(2) inside it became one signal holding 1. Start the nested collector at the outer collector's next ids (collect_islands_from) or rebase signal ids like island ids."
+                    }
+                )
+            }
         )
     }
 
@@ -1500,6 +1698,20 @@ children (
                 }
                 deps (partials.client)
             }
+
+            {
+                id partials.slot-templates
+                title "Send slot templates with partial responses"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T16:57:59.43668Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "High severity: the wrong page's content is shown.\ncrates/frosh-server/src/ssr.rs render_partial_html keeps only the regions, and the <template data-frosh-slot> elements sit outside them. After client navigation the runtime finds the previous page's template under the same id. Reproduced in Chrome: a SlotShell reached through f-client-nav showed the earlier page's slot text and Counter value, with no error; a full load was right. Append the templates the kept regions refer to; js/runtime.js already replaces templates by id."
+                    }
+                )
+            }
         )
     }
 
@@ -1711,6 +1923,48 @@ children (
                     }
                 )
             }
+
+            {
+                id assets.static-fallthrough
+                title "Pass paths static_files cannot serve on to the next handler"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T16:57:58.670638Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Medium severity.\ncrates/frosh-server/src/assets.rs:554 answers 403 or 400 for any path it cannot turn into a file path, before routes are tried: with a /t/:tag route, /t/a%5Cb gets 403 and /t/100% gets 400. Call the next handler instead; traversal stays blocked because no file is opened."
+                    }
+                )
+            }
+
+            {
+                id assets.mime-types
+                title "Serve common media, font and document types with their MIME type"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T16:57:58.786506Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Low severity.\ncrates/frosh-server/src/assets.rs mime_from_path knows no .mp4, .webm, .mp3, .pdf, .ttf, .otf or .webmanifest. They go out as application/octet-stream together with nosniff, so browsers may download a file they should show or play."
+                    }
+                )
+            }
+
+            {
+                id assets.hashed-filename-cache
+                title "Send immutable caching for content-hashed filenames"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T16:57:58.905342Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Low severity.\ndocs/concepts/static-files-and-assets.md promises `immutable` for a matching __frosh query or a content-hashed filename. Only the query works: frosh build output such as /_frosh/app.<hash>.js is served without Cache-Control and revalidated on every load. Recognise hashed names from the build manifest rather than by guessing from the filename."
+                    }
+                )
+            }
         )
     }
 
@@ -1855,6 +2109,118 @@ children (
                         author "brendan@necessary.nu"
                         kind @status
                         text "Doing → Done (nplan complete)"
+                    }
+                )
+            }
+
+            {
+                id security.ip-filter-mapped-v4
+                title "Match IPv4 rules against IPv4-mapped IPv6 peers in ip_filter"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T16:57:56.911062Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "High severity: deny list bypass.\ncrates/frosh-server/src/security/ip_filter.rs IpNet::contains compares address families as they arrive. On a `[::]` listener an IPv4 client is ::ffff:a.b.c.d, so `deny 127.0.0.1/32` answered 200 (403 on a 127.0.0.1 listener). Canonicalise both the peer and the rule with IpAddr::to_canonical."
+                    }
+                )
+            }
+
+            {
+                id security.forwarded-header-lines
+                title "Read every X-Forwarded-For and Forwarded header line under trust_proxy"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T16:57:57.027789Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "High severity: allow list bypass.\ncrates/frosh-server/src/info.rs:32 reads only the first header line. When the proxy adds its own line instead of merging, the client controls the one that is read: lines `10.0.0.1` then `198.51.100.5` passed an allow list of 10.0.0.0/8, while the same values on one line were refused. Join all lines in order before choosing the rightmost untrusted address, for X-Forwarded-Proto and Forwarded as well."
+                    }
+                )
+            }
+
+            {
+                id security.csrf-form-token
+                title "Accept the CsrfInput form field when csrf requires a token"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T16:57:57.154364Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "High severity: a documented feature always fails.\ncrates/frosh-server/src/security/csrf.rs:184 reads the token only from the x-csrf-token header. The form documented in docs/advanced/security.md, with <CsrfInput> and require_token(true), always gets 403 `CSRF token invalid`; the same token sent as a header passes. Read the field from urlencoded and multipart bodies within a size limit, and leave the body readable for the handler. Rule: security.csrf."
+                    }
+                )
+            }
+
+            {
+                id security.csrf-http2-host
+                title "Compare Origin with the request authority on HTTP/2 in csrf and WebSocket upgrades"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T16:57:57.270705Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "High severity.\ncrates/frosh-server/src/security/csrf.rs:129 compares Origin with the Host header. HTTP/2 requests carry :authority instead, so a same-origin POST over HTTP/2 gets 403. ws.rs has the same comparison. Fall back to the URI authority. Suspected and not reproduced: browsers may split Cookie into several lines on HTTP/2, and read_cookie sees only the first; read them all."
+                    }
+                )
+            }
+
+            {
+                id security.csrf-public-responses
+                title "Keep the CSRF cookie off publicly cacheable responses"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T16:57:57.384065Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Medium severity.\ncrates/frosh-server/src/security/csrf.rs adds Set-Cookie to every response for a client without the cookie. Registered before static_files, it sends `Cache-Control: public, max-age=31536000, immutable` together with Set-Cookie: _frosh_csrf, so a shared cache can hand one visitor's token to others. Skip responses marked public."
+                    }
+                )
+            }
+
+            {
+                id security.cors-own-implementation
+                title "Replace Poem's CORS middleware with one that leaves non-CORS traffic alone"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T16:57:57.503232Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "High severity: the middleware breaks the app's own site.\ncrates/frosh-server/src/security/cors.rs:140 delegates to poem::middleware::Cors. For any request with an Origin header:\n1) the site's own POST gets 403 unless its own origin is listed;\n2) allow_origin(\"*\") answers 403 to every origin;\n3) on_error and not_found are skipped, exposing raw error text;\n4) Vary: Accept-Encoding is overwritten on precompressed files;\n5) exact origins get no Vary: Origin.\nImplement it here: same-origin requests pass through, an unlisted origin gets a normal response without CORS headers, `*` works without credentials, and Vary is appended. Rule: security.cors."
+                    }
+                )
+            }
+
+            {
+                id security.csp-invalid-policy
+                title "Refuse a CSP policy that cannot be sent as a header"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T16:57:57.613918Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "High severity: the protection is dropped silently.\ncrates/frosh-server/src/security/csp.rs:94 keeps HeaderValue::from_str(..).ok(), so a policy written across several lines sends no Content-Security-Policy at all. Collapse whitespace in CspConfig::new, and fail when the app is built if the policy is still not a valid header value."
+                    }
+                )
+            }
+
+            {
+                id security.trailing-slash-mounts
+                title "Keep the mount prefix in trailing_slashes redirects"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T16:57:58.376649Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Medium severity.\ncrates/frosh-server/src/security/trailing_slashes.rs:103 builds Location from the path with the mount prefix already stripped: under mount_app(\"/admin\", ..), /admin/users/ redirects to /users. Build it from the original URI. Check base_path too."
                     }
                 )
             }
@@ -2014,6 +2380,20 @@ children (
                         author "brendan@necessary.nu"
                         kind @status
                         text "Doing → Done (nplan complete)"
+                    }
+                )
+            }
+
+            {
+                id runtime-net.otel-env
+                title "Honour OTEL sampler ratios and the OTLP endpoint"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T16:57:59.305848Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Low severity.\ncrates/frosh-server/src/otel.rs:71 treats parentbased_traceidratio as always-on, so a ratio of 0.1 samples every request. OTEL_EXPORTER_OTLP_ENDPOINT is parsed into otlp_endpoint and never read, so nothing is exported. Implement the ratio; export spans or drop the setting and say so in the docs. Rule: runtime-net.opentelemetry."
                     }
                 )
             }
@@ -2314,6 +2694,35 @@ children (
                         author "brendan@necessary.nu"
                         kind @status
                         text "Doing → Done (nplan complete)"
+                    }
+                )
+            }
+
+            {
+                id cli.dev-static-urls
+                title "Change static asset URLs under frosh dev when the file changes"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T16:57:59.678814Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Medium severity.\nAssetManifest is read once at startup, so ctx.asset(\"/styles.css\") keeps its old hash while the file is served as public, max-age=31536000, immutable. CSS and SCSS edits stay invisible after an ordinary refresh until dev is restarted. Re-read the manifest per request in dev, or send no-cache there."
+                    }
+                )
+            }
+
+            {
+                id cli.dev-live-reload
+                title "Make frosh dev reload the browser"
+                kind @fix
+                deps (cli.dev-static-urls)
+                log (
+                    {
+                        at 2026-12-23T16:58:00.042476Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Medium severity: a documented feature has never worked.\ncrates/frosh-cli/src/dev.rs LIVE_RELOAD_CLIENT_JS is not added to any page, and its URL, /__frosh_reload, answers 404 because the event stream listens on another port. Proposed shape, not yet agreed: in dev only, the app serves the event stream itself and adds the script to HTML pages with the CSP nonce, so that a strict policy needs no change. Depends on cli.dev-static-urls: reloading after a CSS edit shows the cached file until then. Rule: cli.smart-dev-watcher."
                     }
                 )
             }

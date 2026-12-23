@@ -705,6 +705,20 @@ children (
                     }
                 )
             }
+
+            {
+                id ssr.streaming-late-content
+                title "Hydrate late streamed content inside slots and after navigation"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T17:07:01.836024Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Regression introduced by dc58475, not pushed when this was filed.\nMedium severity.\n1) crates/frosh-server/src/streaming.rs format_boundary_chunk swaps the boundary in the page but not in the slot's <template>. When a boundary inside an island Slot arrives before WASM hydrates, hydration clones the stale template and the fallback stays for good.\n2) crates/frosh-server/src/boot.rs render_boundary_script: when f-client-nav appears only in a boundary, __froshHydrateRoot is never set, so islands on the next page stay dead. Emit the lazy WASM start.\n3) A Slot built in the shell but used in a boundary leaves its nested island unhydrated, because the boundary's state lacks it.\n4) In a partial response, a boundary that panics leaves an empty <template> instead of its fallback.\nSuspected: a shell island that throws rejects the shared __froshWasm promise and blocks every boundary."
+                    }
+                )
+            }
         )
     }
 
@@ -1481,6 +1495,104 @@ children (
                     }
                 )
             }
+
+            {
+                id islands.signal-request-isolation
+                title "Isolate IslandSignal values between requests on the server"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T17:07:01.457338Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Critical severity: one visitor's data is rendered on another visitor's page.\ncrates/frosh-core/src/signal.rs keeps SIGNAL_HUB in a thread-local. On the server bind_signal subscribes to it, which stores the first value under the signal's name, and nothing clears it, so later requests on the same thread read it through IslandSignal::get. Reproduced on origin/main as well: with IslandSignal::named(\"user\", name), a request for alice followed by one for bob rendered `Signed in as alice` in bob's HTML, while bob's state JSON said bob. Hydration keeps the server's text, so the wrong value stays on screen. Unnamed signals created inside components or streamed shells are affected too. The server must never read or write a hub that outlives one render: use the signal's own initial value there, or scope the hub to the render. Test two requests on one thread."
+                    }
+                )
+            }
+
+            {
+                id islands.js-bridge-runtime-regressions
+                title "Keep npm: specifiers and child processes working in JsBridge workers"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T17:07:01.582484Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Regression introduced by 9e855b0, not pushed when this was filed.\nHigh severity.\n1) Deno: linking package.json beside the worker switches Deno to the project's node_modules, so a module that imports `npm:ms@2.1.3`, not listed in package.json, fails with `Could not find a matching package`.\n2) Node: the worker starts with --input-type=module -e, and child processes inherit the flag: child_process.fork fails with ERR_INPUT_TYPE_NOT_ALLOWED, and so does worker_threads.Worker.\nBoth worked before 9e855b0. Keep project package resolution, which that commit fixed, and add both cases to its test. Suspected on Windows: package.json, a file, is linked with symlink_dir."
+                    }
+                )
+            }
+
+            {
+                id islands.propless-macro
+                title "Compile islands that take no props"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T17:07:03.455087Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "High severity.\ncrates/frosh-macros/src/lib.rs:132 names __frosh_inner_<Name>Props, which Dioxus does not generate for a component without parameters: `#[island] pub fn X() -> Element` fails with E0425 and E0422. Handle the empty parameter list and add it to the macro's tests."
+                    }
+                )
+            }
+
+            {
+                id islands.head-in-islands
+                title "Support Head inside a Rust island"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T17:07:03.572861Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "High severity: every Rust island on the page dies.\ncrates/frosh-core/src/head.rs:45 renders a different tree in WASM than the server left in the page, because the server moves the Head template into <head>. Hydration panics and aborts the module. A Head added after hydration does not update the title either: crates/frosh-client/src/client_head.rs:154 reads the template's content, and Dioxus appends children to the element. Rule: ssr.head-component."
+                    }
+                )
+            }
+
+            {
+                id islands.hydration-isolation
+                title "Keep other islands working when one fails to hydrate"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T17:07:03.720126Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "High severity.\ncrates/frosh-client/src/registry.rs:269 and js/runtime.js:872 stop at the first failure: a prop that does not deserialise (an infinite f64 becomes null), or a JS mount that throws, leaves every later island dead. JS islands also wait for the slowest module before any mounts. A JsIsland rendered inside a Rust island leaves its placeholder and aborts the WASM module. Isolate each island, log which one failed, and support or reject the nested case at render time."
+                    }
+                )
+            }
+
+            {
+                id islands.slot-revival
+                title "Keep slots correct when toggled, nested, or interacted with"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T17:07:03.836514Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "High severity.\n1) crates/frosh-core/src/slot.rs SlotView: an island that shows its slot conditionally gets it empty after closing and reopening, or when it was closed at first render;\n2) crates/frosh-core/src/island.rs:192: with two shells holding nested slots, the second shows the first's content, because slot ids are not rebased;\n3) crates/frosh-client/src/slot_reviver.rs:65: a key typed into an island inside a slot runs an unrelated handler of the outer island (element ids of the two Dioxus roots overlap), and clicks on slot content never reach the outer island's onclick."
+                    }
+                )
+            }
+
+            {
+                id islands.js-only-signals
+                title "Send the value of signals that only JS islands use"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T17:07:03.948818Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Medium severity.\ncrates/frosh-core/src/signal.rs registers a signal's value while it is serialised. In `props: json!({ \"sig\": signal })` that happens before the collector is active, so __FROSH_STATE__ has the reference and no value, and the JS island reads undefined. Reproduced with IslandSignal::named(\"solo\", 42). Register the value when the island renders. Rule: islands.signal-sync."
+                    }
+                )
+            }
         )
     }
 
@@ -1709,6 +1821,160 @@ children (
                         author "brendan@necessary.nu"
                         kind @note
                         text "High severity: the wrong page's content is shown.\ncrates/frosh-server/src/ssr.rs render_partial_html keeps only the regions, and the <template data-frosh-slot> elements sit outside them. After client navigation the runtime finds the previous page's template under the same id. Reproduced in Chrome: a SlotShell reached through f-client-nav showed the earlier page's slot text and Counter value, with no error; a full load was right. Append the templates the kept regions refer to; js/runtime.js already replaces templates by id."
+                    }
+                )
+            }
+
+            {
+                id partials.signal-values
+                title "Carry the server's signal values through client navigation"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T17:07:01.712929Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Partly a regression introduced by dc58475, not pushed when this was filed.\nHigh severity.\n1) Regression: when a live island is bound to a signal, a swapped-in region shows the server's new value and then returns to the old one. A named `cart` at 3 with the server sending 4 ends at 3; before dc58475 the region kept 4 and the live island stayed at 3.\n2) Regression: unnamed signals reuse sig_0 on every page, so page B's own signal takes the value of an unrelated one in a persistent layout (100 became 2).\n3) Older: the JS signal hub never re-seeds, so after navigating from 10 to 20 a JS island shows 10 and a Rust island 20.\n4) Older: unnamed signals in appended responses share one value.\nDecide one rule and apply it to both hubs: a later streamed boundary of the same page adopts the live value, a navigation takes the server's value and tells live islands. Make unnamed ids unique across responses. Rule: islands.signal-sync."
+                    }
+                )
+            }
+
+            {
+                id partials.unswappable-responses
+                title "Fall back to a full page load when a response cannot be swapped"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T17:07:02.315913Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "High severity: the address changes while the old page stays, with no message.\njs/runtime.js performPartialNavigation leaves the old content in place under the new URL for a 404, 500 or 422 response, a text file, a page without a matching Partial, a Partial whose name contains a colon, and a failed connection. All reproduced in Chrome. Swap an error page that carries matching regions, as Fresh does; otherwise load the URL normally. Do not commit the new URL before the response is usable."
+                    }
+                )
+            }
+
+            {
+                id partials.layout-regions
+                title "Render Partials that live in the app wrapper or a layout"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T17:07:02.425137Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "High severity.\ncrates/frosh-server/src/context.rs render_with sends a partial response without the RSX _app and _layout wrappers, so a <Partial> placed in one of them is missing from the response. Navigation changes the URL and never the content. Compose the layouts, then keep the regions."
+                    }
+                )
+            }
+
+            {
+                id partials.form-submission
+                title "Submit forms through client navigation as the browser would"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T17:07:02.545129Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "High severity: ordinary forms fail.\njs/runtime.js:\n1) a POST form without enctype is sent as multipart/form-data; poem's Form extractor answers 415 and nothing is shown. Send URLSearchParams unless the form asks for multipart;\n2) f-partial on a form is ignored when it is sent by its submit button;\n3) requestSubmit() on a GET form with f-partial drops the query;\n4) without window.navigation (the popstate fallback) GET forms lose their query and POST bodies are empty;\n5) a button or link with f-partial and no href does nothing, although docs/concepts/partials.md describes it."
+                    }
+                )
+            }
+
+            {
+                id partials.navigation-order
+                title "Ignore a navigation's response once a newer one has started"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T17:07:02.664842Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "High severity.\njs/runtime.js performPartialNavigation does not abort. Click a slow link and then a fast one: the slow page replaces the fast one while the URL names the fast one. Pass the navigate event's signal to fetch, and check it before swapping."
+                    }
+                )
+            }
+
+            {
+                id partials.history-entries
+                title "Restore the right content and URL from history"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T17:07:02.776434Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Medium severity.\njs/runtime.js:\n1) going Back over append-mode navigations appends the earlier items again (1,2,3 became 1,2,3,2,1); replace the region on a traversal;\n2) after a redirect the address keeps the URL that was requested, so reloading after POST and 303 requests the POST route with GET and fails. Use resp.url."
+                    }
+                )
+            }
+
+            {
+                id partials.navigation-scroll-focus
+                title "Keep scroll target, focus and reload working with client navigation"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T17:07:02.893766Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Medium severity.\njs/runtime.js:\n1) with f-view-transition, a link to #target does not scroll to it; wait for updateCallbackDone;\n2) a search form that submits on input loses focus after the first key; use focusReset: \"manual\" when the focused element survives;\n3) with f-client-nav on <body>, location.reload() swaps instead of reloading."
+                    }
+                )
+            }
+
+            {
+                id partials.navigation-before-boot
+                title "Hydrate swapped islands with their own state when WASM arrives late"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T17:07:03.007472Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "High severity.\ncrates/frosh-server/src/boot.rs and js/runtime.js: when the visitor navigates before WASM has loaded, the first hydration pairs the new page's islands with the first page's state, because both number them from 0. A Counter showing 77 went to 2 on the first click. Hydrate from the state of the page that is shown."
+                    }
+                )
+            }
+
+            {
+                id partials.keyed-islands
+                title "Preserve keyed islands and clean up the rest on a swap"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T17:07:03.118222Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "High severity.\njs/runtime.js reconcileIslands:\n1) a keyed island directly inside a replace Partial is recreated on a swap (6 went back to 5), and its JS cleanup never runs, so mounts pile up. It is kept only when wrapped in another element;\n2) an island inside a preserved keyed island's slot stops responding;\n3) keys match across different components: a keyed Counter stayed when the server sent another island under that key;\n4) a JS island whose module loads after its page was left is still mounted, on a detached element.\nSuspected: preserved islands ignore changed props. Rule: partials.island-reconciliation."
+                    }
+                )
+            }
+
+            {
+                id partials.head-delta
+                title "Replace head elements on navigation instead of adding copies"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T17:07:03.225418Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Medium severity.\njs/runtime.js computeHeadKey gives stylesheets and http-equiv metas no key, so every navigation adds another copy (1 stylesheet became 4 after 3 navigations). A page without a title keeps the previous page's title."
+                    }
+                )
+            }
+
+            {
+                id partials.state-precision
+                title "Keep 64-bit integers exact in island state after navigation"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T17:07:03.332974Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Medium severity: identifiers change silently.\njs/runtime.js parses the partial response's state with JSON.parse and stringifies it again for WASM, so a u64 prop of 9007199254740993 becomes 9007199254740992. A full load is right. Pass the original text to __froshHydrateRoot. Streamed boundaries already do."
                     }
                 )
             }
@@ -2723,6 +2989,55 @@ children (
                         author "brendan@necessary.nu"
                         kind @note
                         text "Medium severity: a documented feature has never worked.\ncrates/frosh-cli/src/dev.rs LIVE_RELOAD_CLIENT_JS is not added to any page, and its URL, /__frosh_reload, answers 404 because the event stream listens on another port. Proposed shape, not yet agreed: in dev only, the app serves the event stream itself and adds the script to HTML pages with the CSP nonce, so that a strict policy needs no change. Depends on cli.dev-static-urls: reloading after a CSS edit shows the cached file until then. Rule: cli.smart-dev-watcher."
+                    }
+
+                    {
+                        at 2026-12-23T17:07:04.005705Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "For the design: the reload event is sent about 30 ms before the restarted server accepts connections, so a client that reloads at once gets a connection error. Send it once the port answers, or have the client retry."
+                    }
+                )
+            }
+
+            {
+                id cli.staged-client-assets
+                title "Replace dist/assets only after the whole client build succeeds"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T17:07:01.957439Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Regression introduced by ba085ed, not pushed when this was filed.\nMedium severity.\ncrates/frosh-cli/src/build.rs run_build empties dist/assets once the WASM has compiled, before the JS islands are bundled. A syntax error in a JS island under frosh dev therefore leaves the running app without its assets (404) until an island builds again, even after a route edit restarts the server. Build into a temporary directory and swap it in at the end."
+                    }
+                )
+            }
+
+            {
+                id cli.dev-failed-island-build
+                title "Retry a failed island build on the next successful change"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T17:07:02.076282Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Medium severity.\ncrates/frosh-cli/src/dev.rs handle_changes forgets a failed island rebuild. Add a prop to an island, which does not compile until the route passes it, then edit the route: the server is rebuilt with the new prop but the served WASM stays old. Remember that client assets are out of date until a client build succeeds."
+                    }
+                )
+            }
+
+            {
+                id cli.target-dir-from-cargo
+                title "Ask Cargo for the target directory"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T17:07:02.193109Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Low severity.\ncrates/frosh-cli/src/build.rs resolve_target_dir walks up to the first Cargo.toml containing `[workspace]`. An app listed in a parent workspace's `exclude` gets the wrong directory and frosh dev does not start; a target-dir set in .cargo/config.toml is ignored. Use `cargo metadata`. The test workspace_members_run_from_the_workspace_target (423156f) fails whenever CARGO_TARGET_DIR is set; make it independent of the environment."
                     }
                 )
             }

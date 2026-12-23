@@ -2040,6 +2040,62 @@ children (
                     }
                 )
             }
+
+            {
+                id islands.bun-js-build
+                title "Build two or more JS islands with Bun"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T19:17:21.722942Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Bun rejects the file:// imports frosh-cli writes for the shared entry (crates/frosh-cli/src/js_bundle.rs), so frosh build fails as soon as an app has two JS islands. Also crates/frosh-server/src/boot.rs lists lazy chunks as islands; check whether that matters."
+                    }
+                )
+            }
+
+            {
+                id islands.slot-template-escape
+                title "Keep a stray closing template tag inside its slot"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T19:17:21.889848Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Raw slot HTML that contains a stray </template> closes frosh's slot template early and spills the rest into the page."
+                    }
+                )
+            }
+
+            {
+                id islands.wasm-unit-tests
+                title "Run the browser crates' unit tests"
+                kind @test
+                log (
+                    {
+                        at 2026-12-23T19:17:22.073939Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "WASM unit tests in frosh-client are never run, and frosh-core's tests do not compile for wasm32 (crates/frosh-core/src/lib.rs). Run them in the project checks if it stays fast, or remove tests that cannot run."
+                    }
+                )
+            }
+
+            {
+                id islands.signal-unmount-growth
+                title "Register one unmount callback per signal binding"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T19:17:22.2606Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "bind_signal adds an unmount callback on every mount, so a page that remounts islands grows slowly."
+                    }
+                )
+            }
         )
     }
 
@@ -2616,6 +2672,20 @@ children (
                     }
                 )
             }
+
+            {
+                id partials.redirected-post-method
+                title "Show the page a redirected POST ended on"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T19:17:22.434658Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Client-side form POST answered with 308 (method kept) may show a GET of the final URL after the swap. Reproduce first, by reading only so far."
+                    }
+                )
+            }
         )
     }
 
@@ -2976,6 +3046,20 @@ children (
                         author "brendan@necessary.nu"
                         kind @note
                         text "Low severity. asset_srcset (crates/frosh-server/src/fingerprint.rs) splits on every comma, which breaks URLs that contain one, such as image services and data: URLs. Split candidates as the HTML standard describes."
+                    }
+                )
+            }
+
+            {
+                id assets.static-path-bypass
+                title "Refuse static paths a middleware sees under another name"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T19:17:21.563214Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "High. static_files decodes %2F and ignores // and /./ (crates/frosh-server/src/assets.rs, static file lookup), so /private%2Fkey.txt is served past a middleware that refuses /private/. Serve a file only under the one path middleware saw; treat an encoded slash as no match. Same class as app.registered-path-decoding."
                     }
                 )
             }
@@ -4197,6 +4281,48 @@ children (
                         author "brendan@necessary.nu"
                         kind @status
                         text "Todo → Doing (nplan start)"
+                    }
+                )
+            }
+
+            {
+                id cli.dev-signal-shutdown
+                title "Stop the server when frosh dev is signalled"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T19:17:22.627085Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "A signal sent only to the frosh dev process, not its process group, leaves the server running and holding the port (crates/frosh-cli/src/dev.rs)."
+                    }
+                )
+            }
+
+            {
+                id cli.dev-watch-scope
+                title "Watch every source an app builds from"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T19:17:22.803804Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "frosh dev does not watch workspace crates outside the app directory (crates/frosh-cli/src/dev.rs), and ignores folders named dist or target at any depth, including src/routes/dist."
+                    }
+                )
+            }
+
+            {
+                id cli.guard-shared-sources
+                title "Warn about stale assets when shared code changes"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T19:17:22.975606Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "The stale-assets warning looks only at island folders, so an edit to code that islands import from elsewhere in the crate is missed."
                     }
                 )
             }

@@ -42,3 +42,57 @@ where
         rsx.push_layout(self);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use dioxus::prelude::*;
+
+    use crate::{App, Context, FsRoute, FsRouter};
+
+    // [spec:frosh:req:ssr.context-layouts/test]
+    #[tokio::test]
+    async fn layout_exports_take_html_or_rsx() -> Result<(), String> {
+        struct Report {
+            body: String,
+        }
+
+        fn html(inner: String) -> String {
+            format!("<html-layout>{inner}</html-layout>")
+        }
+
+        fn rsx_layout<S: 'static>(_ctx: &Context<S>, children: Element) -> Element {
+            rsx! { main { {children} } }
+        }
+
+        fn rsx_app(_ctx: &Context, children: Element) -> Element {
+            rsx! { section { {children} } }
+        }
+
+        async fn produce() -> Report {
+            let route = FsRoute::page("/", |_ctx| async {
+                rsx! { "page" }
+            })
+            .with_app_wrapper_export(rsx_app)
+            .with_layout_export(rsx_layout)
+            .with_app_wrapper_export(|inner: String| format!("<html-app>{inner}</html-app>"))
+            .with_layout_export(html);
+            let client = App::<()>::new()
+                .fs_routes(FsRouter::default().route(route))
+                .test_client();
+            let page = client.get("/").send().await;
+            Report {
+                body: page.0.into_body().into_string().await.unwrap_or_default(),
+            }
+        }
+
+        fn assert_report(Report { body }: Report) -> Result<(), String> {
+            let page = "<section><main>page</main></section>";
+            if !body.contains(&html(page.to_owned())) || !body.contains("<html-app>") {
+                return Err(format!("expected both shapes of wrapper: {body}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+}

@@ -671,7 +671,7 @@ async function traversalIsLeftAlone(navigationApi) {
   detach();
 }
 
-// [spec:frosh:syn:partials.marker-format/test]
+// [spec:frosh:syn:partials.marker-format+1/test]
 async function colonNamedRegionIsSwapped(navigationApi) {
   const doc = createMockDoc();
   const link = el("a", { href: "/thread" });

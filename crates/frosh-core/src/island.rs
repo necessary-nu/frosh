@@ -219,9 +219,12 @@ mod ssr_support {
                         "data-frosh-slot-target" => self.slots,
                         _ => continue,
                     };
-                    if let Ok(id) = attr.value.parse::<usize>() {
+                    // Raw HTML in a slot can hold any number.
+                    if let Ok(id) = attr.value.parse::<usize>()
+                        && let Some(id) = id.checked_add(offset)
+                    {
                         let value = attr.value_start..attr.value_start + attr.value.len();
-                        let _ = write!(edits.replace(value), "{}", id + offset);
+                        let _ = write!(edits.replace(value), "{id}");
                     }
                 }
             }
@@ -234,8 +237,9 @@ mod ssr_support {
                     for (key, value) in map {
                         if key == "$frosh_slot"
                             && let Some(id) = value.as_u64()
+                            && let Some(id) = id.checked_add(self.slots as u64)
                         {
-                            *value = (id + self.slots as u64).into();
+                            *value = id.into();
                         } else {
                             self.rebase_slot_refs(value);
                         }
@@ -939,6 +943,46 @@ mod tests {
                 return Err(format!(
                     "a render was marked by mistake: island {island}, settled {settled}"
                 ));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:islands.slot-reviver+1/test]
+    #[test]
+    fn slots_keep_numbers_no_island_can_have() -> Result<(), String> {
+        #[component]
+        fn Boxed(label: String) -> Element {
+            render_island_boundary("Box", None, None, json!({}), BoxProps { label }, inner_box)
+        }
+
+        struct Report {
+            html: String,
+        }
+
+        fn produce() -> Report {
+            let user_html = format!("<b data-frosh-id=\"{}\">x</b>", usize::MAX);
+            let collected = collect_islands(|| {
+                let first = dioxus_ssr::render_element(rsx! { Boxed { label: "first" } });
+                let slot = crate::Slot::from_element(rsx! {
+                    Boxed { label: "nested" }
+                    p { dangerous_inner_html: user_html }
+                });
+                first + &slot.html()
+            });
+            Report {
+                html: collected.html,
+            }
+        }
+
+        fn assert_report(Report { html }: Report) -> Result<(), String> {
+            let largest = format!("<b data-frosh-id=\"{}\">x</b>", usize::MAX);
+            for expected in ["data-frosh-id=\"1\"", largest.as_str()] {
+                if !html.contains(expected) {
+                    return Err(format!("the slot lacks {expected}: {html}"));
+                }
             }
             Ok(())
         }

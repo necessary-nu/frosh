@@ -36,9 +36,14 @@ impl FromStr for PartialMode {
     }
 }
 
-// [spec:frosh:syn:partials.marker-format]
+// [spec:frosh:syn:partials.marker-format+1]
 #[component]
 pub fn Partial(name: String, #[props(default)] mode: PartialMode, children: Element) -> Element {
+    if name.is_empty() {
+        #[cfg(not(target_arch = "wasm32"))]
+        tracing::error!("a Partial needs a name; client navigation cannot replace this one");
+        return children;
+    }
     let spec = format!("{name}:{}", mode.as_str());
     rsx! {
         template { "data-frosh-partial-open": "{spec}" }
@@ -50,7 +55,7 @@ pub fn Partial(name: String, #[props(default)] mode: PartialMode, children: Elem
 const OPEN_MARKER: &str = "data-frosh-partial-open";
 const CLOSE_MARKER: &str = "data-frosh-partial-close";
 
-// [spec:frosh:syn:partials.marker-format]
+// [spec:frosh:syn:partials.marker-format+1]
 pub fn materialize_partial_markers(html: &str) -> String {
     write_partial_comments(html).unwrap_or_else(|| html.to_owned())
 }
@@ -114,7 +119,7 @@ struct OpenRegion<'a> {
     open_inside: usize,
 }
 
-// [spec:frosh:syn:partials.marker-format]
+// [spec:frosh:syn:partials.marker-format+1]
 // [spec:frosh:req:ssr.html-scanning]
 pub fn parse_partial_regions(html: &str) -> Result<Vec<PartialRegion>, String> {
     let mut regions = Vec::new();
@@ -167,10 +172,45 @@ mod tests {
     use dioxus::prelude::*;
 
     use super::{
-        Partial, PartialMode, PartialRegion, materialize_partial_markers, parse_partial_regions,
+        Partial, PartialMode, PartialProps, PartialRegion, materialize_partial_markers,
+        parse_partial_regions,
     };
 
-    // [spec:frosh:syn:partials.marker-format/test]
+    // [spec:frosh:syn:partials.marker-format+1/test]
+    #[test]
+    fn unnamed_partials_are_plain_content() -> Result<(), String> {
+        struct Report {
+            html: String,
+            regions: Result<usize, String>,
+        }
+
+        fn produce() -> Report {
+            let partial = |name: &str| {
+                Partial(PartialProps {
+                    name: name.to_owned(),
+                    mode: PartialMode::Replace,
+                    children: rsx! { i { "{name}" } },
+                })
+            };
+            let html = dioxus_ssr::render_element(rsx! { {partial("")} {partial("named")} });
+            let html = materialize_partial_markers(&html);
+            Report {
+                regions: parse_partial_regions(&html).map(|regions| regions.len()),
+                html,
+            }
+        }
+
+        fn assert_report(Report { html, regions }: Report) -> Result<(), String> {
+            if regions? != 1 || !html.starts_with("<i></i><!--frosh-partial:named:") {
+                return Err(format!("expected content, then one region: {html}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:syn:partials.marker-format+1/test]
     #[test]
     fn partial_marker_corpus_handles_modes_nesting_and_errors() {
         let html = dioxus_ssr::render_element(rsx! {
@@ -266,7 +306,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:syn:partials.marker-format/test]
+    // [spec:frosh:syn:partials.marker-format+1/test]
     #[test]
     fn partial_names_may_contain_colons() -> Result<(), String> {
         struct Report {

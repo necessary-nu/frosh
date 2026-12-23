@@ -2,11 +2,13 @@
 
 ## Server Partial Protocol
 
-> [spec:frosh:syn:partials.marker-format]
+> [spec:frosh:syn:partials.marker-format+1]
 > `<Partial name="<name>" mode="replace|append|prepend">` emits balanced
 > HTML comment markers (`<!--frosh-partial:<name>:<mode>-->` and
 > `<!--/frosh-partial-->`) around its rendered subtree, with `mode`
-> defaulting to `replace`.
+> defaulting to `replace`. The mode follows the last colon, so a name can
+> hold any other. A `<Partial>` with an empty name renders its subtree
+> without markers and logs an error.
 
 > [spec:frosh:req:partials.server-protocol]
 > Requests carrying the `Frosh-Partial: true` header MUST set

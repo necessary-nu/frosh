@@ -18,6 +18,8 @@ rsx! {
 }
 ```
 
+The name can be any text that is not empty, such as `format!("comment:{id}")`. A page and the response that updates it must use the same one.
+
 ### Partial Modes (`PartialMode`)
 
 | Mode | Behavior |

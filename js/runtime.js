@@ -278,14 +278,16 @@ export function reconcileIslands(oldNodes, incomingNodes, hooks = {}) {
   };
 }
 
+// [spec:frosh:syn:partials.marker-format+1]
 export function findPartialRanges(doc) {
   const ranges = new Map();
   const stack = [];
   const handleComment = (node) => {
     const data = node.data || node.nodeValue || "";
     if (data.startsWith("frosh-partial:")) {
-      const [, name, mode] = data.match(/^frosh-partial:(.*):(.*)$/) || [];
-      stack.push({ name, mode, start: node });
+      const modeAt = data.lastIndexOf(":");
+      const name = data.slice("frosh-partial:".length, modeAt);
+      stack.push({ name, mode: data.slice(modeAt + 1), start: node });
     } else if (data === "/frosh-partial" && stack.length > 0) {
       const entry = stack.pop();
       ranges.set(entry.name, {

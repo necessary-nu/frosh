@@ -125,7 +125,7 @@ rule_versions (
     {id frosh:req:ssr.suspended-components, version 0}
     {id frosh:sem:app.layout-hooks, version 0}
     {id frosh:sem:routing.specificity, version 0}
-    {id frosh:syn:partials.marker-format, version 0}
+    {id frosh:syn:partials.marker-format, version 1}
     {id frosh:syn:routing.file-conventions, version 0}
 )
 
@@ -383,6 +383,7 @@ assertions (
     {id partials.client-runtime-perf, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:19:25.058402Z}
     {id partials.head-delta, kind @complete, author "brendan@necessary.nu", at 2026-12-23T17:52:47.299995Z}
     {id partials.keyed-islands, kind @complete, author "brendan@necessary.nu", at 2026-12-23T17:38:17.375564Z}
+    {id partials.name-validation, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:48:46.199206Z}
     {id partials.navigation-before-boot, kind @complete, author "brendan@necessary.nu", at 2026-12-23T17:46:43.003489Z}
     {id partials.slot-templates, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:14:39.140597Z}
     {id partials.state-precision, kind @complete, author "brendan@necessary.nu", at 2026-12-23T17:53:46.86555Z}

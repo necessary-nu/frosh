@@ -390,7 +390,7 @@ pub fn build_kitchen_sink_app(
                     a { id: "swap-2", href: "/swap?page=2", "Page 2" }
                     a { id: "swap-3", href: "/swap?page=3", "Page 3" }
                 }
-                Partial { name: "swap",
+                Partial { name: "swap:main",
                     p { id: "swap-page", "page {page}" }
                     Counter { initial: page * 100, frosh_key: "page-{page}" }
                     RecordId { id: 9_007_199_254_740_993u64 }
@@ -749,6 +749,9 @@ mod tests {
                 return Err(format!(
                     "only the third page goes untitled: {first} {third}"
                 ));
+            }
+            if !second.contains("<!--frosh-partial:swap:main:replace-->") {
+                return Err(format!("the region lost part of its name: {second}"));
             }
             if !second.contains(r#""props":{"id":9007199254740993}"#) {
                 return Err(format!("the id must be beyond 2^53: {second}"));

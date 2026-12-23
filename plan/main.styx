@@ -2896,12 +2896,27 @@ children (
                 id partials.name-validation
                 title "Reject Partial names the marker format cannot carry"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-23T17:38:42.707346Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Medium severity.\nFrom the external security review of 2026-12-23. A Partial name with a colon never swaps (seen in Chrome); `--` ends the comment marker. Refuse such names when rendering, with a message. Also reported, not confirmed: unchecked id arithmetic in island.rs and `</template>` inside slot content cutting a template short."
+                    }
+
+                    {
+                        at 2026-12-23T18:36:42.555911Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-23T18:48:46.199206Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

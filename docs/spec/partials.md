@@ -60,6 +60,15 @@
 > clicks MUST be swapped in the order of the clicks, and dropped once the
 > page has changed.
 
+> [spec:frosh:req:partials.history-entries]
+> After a redirect the address MUST be the one the redirect led to, with
+> the fragment asked for, unless a GET through `f-partial` was
+> redirected. A traversal MUST show the regions as a load of the entry's
+> URL would: `append` and `prepend` regions are replaced, and an entry
+> whose URL now redirects is reloaded. An entry made by following a
+> fragment link on a page belongs to that page; moving between the two
+> MUST NOT request it again.
+
 > [spec:frosh:req:partials.swap-modes-and-head+3]
 > Upon receiving a partial response, `js/runtime.js` MUST update every
 > matching `<Partial>` region according to its `replace`, `append`, or

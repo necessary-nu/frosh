@@ -22,10 +22,18 @@ export function createBrowser(doc, { url, respond, navigationApi = true, ...hook
   const requests = [];
   const pageLoads = [];
   const errors = [];
-  const listeners = new Map([["navigate", new Set()], ["popstate", new Set()]]);
+  const listeners = new Map(
+    ["navigate", "popstate", "hashchange"].map((type) => [type, new Set()]),
+  );
   const current = () => entries[index];
   const absolute = (raw) => new URL(raw, current().url).href;
   const relative = (href) => href.replace(ORIGIN, "");
+  const isHashChange = (from, to) => from !== to && from.split("#")[0] === to.split("#")[0];
+  const arrive = (from) => {
+    for (const listener of listeners.get("popstate")) listener({ state: current().historyState });
+    if (!isHashChange(from, current().url)) return;
+    for (const listener of listeners.get("hashchange")) listener({});
+  };
 
   const commit = (entry, navigationType) => {
     if (navigationType === "push") {
@@ -150,8 +158,15 @@ export function createBrowser(doc, { url, respond, navigationApi = true, ...hook
 
   // What the browser does with a link or form that no listener took over.
   const follow = async (url, init) => {
+    const from = current().url;
+    if (url.hash && isHashChange(from, url.href)) {
+      // The Navigation API carries the state on to a fragment, history does not.
+      commit({ url: url.href, state: current().state, historyState: null }, "push");
+      return arrive(from);
+    }
     const destination = { url: url.href, sameDocument: false, getState: () => undefined };
-    await navigate({ navigationType: "push", destination, ...init }, (at, target) => {
+    const navigationType = !init.formData && url.href === from ? "replace" : "push";
+    await navigate({ navigationType, destination, ...init }, (at, target) => {
       if (target) commit({ url: at, state: target.state, historyState: null }, target.navigationType);
       else pageLoads.push(relative(at));
     });
@@ -163,6 +178,7 @@ export function createBrowser(doc, { url, respond, navigationApi = true, ...hook
     pageLoads,
     errors,
     address: () => relative(current().url),
+    entryCount: () => entries.length,
     async click(link) {
       const prevented = dispatch("click", { target: link });
       const href = link.getAttribute("href");
@@ -184,10 +200,12 @@ export function createBrowser(doc, { url, respond, navigationApi = true, ...hook
       const to = index + delta;
       const { url: destUrl, state } = entries[to];
       const destination = { url: destUrl, sameDocument: true, getState: () => state };
-      await navigate({ navigationType: "traverse", destination }, () => {
+      const from = current().url;
+      const hashChange = isHashChange(from, destUrl);
+      await navigate({ navigationType: "traverse", destination, hashChange }, () => {
         index = to;
       });
-      for (const listener of listeners.get("popstate")) listener({ state: current().historyState });
+      arrive(from);
       await settle();
     },
   };

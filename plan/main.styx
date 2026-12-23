@@ -2259,12 +2259,22 @@ children (
                 id partials.history-entries
                 title "Restore the right content and URL from history"
                 kind @fix
+                implements {
+                    runtime ([spec:frosh:req:partials.history-entries])
+                }
                 log (
                     {
                         at 2026-12-23T17:07:02.776434Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Medium severity.\njs/runtime.js:\n1) going Back over append-mode navigations appends the earlier items again (1,2,3 became 1,2,3,2,1); replace the region on a traversal;\n2) after a redirect the address keeps the URL that was requested, so reloading after POST and 303 requests the POST route with GET and fails. Use resp.url."
+                    }
+
+                    {
+                        at 2026-12-23T18:10:01.243605Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
                     }
                 )
             }

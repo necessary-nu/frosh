@@ -829,6 +829,93 @@ async function partialLoadsWithoutAddress(navigationApi, t) {
   detach();
 }
 
+// [spec:frosh:req:partials.history-entries/test]
+async function traversalReplacesAppendedItems(navigationApi) {
+  const doc = createMockDoc();
+  const feed = el("ul", {}, [
+    comment("frosh-partial:feed:append"),
+    el("li", {}, [text("1")]),
+    comment("/frosh-partial"),
+  ]);
+  const more = [2, 3].map((page) => el("a", { href: `/feed?page=${page}` }));
+  for (const node of [feed, ...more]) doc.body.appendChild(node);
+  const browser = createBrowser(doc, {
+    url: "/feed?page=1",
+    navigationApi,
+    parseFragment: parseMiniFragment,
+    respond: (url) =>
+      htmlResponse(`<!--frosh-partial:feed:append--><li>${url.at(-1)}</li><!--/frosh-partial-->`),
+  });
+  const detach = installClientNav(browser.env);
+  const items = () => feed.children.map((li) => li.childNodes[0].textContent);
+  for (const link of more) await browser.click(link);
+  assert.deepEqual(items(), ["1", "2", "3"]);
+  await browser.traverse(-1);
+  assert.deepEqual(items(), ["2"], "as a load of ?page=2 shows");
+  await browser.traverse(-1);
+  assert.deepEqual(items(), ["1"]);
+  detach();
+}
+
+// [spec:frosh:req:partials.history-entries/test]
+async function redirectNamesTheAddress(navigationApi) {
+  const { doc, frame, link } = createInnerFrameDoc();
+  const form = el("form", { action: "/notes", method: "POST" });
+  frame.appendChild(form);
+  let landing;
+  const browser = createBrowser(doc, {
+    url: "/ledger",
+    navigationApi,
+    parseFragment: parseMiniFragment,
+    respond: () => htmlResponse(region("<p>landed</p>"), { url: landing }),
+  });
+  const detach = installClientNav(browser.env);
+  landing = "/notes/7";
+  await browser.submit(form);
+  assert.equal(browser.address(), "/notes/7", "a reload asks for the page, not the POST");
+  landing = "/ledger/7";
+  link.setAttribute("href", "/old#total");
+  await browser.click(link);
+  assert.equal(browser.address(), "/ledger/7#total", "the fragment outlives a redirect");
+  link.setAttribute("href", "/ledger/7");
+  link.setAttribute("f-partial", "/partials/ledger/");
+  landing = "/partials/ledger";
+  await browser.click(link);
+  assert.equal(browser.address(), "/ledger/7", "a redirected f-partial is no page");
+
+  assert.equal(browser.entryCount(), 4);
+  await browser.click(link);
+  assert.equal(browser.entryCount(), 4, "a link to the current page adds no entry");
+  landing = "/login";
+  await browser.traverse(-2);
+  assert.deepEqual(browser.pageLoads, ["reload"], "the entry's page now redirects");
+  assert.deepEqual(browser.errors, []);
+  detach();
+}
+
+// [spec:frosh:req:partials.history-entries/test]
+async function fragmentEntryBelongsToItsPage(navigationApi) {
+  const { doc, frame, link } = createInnerFrameDoc();
+  const jump = el("a", { href: "#total" });
+  frame.appendChild(jump);
+  const browser = createBrowser(doc, {
+    url: "/ledger",
+    navigationApi,
+    parseFragment: parseMiniFragment,
+    respond: (url) => htmlResponse(region(`<p>${url}</p>`)),
+  });
+  const detach = installClientNav(browser.env);
+  await browser.click(jump);
+  await browser.click(link);
+  assert.deepEqual(browser.requests, ["GET /ledger/drafts/7"]);
+  await browser.traverse(-1);
+  assert.equal(browser.address(), "/ledger#total");
+  assert.equal(regionText(frame), "/ledger#total", "back to the fragment swaps its page in");
+  await browser.traverse(-1);
+  assert.equal(browser.requests.length, 2, "within the page there is nothing to swap");
+  detach();
+}
+
 const eitherWay = {
   "a traversal swaps the page when f-client-nav is set below body": traversalSwapsBelowBody,
   "a page without client navigation leaves traversals alone": traversalIsLeftAlone,
@@ -838,6 +925,9 @@ const eitherWay = {
   "a late response does not replace a newer page": lateResponseIsIgnored,
   "a form is sent as the browser would send it": formIsSentAsTheBrowserWould,
   "f-partial without an href leaves the address alone": partialLoadsWithoutAddress,
+  "a traversal replaces what append regions gathered": traversalReplacesAppendedItems,
+  "a redirect names the address": redirectNamesTheAddress,
+  "an entry made by a fragment link belongs to its page": fragmentEntryBelongsToItsPage,
 };
 for (const [name, run] of Object.entries(eitherWay)) {
   test(`${name}, by the Navigation API`, (t) => run(true, t));

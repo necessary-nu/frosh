@@ -42,6 +42,12 @@ nav { "f-client-nav": "true", "f-view-transition": "true",
 }
 ```
 
+### History and Redirects
+
+When a request is redirected, the address becomes the page the redirect led to. After a `POST` answered with `303`, reloading requests that page and not the form's handler.
+
+Back and forward request the entry's URL and show what the server answers. A region in `Append` or `Prepend` mode is replaced then, so going back over "Load more" links shows the items of the page in the address and not everything gathered so far.
+
 ### What Happens to `<head>`
 
 The page's `<Head>` elements are merged into the document. `<title>` and the canonical link replace the one that is there. So does an element with the same `data-frosh-key`, `id`, `<meta name>`, `<meta property>` or `<meta http-equiv>`. An element that is already in the head, such as a shared stylesheet, is left alone and does not load again. Everything else is added, and stays on later pages.

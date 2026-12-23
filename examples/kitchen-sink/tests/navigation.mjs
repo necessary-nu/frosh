@@ -51,6 +51,24 @@ async function walk(cdp, baseUrl) {
   await click("#load-fast");
   await arrived("/nav", "fast", "f-partial on a button leaves the address alone");
 
+  // A redirect names the address, and going back starts append regions over.
+  await start();
+  await click("#save");
+  await arrived("/nav/fast", "fast", "the page a POST redirects to");
+  await cdp.eval("location.reload()");
+  await cdp.waitFor("window.sameDocument === undefined && document.readyState === 'complete'", "a reload");
+  await arrived("/nav/fast", "fast", "a reload after a redirected POST");
+  const items = () => cdp.eval(`[...document.querySelectorAll("li")].map((li) => li.textContent).join()`);
+  await start();
+  await click("#to-page-2");
+  await arrived("/nav/feed?page=2", "item 2", "the second page of a feed");
+  await click("#to-page-3");
+  await arrived("/nav/feed?page=3", "item 3", "the third page of a feed");
+  assert.equal(await items(), "item 2,item 3");
+  await cdp.eval("history.back()");
+  await cdp.waitFor(`document.querySelectorAll("li").length === 1`, "back to the second page");
+  assert.equal(await items(), "item 2");
+
   // The slow page answers after the fast one it was given up for.
   await start();
   await click("#to-slow");

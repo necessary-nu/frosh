@@ -19,9 +19,12 @@ fn page(title: &str, body: Element) -> Element {
             a { id: "to-bare", href: "/nav/bare", "Bare" }
             a { id: "to-slow", href: "/nav/slow", "Slow" }
             a { id: "to-fast", href: "/nav/fast", "Fast" }
+            a { id: "to-page-2", href: "/nav/feed?page=2", "Page 2" }
+            a { id: "to-page-3", href: "/nav/feed?page=3", "Page 3" }
         }
         main { "f-client-nav": "true",
             Partial { name: "nav:main", {body} }
+            Partial { name: "nav:feed", mode: PartialMode::Append }
         }
     }
 }
@@ -39,6 +42,9 @@ pub fn add_navigation_routes(app: App<AppState>) -> App<AppState> {
                 form { method: "post", action: "/nav/greet",
                     input { name: "who", value: "Ada & co" }
                     button { id: "greet", name: "how", value: "warmly", "Greet" }
+                }
+                form { method: "post", action: "/nav/save",
+                    button { id: "save", "Save" }
                 }
                 form { action: "/nav/search", "f-partial": "/nav/results?view=list",
                     input { name: "q", value: "rust islands" }
@@ -63,6 +69,15 @@ pub fn add_navigation_routes(app: App<AppState>) -> App<AppState> {
         let Form(fields) =
             Form::<BTreeMap<String, String>>::from_request(ctx.req(), &mut body).await?;
         RouteResult::Ok(ctx.render(page("Greeting", rsx! { h1 { "greet {fields:?}" } })))
+    })
+    .post("/nav/save", |ctx| async move {
+        ctx.redirect("/nav/fast", StatusCode::SEE_OTHER)
+    })
+    .get("/nav/feed", |ctx| async move {
+        let page = ctx.query_param("page").unwrap_or_default();
+        ctx.render(rsx! {
+            Partial { name: "nav:feed", mode: PartialMode::Append, li { "item {page}" } }
+        })
     })
     .get("/nav/results", |ctx| async move {
         let query = ctx.url().query().unwrap_or_default().to_owned();
@@ -141,6 +156,31 @@ mod tests {
         fn assert_report(Report { html }: Report) -> Result<(), String> {
             if !html.contains("Ada &#38; co") {
                 return Err(format!("the form's fields were lost: {html}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    #[tokio::test]
+    async fn feed_appends_the_requested_page() -> Result<(), String> {
+        struct Report {
+            html: String,
+        }
+
+        async fn produce() -> Report {
+            let client = build_kitchen_sink_app(Path::new("static"), None, None).test_client();
+            let request = client.get("/nav/feed?page=2");
+            let response = request.header("frosh-partial", "true").send().await.0;
+            Report {
+                html: response.into_body().into_string().await.unwrap(),
+            }
+        }
+
+        fn assert_report(Report { html }: Report) -> Result<(), String> {
+            if !html.contains("<!--frosh-partial:nav:feed:append--><li>item 2</li>") {
+                return Err(format!("expected one item to append: {html}"));
             }
             Ok(())
         }

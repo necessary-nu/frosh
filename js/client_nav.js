@@ -52,8 +52,20 @@ function loadInFull(env, url) {
   }
 }
 
-async function requestPage(env, { targetUrl, partialUrl, method = "GET", body, signal }) {
+// The address after a response. A redirect leads to its end, and drops the
+// fragment from the URL a script sees though the browser would keep it. A
+// redirected `f-partial` fetch says where the regions went, not the page.
+// [spec:frosh:req:partials.history-entries]
+function landingUrl(resp, { targetUrl, partialUrl, method }) {
+  if (!resp.redirected || (partialUrl && method !== "POST")) return targetUrl;
+  const url = new URL(resp.url);
+  url.hash = new URL(targetUrl).hash;
+  return url.href;
+}
+
+async function requestPage(env, request) {
   const { document: doc } = env;
+  const { targetUrl, partialUrl, method = "GET", body, signal } = request;
   countLoad(doc, 1);
   try {
     const resp = await env.fetch(partialUrl || targetUrl, {
@@ -70,7 +82,7 @@ async function requestPage(env, { targetUrl, partialUrl, method = "GET", body, s
       resp,
       html,
       isFragment: Boolean(partialUrl),
-      url: targetUrl,
+      url: landingUrl(resp, request),
       swappable: isHtml && ownSite && hasMatchingRegion(doc, html),
     };
   } finally {
@@ -93,9 +105,7 @@ async function openResponse(env, request, page) {
   const repeatable = request.method !== "POST";
   if (repeatable || resp.redirected) {
     if (page.html === null) void resp.body?.cancel();
-    // A redirected `f-partial` fetch says where the fragment went, not the page.
-    const followed = resp.redirected && !(repeatable && request.partialUrl);
-    loadInFull(env, followed ? resp.url : page.url);
+    loadInFull(env, page.url);
     return null;
   }
   // The server has acted on this request: show its answer, never send it again.
@@ -127,7 +137,8 @@ async function requestNavigation(env, request) {
   }
 }
 
-// What `append` and `prepend` add to is gone with the old body.
+// For a page shown anew: `append` and `prepend` would add to what another page
+// left in the region.
 function withoutModes(html) {
   return html.replace(/(<!--frosh-partial:[^>]+):(?:append|prepend)-->/g, "$1:replace-->");
 }
@@ -251,8 +262,12 @@ export function installClientNav(env = globalThis) {
     const mine = visit;
     const page = await requestPage(env, { targetUrl }).catch(() => null);
     if (mine !== visit) return;
-    if (page?.swappable) await showPage(env, page, isViewTransitionEnabled(doc.body));
-    else loadInFull(env, null);
+    if (page?.swappable && !page.resp.redirected) {
+      const html = withoutModes(page.html);
+      await showPage(env, { ...page, html }, isViewTransitionEnabled(doc.body));
+    } else {
+      loadInFull(env, null);
+    }
   };
 
   // Regions loaded without an address arrive as if answered in the order asked
@@ -315,9 +330,10 @@ export function installClientNav(env = globalThis) {
       if (!request) return;
       let page = null;
       event.intercept({
-        async precommitHandler() {
+        async precommitHandler(controller) {
           page = await requestNavigation(env, { ...request, signal: event.signal });
           if (!page) throw new DOMException("There is no page to swap in", "AbortError");
+          if (page.url !== request.targetUrl) controller.redirect(page.url);
         },
         async handler() {
           visit += 1;
@@ -337,6 +353,8 @@ export function installClientNav(env = globalThis) {
     if (state) history.replaceState(state, "");
   }
 
+  const isSamePage = (one, other) => one.split("#")[0] === other.split("#")[0];
+  let shownUrl = env.location.href;
   let inFlight = null;
   const navigate = async (request) => {
     inFlight?.abort();
@@ -344,7 +362,10 @@ export function installClientNav(env = globalThis) {
     const page = await requestNavigation(env, { ...request, signal: inFlight.signal });
     if (!page) return;
     visit += 1;
-    history.pushState({ frosh: true }, "", page.url);
+    // As the browser does, asking for the page one is on makes no new entry.
+    const refreshes = request.method === "GET" && request.targetUrl === env.location.href;
+    history[refreshes ? "replaceState" : "pushState"]({ frosh: true }, "", page.url);
+    shownUrl = page.url;
     await showPage(env, page, request.viewTransition);
   };
 
@@ -354,8 +375,7 @@ export function installClientNav(env = globalThis) {
     const href = link.getAttribute("href");
     const targetUrl = localUrl(href, env);
     // A link into this same page only scrolls.
-    const [page] = env.location.href.split("#");
-    if (!targetUrl || (href.includes("#") && targetUrl.split("#")[0] === page)) return;
+    if (!targetUrl || (href.includes("#") && isSamePage(targetUrl, env.location.href))) return;
     const request = navigationRequest(env, link, targetUrl);
     if (!request) return;
     event.preventDefault();
@@ -380,16 +400,27 @@ export function installClientNav(env = globalThis) {
 
   const onPopState = (event) => {
     inFlight?.abort();
-    if (isFroshEntry(event.state)) void restorePage(env.location.href);
+    const from = shownUrl;
+    shownUrl = env.location.href;
+    const isFragmentMove = from !== shownUrl && isSamePage(from, shownUrl);
+    if (isFroshEntry(event.state) && !isFragmentMove) void restorePage(shownUrl);
+  };
+
+  // A link to a fragment makes an entry with no state, yet the page behind it
+  // is as much frosh's as the one it was followed from.
+  const onHashChange = () => {
+    if (history.state === null && opensClientNav(doc)) history.replaceState({ frosh: true }, "");
   };
 
   doc.addEventListener("click", onClick);
   doc.addEventListener("submit", onSubmit);
-  env.addEventListener?.("popstate", onPopState);
+  env.addEventListener("popstate", onPopState);
+  env.addEventListener("hashchange", onHashChange);
   cleanups.push(
     () => doc.removeEventListener("click", onClick),
     () => doc.removeEventListener("submit", onSubmit),
-    () => env.removeEventListener?.("popstate", onPopState),
+    () => env.removeEventListener("popstate", onPopState),
+    () => env.removeEventListener("hashchange", onHashChange),
   );
   return () => cleanups.forEach((fn) => fn());
 }

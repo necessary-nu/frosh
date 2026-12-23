@@ -5350,6 +5350,13 @@ children (
                         kind @note
                         text "Found by compiling and running every example in README.md and docs/ at ba085ed. It depends on the fixes that change the documented API, so do it after them.\n- README.md:89: src/islands/mod.rs is needed.\n- docs/getting-started/index.md:148 and concepts/static-files-and-assets.md:32: AssetManifest::from_dir takes a &Path.\n- concepts/routing.md:142 and app-wrapper-and-layouts.md:80: RouteConfig has no route_override (see routing.route-module-exports).\n- concepts/middleware.md:59 and error-pages.md:21: HttpError has no unauthorized, forbidden or internal_server_error. Add the first two, since the docs reach for them everywhere, and use `internal`.\n- concepts/forms-and-data-fetching.md:104: params() is not async and reads the query string; use poem's Form.\n- advanced/websockets-and-observability.md:76: duration_micros, not duration_ms.\n- concepts/markdown.md:78: extract_toc takes the options.\n- concepts/js-islands.md:99: signals.get returns the value; use signals.ref(props.theme).\n- getting-started/running-locally.md:56 and :68: the state path, and an assertion that needs _app.rs.\n- advanced/security.md:81: the default redirect is 308.\n- concepts/islands.md:113: the is_pos signal never updates.\nThen stop it happening again: extract the Rust blocks in a test and compile them."
                     }
+
+                    {
+                        at 2026-12-23T21:05:32.36682Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan worktree)"
+                    }
                 )
             }
         )

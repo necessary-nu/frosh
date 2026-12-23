@@ -37,6 +37,14 @@ impl HttpError {
         Self::new(StatusCode::BAD_REQUEST, message)
     }
 
+    pub fn unauthorized(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::UNAUTHORIZED, message)
+    }
+
+    pub fn forbidden(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::FORBIDDEN, message)
+    }
+
     pub fn internal(message: impl Into<String>) -> Self {
         Self::new(StatusCode::INTERNAL_SERVER_ERROR, message)
     }
@@ -360,6 +368,45 @@ mod tests {
 
     fn page(status: StatusCode, body: String) -> Response {
         Response::builder().status(status).body(body)
+    }
+
+    // [spec:frosh:def:ssr.http-errors/test]
+    #[tokio::test]
+    async fn refusals_answer_with_their_status() -> Result<(), String> {
+        struct Report {
+            answers: Vec<(u16, String)>,
+        }
+
+        async fn produce() -> Report {
+            let client = App::<()>::new()
+                .get("/account", |_ctx| async {
+                    Err::<Response, poem::Error>(HttpError::unauthorized("sign in first").into())
+                })
+                .get("/admin", |_ctx| async {
+                    Err::<Response, poem::Error>(HttpError::forbidden("admins only").into())
+                })
+                .test_client();
+            let mut answers = Vec::new();
+            for path in ["/account", "/admin"] {
+                let response = client.get(path).send().await.0;
+                let status = response.status().as_u16();
+                answers.push((status, response.into_body().into_string().await.unwrap()));
+            }
+            Report { answers }
+        }
+
+        fn assert_report(Report { answers }: Report) -> Result<(), String> {
+            let expected = [
+                (401, "sign in first".to_owned()),
+                (403, "admins only".to_owned()),
+            ];
+            if answers != expected {
+                return Err(format!("expected {expected:?}, got {answers:?}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
     }
 
     // [spec:frosh:req:app.error-and-not-found+1/test]

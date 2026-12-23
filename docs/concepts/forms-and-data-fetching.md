@@ -59,10 +59,8 @@ pub async fn get(ctx: Context<AppState>) -> Response {
         );
 
         rsx! {
-            main {
-                h1 { "Storefront" }
-                {slow_widget}
-            }
+            h1 { "Storefront" }
+            {slow_widget}
         }
     })
 }

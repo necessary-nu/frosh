@@ -41,14 +41,14 @@ When a client offers subprotocols (`new WebSocket(url, ["chat.v2", "chat.v1"])`)
 ```rust
 // src/routes/chat.rs
 use frosh::prelude::*;
-use futures_util::{SinkExt, StreamExt};
+use futures_util::StreamExt;
 
 use crate::state::AppState;
 
 async fn serve_chat(mut socket: WebSocketStream) {
     while let Some(Ok(message)) = socket.next().await {
-        if socket.send(message).await.is_err() {
-            return;
+        if let WsMessage::Text(text) = message {
+            tracing::info!("someone says {text}");
         }
     }
 }

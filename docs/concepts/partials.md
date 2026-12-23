@@ -121,6 +121,8 @@ The document stays the same across navigations, which a script can notice:
 
 With a `Content-Security-Policy` that names a nonce, give your scripts and styles `ctx.csp_nonce()` as usual. Frosh exchanges it for the nonce of the page that is open, which the browser goes by.
 
+A `<script>` in the content of a region is another matter: a navigation inserts it, but it never runs. Use an island, or put the script into `<Head>`.
+
 ### When a Response Cannot Be Swapped
 
 A response is swapped when it is `text/html` and holds a `<Partial>` the current page also has. The status code does not matter, so an error page rendered in the same layout appears in place, and a form handler can answer `422` with the form and its messages. It has to come from one of `ctx`'s render methods, which write the [format](#detecting-partial-requests-on-the-server) that the browser reads.

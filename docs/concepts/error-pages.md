@@ -48,7 +48,7 @@ pub async fn error(ctx: Context<AppState>, err: Error) -> Response {
         &err,
         rsx! {
             Head { title { "{status} - {heading}" } }
-            main { class: "error-page",
+            section { class: "error-page",
                 h1 { "{status}" }
                 p { "{heading}" }
                 a { href: "/", "Back to home" }

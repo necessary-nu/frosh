@@ -4,7 +4,7 @@ Frosh middleware follows Fresh 2's **onion model**: each middleware wraps the re
 
 ## Typed Request State (`Context<S>`)
 
-Define a `Clone + Default + Send + Sync + 'static` state struct for your application:
+Define a state struct for your application. It has to be `Clone`:
 
 ```rust
 // src/state.rs
@@ -14,6 +14,8 @@ pub struct AppState {
     pub user_id: Option<String>,
 }
 ```
+
+Every request starts with a clone of the state the app was built with. For `App::<AppState>::new()` that is `AppState::default()`. To share something you set up first, such as a database pool, pass it to `App::with_state(...)`, which needs no `Default`.
 
 Inside any middleware, handler, layout, or page:
 

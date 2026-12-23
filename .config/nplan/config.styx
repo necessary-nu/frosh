@@ -1,7 +1,8 @@
 platforms (
     {
         platform rust
-        // The tests build js/runtime.js into an example and run it in Chrome.
+        // The tests build js/runtime.js into an example and run it in Chrome,
+        // and compile the examples in the documentation.
         files (
             "Cargo.toml"
             "crates/**/*.rs"
@@ -11,6 +12,8 @@ platforms (
             "examples/**/*.js"
             "examples/**/*.mjs"
             "js/**"
+            "README.md"
+            "docs/**/*.md"
         )
         checks {
             format {

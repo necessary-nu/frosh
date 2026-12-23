@@ -99,13 +99,14 @@ Place your entrypoint at `assets/styles.scss` (with partials imported via `@impo
 
 ### Via `build.rs`
 
-The `frosh_build::build()` of every app compiles `assets/styles.scss` to `static/styles.css` too, minified in release builds, and runs again when a file it imports has changed. To compile other stylesheets, name each one:
+The `frosh_build::build()` of every app compiles `assets/styles.scss` to `static/styles.css` too, minified in release builds, and runs again when a file it imports has changed. To compile other stylesheets, name each one, `styles.scss` included:
 
 ```rust
 // build.rs
 fn main() {
     frosh_build::Builder::new()
-        .scss("assets/app.scss", "static/app.css")
+        .scss("assets/styles.scss", "static/styles.css")
+        .scss("assets/admin.scss", "static/admin.css")
         .run()
         .expect("frosh build failed");
 }

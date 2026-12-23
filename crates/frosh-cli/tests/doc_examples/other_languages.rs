@@ -15,6 +15,9 @@ pub fn problems(pages: &[Page]) -> Vec<String> {
             let result = match block.language.as_str() {
                 "rust" | "toml" | "text" => Ok(()),
                 "bash" => check_commands(&block.text),
+                "json" => serde_json::from_str::<serde_json::Value>(&block.text)
+                    .map(|_| ())
+                    .map_err(|err| err.to_string()),
                 "css" => copy(page, block, "scss").and_then(|file| check_css(&file)),
                 "js" | "jsx" | "ts" | "tsx" => check_script(page, block),
                 other => Err(format!("no test knows the language {other:?}")),

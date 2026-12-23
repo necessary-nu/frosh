@@ -39,6 +39,20 @@ export default function KeyboardPicker({ layout }: { layout: string }) {
 }
 ```
 
+The bundler has to find Preact. With Deno, a `deno.json` in the project is enough. The last entry is only needed to render islands on the server:
+
+```json
+{
+  "imports": {
+    "preact": "npm:preact@10",
+    "preact/": "npm:/preact@10/",
+    "preact-render-to-string": "npm:preact-render-to-string@6"
+  }
+}
+```
+
+With Bun or esbuild, list the packages in `package.json` and install them.
+
 ### New Props After a Navigation
 
 An island with an `island_key` stays on the page when a [`<Partial>` swap](partials.md#keyed-island-state-preservation) brings the same island again. Return an object with both `update` and `unmount` to take the props of the new page:

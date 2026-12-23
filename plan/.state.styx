@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-23T18:27:22.14687Z
+last_sync_at 2026-12-23T18:32:42.09332Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -21,8 +21,11 @@ rule_versions (
     {id frosh:req:app.trailing-slashes, version 1}
     {id frosh:req:app.trust-proxy, version 1}
     {id frosh:req:assets.auto-img-lock, version 0}
+    {id frosh:req:assets.chunk-names, version 0}
     {id frosh:req:assets.directory-index, version 0}
+    {id frosh:req:assets.disk-reads, version 0}
     {id frosh:req:assets.hashed-names, version 0}
+    {id frosh:req:assets.matching-siblings, version 0}
     {id frosh:req:assets.precompressed, version 0}
     {id frosh:req:assets.scss-compile, version 0}
     {id frosh:req:assets.single-binary-embed, version 0}
@@ -421,6 +424,19 @@ impl_evidence (
         {impl_name main, rule frosh:req:assets.directory-index}
     ), rule_versions_seen (
         {id frosh:req:assets.directory-index, version 0}
+    )}
+    {id assets.disk-serving-limits, covered_rules (
+        frosh:req:assets.chunk-names
+        frosh:req:assets.disk-reads
+        frosh:req:assets.matching-siblings
+    ), covered_claims (
+        {impl_name main, rule frosh:req:assets.chunk-names}
+        {impl_name main, rule frosh:req:assets.disk-reads}
+        {impl_name main, rule frosh:req:assets.matching-siblings}
+    ), rule_versions_seen (
+        {id frosh:req:assets.chunk-names, version 0}
+        {id frosh:req:assets.disk-reads, version 0}
+        {id frosh:req:assets.matching-siblings, version 0}
     )}
     {id assets.fingerprint, covered_rules (
         frosh:req:assets.auto-img-lock

@@ -1,9 +1,11 @@
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 
 use futures_util::StreamExt;
 use poem::endpoint::BoxEndpoint;
 use poem::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use poem::{Body, Endpoint, Request, Response};
+
+use crate::assets::hash_reader;
 
 /// Bodies this short gain nothing from compression; Deno skips them too.
 const MIN_COMPRESSIBLE_LENGTH: u64 = 64;
@@ -11,15 +13,20 @@ const RUNTIME_BROTLI_QUALITY: u32 = 4;
 const RUNTIME_GZIP_LEVEL: u32 = 6;
 const RUNTIME_BROTLI_MIN_WINDOW: u32 = 10;
 const RUNTIME_BROTLI_MAX_WINDOW: u32 = 19;
-/// Chunks at or above this size are compressed on Tokio's blocking pool so
-/// large responses do not stall async worker threads.
+/// Input of this size and more is compressed on Tokio's blocking pool, so that
+/// large responses do not stall async worker threads. Smaller chunks are
+/// gathered up to it, unless each has to reach the browser at once.
 const BLOCKING_OFFLOAD_THRESHOLD: usize = 16 * 1024;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ContentEncoding {
     Brotli,
     Gzip,
 }
+
+/// The encodings that `frosh build --release` writes siblings in.
+pub(crate) const PRECOMPRESSED: [ContentEncoding; 2] =
+    [ContentEncoding::Brotli, ContentEncoding::Gzip];
 
 impl ContentEncoding {
     pub fn as_str(self) -> &'static str {
@@ -34,6 +41,16 @@ impl ContentEncoding {
             ContentEncoding::Brotli => ".br",
             ContentEncoding::Gzip => ".gz",
         }
+    }
+
+    /// The hash of what `encoded` decodes to, or an empty string, which is
+    /// the hash of nothing, when it does not decode.
+    pub(crate) fn decoded_hash(self, encoded: impl Read) -> String {
+        match self {
+            ContentEncoding::Brotli => hash_reader(brotli::Decompressor::new(encoded, 64 * 1024)),
+            ContentEncoding::Gzip => hash_reader(flate2::read::GzDecoder::new(encoded)),
+        }
+        .unwrap_or_default()
     }
 }
 
@@ -267,10 +284,16 @@ impl Encoder {
         }
     }
 
-    fn finish(self) -> io::Result<Vec<u8>> {
+    fn finish(self, last_chunk: &[u8]) -> io::Result<Vec<u8>> {
         match self {
-            Encoder::Brotli(w) => Ok(w.into_inner()),
-            Encoder::Gzip(w) => w.finish(),
+            Encoder::Brotli(mut w) => {
+                w.write_all(last_chunk)?;
+                Ok(w.into_inner())
+            }
+            Encoder::Gzip(mut w) => {
+                w.write_all(last_chunk)?;
+                w.finish()
+            }
         }
     }
 }
@@ -284,14 +307,26 @@ fn compress_body(
     let state = Some((
         body.into_bytes_stream(),
         Encoder::new(encoding, declared_len),
+        Vec::new(),
         0usize,
     ));
     let compressed = futures_util::stream::unfold(state, move |state| async move {
-        let (mut chunks, mut encoder, mut total_in) = state?;
+        let (mut chunks, mut encoder, mut gathered, mut total_in) = state?;
         loop {
             match chunks.next().await {
                 Some(Ok(chunk)) => {
                     total_in = total_in.saturating_add(chunk.len());
+                    let is_enough =
+                        gathered.is_empty() && chunk.len() >= BLOCKING_OFFLOAD_THRESHOLD;
+                    let chunk = if flush_each_chunk || is_enough {
+                        chunk
+                    } else {
+                        gathered.extend_from_slice(&chunk);
+                        if gathered.len() < BLOCKING_OFFLOAD_THRESHOLD {
+                            continue;
+                        }
+                        std::mem::take(&mut gathered).into()
+                    };
                     let res = if chunk.len() >= BLOCKING_OFFLOAD_THRESHOLD {
                         match tokio::task::spawn_blocking(move || {
                             let out = encoder.write(&chunk, flush_each_chunk);
@@ -310,19 +345,21 @@ fn compress_body(
                     };
                     match res {
                         Ok(out) if out.is_empty() => continue,
-                        Ok(out) => return Some((Ok(out), Some((chunks, encoder, total_in)))),
+                        Ok(out) => {
+                            return Some((Ok(out), Some((chunks, encoder, gathered, total_in))));
+                        }
                         Err(err) => return Some((Err(err), None)),
                     }
                 }
                 Some(Err(err)) => return Some((Err(err), None)),
                 None => {
                     let res = if total_in >= BLOCKING_OFFLOAD_THRESHOLD {
-                        match tokio::task::spawn_blocking(move || encoder.finish()).await {
+                        match tokio::task::spawn_blocking(move || encoder.finish(&gathered)).await {
                             Ok(out) => out,
                             Err(err) => Err(io::Error::other(err)),
                         }
                     } else {
-                        encoder.finish()
+                        encoder.finish(&gathered)
                     };
                     return Some((res, None));
                 }
@@ -354,7 +391,7 @@ impl Endpoint for CompressionEndpoint {
 mod tests {
     use std::io::Read;
 
-    use futures_util::StreamExt;
+    use futures_util::{FutureExt, StreamExt};
     use poem::http::{HeaderMap, HeaderValue, StatusCode, header};
     use poem::{Body, Response};
 
@@ -539,6 +576,67 @@ mod tests {
             all.extend_from_slice(&chunk.unwrap());
         }
         assert_eq!(unbrotli(&all), "<p>shell</p><p>resolved later</p>");
+    }
+
+    #[tokio::test]
+    async fn small_chunks_compress_off_the_async_thread() -> Result<(), String> {
+        struct Report {
+            compressed_while_polled: Vec<ContentEncoding>,
+            intact: bool,
+        }
+
+        async fn produce() -> Report {
+            let text: String = (0..60_000u32).map(|i| format!("{:x},", i * i)).collect();
+            let mut report = Report {
+                compressed_while_polled: Vec::new(),
+                intact: true,
+            };
+            for encoding in [ContentEncoding::Brotli, ContentEncoding::Gzip] {
+                let chunks: Vec<Result<Vec<u8>, std::io::Error>> = text
+                    .as_bytes()
+                    .chunks(4096)
+                    .map(|c| Ok(c.to_vec()))
+                    .collect();
+                let body = Body::from_bytes_stream(futures_util::stream::iter(chunks));
+                let len = Some(text.len() as u64);
+                let mut out =
+                    Box::pin(compress_body(body, encoding, false, len).into_bytes_stream());
+
+                // Every chunk is there already, so output on the first poll
+                // was compressed by the thread that polled.
+                let mut all = Vec::new();
+                if let Some(Some(chunk)) = out.next().now_or_never() {
+                    report.compressed_while_polled.push(encoding);
+                    all.extend_from_slice(&chunk.unwrap());
+                }
+                while let Some(chunk) = out.next().await {
+                    all.extend_from_slice(&chunk.unwrap());
+                }
+                report.intact &= text
+                    == match encoding {
+                        ContentEncoding::Brotli => unbrotli(&all),
+                        ContentEncoding::Gzip => ungzip(&all),
+                    };
+            }
+            report
+        }
+
+        fn assert_report(
+            Report {
+                compressed_while_polled,
+                intact,
+            }: Report,
+        ) -> Result<(), String> {
+            if !compressed_while_polled.is_empty() {
+                return Err(format!("stalled a worker: {compressed_while_polled:?}"));
+            }
+            if !intact {
+                return Err("the body changed on the way".to_owned());
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
     }
 
     #[tokio::test]

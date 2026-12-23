@@ -8,6 +8,8 @@ use frosh_build::{
     DiscoveredJsIsland, JsFrameworkAdapter, discover_js_islands, generate_js_island_entry_shim,
 };
 
+use frosh_server::content_hash;
+
 use crate::build::{CommandRunner, CommandSpec};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -321,6 +323,76 @@ pub(crate) struct BundledJsFile {
     pub is_chunk: bool,
 }
 
+struct JsSource<'a> {
+    file: &'a mut BundledJsFile,
+    text: String,
+    is_changed: bool,
+}
+
+impl JsSource<'_> {
+    /// How another file in the bundle spells the import of this one, up to
+    /// the directory.
+    fn specifier(&self) -> String {
+        let name = self.file.url_path.rsplit('/').next().unwrap_or_default();
+        format!("/{name}")
+    }
+}
+
+/// Adds the hash of its content to the name of every shared chunk. The hash a
+/// bundler puts there is its own, which the server cannot check, so it would
+/// not let browsers keep the file.
+///
+/// A chunk's content names the chunks it imports, so those come first. Chunks
+/// that import each other can never contain their own hashes and keep their
+/// names, as does a file that no other one mentions.
+// [spec:frosh:req:assets.chunk-names]
+fn name_chunks_by_content(files: &mut [BundledJsFile]) -> io::Result<()> {
+    let mut sources = Vec::with_capacity(files.len());
+    for file in files {
+        if file.path.extension().is_some_and(|ext| ext == "js") {
+            sources.push(JsSource {
+                text: fs::read_to_string(&file.path)?,
+                file,
+                is_changed: false,
+            });
+        }
+    }
+
+    let mut unnamed: Vec<usize> = (0..sources.len())
+        .filter(|&i| {
+            let specifier = sources[i].specifier();
+            sources[i].file.is_chunk && sources.iter().any(|s| s.text.contains(&specifier))
+        })
+        .collect();
+    while let Some(at) = unnamed.iter().position(|&i| {
+        let mentions = |&other: &usize| sources[i].text.contains(&sources[other].specifier());
+        !unnamed.iter().any(mentions)
+    }) {
+        let chunk = unnamed.remove(at);
+        let old = sources[chunk].specifier();
+        let stem = old.trim_end_matches(".js");
+        let new = format!("{stem}.{}.js", content_hash(sources[chunk].text.as_bytes()));
+        for source in &mut sources {
+            if source.text.contains(&old) {
+                source.text = source.text.replace(&old, &new);
+                source.is_changed = true;
+            }
+        }
+        let file = &mut *sources[chunk].file;
+        file.url_path = file.url_path.replace(&old, &new);
+        let renamed = file.path.with_file_name(&new[1..]);
+        fs::rename(&file.path, &renamed)?;
+        file.path = renamed;
+    }
+
+    for source in sources {
+        if source.is_changed {
+            fs::write(&source.file.path, source.text)?;
+        }
+    }
+    Ok(())
+}
+
 // [spec:frosh:req:islands.js-bundle]
 pub(crate) fn bundle_js_islands_detailed(
     project_dir: &Path,
@@ -393,6 +465,7 @@ pub(crate) fn bundle_js_islands_detailed(
                 });
             }
         }
+        name_chunks_by_content(&mut bundled)?;
         return Ok(bundled);
     }
 
@@ -467,6 +540,7 @@ pub fn bundle_js_islands(
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
+    use std::collections::BTreeMap;
     use std::fs;
     use std::io;
     use std::path::PathBuf;
@@ -475,7 +549,8 @@ mod tests {
     use frosh_build::JsFrameworkAdapter;
 
     use super::{
-        JsBundler, bundle_js_islands, plan_js_bundle_command, plan_js_split_bundle_command,
+        JsBundler, bundle_js_islands, content_hash, plan_js_bundle_command,
+        plan_js_split_bundle_command,
     };
     use crate::build::{CommandRunner, CommandSpec, SystemRunner};
 
@@ -550,7 +625,7 @@ mod tests {
         assert_eq!(outputs.len(), 3);
         assert_eq!(outputs[0].0, "/_frosh/js/Chart.js");
         assert_eq!(outputs[1].0, "/_frosh/js/Widget.js");
-        assert_eq!(outputs[2].0, "/_frosh/js/chunk-SHARED.js");
+        assert!(outputs[2].0.starts_with("/_frosh/js/chunk-SHARED."));
         assert!(outputs[0].1.is_file());
         assert!(outputs[1].1.is_file());
         assert!(outputs[2].1.is_file());
@@ -631,6 +706,87 @@ mod tests {
 
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::remove_dir_all(&copy_dir);
+    }
+
+    // [spec:frosh:req:assets.chunk-names/test]
+    #[test]
+    fn chunk_names_carry_their_content_hash() -> Result<(), String> {
+        const OUTPUTS: [(&str, &str); 7] = [
+            ("One.js", "import './chunk-A.js'; import('./Lazy-1.js');"),
+            ("Two.js", "import './chunk-A.js'; import './ring-1.js';"),
+            ("One.css", "p { color: red }"),
+            ("Lazy-1.js", "import './chunk-B.js'; export const lazy = 1;"),
+            ("chunk-A.js", "import './chunk-B.js'; export const a = 1;"),
+            ("chunk-B.js", "export const b = 1;"),
+            ("ring-1.js", "import './ring-1.js'; import './chunk-B.js';"),
+        ];
+
+        struct SplittingBundler;
+
+        impl CommandRunner for SplittingBundler {
+            fn run(&self, spec: &CommandSpec) -> io::Result<()> {
+                let out_dir = spec.args.iter().skip_while(|arg| *arg != "--outdir").nth(1);
+                let out_dir = PathBuf::from(out_dir.unwrap());
+                OUTPUTS
+                    .iter()
+                    .try_for_each(|(name, text)| fs::write(out_dir.join(name), text))
+            }
+        }
+
+        struct Report {
+            files: BTreeMap<String, String>,
+        }
+
+        fn produce() -> Report {
+            let dir = std::env::temp_dir().join(format!("frosh-js-chunks-{}", std::process::id()));
+            fs::create_dir_all(dir.join("js_islands")).unwrap();
+            for island in ["One", "Two"] {
+                let source = dir.join(format!("js_islands/{island}.js"));
+                fs::write(source, "export function mount() {}").unwrap();
+            }
+            let outputs = bundle_js_islands(
+                &dir,
+                &dir.join("dist"),
+                JsBundler::Deno,
+                JsFrameworkAdapter::Auto,
+                false,
+                &SplittingBundler,
+            )
+            .unwrap();
+            let files = outputs
+                .into_iter()
+                .map(|(url, path)| {
+                    let name = url.trim_start_matches("/_frosh/js/").to_owned();
+                    (name, fs::read_to_string(path).unwrap())
+                })
+                .collect();
+            let _ = fs::remove_dir_all(&dir);
+            Report { files }
+        }
+
+        fn assert_report(Report { files }: Report) -> Result<(), String> {
+            for (name, text) in &files {
+                let imports = text.split("'./").skip(1);
+                for import in imports.filter_map(|rest| rest.split('\'').next()) {
+                    if !files.contains_key(import) {
+                        return Err(format!("{name} imports a missing {import}: {files:?}"));
+                    }
+                }
+                let keeps_its_name = ["One.js", "Two.js", "One.css", "ring-1.js"];
+                let hash = format!(".{}.js", content_hash(text.as_bytes()));
+                if !keeps_its_name.contains(&name.as_str()) && !name.ends_with(&hash) {
+                    return Err(format!("{name} must end in {hash}"));
+                }
+            }
+            for name in ["One.js", "Two.js", "One.css", "ring-1.js"] {
+                if !files.contains_key(name) {
+                    return Err(format!("{name} must keep its name: {files:?}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 
     #[test]

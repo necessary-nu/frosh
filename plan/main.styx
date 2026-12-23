@@ -2737,6 +2737,9 @@ children (
                 id assets.disk-serving-limits
                 title "Bound the work static_files does per request"
                 kind @fix
+                implements {
+                    main ([spec:frosh:req:assets.disk-reads] [spec:frosh:req:assets.matching-siblings] [spec:frosh:req:assets.chunk-names])
+                }
                 log (
                     {
                         at 2026-12-23T17:38:44.728429Z
@@ -2750,6 +2753,13 @@ children (
                         author "brendan@necessary.nu"
                         kind @note
                         text "Also found while fixing assets.hashed-filename-cache: a stale app.js.br left beside a changed app.js is served as immutable for a matching __frosh hash, because siblings are never compared with the original. Hashed bundler chunks (chunk-*.js) and wasm-bindgen snippets are still revalidated on every load; give them immutable caching where their name carries their hash."
+                    }
+
+                    {
+                        at 2026-12-23T17:59:17.881439Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan worktree)"
                     }
                 )
             }

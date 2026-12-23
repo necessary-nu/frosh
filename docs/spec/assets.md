@@ -23,6 +23,18 @@
 > trailing slash, and the root `/`, MUST NOT be served an `index.html`;
 > they fall through to the routes.
 
+> [spec:frosh:req:assets.matching-siblings]
+> `static_files()` MUST decode a precompressed sibling once and ignore it
+> when the result is not the content of its file, on disk and embedded.
+
+> [spec:frosh:req:assets.disk-reads]
+> The length, hash and body of a response from disk MUST come from one open
+> file, whatever takes its place on disk meanwhile. When that file is
+> written to before its body is sent, the response MUST fail rather than
+> end as if it were complete. `static_files()` MUST hash a version of a
+> file once, however many requests need it at the same time, and MUST
+> bound the number of hashes it remembers.
+
 > [spec:frosh:req:assets.precompressed]
 > `static_files()` MUST serve a file's precompressed sibling
 > (`<path>.br` or `<path>.gz`, on disk or embedded) when the request
@@ -51,6 +63,11 @@
 > bring that header: neither one in the requested name or query that is not
 > the hash of the served content, nor one found only in the name of the
 > file a symbolic link leads to.
+
+> [spec:frosh:req:assets.chunk-names]
+> `frosh build` MUST add its content hash to the name of every JavaScript
+> file that bundled islands share or load later, and MUST update the
+> modules that import it, so that `assets.hashed-names` applies to it.
 
 > [spec:frosh:req:assets.auto-img-lock]
 > During SSR, Frosh MUST rewrite `<img src>` and `srcset` attributes

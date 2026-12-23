@@ -119,4 +119,6 @@ let app = App::<AppState>::new().with(otel);
 
 The sink receives a `SpanRecord` as each request finishes, sampled or not: check `record.sampled` before you export one. It also carries the service name and the resource attributes.
 
+`record.route`, like `http.route` on the `tracing` span, is the pattern of the matched route (`/blog/:slug`, with the prefix of a mounted app), never the requested path. Random URLs therefore cannot create endless series, and tokens in URLs stay out of your telemetry. A request that reaches no route, such as a 404 or a static file, is recorded as `unmatched`, and a method that OpenTelemetry does not know as `_OTHER`.
+
 Inside any downstream handler or middleware, read the active trace context with `ctx.trace_context()`.

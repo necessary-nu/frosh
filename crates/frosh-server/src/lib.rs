@@ -17,6 +17,7 @@ mod layout;
 pub mod markdown;
 mod middleware_list;
 pub mod otel;
+mod route_name;
 pub mod security;
 pub mod ssr;
 pub mod streaming;

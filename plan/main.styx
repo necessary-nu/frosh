@@ -3456,12 +3456,27 @@ children (
                 id runtime-net.otel-route-names
                 title "Record the matched route pattern in spans, not the raw path"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-23T17:38:45.332755Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Medium severity.\nFrom the external security review of 2026-12-23. crates/frosh-server/src/otel.rs records the raw request path as http.route and in the span name, so random URLs create unlimited series and paths can carry tokens. Record the matched pattern and a constant for unmatched requests. Validate tracestate members, and do not ignore a failing random source. Not taken over from the review: a parent-based sampler following a sampled parent is what the OpenTelemetry specification asks for."
+                    }
+
+                    {
+                        at 2026-12-23T18:45:53.810559Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-23T18:51:22.881546Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

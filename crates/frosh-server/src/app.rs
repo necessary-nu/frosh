@@ -17,6 +17,7 @@ use crate::fingerprint::AssetManifest;
 use crate::fs_routes::{FsRouter, FsRouterEndpoint, MatchedParams};
 use crate::info::ConnectionInfo;
 use crate::layout::{LayoutChain, RsxLayoutChain};
+use crate::route_name::RouteName;
 use crate::security::{CspNonce, CsrfToken, LazyCspNonce, answer_cors_error};
 use crate::ssr::{ClientBootConfig, PreparedClientBoot};
 
@@ -173,6 +174,7 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for PathEndpoint<S> {
         if req.extensions().get::<RouteProbe>().is_some() {
             return Ok(Response::default());
         }
+        RouteName::record(&req, "");
         let (state, info, layouts, rsx_layouts) =
             if let Some(env) = req.extensions_mut().remove::<RequestEnvelope<S>>() {
                 (env.state, env.info, env.layouts, env.rsx_layouts)

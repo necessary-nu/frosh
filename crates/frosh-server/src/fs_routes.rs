@@ -17,6 +17,7 @@ use crate::error::{HttpError, MethodNotAllowedError};
 use crate::info::ConnectionInfo;
 use crate::layout::{LayoutChain, RsxLayoutChain};
 use crate::middleware_list::{IntoMiddlewareStack, SharedMiddleware};
+use crate::route_name::RouteName;
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct MatchedParams(pub(crate) Arc<HashMap<String, String>>);
@@ -696,6 +697,7 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for FsRouterEndpoint<S> {
         }
         let compiled = &self.routes[route_idx];
         let route = &compiled.route;
+        RouteName::record(&req, route.pattern());
 
         let (state, info, inherited_layouts, inherited_rsx_layouts) =
             if let Some(env) = req.extensions_mut().remove::<RequestEnvelope<S>>() {

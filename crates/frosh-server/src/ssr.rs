@@ -736,7 +736,8 @@ mod tests {
             if !replaced.contains(GLOBAL) || !replaced.contains(HEAD) {
                 return Err(format!("expected {GLOBAL} and {HEAD} in {replaced}"));
             }
-            if untitled_shell.contains("__froshShellHead") || !untitled_shell.contains(HEAD) {
+            if untitled_shell.contains("window.__froshShellHead=") || !untitled_shell.contains(HEAD)
+            {
                 return Err(format!(
                     "this shell had nothing to replace: {untitled_shell}"
                 ));
@@ -1288,7 +1289,7 @@ mod tests {
                 });
                 let is_named = global
                     .as_ref()
-                    .map_or(!page.contains("__froshShellHead"), |global| {
+                    .map_or(!page.contains("window.__froshShellHead="), |global| {
                         page.contains(global)
                     });
                 if !is_named {

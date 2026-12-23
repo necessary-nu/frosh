@@ -792,6 +792,34 @@ children (
                     }
                 )
             }
+
+            {
+                id ssr.nested-boundaries
+                title "Resolve or refuse a boundary created inside another boundary"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T18:29:42.994021Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Medium severity. Not confirmed: found by reading. SuspenseCollector is cheap to clone into a boundary's future, but the pending list is taken once, so a boundary created there keeps its fallback for ever without a message. Collect boundaries until none are left, or make it impossible to create one late."
+                    }
+                )
+            }
+
+            {
+                id ssr.markdown-warmup
+                title "Avoid compiling every grammar on the first highlighted render"
+                kind @perf
+                log (
+                    {
+                        at 2026-12-23T18:29:43.256918Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Low severity. The first highlighted Markdown render of a process took 9.4 s in a debug build; later ones about a microsecond. Measure a release build first. If it matters there, compile a grammar when its language is first used, or offer a warm-up call for startup."
+                    }
+                )
+            }
         )
     }
 
@@ -1772,6 +1800,34 @@ children (
                     }
                 )
             }
+
+            {
+                id islands.untrusted-signal-refs
+                title "Tell real signal references from look-alike JSON in props"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T18:29:42.491617Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Medium severity. Since signals carry their value in their JSON (islands.js-only-signals), an object {\"$frosh_signal\": id, \"initial\": value} inside untrusted data that an app passes as island props is taken for a signal: it can set another signal's value for everyone who views the page, and in the JS hub it always could name one. Mark references the server made, for example with a per-process secret checked and removed while rendering, and leave any other object alone. The browser must treat unmarked objects as plain data too."
+                    }
+                )
+            }
+
+            {
+                id islands.signal-hub-growth
+                title "Drop unnamed signals when their islands are gone"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T18:29:42.760596Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Low severity. Both hubs keep every unnamed signal a page ever had, so a long client-side session grows with each navigation. Unnamed ids are unique since islands.slot-signal-ids, so an entry without subscribers after a swap can go. Named signals stay."
+                    }
+                )
+            }
         )
     }
 
@@ -2281,6 +2337,20 @@ children (
                         author "brendan@necessary.nu"
                         kind @note
                         text "Medium severity. Not confirmed: reproduce first. crates/frosh-client/src/client_head.rs:132 appends elements without a key each time, as js/runtime.js did before partials.head-delta. Also found there: key: on an element in <Head> does not deduplicate it although the rule ssr.head-dedup names an explicit key, and unkeyed elements from earlier pages stay after navigation."
+                    }
+                )
+            }
+
+            {
+                id partials.cross-site-post-redirect
+                title "Follow a form POST that redirects to another site"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T18:29:43.486023Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Low severity. With client navigation a POST answered by a redirect to another origin (a payment page) cannot be followed, because fetch hides the target. The docs say to opt such forms out with f-client-nav=\"false\". For Frosh-Partial requests, let the server answer with the target in a header instead of a 3xx, and have the runtime load it."
                     }
                 )
             }

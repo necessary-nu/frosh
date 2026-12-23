@@ -178,6 +178,7 @@ derived_priorities (
     {id islands.prop-serialize-errors, priority 0, derived_at 2026-12-23T17:39:03.126388Z}
     {id islands.propless-macro, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
     {id islands.signal-and-slot-clones, priority 7, derived_at 2026-12-21T19:52:36.487104Z}
+    {id islands.signal-hub-growth, priority 0, derived_at 2026-12-23T18:30:00.619737Z}
     {id islands.signal-request-isolation, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
     {id islands.signal-sync-roundtrips, priority 6, derived_at 2026-12-21T16:05:56.056638Z}
     {id islands.signals, priority 4, derived_at 2026-12-06T16:43:30.950911Z}
@@ -185,6 +186,7 @@ derived_priorities (
     {id islands.slot-revival, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
     {id islands.slot-signal-ids, priority 0, derived_at 2026-12-23T16:58:23.46441Z}
     {id islands.slots, priority 4, derived_at 2026-12-06T16:43:30.950911Z}
+    {id islands.untrusted-signal-refs, priority 0, derived_at 2026-12-23T18:30:00.619737Z}
     {id islands.wasm-tracing-off, priority 0, derived_at 2026-12-10T11:12:07.276619Z}
     {id islands.wrapper-tag-names, priority 0, derived_at 2026-12-23T17:39:03.126388Z}
     {id islands.zero-clone-wire-props, priority 3, derived_at 2026-12-21T18:58:04.27038Z}
@@ -196,6 +198,7 @@ derived_priorities (
     {id partials.client-head-dedupe, priority 1, derived_at 2026-12-23T18:10:40.833428Z}
     {id partials.client-runtime-hardening, priority 0, derived_at 2026-12-22T01:05:24.773192Z}
     {id partials.client-runtime-perf, priority 7, derived_at 2026-12-21T16:05:56.056638Z}
+    {id partials.cross-site-post-redirect, priority 0, derived_at 2026-12-23T18:30:00.619737Z}
     {id partials.form-submission, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
     {id partials.head-delta, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
     {id partials.history-entries, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
@@ -262,6 +265,8 @@ derived_priorities (
     {id ssr.markdown-highlighter-cache, priority 3, derived_at 2026-12-21T16:05:56.056638Z}
     {id ssr.markdown-limits, priority 0, derived_at 2026-12-23T17:39:03.126388Z}
     {id ssr.markdown-optional, priority 0, derived_at 2026-12-10T11:21:16.645232Z}
+    {id ssr.markdown-warmup, priority 0, derived_at 2026-12-23T18:30:00.619737Z}
+    {id ssr.nested-boundaries, priority 0, derived_at 2026-12-23T18:30:00.619737Z}
     {id ssr.render, priority 1, derived_at 2026-12-06T16:43:30.950911Z}
     {id ssr.render-error-headers, priority 0, derived_at 2026-12-23T16:58:23.46441Z}
     {id ssr.safe-utf8-slicing-and-locks, priority 9, derived_at 2026-12-21T19:52:36.487104Z}

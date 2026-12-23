@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-23T21:23:28.904918Z
+last_sync_at 2026-12-23T21:25:36.605467Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -83,7 +83,7 @@ rule_versions (
     {id frosh:req:partials.f-partial-without-address, version 0}
     {id frosh:req:partials.form-submission, version 0}
     {id frosh:req:partials.history-entries, version 1}
-    {id frosh:req:partials.indicator-and-active-links, version 1}
+    {id frosh:req:partials.indicator-and-active-links, version 2}
     {id frosh:req:partials.island-reconciliation, version 2}
     {id frosh:req:partials.kept-island-props, version 0}
     {id frosh:req:partials.landing, version 0}
@@ -417,6 +417,7 @@ assertions (
     {id partials.keyed-islands, kind @complete, author "brendan@necessary.nu", at 2026-12-23T17:38:17.375564Z}
     {id partials.name-validation, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:48:46.199206Z}
     {id partials.navigation-before-boot, kind @complete, author "brendan@necessary.nu", at 2026-12-23T17:46:43.003489Z}
+    {id partials.slot-active-links, kind @complete, author "brendan@necessary.nu", at 2026-12-23T21:29:15.279544Z}
     {id partials.slot-templates, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:14:39.140597Z}
     {id partials.state-precision, kind @complete, author "brendan@necessary.nu", at 2026-12-23T17:53:46.86555Z}
     {id partials.traversal-swap, kind @doing, author "brendan@necessary.nu", at 2026-12-10T06:40:21.775594618Z}

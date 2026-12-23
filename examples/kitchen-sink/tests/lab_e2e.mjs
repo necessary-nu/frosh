@@ -113,6 +113,12 @@ export async function checkSlotsAcrossNavigation(cdp, base) {
 
   await click(cdp, "aside button");
   await waitForText(cdp, "aside p", "aside one", "a slot of an island that outlived its page");
+  const marks = () =>
+    cdp.eval(`${all("aside a")}.map((link) => link.textContent + ":" + link.getAttribute("aria-current"))`);
+  assert.deepEqual(await marks(), ["One:null", "Two:page"], "links in a slot that opens after a navigation");
+  await click(cdp, "aside .disclosure .disclosure button");
+  await cdp.waitFor(`${all("aside a")}.length === 4`, "a slot in that slot");
+  assert.deepEqual((await marks()).slice(2), ["One:null", "Two:page"], "links in a slot in a slot");
 }
 
 export async function checkSignalsOfClosedSlots(cdp, base) {

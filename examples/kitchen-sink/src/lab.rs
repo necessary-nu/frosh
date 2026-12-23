@@ -204,6 +204,10 @@ fn failures_page() -> Element {
 fn slot_navigation_page(name: &str) -> Element {
     let first = if name == "one" { 100 } else { 200 };
     let count = IslandSignal::new(1);
+    let links = rsx! {
+        a { href: "/lab/pages/one", "One" }
+        a { href: "/lab/pages/two", "Two" }
+    };
     rsx! {
         nav { "f-client-nav": "true",
             a { id: "to-two", href: "/lab/pages/two", "Two" }
@@ -215,6 +219,8 @@ fn slot_navigation_page(name: &str) -> Element {
                     p { "aside {name}" }
                     JsIsland { module: "/signal-probe.js", props: json!({ "signal": count }) }
                     SignalTrigger { shared: count }
+                    {links.clone()}
+                    Disclosure { start_open: false, body: Slot::from_element(links) }
                 }),
             }
         }
@@ -317,6 +323,7 @@ mod tests {
             templates: Vec<String>,
             nested_texts: Vec<usize>,
             propless_state: bool,
+            current_links: Vec<usize>,
         }
 
         fn values_of(html: &str, attribute: &str) -> Vec<String> {
@@ -329,6 +336,8 @@ mod tests {
             let client = build_kitchen_sink_app(Path::new("static"), None, None).test_client();
             let page = client.get("/lab/slots").send().await;
             let html = page.0.into_body().into_string().await.unwrap();
+            let page = client.get("/lab/pages/one").send().await;
+            let linked = page.0.into_body().into_string().await.unwrap();
             let shown = values_of(&html, "data-frosh-slot-target=\"");
             let texts = [
                 "inner body one",
@@ -341,6 +350,12 @@ mod tests {
                 templates: values_of(&html, "<template data-frosh-slot=\""),
                 nested_texts: texts.map(|text| html.matches(text).count()).to_vec(),
                 propless_state: html.contains(r#""name":"ThemeToggle","props":{}"#),
+                current_links: ["one", "two"]
+                    .map(|name| {
+                        let link = format!("<a href=\"/lab/pages/{name}\" data-current=\"true\"");
+                        linked.matches(&link).count()
+                    })
+                    .to_vec(),
             }
         }
 
@@ -350,6 +365,7 @@ mod tests {
                 templates,
                 nested_texts,
                 propless_state,
+                current_links,
             }: Report,
         ) -> Result<(), String> {
             let unique: BTreeSet<_> = templates.iter().cloned().collect();
@@ -358,6 +374,10 @@ mod tests {
             }
             if !propless_state {
                 return Err("the island without props is not in the state".to_owned());
+            }
+            // In the closed slot and in the one inside it.
+            if current_links != [2, 0] {
+                return Err(format!("links in slots are marked {current_links:?} times"));
             }
             // An open slot is in the page, in its own template, and in the
             // template of the slot around it. A closed one is only in its own.

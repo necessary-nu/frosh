@@ -389,7 +389,7 @@ pub fn render_partial_response(
 }
 
 // [spec:frosh:req:partials.layout-regions]
-// [spec:frosh:req:partials.indicator-and-active-links+1]
+// [spec:frosh:req:partials.indicator-and-active-links+2]
 pub(crate) fn render_partial_html(
     collected: CollectedRender,
     layouts: &LayoutChain,

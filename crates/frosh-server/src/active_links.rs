@@ -46,7 +46,7 @@ fn is_ancestor(link_path: &str, current_path: &str) -> bool {
 
 /// Marks the links that lead to `current_path`, the path in the address bar, and
 /// to what lies above it.
-// [spec:frosh:req:partials.indicator-and-active-links+1]
+// [spec:frosh:req:partials.indicator-and-active-links+2]
 // [spec:frosh:req:partials.ancestor-aria-current]
 pub fn mark_active_links(html: &str, current_path: &str) -> String {
     write_link_marks(html, current_path).unwrap_or_else(|| html.to_owned())
@@ -108,7 +108,7 @@ mod tests {
     use crate::security::received_request;
     use crate::{App, Context, FsRoute, FsRouter, RenderOptions};
 
-    // [spec:frosh:req:partials.indicator-and-active-links+1/test]
+    // [spec:frosh:req:partials.indicator-and-active-links+2/test]
     // [spec:frosh:req:partials.ancestor-aria-current/test]
     #[test]
     fn links_compare_as_the_browser_resolves_them() -> Result<(), String> {
@@ -116,6 +116,7 @@ mod tests {
 
         struct Report {
             marks: Vec<(String, String, Option<String>)>,
+            beside_a_base: String,
         }
 
         fn produce() -> Report {
@@ -137,10 +138,23 @@ mod tests {
                     marks.push((page.clone(), href, wrong));
                 }
             }
-            Report { marks }
+            let html = "<base href=\"/app/\"><a href=\"post\">";
+            Report {
+                marks,
+                beside_a_base: super::mark_active_links(html, "/app/blog/post"),
+            }
         }
 
-        fn assert_report(Report { marks }: Report) -> Result<(), String> {
+        fn assert_report(
+            Report {
+                marks,
+                beside_a_base,
+            }: Report,
+        ) -> Result<(), String> {
+            // As `updateActiveLinks` does, which works on parts of the page too.
+            if !beside_a_base.contains("aria-current=\"page\"") {
+                return Err(format!("`<base>` counts on one side only: {beside_a_base}"));
+            }
             match marks.iter().find(|(_, _, wrong)| wrong.is_some()) {
                 Some((page, href, wrong)) => Err(format!("{href:?} on {page}: {wrong:?}")),
                 None if marks.len() < 30 => Err(format!("too few cases: {}", marks.len())),
@@ -151,7 +165,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:partials.indicator-and-active-links+1/test]
+    // [spec:frosh:req:partials.indicator-and-active-links+2/test]
     #[tokio::test]
     async fn links_compare_with_the_path_the_browser_requested() -> Result<(), String> {
         struct Report {
@@ -275,7 +289,7 @@ mod tests {
         assert_report(produce().await)
     }
 
-    // [spec:frosh:req:partials.indicator-and-active-links+1/test]
+    // [spec:frosh:req:partials.indicator-and-active-links+2/test]
     // [spec:frosh:req:partials.ancestor-aria-current/test]
     #[tokio::test]
     async fn ssr_marks_current_and_ancestor_active_links() {

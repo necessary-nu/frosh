@@ -197,7 +197,7 @@
 > `document.startViewTransition()` when available and fall back to a
 > direct swap otherwise.
 
-> [spec:frosh:req:partials.indicator-and-active-links+1]
+> [spec:frosh:req:partials.indicator-and-active-links+2]
 > During in-flight partial fetches, the client runtime MUST expose loading
 > state through `_froshIndicator` and `data-frosh-loading` on `<html>`.
 > Both SSR, in full pages and in partial responses, and post-navigation
@@ -205,9 +205,11 @@
 > `data-current`, `data-ancestor`, and `aria-current="page"`. The active URL
 > is the one in the address bar, and for SSR the one the browser requested,
 > base path and mount prefixes included. Client and SSR MUST agree on which
-> links match: by the path a browser resolves the link to, however it is
-> escaped, without its query and trailing slash. A link that names a scheme
-> or a host, or only a fragment, MUST NOT be marked.
+> links match: by the path a browser resolves the link to on a page without
+> a `<base>`, however it is escaped, without its query and trailing slash. A
+> link that names a scheme or a host, or only a fragment, MUST NOT be
+> marked. Links in a slot that opens after a navigation MUST be marked for
+> the address at that time, whichever page the slot came with.
 
 > [spec:frosh:req:partials.ancestor-aria-current]
 > As in Fresh, both SSR and post-navigation client updates MUST mark a

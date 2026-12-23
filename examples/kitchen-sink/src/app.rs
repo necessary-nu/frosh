@@ -44,7 +44,8 @@ fn user_html(page: i32) -> String {
     let ids = "parseFragment bootIslands importer env jsManifest __froshWasm __froshLoadWasm \
                __froshHydrateRoot __froshHydrateJsRoot __froshSignals __froshSignalValues \
                __froshHeldSignals __froshWasmWriteSignal __froshWasmReplaceSignals \
-               __froshUnmountWasmIsland __froshJsManifest __froshReplaceNodes __froshShellHead"
+               __froshUnmountWasmIsland __froshJsManifest __froshReplaceNodes __froshShellHead \
+               __froshMarkLinks"
         .split_whitespace()
         .map(|id| format!("<a id=\"{id}\" href=\"mailto:<img class=forged src=x>\">{id}</a>"))
         .collect::<String>();
@@ -497,9 +498,10 @@ pub fn build_kitchen_sink_app(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
     use std::path::Path;
 
-    use frosh::App;
+    use frosh::{App, ClientBootConfig};
 
     use super::build_kitchen_sink_app;
 
@@ -685,7 +687,14 @@ mod tests {
         }
 
         async fn produce() -> Report {
-            let client = build_kitchen_sink_app(Path::new("static"), None, None).test_client();
+            let client = build_kitchen_sink_app(Path::new("static"), None, None)
+                .client_boot(ClientBootConfig {
+                    runtime_js: "/_frosh/runtime.js".to_owned(),
+                    wasm_js: None,
+                    wasm_bg: None,
+                    js_islands: BTreeMap::new(),
+                })
+                .test_client();
             let page = client.get("/user-html").send().await;
             let request = client.get("/user-html?page=2");
             let partial = request.header("frosh-partial", "true").send().await;
@@ -703,6 +712,16 @@ mod tests {
                 partial,
             }: Report,
         ) -> Result<(), String> {
+            let handles = page
+                .split_once("for(const n of ")
+                .and_then(|(_, rest)| rest.split_once(")if("))
+                .and_then(|(names, _)| frosh::serde_json::from_str::<Vec<String>>(names).ok())
+                .ok_or("the boot script claims no window handles")?;
+            for handle in handles {
+                if !written[0].contains(&format!("id=\"{handle}\"")) {
+                    return Err(format!("the user's HTML does not pose as {handle}"));
+                }
+            }
             for (html, user_html) in [&page, &partial].into_iter().zip(&written) {
                 let disarmed = super::POSING_HTML
                     .replace("data-frosh-", "data-user-frosh-")

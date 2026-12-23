@@ -22,7 +22,7 @@ function createIndicator() {
   };
 }
 
-// [spec:frosh:req:partials.indicator-and-active-links+1]
+// [spec:frosh:req:partials.indicator-and-active-links+2]
 export const _froshIndicator = createIndicator();
 
 function closestBoolAttr(el, attr) {
@@ -64,7 +64,7 @@ function linkPath(href, page) {
   }
 }
 
-// [spec:frosh:req:partials.indicator-and-active-links+1]
+// [spec:frosh:req:partials.indicator-and-active-links+2]
 // [spec:frosh:req:partials.ancestor-aria-current]
 export function updateActiveLinks(doc, pageUrl) {
   const page = new URL(pageUrl, "http://page.invalid");

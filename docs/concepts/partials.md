@@ -197,6 +197,8 @@ Frosh automatically marks rendered `<a href="...">` links against the URL the br
 
 What counts is the path a link leads to in the browser, without its query. In an app with a [base path](routing.md#base-path) or mounted on another, that is the full path: at `/app/blog`, `/app/blog` and `?page=2` are marked and `/blog` is not. Links with a scheme or a host are left alone.
 
+Frosh does not take a `<base href>` into account here. On a page that has one, start links with `/`, or a relative link may be marked for another page than it leads to.
+
 This lets you style active navigation links in pure CSS without any client JavaScript:
 
 ```css

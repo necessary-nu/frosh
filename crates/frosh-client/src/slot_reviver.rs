@@ -85,6 +85,10 @@ export function replace_nodes(target, content) {
     }
 }
 
+export function mark_links(content) {
+    if (typeof window.__froshMarkLinks === "function") window.__froshMarkLinks(content);
+}
+
 export function hydrate_js_islands(root, state_json) {
     if (typeof window.__froshHydrateJsRoot === "function") {
         window.__froshHydrateJsRoot(root, state_json);
@@ -95,6 +99,7 @@ extern "C" {
     pub(crate) fn retarget_slot_events(root: &Element);
     fn unmount_islands(root: &Element);
     fn replace_nodes(target: &Element, content: &Node);
+    fn mark_links(content: &Node);
     fn hydrate_js_islands(root: &Element, state_json: &str);
 }
 
@@ -208,10 +213,12 @@ impl IslandSlots {
     }
 }
 
+// [spec:frosh:req:partials.indicator-and-active-links+2]
 fn slot_content(slot: &Slot) -> Option<(Rc<IslandSource>, Node)> {
     let source = slot.source()?.downcast::<IslandSource>().ok()?;
     let template = source.slots.borrow().get(&slot.id()).cloned()?;
     let content = template.content().clone_node_with_deep(true).ok()?;
+    mark_links(&content);
     Some((source, content))
 }
 
@@ -262,10 +269,10 @@ mod wasm_tests {
     use dioxus::prelude::MountedData;
     use frosh_core::island::{FroshPageState, IslandInstance};
     use frosh_core::slot::{Slot, SlotHost, read_slots_of};
-    use wasm_bindgen::JsCast;
     use wasm_bindgen::closure::Closure;
+    use wasm_bindgen::{JsCast, JsValue};
     use wasm_bindgen_test::wasm_bindgen_test as test;
-    use web_sys::{Document, Element, Event, EventInit};
+    use web_sys::{Document, DocumentFragment, Element, Event, EventInit};
 
     use super::{IslandSlots, IslandSource, retarget_slot_events};
 
@@ -371,6 +378,64 @@ mod wasm_tests {
         fn assert_report(Report { contents }: Report) -> Result<(), String> {
             if contents != ["<p>first</p>", "<p>second</p>", ""] {
                 return Err(format!("the open slot showed {contents:?}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:partials.indicator-and-active-links+2/test]
+    #[test]
+    fn slot_links_are_marked_when_it_opens() -> Result<(), String> {
+        struct Report {
+            shown: Vec<String>,
+        }
+
+        /// Stands in for the runtime, which a navigation loads.
+        fn set_marker(marker: &JsValue) {
+            let window = web_sys::window().unwrap();
+            web_sys::js_sys::Reflect::set(&window, &"__froshMarkLinks".into(), marker).unwrap();
+        }
+
+        fn produce() -> Report {
+            let (document, holder) = page();
+            let link = "<a href=\"/\"></a>";
+            holder.set_inner_html(&format!(
+                "<template data-frosh-slot=\"0\">{link}<template data-frosh-slot=\"1\">{link}\
+                 </template></template>"
+            ));
+            let source = IslandSource::read(&document, FroshPageState::default());
+            let slots = IslandSlots::new(&source);
+            let element = document.create_element("div").unwrap();
+            let target = MountedData::new(Target(element.clone()));
+            let mut shown = Vec::new();
+            let mut show_link = || {
+                let link = element.query_selector("a").unwrap().unwrap();
+                shown.push(link.outer_html());
+            };
+
+            slots.fill(&slot_of(&source, 0), &target);
+            show_link();
+            let mark = Closure::<dyn Fn(DocumentFragment)>::new(|content: DocumentFragment| {
+                let link = content.query_selector("a").unwrap().unwrap();
+                link.set_attribute("aria-current", "page").unwrap();
+            });
+            set_marker(mark.as_ref());
+            slots.clear(&target);
+            slots.fill(&slot_of(&source, 1), &target);
+            show_link();
+            slots.replace(&slot_of(&source, 0), &target);
+            show_link();
+            set_marker(&JsValue::UNDEFINED);
+            holder.remove();
+            Report { shown }
+        }
+
+        fn assert_report(Report { shown }: Report) -> Result<(), String> {
+            let marked = "<a href=\"/\" aria-current=\"page\"></a>";
+            if shown != ["<a href=\"/\"></a>", marked, marked] {
+                return Err(format!("the slot showed {shown:?}"));
             }
             Ok(())
         }

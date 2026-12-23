@@ -759,7 +759,7 @@ test("a js island is not left mounted once its page is gone", async () => {
 
 // [spec:frosh:req:partials.client-nav/test]
 // [spec:frosh:req:partials.f-partial-and-transitions/test]
-// [spec:frosh:req:partials.indicator-and-active-links+1/test]
+// [spec:frosh:req:partials.indicator-and-active-links+2/test]
 // [spec:frosh:req:partials.ancestor-aria-current/test]
 test("client nav handles opt-out, f-partial, transitions, indicator, and active links", async () => {
   const doc = createMockDoc();
@@ -817,6 +817,13 @@ test("client nav handles opt-out, f-partial, transitions, indicator, and active 
   assert.equal(parentLink.getAttribute("data-ancestor"), "true");
   assert.equal(parentLink.getAttribute("aria-current"), "true");
 
+  const slotLink = el("a", { href: "/docs/intro" });
+  const oldLink = el("a", { href: "/", "data-current": "true", "aria-current": "page" });
+  browser.env.__froshMarkLinks(el("div", {}, [slotLink, oldLink]));
+  assert.equal(slotLink.getAttribute("aria-current"), "page");
+  assert.equal(oldLink.getAttribute("data-current"), null);
+  assert.equal(oldLink.getAttribute("aria-current"), "true");
+
   await browser.click(optOutLink);
   assert.deepEqual(browser.pageLoads, ["/full"]);
   assert.equal(browser.requests.length, 1);
@@ -828,7 +835,7 @@ test("client nav handles opt-out, f-partial, transitions, indicator, and active 
   assert.equal(parentLink.getAttribute("aria-current"), null);
 });
 
-// [spec:frosh:req:partials.indicator-and-active-links+1/test]
+// [spec:frosh:req:partials.indicator-and-active-links+2/test]
 // [spec:frosh:req:partials.ancestor-aria-current/test]
 test("links get the marks they have from the server", () => {
   const cases = JSON.parse(readFileSync(new URL("./active_links.json", import.meta.url), "utf8"));

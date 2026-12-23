@@ -24,7 +24,7 @@ function localUrl(raw, env) {
 
 let loadsInFlight = 0;
 
-// [spec:frosh:req:partials.indicator-and-active-links+1]
+// [spec:frosh:req:partials.indicator-and-active-links+2]
 function countLoad(doc, change) {
   loadsInFlight += change;
   const loading = loadsInFlight > 0;
@@ -174,6 +174,7 @@ function replaceBody(env, html) {
 
 // Runs `arrive` with the new content in place, inside any view transition, so
 // that the transition ends on the scroll position it sets.
+// [spec:frosh:req:partials.indicator-and-active-links+2]
 // [spec:frosh:req:partials.f-partial-and-transitions]
 async function showPage(env, page, { viewTransition, arrive }) {
   const { document: doc } = env;
@@ -184,6 +185,8 @@ async function showPage(env, page, { viewTransition, arrive }) {
     const policy = page.resp.headers.get("content-security-policy") ?? "";
     applyPartialResponse(doc, html, {}, { isFragment: page.isFragment, policy });
     updateActiveLinks(doc, page.url);
+    // For slots that Rust islands open later, whose content has older marks.
+    env.__froshMarkLinks = (content) => updateActiveLinks(content, env.location.href);
     arrive?.();
   };
   if (viewTransition && typeof doc.startViewTransition === "function") {

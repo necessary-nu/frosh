@@ -1130,14 +1130,14 @@ mod wasm_tests {
                 serde_json::Value::Object(_) => Ok(DummyProps),
                 _ => Err(serde_json::Error::io(std::io::Error::other("no object"))),
             };
-            reg.register("Dummy", decode, dummy_island);
+            reg.register("Broken", decode, dummy_island);
             install_global_registry(reg);
             let document = web_sys::window().unwrap().document().unwrap();
             let region = document.create_element("div").unwrap();
-            region.set_inner_html("<i data-frosh-island=\"Dummy\" data-frosh-id=\"0\"></i>");
+            region.set_inner_html("<i data-frosh-island=\"Broken\" data-frosh-id=\"0\"></i>");
             let island = region.first_element_child().unwrap();
             let hydrate = |props| {
-                let state = json!({ "islands": [{ "id": 0, "name": "Dummy", "props": props }] });
+                let state = json!({ "islands": [{ "id": 0, "name": "Broken", "props": props }] });
                 hydrate_root_with_json(&region, &state.to_string()).unwrap();
                 island.get_attribute("data-frosh-hydrated")
             };

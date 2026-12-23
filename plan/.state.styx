@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-23T20:41:48.669468Z
+last_sync_at 2026-12-23T21:01:02.377742Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}

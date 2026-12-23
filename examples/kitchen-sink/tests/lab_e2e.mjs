@@ -146,6 +146,8 @@ export async function checkKeptIslands(cdp, base) {
   await click(cdp, `${cart} .pay`);
   await click(cdp, `${counters}[data-frosh-key] button`);
   await click(cdp, `${counters}:not([data-frosh-key]) button`);
+  await click(cdp, "[data-frosh-key=title] button");
+  await cdp.waitFor(`document.title === "(1) NOK"`, "the title of an island");
   await waitForText(cdp, `${closed} .pay`, "101 NOK", "a signal of the first page");
   await cdp.waitFor(`${all(`${counters} button`)}[1].textContent === "Count: 1001"`, "a click in the slot");
   await cdp.eval(`(() => {
@@ -169,7 +171,8 @@ export async function checkKeptIslands(cdp, base) {
     "the element, focus and text of a kept island",
   );
   await waitForText(cdp, `${cart} p`, "details 2", "the new content of an open slot");
-  await cdp.waitFor(`document.querySelectorAll("#kept [data-frosh-hydrated='1']").length === 7`, "islands of the new page");
+  await cdp.waitFor(`document.querySelectorAll("#kept [data-frosh-hydrated='1']").length === 8`, "islands of the new page");
+  await cdp.waitFor(`document.title === "(1) SEK"`, "the title of a kept island");
   assert.deepEqual(await slotted(), ["Count: 11", "Count: 2000"], "islands in a slot are kept by key");
   await waitForText(cdp, "[data-frosh-key=js]", "SEK, mounted as NOK", "new props of a kept JS island");
   await waitForText(cdp, `${cart} [data-frosh-key=js-in-slot]`, "slot 2, mounted as slot 1", "a kept JS island in a slot");

@@ -170,6 +170,7 @@ fn kept_page(page: u8) -> Element {
                 }
                 Progress { done: Percent(done), frosh_key: "progress" }
                 Fragile { level: number, frosh_key: "fragile" }
+                UnreadTitle { name: currency, frosh_key: "title" }
             }
         }
     }
@@ -388,7 +389,14 @@ mod tests {
         }
 
         fn assert_report(Report { pages }: Report) -> Result<(), String> {
-            let keys = ["open-cart", "closed-cart", "in-slot", "js", "fragile"];
+            let keys = [
+                "open-cart",
+                "closed-cart",
+                "in-slot",
+                "js",
+                "fragile",
+                "title",
+            ];
             for (html, currency) in pages.iter().zip(["NOK", "SEK"]) {
                 let is_missing = |key: &str| !html.contains(&format!("data-frosh-key=\"{key}\""));
                 if let Some(key) = keys.into_iter().find(|key| is_missing(key)) {

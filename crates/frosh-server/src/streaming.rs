@@ -5,7 +5,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
 use dioxus::prelude::*;
-use frosh_core::html_scan::shell_ends;
+use frosh_core::html_scan::{Edits, Tag, Token, Tokens, shell_ends};
 use frosh_core::island::{CollectedRender, FroshPageState, IslandIds, collect_islands};
 use poem::{Body, Response};
 use tokio::sync::mpsc;
@@ -147,30 +147,34 @@ fn boundary_end_marker(id: usize) -> String {
     format!("<template data-frosh-boundary-end=\"{id}\"></template>")
 }
 
+fn find_marked<'a>(tokens: &mut Tokens<'a>, attr: &str, id: &str) -> Option<Tag<'a>> {
+    tokens.find_map(|token| match token {
+        Token::Open(tag) if tag.attr(attr).is_some_and(|attr| attr.value == id) => Some(tag),
+        _ => None,
+    })
+}
+
 /// Puts a boundary's content in place of each of its placeholders. One that
 /// never resolved keeps its fallback.
 // [spec:frosh:req:ssr.streaming-late-content]
-fn resolve_placeholders(html: &str, id: usize, resolved: Option<&str>) -> String {
-    let start = format!("<div data-frosh-boundary=\"{id}\">");
-    let end = format!("{}</div>", boundary_end_marker(id));
-    let mut out = String::with_capacity(html.len());
-    let mut rest = html;
-    while let Some((before, placeholder)) = rest.split_once(&start)
-        && let Some((fallback, after)) = placeholder.split_once(&end)
+// [spec:frosh:req:ssr.html-scanning]
+fn resolve_placeholders(html: String, id: usize, resolved: Option<&str>) -> String {
+    let id = id.to_string();
+    let mut edits = Edits::new(&html);
+    let mut tokens = Tokens::new(&html);
+    while let Some(open) = find_marked(&mut tokens, "data-frosh-boundary", &id)
+        && let Some(end) = find_marked(&mut tokens, "data-frosh-boundary-end", &id)
+        && let Some(end_marker) = tokens.take_if_childless(end)
+        && let Some(Token::Close(close)) = tokens.next()
     {
-        out.push_str(before);
-        match resolved {
-            Some(resolved) => out.push_str(resolved),
-            None => {
-                out.push_str("<div>");
-                out.push_str(fallback);
-                out.push_str("</div>");
-            }
+        if let Some(resolved) = resolved {
+            edits.replace(open.start..close.end).push_str(resolved);
+        } else {
+            edits.replace(open.start..open.end).push_str("<div>");
+            edits.replace(end_marker);
         }
-        rest = after;
     }
-    out.push_str(rest);
-    out
+    edits.finish().unwrap_or(html)
 }
 
 fn extend_state(page: &mut FroshPageState, part: FroshPageState) {
@@ -345,7 +349,7 @@ where
         // way of a slot, so the later ones go first.
         for id in boundary_ids.rev() {
             let html = resolved.get(&id).map(String::as_str);
-            page.html = resolve_placeholders(&page.html, id, html);
+            page.html = resolve_placeholders(page.html, id, html);
         }
         let html = render_partial_html(page, &layouts, &assets, &body_options);
         Ok::<_, io::Error>(html)
@@ -1068,6 +1072,56 @@ mod tests {
             }
             if page.contains("runtime.js") {
                 return Err(format!("prose loaded the runtime: {page}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    // [spec:frosh:req:ssr.html-scanning/test]
+    #[tokio::test]
+    async fn boundary_placeholders_are_only_read_from_markup() -> Result<(), String> {
+        struct Report {
+            partial: String,
+        }
+
+        async fn produce() -> Report {
+            let client = App::<()>::new()
+                .get("/", |ctx| async move {
+                    ctx.render_stream(|suspense| {
+                        let done = suspense.boundary(rsx! { div { "waiting" } }, async {
+                            rsx! { b { "done" } }
+                        });
+                        let failed = suspense.boundary(rsx! { div { "fallback" } }, async {
+                            panic!("the upstream query failed")
+                        });
+                        let text = "<!-- <div data-frosh-boundary=\"0\"><div data-frosh-boundary=\"1\"> -->";
+                        rsx! {
+                            frosh_core::Partial { name: "feed",
+                                p { dangerous_inner_html: text }
+                                {done}
+                                {failed}
+                            }
+                        }
+                    })
+                })
+                .test_client();
+            let request = client.get("/").header("Frosh-Partial", "true");
+            let body = request.send().await.0.into_body();
+            Report {
+                partial: body.into_string().await.unwrap(),
+            }
+        }
+
+        fn assert_report(Report { partial }: Report) -> Result<(), String> {
+            let expected = concat!(
+                "<!--frosh-partial:feed:replace-->",
+                "<p><!-- <div data-frosh-boundary=\"0\"><div data-frosh-boundary=\"1\"> --></p>",
+                "<b>done</b><div><div>fallback</div></div><!--/frosh-partial-->",
+            );
+            if partial != expected {
+                return Err(format!("expected {expected}, got {partial}"));
             }
             Ok(())
         }

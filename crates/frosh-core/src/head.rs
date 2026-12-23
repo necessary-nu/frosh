@@ -207,6 +207,12 @@ fn find_head_place(page: &str) -> HeadPlace {
     place
 }
 
+/// What is inside the page's `<head>`, which is nothing if it has none.
+// [spec:frosh:req:ssr.html-scanning]
+pub fn head_content(page: &str) -> &str {
+    &page[find_head_place(page).inner]
+}
+
 // [spec:frosh:req:ssr.head-dedup]
 pub fn inject_head_into_document(html: String) -> String {
     let Some((page, collected)) = take_head_templates(&html) else {

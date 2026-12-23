@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use dioxus::prelude::Element;
 use frosh_core::head::{
-    deduplicate_head_elements, extract_head_templates, inject_head_into_document,
+    deduplicate_head_elements, extract_head_templates, head_content, inject_head_into_document,
     split_head_elements,
 };
 use frosh_core::html_scan::{ShellEnds, Token, Tokens, shell_ends};
@@ -97,24 +97,23 @@ fn append_vary_partial(headers: &mut HeaderMap) {
     }
 }
 
-fn extract_usize_attrs(html: &str, needle: &str) -> HashSet<usize> {
-    let mut ids = HashSet::new();
-    let mut pos = 0;
-    while let Some(rel) = html[pos..].find(needle) {
-        let start = pos + rel + needle.len();
-        if let Some(end) = html[start..].find('"')
-            && let Ok(id) = html[start..start + end].parse::<usize>()
-        {
-            ids.insert(id);
-        }
-        pos = start;
-    }
-    ids
-}
-
+// [spec:frosh:req:ssr.html-scanning]
 pub(crate) fn filter_state_to_html(html: &str, state: &FroshPageState) -> FroshPageState {
-    let active_ids = extract_usize_attrs(html, "data-frosh-id=\"");
-    let active_js_ids = extract_usize_attrs(html, "data-frosh-js-id=\"");
+    let mut active_ids = HashSet::new();
+    let mut active_js_ids = HashSet::new();
+    for token in Tokens::new(html) {
+        let Token::Open(tag) = token else {
+            continue;
+        };
+        for attr in tag.attrs() {
+            let ids = match attr.name {
+                "data-frosh-id" => &mut active_ids,
+                "data-frosh-js-id" => &mut active_js_ids,
+                _ => continue,
+            };
+            ids.extend(attr.value.parse::<usize>());
+        }
+    }
 
     let islands: Vec<_> = state
         .islands
@@ -209,11 +208,7 @@ pub(crate) struct ComposedPage {
 /// `<Head>` replaces it, so nothing in the finished document still tells.
 // [spec:frosh:req:partials.swap-modes-and-head+3]
 fn find_shell_title(document: &str) -> Option<String> {
-    let head = document
-        .find("<head")
-        .zip(document.find("</head>"))
-        .and_then(|(start, end)| document.get(start..end))?;
-    let (shell_head, _) = extract_head_templates(head);
+    let (shell_head, _) = extract_head_templates(head_content(document));
     split_head_elements(&shell_head)
         .into_iter()
         .find(|element| element.dedup_key.as_deref() == Some("title"))
@@ -1087,6 +1082,101 @@ mod tests {
                 || !framed.ends_with("</script></BODY><!-- </body> --></html>")
             {
                 return Err(format!("the shell's own tags were not used: {framed}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    // [spec:frosh:req:ssr.html-scanning/test]
+    #[tokio::test]
+    async fn shell_title_comes_from_the_real_head() -> Result<(), String> {
+        const SHELLS: [(&str, &str); 4] = [
+            ("<HEAD><title>Shell</title></HEAD><body>", "Shell"),
+            ("<head><title>Shell</title><body>", "Shell"),
+            (
+                "<head><!-- </head> --><title>Shell</title></head><body>",
+                "Shell",
+            ),
+            ("<body><header>H</header><title>No</title></head>", ""),
+        ];
+
+        struct Report {
+            pages: Vec<(&'static str, String)>,
+        }
+
+        async fn produce() -> Report {
+            let mut manifest = crate::AssetManifest::default();
+            manifest.insert("/_frosh/runtime.js", "rt1");
+            let mut pages = Vec::new();
+            for (shell, title) in SHELLS {
+                let client = App::<()>::new()
+                    .asset_manifest(manifest.clone())
+                    .app_wrapper(move |inner| format!("<html>{shell}{inner}</body></html>"))
+                    .get("/", |ctx| async move {
+                        ctx.render(rsx! {
+                            frosh_core::Head { title { "Page" } }
+                            nav { "f-client-nav": "true" }
+                        })
+                    })
+                    .test_client();
+                let body = client.get("/").send().await.0.into_body();
+                pages.push((title, body.into_string().await.unwrap()));
+            }
+            Report { pages }
+        }
+
+        fn assert_report(Report { pages }: Report) -> Result<(), String> {
+            for (title, page) in pages {
+                let global = format!(
+                    r#"window.__froshShellTitle="\u003ctitle\u003e{title}\u003c/title\u003e""#
+                );
+                if !page.contains(&global) {
+                    return Err(format!("expected {global} in {page}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    // [spec:frosh:req:ssr.html-scanning/test]
+    #[tokio::test]
+    async fn text_naming_an_island_id_sends_no_props() -> Result<(), String> {
+        struct Report {
+            partial: String,
+        }
+
+        async fn produce() -> Report {
+            let client = App::<()>::new()
+                .get("/", |ctx| async move {
+                    ctx.render(rsx! {
+                        frosh_core::JsIsland {
+                            module: "Outside",
+                            props: frosh_core::serde_json::json!({ "own": "outside" }),
+                        }
+                        frosh_core::Partial { name: "main",
+                            p { dangerous_inner_html: "set data-frosh-js-id=\"0\" on it" }
+                            frosh_core::JsIsland {
+                                module: "Inside",
+                                props: frosh_core::serde_json::json!({ "own": "inside" }),
+                            }
+                        }
+                    })
+                })
+                .test_client();
+            let request = client.get("/").header("Frosh-Partial", "true");
+            let body = request.send().await.0.into_body();
+            Report {
+                partial: body.into_string().await.unwrap(),
+            }
+        }
+
+        fn assert_report(Report { partial }: Report) -> Result<(), String> {
+            if !partial.contains(r#""own":"inside""#) || partial.contains(r#""own":"outside""#) {
+                return Err(format!("only the region's island belongs here: {partial}"));
             }
             Ok(())
         }

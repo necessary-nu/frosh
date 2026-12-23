@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-23T17:27:30.855143Z
+last_sync_at 2026-12-23T17:45:07.41646Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -274,6 +274,8 @@ assertions (
     {id app.middleware-and-request-clones, kind @complete, author "brendan@necessary.nu", at 2026-12-21T19:54:29.057458Z}
     {id app.no-fallback-body-buffer, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:02:22.344247Z}
     {id assets.disk-hash-cache, kind @complete, author "brendan@necessary.nu", at 2026-12-21T16:55:56.641504Z}
+    {id assets.hashed-filename-cache, kind @doing, author "brendan@necessary.nu", at 2026-12-23T17:45:00.059572Z}
+    {id assets.mime-types, kind @complete, author "brendan@necessary.nu", at 2026-12-23T17:43:10.772867Z}
     {id assets.shared-manifest-boot, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:04:36.674852Z}
     {id assets.static-fallthrough, kind @complete, author "brendan@necessary.nu", at 2026-12-23T17:37:20.378552Z}
     {id assets.static-nosniff-header, kind @complete, author "brendan@necessary.nu", at 2026-12-22T01:25:31.649276Z}
@@ -413,7 +415,7 @@ impl_evidence (
         {impl_name main, rule frosh:req:assets.static-serving}
     ), rule_versions_seen (
         {id frosh:req:assets.single-binary-embed, version 0}
-        {id frosh:req:assets.static-serving, version 0}
+        {id frosh:req:assets.static-serving, version 1}
     )}
     {id cli.build, covered_rules (
         frosh:req:cli.dual-target-build

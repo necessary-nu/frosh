@@ -13,7 +13,7 @@ let app = App::<AppState>::new()
 
 A file at `static/images/logo.svg` is served at `/images/logo.svg` with:
 
-- Automatic `Content-Type` detection (`html`, `css`, `js`, `wasm`, `svg`, `png`, `jpg`, `webp`, `avif`, `woff2`, etc.)
+- A `Content-Type` from the file's extension, covering common web, image, audio, video, font and document types. A file with any other extension is sent as `application/octet-stream`, and since responses carry `X-Content-Type-Options: nosniff`, browsers do not guess a better type
 - Strong `ETag` headers and `If-None-Match` → `304 Not Modified`
 - Immutable cache headers (`Cache-Control: public, max-age=31536000, immutable`) when requested with a matching `__frosh=<hash>` query parameter or content-hashed filename
 - A directory's `index.html` at the directory's path (`static/talk/index.html` at `/talk`), as in Fresh

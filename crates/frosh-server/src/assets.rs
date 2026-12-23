@@ -73,11 +73,30 @@ pub fn mime_from_path(path: &str) -> &'static str {
         Some("avif") => "image/avif",
         Some("gif") => "image/gif",
         Some("ico") => "image/x-icon",
+        Some("mp4" | "m4v") => "video/mp4",
+        Some("webm") => "video/webm",
+        Some("mov") => "video/quicktime",
+        Some("ogv") => "video/ogg",
+        Some("mp3") => "audio/mpeg",
+        Some("m4a") => "audio/mp4",
+        Some("aac") => "audio/aac",
+        Some("wav") => "audio/wav",
+        Some("ogg" | "oga" | "opus") => "audio/ogg",
+        Some("flac") => "audio/flac",
+        Some("vtt") => "text/vtt; charset=utf-8",
         Some("woff2") => "font/woff2",
         Some("woff") => "font/woff",
+        Some("ttf") => "font/ttf",
+        Some("otf") => "font/otf",
+        Some("eot") => "application/vnd.ms-fontobject",
+        Some("pdf") => "application/pdf",
+        Some("webmanifest") => "application/manifest+json",
         Some("txt") => "text/plain; charset=utf-8",
+        Some("csv") => "text/csv; charset=utf-8",
         Some("md" | "markdown") => "text/markdown; charset=utf-8",
         Some("xml") => "application/xml; charset=utf-8",
+        Some("rss") => "application/rss+xml; charset=utf-8",
+        Some("atom") => "application/atom+xml; charset=utf-8",
         _ => "application/octet-stream",
     }
 }
@@ -1086,6 +1105,68 @@ mod tests {
         r3.assert_text(&v2).await;
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn media_fonts_and_documents_keep_their_type() -> Result<(), String> {
+        struct Report {
+            served: Vec<(&'static str, &'static str, String)>,
+        }
+
+        async fn produce() -> Report {
+            let expected = [
+                ("clip.mp4", "video/mp4"),
+                ("clip.webm", "video/webm"),
+                ("clip.mov", "video/quicktime"),
+                ("clip.ogv", "video/ogg"),
+                ("song.mp3", "audio/mpeg"),
+                ("song.m4a", "audio/mp4"),
+                ("song.wav", "audio/wav"),
+                ("song.ogg", "audio/ogg"),
+                ("song.flac", "audio/flac"),
+                ("captions.vtt", "text/vtt; charset=utf-8"),
+                ("font.ttf", "font/ttf"),
+                ("font.otf", "font/otf"),
+                ("font.eot", "application/vnd.ms-fontobject"),
+                ("paper.PDF", "application/pdf"),
+                ("table.csv", "text/csv; charset=utf-8"),
+                ("site.webmanifest", "application/manifest+json"),
+                ("feed.rss", "application/rss+xml; charset=utf-8"),
+                ("feed.atom", "application/atom+xml; charset=utf-8"),
+                ("data.unknown", "application/octet-stream"),
+            ];
+            let dir = temp_dir("mime");
+            let mut embedded = EmbeddedAssets::default();
+            for (name, _) in expected {
+                fs::write(dir.join(name), "content").unwrap();
+                embedded = embedded.insert(name, b"content");
+            }
+            let disk = App::<()>::new().with(static_files(&dir)).test_client();
+            let embedded = App::<()>::new()
+                .with(static_files_embedded(embedded))
+                .test_client();
+            let mut served = Vec::new();
+            for client in [&disk, &embedded] {
+                for (name, content_type) in expected {
+                    let res = client.get(format!("/{name}")).send().await.0;
+                    let actual = res.content_type().unwrap_or_default().to_owned();
+                    served.push((name, content_type, actual));
+                }
+            }
+            let _ = fs::remove_dir_all(&dir);
+            Report { served }
+        }
+
+        fn assert_report(Report { served }: Report) -> Result<(), String> {
+            for (name, expected, actual) in served {
+                if actual != expected {
+                    return Err(format!("{name} must be {expected}, got {actual}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
     }
 
     #[test]

@@ -2378,12 +2378,27 @@ children (
                 id assets.mime-types
                 title "Serve common media, font and document types with their MIME type"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-23T16:57:58.786506Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Low severity.\ncrates/frosh-server/src/assets.rs mime_from_path knows no .mp4, .webm, .mp3, .pdf, .ttf, .otf or .webmanifest. They go out as application/octet-stream together with nosniff, so browsers may download a file they should show or play."
+                    }
+
+                    {
+                        at 2026-12-23T17:42:31.966205Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-23T17:43:10.772867Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }
@@ -2398,6 +2413,13 @@ children (
                         author "brendan@necessary.nu"
                         kind @note
                         text "Low severity.\ndocs/concepts/static-files-and-assets.md promises `immutable` for a matching __frosh query or a content-hashed filename. Only the query works: frosh build output such as /_frosh/app.<hash>.js is served without Cache-Control and revalidated on every load. Recognise hashed names from the build manifest rather than by guessing from the filename."
+                    }
+
+                    {
+                        at 2026-12-23T17:45:00.059572Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
                     }
                 )
             }

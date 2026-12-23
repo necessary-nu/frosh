@@ -16,6 +16,7 @@ use crate::context::{
     Middleware,
 };
 use crate::dispatch::{Dispatcher, Fallthrough, OwnRoutes, PathOwner, RouteProbe};
+use crate::error::ErrorPages;
 use crate::fingerprint::AssetManifest;
 use crate::fs_routes::{FsRouter, FsRouterEndpoint, MatchedParams};
 use crate::info::ConnectionInfo;
@@ -25,6 +26,7 @@ use crate::route_name::RouteName;
 use crate::security::{CspNonce, CsrfToken, LazyCspNonce, answer_cors_error};
 use crate::ssr::{ClientBootConfig, PreparedClientBoot};
 
+#[derive(Clone)]
 pub(crate) struct RequestHeadSnap {
     method: Method,
     uri: Uri,
@@ -53,6 +55,7 @@ impl RequestHeadSnap {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct RenderExtensionsSnap {
     assets: Option<AssetManifest>,
     shared_boot: Option<Arc<PreparedClientBoot>>,
@@ -210,8 +213,8 @@ struct AppEndpoint<S> {
     rsx_layouts: RsxLayoutChain<S>,
     assets: AssetManifest,
     client_boot: Option<Arc<PreparedClientBoot>>,
-    on_error: Option<Arc<dyn ErrorHandler<S>>>,
-    not_found: Option<Arc<dyn Handler<S>>>,
+    error_pages: Option<Arc<ErrorPages<S>>>,
+    answers_unmatched: bool,
 }
 
 struct MultiFsRouterEndpoint<S> {
@@ -232,30 +235,16 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for MultiFsRouterEndpoint<S> {
     }
 }
 
-impl<S: Clone + Send + Sync + 'static> AppEndpoint<S> {
-    fn build_error_request(&self, snap: RequestHeadSnap) -> Request {
-        let mut req = snap.into_request();
-        if !self.assets.is_empty() {
-            req.extensions_mut().insert(self.assets.clone());
-        }
-        if let Some(ref boot) = self.client_boot {
-            req.extensions_mut().insert(Arc::clone(boot));
-        }
-        req
-    }
-}
-
 impl<S: Clone + Send + Sync + 'static> Endpoint for AppEndpoint<S> {
     type Output = Response;
 
-    // [spec:frosh:req:app.error-and-not-found]
     // [spec:frosh:req:app.trust-proxy+2]
     async fn call(&self, mut req: Request) -> poem::Result<Self::Output> {
         if req.extensions().get::<RouteProbe>().is_some() {
             return Ok(PathOwner::Mount.answer());
         }
         normalize_uri(req.uri_mut());
-        if self.not_found.is_some() {
+        if self.answers_unmatched {
             Fallthrough::yield_to_not_found(&mut req);
         }
         if !self.assets.is_empty() {
@@ -269,78 +258,22 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for AppEndpoint<S> {
             _ => ConnectionInfo::from_request(&req, self.trust_proxy),
         };
         req.extensions_mut().insert(OuterConnection(info.clone()));
-        let fallback_snap = if self.on_error.is_some() || self.not_found.is_some() {
-            let slot = ErrorStateSlot(Arc::new(std::sync::Mutex::new(None)));
-            req.extensions_mut().insert(slot.clone());
-            Some((slot, RequestHeadSnap::capture(&req), info.clone()))
-        } else {
-            None
-        };
+        // A mounted app may share the outer app's state type, but not its state.
+        req.extensions_mut().remove::<ErrorStateSlot<S>>();
 
-        let next = Next::new(Arc::clone(&self.middlewares), Arc::clone(&self.terminal));
-        match next
-            .run(
-                req,
-                self.initial_state.clone(),
-                info,
-                self.layouts.clone(),
-                self.rsx_layouts.clone(),
-            )
-            .await
-        {
-            Ok(resp) => Ok(resp),
-            Err(err) => {
-                let Some((state_slot, snap, fallback_info)) = fallback_snap else {
-                    return Err(err);
-                };
-                let latest_state = state_slot
-                    .latest()
-                    .unwrap_or_else(|| self.initial_state.clone());
-                if err.is::<poem::error::NotFoundError>()
-                    && let Some(nf) = &self.not_found
-                {
-                    let nf_req = self.build_error_request(snap);
-                    let ctx = Context::new_with_rsx(
-                        nf_req,
-                        latest_state.clone(),
-                        fallback_info.clone(),
-                        self.layouts.clone(),
-                        self.rsx_layouts.clone(),
-                    );
-                    match nf.call(ctx).await {
-                        Ok(resp) => return Ok(resp),
-                        Err(nf_err) => {
-                            if let Some(eh) = &self.on_error {
-                                let err_req = Request::builder().finish();
-                                let ctx = Context::new_with_rsx(
-                                    err_req,
-                                    latest_state,
-                                    fallback_info,
-                                    self.layouts.clone(),
-                                    self.rsx_layouts.clone(),
-                                );
-                                return eh.call(ctx, nf_err).await;
-                            }
-                            return Err(nf_err);
-                        }
-                    }
-                }
-
-                if let Some(eh) = &self.on_error {
-                    let err_req = self.build_error_request(snap);
-                    let ctx = Context::new_with_rsx(
-                        err_req,
-                        latest_state,
-                        fallback_info,
-                        self.layouts.clone(),
-                        self.rsx_layouts.clone(),
-                    );
-                    eh.call(ctx, err).await
-                } else {
-                    Err(err)
-                }
-            }
-        }
+        Next::new(
+            Arc::clone(&self.middlewares),
+            Arc::clone(&self.terminal),
+            self.error_pages.clone(),
+        )
+        .run(
+            req,
+            self.initial_state.clone(),
+            info,
+            self.layouts.clone(),
+            self.rsx_layouts.clone(),
+        )
+        .await
     }
 }
 
@@ -475,7 +408,7 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
         self
     }
 
-    // [spec:frosh:req:app.error-and-not-found]
+    // [spec:frosh:req:app.error-and-not-found+1]
     pub fn on_error<F, Fut, R, M>(mut self, handler: F) -> Self
     where
         F: Fn(Context<S>, poem::Error) -> Fut + Send + Sync + 'static,
@@ -667,6 +600,8 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
     // A mounted sub-app is never compressed on its own: the outer app's
     // middlewares may still read or rewrite its response bodies.
     fn into_uncompressed_endpoint(self) -> BoxEndpoint<'static> {
+        let answers_unmatched = self.not_found.is_some();
+        let error_pages = ErrorPages::new(self.not_found, self.on_error);
         let has_registered = !self.routes.is_empty() || !self.mounts.is_empty();
 
         let mut inner = Route::new();
@@ -690,6 +625,7 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
             Dispatcher {
                 registered: inner.boxed(),
                 fs_routers,
+                error_pages: error_pages.clone(),
             }
             .boxed()
         } else {
@@ -720,8 +656,8 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
             rsx_layouts: self.rsx_layouts,
             assets: self.assets,
             client_boot,
-            on_error: self.on_error,
-            not_found: self.not_found,
+            error_pages,
+            answers_unmatched,
         }
         .boxed()
     }

@@ -69,10 +69,17 @@ impl<S: Clone + Send + Sync + 'static> Middleware<S> for MiddlewareGroup<S> {
         let layers = Arc::clone(&self.layers);
         Box::pin(async move {
             let (req, state, info, layouts, rsx_layouts, outer_next) = ctx.into_parts();
+            let error_pages = outer_next
+                .as_ref()
+                .and_then(|next| next.error_pages.clone());
             let tail = GroupOuterTail {
                 outer_next: std::sync::Mutex::new(outer_next),
             };
-            let next = crate::chain::Next::new(layers, Arc::new(poem::EndpointExt::boxed(tail)));
+            let next = crate::chain::Next::new(
+                layers,
+                Arc::new(poem::EndpointExt::boxed(tail)),
+                error_pages,
+            );
             next.run(req, state, info, layouts, rsx_layouts).await
         })
     }

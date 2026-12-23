@@ -78,11 +78,15 @@
 > file route of the outer app. The outer app's file route MUST see the
 > outer app's path, state, layouts and asset manifest.
 
-> [spec:frosh:req:app.error-and-not-found]
+> [spec:frosh:req:app.error-and-not-found+1]
 > `App::on_error` MUST intercept errors raised by handlers and middleware
 > and `App::not_found` MUST intercept unmatched paths, invoking the
 > configured handlers before falling back to a default HTTP status
-> response.
+> response. Like a route's `_error` handler, they MUST run at the point
+> where the error leaves the middleware chain, with the request and state
+> that reached it, so that their response passes back through the
+> middleware outside that point. An error they raise themselves MUST go
+> to the outer app's handlers, if any, and MUST NOT come back to them.
 
 > [spec:frosh:sem:app.layout-hooks]
 > Programmatic `App::app_wrapper` and `App::layout` hooks wrap rendered

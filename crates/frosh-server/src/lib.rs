@@ -326,7 +326,7 @@ mod tests {
         res.assert_text("<root-app>root-body</root-app>").await;
     }
 
-    // [spec:frosh:req:app.error-and-not-found/test]
+    // [spec:frosh:req:app.error-and-not-found+1/test]
     #[tokio::test]
     async fn error_and_not_found_hooks_intercept_failures() {
         let client = App::<()>::new()

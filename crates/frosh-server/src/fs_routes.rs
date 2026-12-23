@@ -8,14 +8,13 @@ use poem::endpoint::BoxEndpoint;
 use poem::http::Method;
 use poem::{Body, Endpoint, EndpointExt, Request, Response};
 
-use crate::app::{RenderExtensionsSnap, RequestHeadSnap};
-use crate::chain::{ErrorStateSlot, Next, RequestEnvelope};
+use crate::chain::{Next, RequestEnvelope};
 use crate::context::{
     Context, ErrorHandler, FnErrorHandler, FnHandler, Handler, IntoRouteResult, PageRenderer,
     RouteResult,
 };
 use crate::dispatch::{PathOwner, RouteProbe};
-use crate::error::{HttpError, MethodNotAllowedError};
+use crate::error::{ErrorPages, HttpError, MethodNotAllowedError};
 use crate::layout::{LayoutChain, RouteConfig, RsxLayoutChain};
 use crate::layout_export::LayoutExport;
 use crate::middleware_list::{IntoMiddlewareStack, SharedMiddleware};
@@ -530,6 +529,7 @@ impl<S: Clone + Send + Sync + 'static> FsRouter<S> {
             }
             let (min_segments, max_segments) = segment_bounds(&route.segments);
             let middlewares = Arc::from(route.middlewares.clone());
+            let error_pages = ErrorPages::new(None, route.error_handler.clone());
             let leaf = Arc::new(
                 FsRouteLeaf {
                     route: Arc::clone(&route),
@@ -539,6 +539,7 @@ impl<S: Clone + Send + Sync + 'static> FsRouter<S> {
             compiled.push(CompiledFsRoute {
                 route,
                 middlewares,
+                error_pages,
                 leaf,
                 min_segments,
                 max_segments,
@@ -556,6 +557,7 @@ impl<S: Clone + Send + Sync + 'static> FsRouter<S> {
 struct CompiledFsRoute<S> {
     route: Arc<FsRoute<S>>,
     middlewares: Arc<[SharedMiddleware<S>]>,
+    error_pages: Option<Arc<ErrorPages<S>>>,
     leaf: Arc<BoxEndpoint<'static>>,
     min_segments: usize,
     max_segments: Option<usize>,
@@ -692,68 +694,13 @@ impl<S: Clone + Send + Sync + 'static> FsRouterEndpoint<S> {
         let merged_rsx_layouts = rsx_layouts.extend(&route.rsx_layouts);
         req.extensions_mut().insert(MatchedParams(Arc::new(params)));
 
-        let error_snap = if route.error_handler.is_some() {
-            let slot = req
-                .extensions()
-                .get::<ErrorStateSlot<S>>()
-                .cloned()
-                .unwrap_or_else(|| {
-                    let slot = ErrorStateSlot(Arc::new(std::sync::Mutex::new(None)));
-                    req.extensions_mut().insert(slot.clone());
-                    slot
-                });
-            Some((
-                slot,
-                RequestHeadSnap::capture(&req),
-                RenderExtensionsSnap::capture(&req),
-                state.clone(),
-                info.clone(),
-                merged_layouts.clone(),
-                merged_rsx_layouts.clone(),
-            ))
-        } else {
-            None
-        };
-
-        let next = Next::new(
+        Next::new(
             Arc::clone(&compiled.middlewares),
             Arc::clone(&compiled.leaf),
-        );
-        match next
-            .run(req, state, info, merged_layouts, merged_rsx_layouts)
-            .await
-        {
-            Ok(resp) => Ok(resp),
-            Err(err) => {
-                if let (
-                    Some(eh),
-                    Some((
-                        state_slot,
-                        head_snap,
-                        ext_snap,
-                        fallback_state,
-                        fallback_info,
-                        fallback_layouts,
-                        fallback_rsx_layouts,
-                    )),
-                ) = (&route.error_handler, error_snap)
-                {
-                    let mut err_req = head_snap.into_request();
-                    ext_snap.apply_to(&mut err_req);
-                    let latest_state = state_slot.latest().unwrap_or(fallback_state);
-                    let ctx = Context::new_with_rsx(
-                        err_req,
-                        latest_state,
-                        fallback_info,
-                        fallback_layouts,
-                        fallback_rsx_layouts,
-                    );
-                    eh.call(ctx, err).await
-                } else {
-                    Err(err)
-                }
-            }
-        }
+            compiled.error_pages.clone(),
+        )
+        .run(req, state, info, merged_layouts, merged_rsx_layouts)
+        .await
     }
 }
 

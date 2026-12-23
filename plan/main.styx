@@ -237,12 +237,27 @@ children (
                 id app.error-pages-in-chain
                 title "Run not_found and on_error inside the middleware chain"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-23T16:57:57.729067Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Medium severity.\ncrates/frosh-server/src/app.rs AppEndpoint::call runs the not_found and on_error handlers after the middleware chain has returned, so their pages lack the CSP header, the CORS headers, and anything else middleware adds. Reproduced: an app with csp(..) sends no policy on its 404 page. Rule: app.error-and-not-found."
+                    }
+
+                    {
+                        at 2026-12-23T17:59:43.319673Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-23T18:02:08.478107Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

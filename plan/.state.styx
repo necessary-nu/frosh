@@ -12,7 +12,7 @@ rule_versions (
     {id frosh:def:ssr.head-component, version 0}
     {id frosh:def:ssr.http-errors, version 0}
     {id frosh:req:app.base-path, version 0}
-    {id frosh:req:app.error-and-not-found, version 0}
+    {id frosh:req:app.error-and-not-found, version 1}
     {id frosh:req:app.method-routing, version 0}
     {id frosh:req:app.middleware-chain, version 0}
     {id frosh:req:app.mount-app, version 0}
@@ -324,6 +324,7 @@ derived_priorities (
 
 assertions (
     {id app.compression-tuning, kind @complete, author "brendan@necessary.nu", at 2026-12-21T16:54:20.828635Z}
+    {id app.error-pages-in-chain, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:02:08.478107Z}
     {id app.lazy-error-fallback, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:04:48.624423Z}
     {id app.middleware-and-request-clones, kind @complete, author "brendan@necessary.nu", at 2026-12-21T19:54:29.057458Z}
     {id app.mounted-trust-proxy, kind @complete, author "brendan@necessary.nu", at 2026-12-23T17:59:21.958332Z}

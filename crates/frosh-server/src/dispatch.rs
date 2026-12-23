@@ -4,7 +4,8 @@ use poem::endpoint::BoxEndpoint;
 use poem::http::{Extensions, Uri};
 use poem::{Endpoint, EndpointExt, PathPattern, Request, Response};
 
-use crate::chain::{ErrorStateSlot, RequestEnvelope};
+use crate::chain::{ErrorStateSlot, Next, RequestEnvelope};
+use crate::error::ErrorPages;
 use crate::fingerprint::AssetManifest;
 use crate::fs_routes::{FsRouterEndpoint, RouteMatch};
 use crate::ssr::PreparedClientBoot;
@@ -37,6 +38,7 @@ impl PathOwner {
 pub(crate) struct Dispatcher<S> {
     pub(crate) registered: BoxEndpoint<'static>,
     pub(crate) fs_routers: Vec<Arc<FsRouterEndpoint<S>>>,
+    pub(crate) error_pages: Option<Arc<ErrorPages<S>>>,
 }
 
 impl<S: Clone + Send + Sync + 'static> Endpoint for Dispatcher<S> {
@@ -60,7 +62,8 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for Dispatcher<S> {
             None => router.serve(req, matched).await,
             Some(PathOwner::Route) => self.registered.call(req).await,
             Some(PathOwner::Mount) => {
-                let fallthrough = Fallthrough::new(&mut req, Arc::clone(router), matched)?;
+                let pages = self.error_pages.clone();
+                let fallthrough = Fallthrough::new(&mut req, Arc::clone(router), matched, pages)?;
                 req.extensions_mut().insert(fallthrough);
                 self.registered.call(req).await
             }
@@ -87,11 +90,12 @@ impl Fallthrough {
         req: &mut Request,
         router: Arc<FsRouterEndpoint<S>>,
         matched: RouteMatch,
+        error_pages: Option<Arc<ErrorPages<S>>>,
     ) -> poem::Result<Self> {
         Ok(Self {
             path_segments: segment_count(req.uri().path()),
             static_segments: router.static_prefix_len(&matched),
-            route: Arc::new(OuterFileRoute::detach(req, router, matched)?.boxed()),
+            route: Arc::new(OuterFileRoute::detach(req, router, matched, error_pages)?.boxed()),
         })
     }
 
@@ -109,10 +113,24 @@ impl Fallthrough {
     }
 }
 
-/// A matched file route together with what a mounted app replaces on the request.
-struct OuterFileRoute<S> {
+struct MatchedRoute<S> {
     router: Arc<FsRouterEndpoint<S>>,
     matched: RouteMatch,
+}
+
+impl<S: Clone + Send + Sync + 'static> Endpoint for MatchedRoute<S> {
+    type Output = Response;
+
+    async fn call(&self, req: Request) -> poem::Result<Self::Output> {
+        self.router.serve(req, self.matched.clone()).await
+    }
+}
+
+/// A matched file route together with what a mounted app replaces on the request,
+/// and with its own app's error pages, which come before the mounted app's.
+struct OuterFileRoute<S> {
+    route: Arc<BoxEndpoint<'static>>,
+    error_pages: Option<Arc<ErrorPages<S>>>,
     uri: Uri,
     mounted_at: Option<PathPattern>,
     envelope: RequestEnvelope<S>,
@@ -126,10 +144,11 @@ impl<S: Clone + Send + Sync + 'static> OuterFileRoute<S> {
         req: &mut Request,
         router: Arc<FsRouterEndpoint<S>>,
         matched: RouteMatch,
+        error_pages: Option<Arc<ErrorPages<S>>>,
     ) -> poem::Result<Self> {
         Ok(Self {
-            router,
-            matched,
+            route: Arc::new(MatchedRoute { router, matched }.boxed()),
+            error_pages,
             uri: req.uri().clone(),
             mounted_at: req.extensions().get().cloned(),
             envelope: RequestEnvelope::take(req)?,
@@ -153,12 +172,23 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for OuterFileRoute<S> {
     async fn call(&self, mut req: Request) -> poem::Result<Self::Output> {
         *req.uri_mut() = self.uri.clone();
         let extensions = req.extensions_mut();
-        extensions.insert(self.envelope.clone());
         restore(extensions, &self.mounted_at);
         restore(extensions, &self.state_slot);
         restore(extensions, &self.assets);
         restore(extensions, &self.client_boot);
-        self.router.serve(req, self.matched.clone()).await
+        let RequestEnvelope {
+            state,
+            info,
+            layouts,
+            rsx_layouts,
+        } = self.envelope.clone();
+        Next::new(
+            Arc::from([]),
+            Arc::clone(&self.route),
+            self.error_pages.clone(),
+        )
+        .run(req, state, info, layouts, rsx_layouts)
+        .await
     }
 }
 

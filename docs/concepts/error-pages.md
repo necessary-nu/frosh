@@ -78,6 +78,14 @@ let app = App::<AppState>::new()
     });
 ```
 
+A file route's error goes to its nearest `_error.rs` first. If there is none, or if it returns an error itself, the error goes on to the app's `.on_error(...)`. A mounted app's errors go to that app's handlers, then to the outer app's.
+
+## Error Pages and Middleware
+
+An error handler runs where the error leaves the middleware chain, so its page passes back through the middleware outside that point like any other response. It carries the CSP, CORS and other headers they add, and `ctx.csp_nonce()` and `ctx.state()` return what they set.
+
+For a middleware this means that `ctx.next().await` returns the finished error page as `Ok(response)`, with the error's status, when a handler answers it. It returns `Err` only when no handler inside its app or route answers the error.
+
 ## Method Not Allowed (`405`)
 
 When a path matches a route that does not implement the requested HTTP method, Frosh automatically returns `405 Method Not Allowed` with an `Allow` header listing the valid methods for that path.

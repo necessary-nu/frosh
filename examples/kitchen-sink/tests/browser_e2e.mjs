@@ -529,6 +529,33 @@ try {
     200,
   );
 
+  // 16. Client navigation swaps a <Partial> that lives in a layout
+  await cdp.send("Page.navigate", { url: `${BASE_URL}/tabs/one` });
+  await cdp.waitFor(
+    `document.querySelector('#tab')?.textContent === "First tab" && document.readyState === "complete"`,
+    "the first tab",
+  );
+  await cdp.eval(`window.__froshNoReload = document.querySelector('nav')`);
+  for (const [tab, text, title] of [
+    ["two", "Second tab", "Tabs"],
+    ["one", "First tab", "Tab one"],
+  ]) {
+    await click(`#tab-${tab}`);
+    await waitForText("#tab", text, `tab ${tab}`);
+    assert.equal(await cdp.eval(`location.pathname`), `/tabs/${tab}`);
+    assert.equal(await cdp.eval(`document.title`), title);
+  }
+  assert.equal(
+    await cdp.eval(`window.__froshNoReload === document.querySelector('nav')`),
+    true,
+    "the layout around the region must stay in place",
+  );
+  assert.equal(
+    await cdp.eval(`document.head.querySelectorAll('link[rel="stylesheet"]').length`),
+    1,
+    "a layout's <Head> must not add its stylesheet again",
+  );
+
   assert.deepEqual(errors, [], `Browser reported errors:\n${errors.join("\n")}`);
 
   // The error checks end here: the pages below name no icon, and Chrome logs the

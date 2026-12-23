@@ -21,6 +21,12 @@
 > and the state of the islands in them. It MUST leave out the slots of
 > islands outside its regions.
 
+> [spec:frosh:req:partials.layout-regions]
+> A `Frosh-Partial` response MUST carry the `<Partial>` regions of the
+> `_app` wrapper and the layouts around a page along with the page's own,
+> rendered as they are for the full page. A `RouteConfig` that skips the
+> wrapper or the layouts MUST leave their regions out.
+
 ## Client Navigation Runtime
 
 > [spec:frosh:req:partials.client-nav]

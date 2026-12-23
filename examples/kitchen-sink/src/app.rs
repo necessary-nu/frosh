@@ -54,6 +54,40 @@ fn build_admin_subapp() -> App<AppState> {
         })
 }
 
+fn build_tabs_subapp() -> App<AppState> {
+    App::<AppState>::new()
+        .rsx_app_wrapper(|_ctx, children| {
+            rsx! {
+                Document { lang: "en",
+                    head { link { rel: "icon", href: "/logo.svg" } }
+                    body { {children} }
+                }
+            }
+        })
+        .rsx_layout(|_ctx, children| {
+            rsx! {
+                Head {
+                    title { "Tabs" }
+                    link { rel: "stylesheet", href: "/styles.css" }
+                }
+                nav { "f-client-nav": "true",
+                    a { id: "tab-one", href: "/tabs/one", "One" }
+                    a { id: "tab-two", href: "/tabs/two", "Two" }
+                }
+                Partial { name: "tab", {children} }
+            }
+        })
+        .page("/one", |_ctx| async {
+            rsx! {
+                Head { title { "Tab one" } }
+                p { id: "tab", "First tab" }
+            }
+        })
+        .page("/two", |_ctx| async {
+            rsx! { p { id: "tab", "Second tab" } }
+        })
+}
+
 // [spec:frosh:req:kitchen-sink.fresh2-parity]
 // [spec:frosh:req:kitchen-sink.browser-e2e]
 pub fn build_kitchen_sink_app(
@@ -114,6 +148,7 @@ pub fn build_kitchen_sink_app(
                 .body(format!("kitchen-sink-err:{}", err.status().as_u16()))
         })
         .mount_app("/admin", build_admin_subapp())
+        .mount_app("/tabs", build_tabs_subapp())
         .fs_routes(crate::routes::build_fs_router())
         .get("/", |ctx| async move {
             let shared = IslandSignal::named("ks_shared", 10i32);
@@ -679,6 +714,36 @@ mod tests {
             }
             if !page.contains("title=\"a > b <img src=/none>\" data-current=\"true\"") {
                 return Err(format!("the link's title was cut: {page}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    // [spec:frosh:req:partials.layout-regions/test]
+    #[tokio::test]
+    async fn tabs_answer_with_their_layout_region() -> Result<(), String> {
+        struct Report {
+            partial: String,
+        }
+
+        async fn produce() -> Report {
+            let client = build_kitchen_sink_app(Path::new("static"), None, None).test_client();
+            let response = client
+                .get("/tabs/two")
+                .header("frosh-partial", "true")
+                .send()
+                .await;
+            Report {
+                partial: response.0.into_body().into_string().await.unwrap(),
+            }
+        }
+
+        fn assert_report(Report { partial }: Report) -> Result<(), String> {
+            let region = r#"<!--frosh-partial:tab:replace--><p id="tab">Second tab</p><!--/frosh-partial-->"#;
+            if !partial.ends_with(region) || partial.contains("<nav") {
+                return Err(format!("expected only the tab region, got {partial}"));
             }
             Ok(())
         }

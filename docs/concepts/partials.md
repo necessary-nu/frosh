@@ -26,6 +26,35 @@ rsx! {
 | `PartialMode::Append` | Appends new server-rendered nodes to the end of the slot |
 | `PartialMode::Prepend` | Prepends new server-rendered nodes to the start of the slot |
 
+### Regions in `_app.rs` and `_layout.rs`
+
+A region can also live in a wrapper or a layout. This is the usual way to give a whole site client navigation, since every page then fills the same region:
+
+```rust
+pub fn layout(_ctx: &Context<AppState>, children: Element) -> Element {
+    rsx! {
+        nav { "f-client-nav": "true",
+            a { href: "/", "Home" }
+            a { href: "/blog", "Blog" }
+        }
+        Partial { name: "main", {children} }
+    }
+}
+```
+
+A partial response holds the outermost regions of the page and its layouts. An endpoint that serves one inner region, such as a "load more" list, would therefore answer with all of `main` when it renders inside this layout. Render it without the layouts:
+
+```rust
+let bare = RouteConfig {
+    skip_app_wrapper: true,
+    skip_inherited_layouts: true,
+};
+ctx.render_with(
+    rsx! { Partial { name: "feed", mode: PartialMode::Append, li { "Next item" } } },
+    RenderOptions::default().route_config(bare),
+)
+```
+
 ## Enabling Client-Side Navigation
 
 Opt into partial navigation on any ancestor element (or individual link/form) using Fresh's attributes:

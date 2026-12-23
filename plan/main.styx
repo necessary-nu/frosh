@@ -2520,12 +2520,22 @@ children (
                 id partials.layout-regions
                 title "Render Partials that live in the app wrapper or a layout"
                 kind @fix
+                implements {
+                    main ([spec:frosh:req:partials.layout-regions])
+                }
                 log (
                     {
                         at 2026-12-23T17:07:02.425137Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "High severity.\ncrates/frosh-server/src/context.rs render_with sends a partial response without the RSX _app and _layout wrappers, so a <Partial> placed in one of them is missing from the response. Navigation changes the URL and never the content. Compose the layouts, then keep the regions."
+                    }
+
+                    {
+                        at 2026-12-23T18:22:20.92304Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
                     }
                 )
             }

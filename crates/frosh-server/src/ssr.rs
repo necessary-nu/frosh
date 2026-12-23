@@ -391,6 +391,7 @@ pub fn render_partial_response(
     html_response(&options, html)
 }
 
+// [spec:frosh:req:partials.layout-regions]
 pub(crate) fn render_partial_html(
     collected: CollectedRender,
     layouts: &LayoutChain,
@@ -411,17 +412,19 @@ pub(crate) fn render_partial_html(
         mut slots,
         ..
     } = collected;
+    html = frosh_core::unwrap_document_element(html);
     finish(&mut html);
     slots.iter_mut().for_each(|slot| finish(&mut slot.html));
     let deduped_head = deduplicate_head_elements(head_elements);
 
-    let regions_html = match parse_partial_regions(&html) {
+    let wrapped = layouts.apply(html, &options.route_config);
+    let regions_html = match parse_partial_regions(&wrapped) {
         Ok(regions) if !regions.is_empty() => regions
             .into_iter()
             .map(|r| r.raw_html)
             .collect::<Vec<_>>()
             .join(""),
-        _ => layouts.apply(html, &options.route_config),
+        _ => wrapped,
     };
 
     let (state, slots) = scope_to_html(&regions_html, state, slots);

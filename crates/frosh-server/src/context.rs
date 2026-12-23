@@ -392,13 +392,14 @@ impl<S: Clone + Send + Sync + 'static> Context<S> {
     }
 
     // [spec:frosh:req:ssr.context-layouts]
+    // [spec:frosh:req:partials.layout-regions]
     pub fn render_with(&self, element: Element, options: RenderOptions) -> Response {
         let options = self.page_options(options);
         let manifest = self.asset_manifest();
+        let composed = self.rsx_layouts.apply(self, element, &options.route_config);
         if self.is_partial() {
-            crate::ssr::render_partial_response(element, &self.layouts, &manifest, options)
+            crate::ssr::render_partial_response(composed, &self.layouts, &manifest, options)
         } else {
-            let composed = self.rsx_layouts.apply(self, element, &options.route_config);
             render_page_with_assets(composed, &self.layouts, &manifest, options)
         }
     }
@@ -437,26 +438,23 @@ impl<S: Clone + Send + Sync + 'static> Context<S> {
 
     // [spec:frosh:req:ssr.streaming-suspense]
     // [spec:frosh:req:ssr.streaming-pipeline]
+    // [spec:frosh:req:partials.layout-regions]
     pub fn render_stream<F>(&self, build_shell: F) -> Response
     where
         F: FnOnce(&SuspenseCollector) -> Element,
     {
         let options = self.page_options(RenderOptions::default());
         let manifest = self.asset_manifest();
-        if self.is_partial() {
-            return render_streamed_partial_response(
-                build_shell,
-                &self.layouts,
-                &manifest,
-                options,
-            );
-        }
         let route_config = options.route_config.clone();
         let build_page = |suspense: &SuspenseCollector| {
             let shell = build_shell(suspense);
             self.rsx_layouts.apply(self, shell, &route_config)
         };
-        render_streaming_response(build_page, &self.layouts, &manifest, options)
+        if self.is_partial() {
+            render_streamed_partial_response(build_page, &self.layouts, &manifest, options)
+        } else {
+            render_streaming_response(build_page, &self.layouts, &manifest, options)
+        }
     }
 
     // [spec:frosh:sem:app.layout-hooks]

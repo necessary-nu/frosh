@@ -228,3 +228,153 @@ impl<S> RsxLayoutChain<S> {
         element
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use dioxus::prelude::*;
+    use frosh_core::{Document, Head, Partial};
+
+    use crate::{App, RenderOptions, RouteConfig};
+
+    // [spec:frosh:req:partials.layout-regions/test]
+    #[tokio::test]
+    async fn partial_requests_render_regions_in_layouts() -> Result<(), String> {
+        struct Report {
+            page: String,
+            streamed: String,
+            opted_out: String,
+            string_layout: String,
+            without_regions: String,
+        }
+
+        async fn partial(app: App<()>, path: &str) -> String {
+            let request = app
+                .test_client()
+                .get(path)
+                .header("Frosh-Partial", "true")
+                .send()
+                .await;
+            request.0.into_body().into_string().await.unwrap()
+        }
+
+        async fn produce() -> Report {
+            let app = || {
+                App::<()>::new()
+                    .rsx_app_wrapper(|_ctx, children| {
+                        rsx! {
+                            Document { lang: "en",
+                                head { title { "Site" } }
+                                body {
+                                    Partial { name: "banner", p { "Banner" } }
+                                    {children}
+                                }
+                            }
+                        }
+                    })
+                    .rsx_layout(|ctx, children| {
+                        let path = ctx.url().path().to_owned();
+                        rsx! {
+                            nav { "Menu" }
+                            Partial { name: "main",
+                                h2 { "{path}" }
+                                {children}
+                            }
+                        }
+                    })
+                    .page("/page", |_ctx| async {
+                        rsx! {
+                            Head { title { "Page" } }
+                            p { "Content" }
+                        }
+                    })
+                    .get("/stream", |ctx| async move {
+                        ctx.render_stream(|suspense| {
+                            suspense.boundary(rsx! { "Loading" }, async {
+                                rsx! { p { "Late" } }
+                            })
+                        })
+                    })
+                    .get("/more", |ctx| async move {
+                        let bare = RouteConfig {
+                            skip_app_wrapper: true,
+                            skip_inherited_layouts: true,
+                        };
+                        ctx.render_with(
+                            rsx! { Partial { name: "feed", li { "More" } } },
+                            RenderOptions::default().route_config(bare),
+                        )
+                    })
+            };
+            let string_layout = App::<()>::new()
+                .layout(|inner| {
+                    format!("<!--frosh-partial:main:replace-->{inner}<!--/frosh-partial-->")
+                })
+                .page("/page", |_ctx| async {
+                    rsx! { p { "Content" } }
+                });
+            let without_regions = App::<()>::new()
+                .rsx_app_wrapper(|_ctx, children| {
+                    rsx! { Document { lang: "en", body { {children} } } }
+                })
+                .page("/page", |_ctx| async {
+                    rsx! { p { "Content" } }
+                });
+            Report {
+                page: partial(app(), "/page").await,
+                streamed: partial(app(), "/stream").await,
+                opted_out: partial(app(), "/more").await,
+                string_layout: partial(string_layout, "/page").await,
+                without_regions: partial(without_regions, "/page").await,
+            }
+        }
+
+        fn assert_report(
+            Report {
+                page,
+                streamed,
+                opted_out,
+                string_layout,
+                without_regions,
+            }: Report,
+        ) -> Result<(), String> {
+            let region = |name: &str, html: &str| {
+                format!("<!--frosh-partial:{name}:replace-->{html}<!--/frosh-partial-->")
+            };
+            let banner = region("banner", "<p>Banner</p>");
+            let main = |html: &str| banner.clone() + &region("main", html);
+            for (label, got, expected) in [
+                (
+                    "page",
+                    page,
+                    "<template data-frosh-head-delta=\"true\"><title>Page</title></template>"
+                        .to_owned()
+                        + &main("<h2>/page</h2><p>Content</p>"),
+                ),
+                (
+                    "streamed page",
+                    streamed,
+                    main("<h2>/stream</h2><p>Late</p>"),
+                ),
+                ("opted out", opted_out, region("feed", "<li>More</li>")),
+                (
+                    "string layout",
+                    string_layout,
+                    region("main", "<p>Content</p>"),
+                ),
+                (
+                    "no regions",
+                    without_regions,
+                    "<!DOCTYPE html><html lang=\"en\"><body><p>Content</p></body></html>"
+                        .to_owned(),
+                ),
+            ] {
+                if got != expected {
+                    return Err(format!("{label}: expected {expected}, got {got}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+}

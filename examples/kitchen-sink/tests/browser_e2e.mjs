@@ -492,6 +492,8 @@ try {
     "island hydration after late client navigation",
   );
 
+  await checkNavigation(cdp, BASE_URL);
+
   // 12. A shell island that cannot hydrate leaves the boundaries' islands alone
   assert.deepEqual(errors, [], `Browser reported errors:\n${errors.join("\n")}`);
   await cdp.send("Page.addScriptToEvaluateOnNewDocument", {
@@ -522,8 +524,6 @@ try {
     })`),
     200,
   );
-
-  await checkNavigation(cdp, BASE_URL);
 
   assert.deepEqual(errors, [], `Browser reported errors:\n${errors.join("\n")}`);
 

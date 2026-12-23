@@ -15,7 +15,7 @@ mod tests {
     use super::client_runtime_js;
 
     #[test]
-    fn served_runtime_holds_client_navigation() -> Result<(), String> {
+    fn served_runtime_holds_what_boot_scripts_import() -> Result<(), String> {
         struct Report {
             script: String,
         }
@@ -27,9 +27,12 @@ mod tests {
         }
 
         fn assert_report(Report { script }: Report) -> Result<(), String> {
-            for export in ["applyPartialResponse", "installClientNav"] {
-                if !script.contains(&format!("export function {export}(")) {
-                    return Err(format!("the runtime lost {export}"));
+            for export in [
+                "export function installClientNav(",
+                "export async function hydrateJsIslands(",
+            ] {
+                if script.matches(export).count() != 1 {
+                    return Err(format!("the runtime needs one `{export}`"));
                 }
             }
             if script.lines().any(|line| line.starts_with("import ")) {

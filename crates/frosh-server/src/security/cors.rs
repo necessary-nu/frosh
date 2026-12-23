@@ -73,9 +73,21 @@ impl CorsConfig {
     }
 }
 
-/// Headers an error carries to [`answer_cors_error`].
+/// Headers an error carries to whatever response answers it.
 #[derive(Clone, Default)]
-struct ErrorHeaders(HeaderMap);
+pub(crate) struct ErrorHeaders(HeaderMap);
+
+impl ErrorHeaders {
+    pub(crate) fn add_to(&self, response: &mut Response) {
+        for (name, value) in &self.0 {
+            if name == header::VARY {
+                response.headers_mut().append(name, value.clone());
+            } else {
+                response.headers_mut().insert(name, value.clone());
+            }
+        }
+    }
+}
 
 struct CorsPolicy {
     any_origin: bool,
@@ -188,17 +200,11 @@ impl<S: Clone + Send + Sync + 'static> Middleware<S> for CorsMiddleware {
 /// Answers an error that `not_found` and `on_error` left alone. A page on an
 /// admitted origin can read its status only with the headers `cors` set aside.
 pub(crate) fn answer_cors_error(err: poem::Error) -> RouteResult {
-    let Some(ErrorHeaders(extra)) = err.data::<ErrorHeaders>().cloned() else {
+    let Some(set_aside) = err.data::<ErrorHeaders>().cloned() else {
         return Err(err);
     };
     let mut response = err.into_response();
-    for (name, value) in &extra {
-        if name == header::VARY {
-            response.headers_mut().append(name, value.clone());
-        } else {
-            response.headers_mut().insert(name, value.clone());
-        }
-    }
+    set_aside.add_to(&mut response);
     Ok(response)
 }
 

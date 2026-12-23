@@ -11,6 +11,7 @@ use crate::chain::ErrorStateSlot;
 use crate::context::{Context, ErrorHandler, Handler, RouteResult};
 use crate::info::ConnectionInfo;
 use crate::layout::{LayoutChain, RsxLayoutChain};
+use crate::security::ErrorHeaders;
 
 // [spec:frosh:def:ssr.http-errors]
 pub struct HttpError {
@@ -282,15 +283,35 @@ impl<S: Clone + Send + Sync + 'static> ErrorPages<S> {
     }
 
     // [spec:frosh:req:app.error-and-not-found+1]
+    // [spec:frosh:req:security.cors+1]
     pub(crate) async fn answer(
         self: Arc<Self>,
         failed: FailedRequest<S>,
-        mut err: poem::Error,
+        err: poem::Error,
     ) -> RouteResult {
         let mark = RaisedByPages(Arc::as_ptr(&self).addr());
         if err.data() == Some(&mark) {
             return Err(err);
         }
+        let cors_headers = err.data::<ErrorHeaders>().cloned();
+        match self.page(failed, err).await {
+            Ok(mut page) => {
+                if let Some(headers) = cors_headers {
+                    headers.add_to(&mut page);
+                }
+                Ok(page)
+            }
+            Err(mut raised) => {
+                raised.set_data(mark);
+                if let Some(headers) = cors_headers {
+                    raised.set_data(headers);
+                }
+                Err(raised)
+            }
+        }
+    }
+
+    async fn page(&self, failed: FailedRequest<S>, mut err: poem::Error) -> RouteResult {
         if let Some(not_found) = &self.not_found
             && err.is::<poem::error::NotFoundError>()
         {
@@ -299,14 +320,10 @@ impl<S: Clone + Send + Sync + 'static> ErrorPages<S> {
                 Err(raised) => err = raised,
             }
         }
-        if let Some(on_error) = &self.on_error {
-            match on_error.call(failed.context(), err).await {
-                Ok(page) => return Ok(page),
-                Err(raised) => err = raised,
-            }
+        match &self.on_error {
+            Some(on_error) => on_error.call(failed.context(), err).await,
+            None => Err(err),
         }
-        err.set_data(mark);
-        Err(err)
     }
 }
 
@@ -681,6 +698,73 @@ mod tests {
                 }
                 if page != format!("<h1>{title}</h1>") {
                     return Err(format!("{label}: got the page {page:?}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    // [spec:frosh:req:security.cors+1/test]
+    #[tokio::test]
+    async fn error_pages_keep_cors_headers_from_inside() -> Result<(), String> {
+        struct Report {
+            answers: Vec<(&'static str, String, HeaderMap)>,
+        }
+
+        async fn produce() -> Report {
+            let partner_only =
+                || cors(CorsConfig::default().allow_origin("https://partner.example"));
+            let api: SharedMiddleware<()> = Arc::new(partner_only());
+            let failing =
+                |_ctx| async { Err::<String, poem::Error>(HttpError::internal("failed").into()) };
+            let rethrowing = FsRoute::new("/rethrown")
+                .get(failing)
+                .with_middlewares(Arc::clone(&api))
+                .with_error_handler(|_ctx, _err| async {
+                    Err::<String, poem::Error>(HttpError::bad_request("raised anew").into())
+                });
+            let client = App::<()>::new()
+                .not_found(|_ctx| async { page(StatusCode::NOT_FOUND, "missing".to_owned()) })
+                .on_error(|_ctx, err| async move { page(err.status(), err.to_string()) })
+                .mount_app("/sub", App::<()>::new().with(partner_only()))
+                .fs_routes(
+                    FsRouter::default()
+                        .route(FsRoute::new("/api").get(failing).with_middlewares(api))
+                        .route(rethrowing),
+                )
+                .test_client();
+            let mut answers = Vec::new();
+            for path in ["/api", "/rethrown", "/sub/missing"] {
+                let request = client
+                    .get(path)
+                    .header(header::ORIGIN, "https://partner.example");
+                let response = request.send().await.0;
+                let headers = response.headers().clone();
+                answers.push((
+                    path,
+                    response.into_body().into_string().await.unwrap(),
+                    headers,
+                ));
+            }
+            Report { answers }
+        }
+
+        fn assert_report(Report { answers }: Report) -> Result<(), String> {
+            for (path, body, headers) in answers {
+                let expected = match path {
+                    "/api" => "failed",
+                    "/rethrown" => "raised anew",
+                    _ => "missing",
+                };
+                if body != expected {
+                    return Err(format!("{path}: expected {expected:?}, got {body:?}"));
+                }
+                if !headers.contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+                    || !headers.contains_key(header::VARY)
+                {
+                    return Err(format!("{path}: the partner cannot read this: {headers:?}"));
                 }
             }
             Ok(())

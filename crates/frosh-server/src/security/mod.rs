@@ -6,8 +6,8 @@ mod form_field;
 mod ip_filter;
 mod trailing_slashes;
 
-pub(crate) use cors::answer_cors_error;
 pub use cors::{CorsConfig, CorsMiddleware, cors};
+pub(crate) use cors::{ErrorHeaders, answer_cors_error};
 pub(crate) use csp::LazyCspNonce;
 pub use csp::{CspConfig, CspMiddleware, CspNonce, csp};
 pub use csrf::{CsrfConfig, CsrfMiddleware, CsrfToken, csrf};

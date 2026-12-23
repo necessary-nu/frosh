@@ -5,7 +5,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
 use dioxus::prelude::*;
-use frosh_core::island::{CollectedRender, IslandIds, collect_islands};
+use frosh_core::island::{CollectedRender, FroshPageState, IslandIds, collect_islands};
 use poem::{Body, Response};
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
@@ -14,8 +14,9 @@ use tokio_stream::wrappers::ReceiverStream;
 use crate::fingerprint::{AssetManifest, with_asset_manifest};
 use crate::layout::LayoutChain;
 use crate::ssr::{
-    PreparedClientBoot, RenderOptions, ScriptTiming, compose_page, html_response, render_element,
-    render_page_fragment, render_page_with_assets, render_partial_html, resolve_client_boot,
+    PreparedClientBoot, RenderOptions, ScriptTiming, compose_page, filter_state_to_html,
+    html_response, render_element, render_page_fragment, render_page_with_assets,
+    render_partial_html, resolve_client_boot,
 };
 
 type BoundaryFuture = Pin<Box<dyn Future<Output = Element> + Send>>;
@@ -52,12 +53,18 @@ impl SuspenseCollector {
         });
         drop(guard);
 
+        let fallback_html = render_element(fallback);
         match self.placeholder {
-            BoundaryPlaceholder::Marker => rsx! {
-                template { "data-frosh-boundary": "{id}" }
-            },
+            BoundaryPlaceholder::Marker => {
+                let end = boundary_end_marker(id);
+                rsx! {
+                    div {
+                        "data-frosh-boundary": "{id}",
+                        dangerous_inner_html: "{fallback_html}{end}",
+                    }
+                }
+            }
             BoundaryPlaceholder::Fallback => {
-                let fallback_html = render_element(fallback);
                 let dom_id = format!("__frosh_s_{id}");
                 rsx! {
                     div {
@@ -131,6 +138,42 @@ impl BoundaryRenders {
     }
 }
 
+fn boundary_end_marker(id: usize) -> String {
+    format!("<template data-frosh-boundary-end=\"{id}\"></template>")
+}
+
+/// Puts a boundary's content in place of each of its placeholders. One that
+/// never resolved keeps its fallback.
+// [spec:frosh:req:ssr.streaming-late-content]
+fn resolve_placeholders(html: &str, id: usize, resolved: Option<&str>) -> String {
+    let start = format!("<div data-frosh-boundary=\"{id}\">");
+    let end = format!("{}</div>", boundary_end_marker(id));
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some((before, placeholder)) = rest.split_once(&start)
+        && let Some((fallback, after)) = placeholder.split_once(&end)
+    {
+        out.push_str(before);
+        match resolved {
+            Some(resolved) => out.push_str(resolved),
+            None => {
+                out.push_str("<div>");
+                out.push_str(fallback);
+                out.push_str("</div>");
+            }
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
+fn extend_state(page: &mut FroshPageState, part: FroshPageState) {
+    page.islands.extend(part.islands);
+    page.js_islands.extend(part.js_islands);
+    page.signals.extend(part.signals);
+}
+
 fn split_before_body_close(mut html: String) -> (String, String) {
     if let Some(pos) = html.rfind("</body>") {
         let tail = html.split_off(pos);
@@ -140,6 +183,7 @@ fn split_before_body_close(mut html: String) -> (String, String) {
     }
 }
 
+// [spec:frosh:req:ssr.streaming-late-content]
 fn format_boundary_chunk(id: usize, resolved_html: &str, csp_nonce: Option<&str>) -> String {
     let nonce_attr = match csp_nonce {
         Some(n) if !n.is_empty() => {
@@ -152,11 +196,16 @@ fn format_boundary_chunk(id: usize, resolved_html: &str, csp_nonce: Option<&str>
         }
         _ => String::new(),
     };
+    // An island that hydrates later copies its slots from their templates, so
+    // the content goes there as well as into the page.
     format!(
         "<template id=\"__frosh_r_{id}\">{resolved_html}</template><script{nonce_attr}>(function(){{\
-         var t=document.getElementById(\"__frosh_r_{id}\"),s=document.getElementById(\"__frosh_s_{id}\");\
-         if(t&&s){{s.querySelectorAll(\"[data-frosh-island],[data-frosh-js-island]\").forEach(function(e){{\
-         if(e.__froshCleanup)e.__froshCleanup();}});s.replaceWith(t.content);t.remove();}}}})();</script>"
+         var t=document.getElementById(\"__frosh_r_{id}\");if(!t)return;\
+         (function swap(r){{r.querySelectorAll(\"#__frosh_s_{id}\").forEach(function(s){{\
+         s.querySelectorAll(\"[data-frosh-island],[data-frosh-js-island]\").forEach(function(e){{\
+         if(e.__froshCleanup)e.__froshCleanup();}});s.replaceWith(t.content.cloneNode(true));}});\
+         r.querySelectorAll(\"template[data-frosh-slot]\").forEach(function(p){{swap(p.content);}});\
+         }})(document);t.remove();}})();</script>"
     )
 }
 
@@ -188,11 +237,13 @@ where
         options.current_path.as_deref(),
     );
     let has_client_nav = shell.has_client_nav;
+    let shell_state = shell.state.clone();
     let shell_html = shell.into_html(boot.as_deref(), &options, ScriptTiming::Immediate);
     let (tx, rx) = mpsc::channel::<Result<Vec<u8>, io::Error>>(16);
     tokio::spawn(send_streamed_page(
         tx,
         shell_html,
+        shell_state,
         renders,
         boot,
         has_client_nav,
@@ -204,6 +255,7 @@ where
 async fn send_streamed_page(
     tx: mpsc::Sender<Result<Vec<u8>, io::Error>>,
     shell_html: String,
+    shell_state: FroshPageState,
     mut renders: BoundaryRenders,
     boot: Option<Arc<PreparedClientBoot>>,
     mut has_client_nav: bool,
@@ -224,9 +276,12 @@ async fn send_streamed_page(
         };
         let installs_client_nav = !has_client_nav && rendered.html.contains("f-client-nav");
         has_client_nav |= installs_client_nav;
+        // Islands in a slot that was built with the shell are in its state only.
+        let mut state = filter_state_to_html(&rendered.html, &shell_state);
+        extend_state(&mut state, rendered.state);
         let mut chunk = format_boundary_chunk(id, &rendered.html, csp_nonce.as_deref());
         let script = boot.as_ref().and_then(|boot| {
-            boot.render_boundary_script(&rendered.state, installs_client_nav, csp_nonce.as_deref())
+            boot.render_boundary_script(&state, installs_client_nav, csp_nonce.as_deref())
         });
         chunk.push_str(script.as_deref().unwrap_or_default());
         if tx.send(Ok(chunk.into_bytes())).await.is_err() {
@@ -257,8 +312,10 @@ where
     let shell = with_asset_manifest(assets, || {
         collect_islands(|| render_element(build_shell(&collector)))
     });
+    let pending = collector.take_pending();
+    let boundary_ids = 0..pending.len();
     let mut renders = BoundaryRenders::spawn(
-        collector.take_pending(),
+        pending,
         shell.next_ids,
         assets,
         options.current_path.as_deref(),
@@ -270,14 +327,14 @@ where
         let mut page = shell;
         let mut resolved = HashMap::new();
         while let Some((id, rendered)) = renders.next().await {
-            page.state.islands.extend(rendered.state.islands);
-            page.state.js_islands.extend(rendered.state.js_islands);
-            page.state.signals.extend(rendered.state.signals);
+            extend_state(&mut page.state, rendered.state);
             resolved.insert(id, rendered.html);
         }
-        for (id, html) in resolved {
-            let marker = format!("<template data-frosh-boundary=\"{id}\"></template>");
-            page.html = page.html.replace(&marker, &html);
+        // A boundary's content can hold the placeholder of an earlier one, by
+        // way of a slot, so the later ones go first.
+        for id in boundary_ids.rev() {
+            let html = resolved.get(&id).map(String::as_str);
+            page.html = resolve_placeholders(&page.html, id, html);
         }
         let html = render_partial_html(page, &layouts, &assets, &body_options);
         Ok::<_, io::Error>(html)
@@ -532,6 +589,119 @@ mod tests {
                 return Err(format!(
                     "the boundary reuses the shell's island id: {boundary}"
                 ));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    // [spec:frosh:req:ssr.streaming-late-content/test]
+    #[tokio::test]
+    async fn boundary_state_covers_slots_from_the_shell() -> Result<(), String> {
+        struct Report {
+            boundary: String,
+        }
+
+        async fn produce() -> Report {
+            let gate = Arc::new(Notify::new());
+            let opened = Arc::clone(&gate);
+            let client = App::<()>::new()
+                .compression(false)
+                .asset_manifest(boot_manifest())
+                .get("/stream", move |ctx| {
+                    let opened = Arc::clone(&opened);
+                    async move {
+                        ctx.render_stream(|suspense| {
+                            let slot = frosh_core::Slot::from_element(rsx! {
+                                ProbeIsland { label: "nested" }
+                                frosh_core::JsIsland { module: "Chart", props: json!({}) }
+                            });
+                            let late = suspense.boundary(rsx! { i { "wait" } }, async move {
+                                opened.notified().await;
+                                rsx! { ProbeIsland { label: "wrapper", slot } }
+                            });
+                            rsx! {
+                                ProbeIsland { label: "shell" }
+                                {late}
+                            }
+                        })
+                    }
+                })
+                .test_client();
+            let response = client.get("/stream").send().await;
+            let mut chunks = response.0.into_body().into_bytes_stream();
+            chunks.next().await.unwrap().unwrap();
+            gate.notify_one();
+            let boundary = chunks.next().await.unwrap().unwrap();
+            Report {
+                boundary: String::from_utf8(boundary.to_vec()).unwrap(),
+            }
+        }
+
+        fn assert_report(Report { boundary }: Report) -> Result<(), String> {
+            for expected in [
+                r#"\"props\":{\"label\":\"nested\"}"#,
+                r#"\"props\":{\"label\":\"wrapper\"}"#,
+                "/_frosh/js/Chart.js?__frosh=ch1",
+            ] {
+                if !boundary.contains(expected) {
+                    return Err(format!("the boundary lacks {expected}: {boundary}"));
+                }
+            }
+            if boundary.contains(r#"\"label\":\"shell\""#) {
+                return Err(format!(
+                    "the boundary repeats the shell's state: {boundary}"
+                ));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    // [spec:frosh:req:ssr.streaming-late-content/test]
+    #[tokio::test]
+    async fn failed_boundaries_keep_their_fallback_in_partials() -> Result<(), String> {
+        struct Report {
+            partial: String,
+        }
+
+        async fn produce() -> Report {
+            let client = App::<()>::new()
+                .get("/stream", |ctx| async move {
+                    ctx.render_stream(|suspense| {
+                        let failed = suspense
+                            .boundary(rsx! { div { ProbeIsland { label: "fallback" } } }, async {
+                                panic!("the upstream query failed")
+                            });
+                        let done = suspense.boundary(rsx! { div { "waiting" } }, async {
+                            rsx! { b { "done" } }
+                        });
+                        rsx! {
+                            frosh_core::Partial { name: "feed", {failed} {done} }
+                        }
+                    })
+                })
+                .test_client();
+            let partial = client
+                .get("/stream")
+                .header("Frosh-Partial", "true")
+                .send()
+                .await;
+            Report {
+                partial: partial.0.into_body().into_string().await.unwrap(),
+            }
+        }
+
+        fn assert_report(Report { partial }: Report) -> Result<(), String> {
+            for expected in ["<b>done</b>", r#""props":{"label":"fallback"}"#] {
+                if !partial.contains(expected) {
+                    return Err(format!("the partial lacks {expected}: {partial}"));
+                }
+            }
+            if partial.contains("waiting") || partial.contains("data-frosh-boundary") {
+                return Err(format!("the partial has a leftover placeholder: {partial}"));
             }
             Ok(())
         }

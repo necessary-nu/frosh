@@ -113,7 +113,7 @@ fn extract_usize_attrs(html: &str, needle: &str) -> HashSet<usize> {
     ids
 }
 
-fn filter_state_to_html(html: &str, state: &FroshPageState) -> FroshPageState {
+pub(crate) fn filter_state_to_html(html: &str, state: &FroshPageState) -> FroshPageState {
     let active_ids = extract_usize_attrs(html, "data-frosh-id=\"");
     let active_js_ids = extract_usize_attrs(html, "data-frosh-js-id=\"");
 
@@ -187,7 +187,7 @@ pub(crate) fn resolve_client_boot(
 
 pub(crate) struct ComposedPage {
     html: String,
-    state: FroshPageState,
+    pub(crate) state: FroshPageState,
     pub(crate) next_ids: IslandIds,
     pub(crate) has_client_nav: bool,
     shell_title: Option<String>,

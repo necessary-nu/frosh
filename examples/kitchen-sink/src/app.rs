@@ -231,6 +231,44 @@ pub fn build_kitchen_sink_app(
                 }
             })
         })
+        .get("/stream-slots", |ctx| async move {
+            ctx.render_stream(|suspense| {
+                let early = suspense.boundary(rsx! { em { id: "early-fallback", "Loading..." } }, async {
+                    rsx! { Counter { initial: 20, frosh_key: "early-counter".to_owned() } }
+                });
+                let shell_slot = Slot::from_element(rsx! {
+                    Counter { initial: 90, frosh_key: "shell-slot-counter".to_owned() }
+                });
+                let late = suspense.boundary(rsx! { em { "Loading..." } }, async move {
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                    rsx! {
+                        nav { "f-client-nav": "true",
+                            a { id: "late-nav", href: "/partials", "f-partial": "/partials", "Partials" }
+                        }
+                        SlotShell { heading: "Late".to_owned(), body: shell_slot }
+                    }
+                });
+                rsx! {
+                    SlotShell { heading: "Early".to_owned(), body: Slot::from_element(early) }
+                    {late}
+                }
+            })
+        })
+        .get("/stream-nav", |ctx| async move {
+            ctx.render_stream(|suspense| {
+                let nav = suspense.boundary(rsx! { em { "Loading..." } }, async {
+                    rsx! {
+                        nav { "f-client-nav": "true",
+                            a { id: "late-nav", href: "/partials", "f-partial": "/partials", "Partials" }
+                        }
+                    }
+                });
+                rsx! {
+                    {nav}
+                    Partial { name: "feed", mode: PartialMode::Append, p { "No islands yet" } }
+                }
+            })
+        })
         .get("/partials", |ctx| async move {
             ctx.render(rsx! {
                 Head { title { "Partials View" } }
@@ -461,6 +499,45 @@ mod tests {
             }
             if first.contains("SignalTrigger") || !second.contains("SignalTrigger") {
                 return Err("the panel key must change its component".to_owned());
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    #[tokio::test]
+    async fn streamed_slots_arrive_in_both_orders() -> Result<(), String> {
+        struct Report {
+            slots: String,
+            nav: String,
+        }
+
+        async fn produce() -> Report {
+            let client = build_kitchen_sink_app(Path::new("static"), None, None).test_client();
+            let slots = client.get("/stream-slots").send().await;
+            let nav = client.get("/stream-nav").send().await;
+            Report {
+                slots: slots.0.into_body().into_string().await.unwrap(),
+                nav: nav.0.into_body().into_string().await.unwrap(),
+            }
+        }
+
+        fn assert_report(Report { slots, nav }: Report) -> Result<(), String> {
+            let (_, early) = slots
+                .split_once("<template id=\"__frosh_r_0\">")
+                .ok_or("the first boundary never arrived")?;
+            let (early, late) = early
+                .split_once("<template id=\"__frosh_r_1\">")
+                .ok_or("the boundaries arrived out of order")?;
+            if !early.contains("Count: 20") || !late.contains("Count: 90") {
+                return Err(format!("a boundary lost its island: {slots}"));
+            }
+            let (shell, boundary) = nav
+                .split_once("<template id=\"__frosh_r_0\">")
+                .ok_or("the navigation never arrived")?;
+            if shell.contains("f-client-nav") || !boundary.contains("f-client-nav") {
+                return Err(format!("the navigation is not in the boundary: {nav}"));
             }
             Ok(())
         }

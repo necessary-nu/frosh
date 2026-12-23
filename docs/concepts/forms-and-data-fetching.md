@@ -77,6 +77,7 @@ A streamed page gets the same `_app.rs`, `_layout.rs`, partials and asset handli
 - Islands in the shell hydrate as soon as the shell arrives, without waiting for slow boundaries.
 - Islands in a boundary hydrate when it arrives. If they share an `IslandSignal` with the shell, they pick up its current value.
 - Client navigation (`f-client-nav`) to a streamed page waits for every boundary, then swaps in the finished content.
+- A boundary whose future panics keeps its fallback, so write a fallback that also makes sense as a final state.
 
 Put `<Head>` tags in the shell. The document head has already been sent by the time a boundary resolves, so `<Head>` inside one has no effect.
 

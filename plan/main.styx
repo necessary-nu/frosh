@@ -738,12 +738,22 @@ children (
                 id ssr.streaming-late-content
                 title "Hydrate late streamed content inside slots and after navigation"
                 kind @fix
+                implements {
+                    main ([spec:frosh:req:ssr.streaming-late-content])
+                }
                 log (
                     {
                         at 2026-12-23T17:07:01.836024Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Regression introduced by dc58475, not pushed when this was filed.\nMedium severity.\n1) crates/frosh-server/src/streaming.rs format_boundary_chunk swaps the boundary in the page but not in the slot's <template>. When a boundary inside an island Slot arrives before WASM hydrates, hydration clones the stale template and the fallback stays for good.\n2) crates/frosh-server/src/boot.rs render_boundary_script: when f-client-nav appears only in a boundary, __froshHydrateRoot is never set, so islands on the next page stay dead. Emit the lazy WASM start.\n3) A Slot built in the shell but used in a boundary leaves its nested island unhydrated, because the boundary's state lacks it.\n4) In a partial response, a boundary that panics leaves an empty <template> instead of its fallback.\nSuspected: a shell island that throws rejects the shared __froshWasm promise and blocks every boundary."
+                    }
+
+                    {
+                        at 2026-12-23T17:45:11.912536Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
                     }
                 )
             }

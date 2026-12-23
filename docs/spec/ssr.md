@@ -59,6 +59,16 @@
 > boundaries. Islands in a boundary MUST carry ids unique to the page and
 > their own props, and MUST hydrate once the boundary is in place.
 
+> [spec:frosh:req:ssr.streaming-late-content]
+> A boundary's content MUST replace its fallback wherever the page holds
+> it, including the slots of islands that have not hydrated yet. Islands
+> in a slot that was built with the shell MUST hydrate in the boundary
+> that uses the slot. `f-client-nav` that only a boundary carries MUST
+> enable client navigation, with hydration of the next page's islands. A
+> boundary that fails MUST keep its fallback, on the page and in the
+> response to a `Frosh-Partial` request. A shell island that fails to
+> hydrate MUST NOT keep the islands of a boundary from hydrating.
+
 ## Context-Aware RSX Layouts & Handler-Page Pairing
 
 > [spec:frosh:req:ssr.context-layouts]

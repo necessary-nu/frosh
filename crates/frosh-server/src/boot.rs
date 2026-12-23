@@ -62,6 +62,7 @@ impl PreparedClientBoot {
     }
 
     // [spec:frosh:req:ssr.streaming-islands]
+    // [spec:frosh:req:ssr.streaming-late-content]
     pub(crate) fn render_boundary_script(
         &self,
         state: &FroshPageState,
@@ -82,6 +83,8 @@ impl PreparedClientBoot {
         {
             body.push_str(&start);
             body.push_str(&format!("frosh_hydrate_root(document,{state_literal});"));
+        } else if installs_client_nav && let Some(start) = self.config.lazy_wasm_start() {
+            body.push_str(&start);
         }
         if !js_modules.is_empty() {
             body.push_str(&format!(
@@ -375,7 +378,8 @@ impl ClientBootConfig {
 
     /// Starts the WASM module and hydrates the document. Scripts on one page
     /// share `__froshWasm`, since a second `init` before the first finishes
-    /// would replace the instance that live islands run in.
+    /// would replace the instance that live islands run in. An island of the
+    /// document that throws must not reject it: every later script awaits it.
     fn wasm_start(&self) -> Option<String> {
         let wasm_js = encode_js_string(self.wasm_js.as_deref()?);
         let init_arg = self.wasm_init_arg();
@@ -383,7 +387,7 @@ impl ClientBootConfig {
             "import init,{{frosh_hydrate_document,frosh_hydrate_root}}from{wasm_js};\
              await(window.__froshWasm??=init({init_arg}).then(()=>{{\
              window.__froshHydrateRoot=(r,s)=>frosh_hydrate_root(r,s);\
-             frosh_hydrate_document();}}));"
+             try{{frosh_hydrate_document();}}catch(e){{reportError(e);}}}}));"
         ))
     }
 
@@ -399,7 +403,7 @@ impl ClientBootConfig {
             "window.__froshLoadWasm=async()=>{{const m=await import({wasm_js});\
              await(window.__froshWasm??=m.default({init_arg}).then(()=>{{\
              window.__froshHydrateRoot=(r,s)=>m.frosh_hydrate_root(r,s);\
-             m.frosh_hydrate_document();}}));}};"
+             try{{m.frosh_hydrate_document();}}catch(e){{reportError(e);}}}}));}};"
         ))
     }
 
@@ -518,6 +522,40 @@ mod tests {
                 {
                     return Err(format!("the script may start a second instance: {script}"));
                 }
+                if !script.contains("frosh_hydrate_document();}catch(e){reportError(e);}") {
+                    return Err(format!("one broken island stops the page: {script}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:ssr.streaming-late-content/test]
+    #[test]
+    fn late_client_nav_can_hydrate_the_next_page() -> Result<(), String> {
+        struct Report {
+            boundary: String,
+        }
+
+        fn produce() -> Report {
+            let mut manifest = AssetManifest::default();
+            manifest.insert("/_frosh/app.js", "js1");
+            let config = ClientBootConfig::from_manifest(&manifest).unwrap();
+            let state = frosh_core::island::FroshPageState::default();
+            Report {
+                boundary: PreparedClientBoot::new(config)
+                    .render_boundary_script(&state, true, None)
+                    .unwrap(),
+            }
+        }
+
+        fn assert_report(Report { boundary }: Report) -> Result<(), String> {
+            if !boundary.contains("installClientNav(window);")
+                || !boundary.contains("window.__froshHydrateRoot=")
+            {
+                return Err(format!("the next page's islands stay dead: {boundary}"));
             }
             Ok(())
         }

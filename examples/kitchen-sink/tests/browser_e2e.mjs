@@ -136,9 +136,8 @@ try {
   await cdp.send("Log.enable");
 
   cdp.on("Runtime.exceptionThrown", (ev) => {
-    errors.push(
-      `RuntimeException: ${ev.exceptionDetails?.exception?.description || ev.exceptionDetails?.text}`,
-    );
+    const { exception, text } = ev.exceptionDetails ?? {};
+    errors.push(`RuntimeException: ${exception?.description || exception?.value || text}`);
   });
   cdp.on("Runtime.consoleAPICalled", (ev) => {
     if (ev.type === "error" || ev.type === "warning") {
@@ -433,6 +432,55 @@ try {
     { "#kept-js button": "JS: 11", "#new-js button": "JS: 11", "#new-named span": "Shared: 11" },
     "a write after navigation",
   );
+
+  // 9. A boundary in an island's slot shows its content, whether it arrives
+  // before or after the island hydrates
+  await cdp.send("Page.navigate", { url: `${BASE_URL}/stream-slots` });
+  const earlyCounter = '[data-frosh-island="SlotShell"] [data-frosh-key="early-counter"] button';
+  await cdp.waitFor(
+    `document.querySelector('[data-frosh-key="early-counter"][data-frosh-hydrated="1"]') !== null`,
+    "island in a boundary in a shell island's slot",
+  );
+  assert.equal(await cdp.eval(`document.querySelector("#early-fallback")`), null);
+  await click(earlyCounter);
+  await waitForText(earlyCounter, "Count: 21", "island in a boundary in a slot increment");
+
+  // 10. A slot built in the shell hydrates inside a boundary
+  const shellSlotCounter = '[data-frosh-key="shell-slot-counter"] button';
+  await cdp.waitFor(
+    `document.querySelector('[data-frosh-key="shell-slot-counter"][data-frosh-hydrated="1"]') !== null`,
+    "island in a shell slot used by a boundary",
+  );
+  await click(shellSlotCounter);
+  await waitForText(shellSlotCounter, "Count: 91", "island in a shell slot increment");
+
+  // 11. Client navigation enabled by a boundary hydrates the next page's islands
+  await cdp.send("Page.navigate", { url: `${BASE_URL}/stream-nav` });
+  await cdp.waitFor(`typeof window.__froshHydrateRoot === "function"`, "late client navigation");
+  await click("#late-nav");
+  await cdp.waitFor(
+    `document.querySelector('[data-frosh-key="inside-partial"][data-frosh-hydrated="1"]') !== null`,
+    "island hydration after late client navigation",
+  );
+
+  // 12. A shell island that cannot hydrate leaves the boundaries' islands alone
+  assert.deepEqual(errors, [], `Browser reported errors:\n${errors.join("\n")}`);
+  await cdp.send("Page.addScriptToEvaluateOnNewDocument", {
+    source: `new MutationObserver((_, observer) => {
+      const shell = document.querySelector('[data-frosh-island="SlotShell"]');
+      if (!shell) return;
+      shell.setAttribute("data-frosh-island", "Unregistered");
+      observer.disconnect();
+    }).observe(document, { childList: true, subtree: true });`,
+  });
+  await cdp.send("Page.navigate", { url: `${BASE_URL}/stream-slots` });
+  await cdp.waitFor(
+    `document.querySelector('[data-frosh-key="shell-slot-counter"][data-frosh-hydrated="1"]') !== null`,
+    "boundary hydration beside a broken shell island",
+  );
+  const [broken, ...others] = errors.splice(0);
+  assert.match(broken, /unregistered island `Unregistered`/);
+  assert.deepEqual(others, [], `Browser reported errors:\n${others.join("\n")}`);
 
   assert.deepEqual(errors, [], `Browser reported errors:\n${errors.join("\n")}`);
   console.log("ALL HEADLESS CHROME E2E CHECKS PASSED!");

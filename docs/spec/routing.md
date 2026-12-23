@@ -44,6 +44,11 @@
 > Route groups `(group)` inherit ancestor `_layout`, `_middleware`, and
 > `_error` scopes without altering the matched URL path.
 
+> [spec:frosh:req:routing.catch-all-suffix]
+> A catch-all segment followed by others (`[...path]/edit.rs`) MUST match
+> only a path that ends in what follows it, and bind the segments before
+> that, at least one and no more than it has to.
+
 > [spec:frosh:req:routing.path-matching]
 > `App` MUST give middleware, routes and handlers one spelling of a request
 > path, percent-escaped only where RFC 3986 requires it and in upper case,

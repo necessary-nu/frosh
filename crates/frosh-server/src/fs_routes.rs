@@ -143,6 +143,7 @@ fn static_key_for_pattern(pattern: &[PatternSegment]) -> Option<String> {
 type RawParams<'a> = Vec<(&'a str, Cow<'a, str>)>;
 
 // [spec:frosh:req:routing.optional-segments]
+// [spec:frosh:req:routing.catch-all-suffix]
 fn match_pattern_parts<'a>(
     pattern: &'a [PatternSegment],
     req_parts: &[&'a str],
@@ -248,27 +249,25 @@ fn match_pattern_parts<'a>(
                 best
             }
             PatternSegment::CatchAll(name) => {
-                if r_idx >= req_parts.len() {
-                    return None;
-                }
-                let rest = request_path::decode_rest(&req_parts[r_idx..]);
-                params.push((name.as_str(), Cow::Owned(rest)));
-                let added = req_parts.len() - r_idx;
-                for _ in 0..added {
+                let left = req_parts.len() - r_idx;
+                let (fewest_after, most_after) = segment_bounds(&pattern[p_idx + 1..]);
+                let longest = left.saturating_sub(fewest_after);
+                let shortest = most_after.map_or(1, |most| left.saturating_sub(most).max(1));
+                let trace_len = trace.len();
+                trace.resize(trace_len + shortest - 1, 3);
+                // The first match is the most specific one: each segment left to
+                // the rest of the pattern ranks before one the catch-all takes.
+                let matched = (shortest..=longest).find_map(|taken| {
                     trace.push(3);
-                }
-                let res = Some((
-                    params.clone(),
-                    MatchScore {
-                        trace: trace.clone(),
-                        omitted_optionals: omitted,
-                    },
-                ));
-                for _ in 0..added {
-                    trace.pop();
-                }
-                params.pop();
-                res
+                    let end = r_idx + taken;
+                    let (mut found, score) =
+                        recurse(pattern, req_parts, p_idx + 1, end, params, trace, omitted)?;
+                    let bound = request_path::decode_rest(&req_parts[r_idx..end]);
+                    found.push((name.as_str(), Cow::Owned(bound)));
+                    Some((found, score))
+                });
+                trace.truncate(trace_len);
+                matched
             }
         }
     }
@@ -779,6 +778,8 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for FsRouterEndpoint<S> {
 mod tests {
     use std::collections::HashMap;
 
+    use super::{match_pattern_parts, parse_pattern};
+
     use dioxus::prelude::*;
     use poem::Response;
     use poem::http::{StatusCode, header};
@@ -1140,6 +1141,124 @@ mod tests {
             .await
             .assert_text("resource:nb:sámi-kbd")
             .await;
+    }
+
+    // [spec:frosh:req:routing.catch-all-suffix/test]
+    #[test]
+    fn a_catch_all_takes_the_fewest_segments() -> Result<(), String> {
+        struct Report {
+            bound: Vec<Option<Vec<String>>>,
+        }
+
+        fn produce() -> Report {
+            let matched = |pattern, path: &str| {
+                let pattern = parse_pattern(pattern);
+                let segments: Vec<&str> = path.split('/').collect();
+                let (params, _) = match_pattern_parts(&pattern, &segments)?;
+                let bind = |(name, value)| format!("{name}={value}");
+                Some(params.into_iter().map(bind).collect())
+            };
+            Report {
+                bound: vec![
+                    matched("/*a", "x/y"),
+                    matched("/*a/end", "x/y/end"),
+                    matched("/*a/end", "x/y"),
+                    matched("/*a/end", "end"),
+                    matched("/*a/:b?", "x/y/z"),
+                    matched("/*a/mid/*b", "x/mid/y/mid/z"),
+                    matched("/*a/mid/*b", "x/y/mid"),
+                ],
+            }
+        }
+
+        fn assert_report(Report { bound }: Report) -> Result<(), String> {
+            let expected: Vec<Option<Vec<String>>> = [
+                Some(&["a=x/y"][..]),
+                Some(&["a=x/y"]),
+                None,
+                None,
+                Some(&["b=z", "a=x/y"]),
+                Some(&["b=y/mid/z", "a=x"]),
+                None,
+            ]
+            .map(|params| Some(params?.iter().map(ToString::to_string).collect()))
+            .into();
+            if bound != expected {
+                return Err(format!("expected {expected:?}, got {bound:?}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:routing.catch-all-suffix/test]
+    #[tokio::test]
+    async fn segments_after_a_catch_all_match() -> Result<(), String> {
+        struct Report {
+            answers: Vec<(&'static str, String)>,
+        }
+
+        async fn produce() -> Report {
+            let patterns = [
+                "/docs/*path",
+                "/docs/*path/edit",
+                "/docs/*path/history/:revision",
+                "/wiki/*page/edit",
+                "/files/*path/raw/:name?",
+                "/diff/*from/to/*into",
+            ];
+            let router = patterns
+                .into_iter()
+                .fold(FsRouter::default(), |router, pattern| {
+                    router.route(FsRoute::new(pattern).get(move |ctx| async move {
+                        let named = |name| ctx.param(name).unwrap_or("-").to_owned();
+                        let names = ["path", "page", "revision", "name", "from", "into"];
+                        format!("{pattern} {}", names.map(named).join(" "))
+                    }))
+                });
+            let client = App::<()>::new().fs_routes(router).test_client();
+            let mut answers = Vec::new();
+            for path in [
+                "/docs/a/b",
+                "/docs/a/b/edit",
+                "/docs/edit",
+                "/docs/edit/edit",
+                "/docs/a/history/7",
+                "/wiki/a/b",
+                "/wiki/edit",
+                "/files/a/raw",
+                "/files/a/raw/b",
+                "/diff/a/to/b/to/c",
+            ] {
+                let answer = client.get(path).send().await.0;
+                answers.push((path, answer.into_body().into_string().await.unwrap()));
+            }
+            Report { answers }
+        }
+
+        fn assert_report(Report { answers }: Report) -> Result<(), String> {
+            let expected = [
+                "/docs/*path a/b - - - - -",
+                "/docs/*path/edit a/b - - - - -",
+                "/docs/*path edit - - - - -",
+                "/docs/*path/edit edit - - - - -",
+                "/docs/*path/history/:revision a - 7 - - -",
+                "not found",
+                "not found",
+                "/files/*path/raw/:name? a - - - - -",
+                "/files/*path/raw/:name? a - - b - -",
+                "/diff/*from/to/*into - - - - a b/to/c",
+            ];
+            for ((path, body), expected) in answers.iter().zip(expected) {
+                if body != expected {
+                    return Err(format!("{path}: expected {expected:?}, got {body:?}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
     }
 
     #[tokio::test]

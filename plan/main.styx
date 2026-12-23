@@ -1095,12 +1095,27 @@ children (
                 id routing.catch-all-suffix
                 title "Match the segments after a catch-all"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-23T16:57:57.979004Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Medium severity.\ncrates/frosh-server/src/fs_routes.rs:290 stops matching at a catch-all, so [...path]/edit.rs also serves /a/b, with params.path holding the whole path. Reproduced: GET /a/b returned the edit page. Match the remaining pattern against the end of the path and bind the rest."
+                    }
+
+                    {
+                        at 2026-12-23T18:13:37.633034Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-23T18:18:37.72503Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }
@@ -1115,6 +1130,13 @@ children (
                         author "brendan@necessary.nu"
                         kind @note
                         text "Medium severity: the generated module does not compile.\ncrates/frosh-build/src/routes.rs:351. [slug].rs beside [...slug].rs emits RoutesDocsSlugParams twice, and [type].rs emits `pub type: String`. Escape keywords with r#, make colliding struct names distinct, and compile the generated module in a test."
+                    }
+
+                    {
+                        at 2026-12-23T18:18:42.035958Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
                     }
                 )
             }

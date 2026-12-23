@@ -13,6 +13,7 @@ Place route files inside `src/routes/` (or top-level `routes/`):
 | `routes/blog/[slug].rs` | `/blog/:slug` | Single dynamic segment |
 | `routes/[[lang]]/about.rs` | `/:lang?/about` | Optional dynamic segment |
 | `routes/docs/[...path].rs` | `/docs/*path` | Catch-all rest segment |
+| `routes/docs/[...path]/edit.rs` | `/docs/*path/edit` | Catch-all with a suffix: `/docs/a/b/edit` binds `a/b` |
 | `routes/(marketing)/pricing.rs` | `/pricing` | Route group (directory omitted from URL) |
 | `routes/_app.rs` | *(special)* | Outer HTML document wrapper |
 | `routes/_layout.rs` | *(special)* | Nested layout wrapper for this directory and children |

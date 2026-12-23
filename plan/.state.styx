@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-23T20:33:21.572794Z
+last_sync_at 2026-12-23T20:37:00.213034Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -797,7 +797,7 @@ impl_evidence (
     ), covered_claims (
         {impl_name main, rule frosh:req:islands.signal-lifetime}
     ), rule_versions_seen (
-        {id frosh:req:islands.signal-lifetime, version 1}
+        {id frosh:req:islands.signal-lifetime, version 2}
     )}
     {id islands.signal-request-isolation, covered_rules (
         frosh:req:islands.signal-isolation

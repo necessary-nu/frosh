@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-23T18:25:58.545349Z
+last_sync_at 2026-12-23T18:27:22.14687Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -410,7 +410,7 @@ impl_evidence (
     ), covered_claims (
         {impl_name main, rule frosh:req:app.trailing-slashes}
     ), rule_versions_seen (
-        {id frosh:req:app.trailing-slashes, version 0}
+        {id frosh:req:app.trailing-slashes, version 1}
     )}
     {id assets.directory-index, covered_rules (
         frosh:req:assets.directory-index

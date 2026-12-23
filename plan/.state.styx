@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-23T20:39:56.991905Z
+last_sync_at 2026-12-23T20:41:48.669468Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -849,7 +849,7 @@ impl_evidence (
         {impl_name main, rule frosh:req:islands.slot-reviver}
     ), rule_versions_seen (
         {id frosh:def:islands.slot-type, version 0}
-        {id frosh:req:islands.slot-reviver, version 1}
+        {id frosh:req:islands.slot-reviver, version 2}
     )}
     {id islands.untrusted-signal-refs, covered_rules (
         frosh:req:islands.signal-references
@@ -904,7 +904,7 @@ impl_evidence (
         {id frosh:req:partials.client-nav, version 0}
         {id frosh:req:partials.f-partial-and-transitions, version 0}
         {id frosh:req:partials.indicator-and-active-links, version 0}
-        {id frosh:req:partials.island-reconciliation, version 1}
+        {id frosh:req:partials.island-reconciliation, version 2}
         {id frosh:req:partials.swap-modes-and-head, version 3}
     )}
     {id partials.cross-site-post-redirect, covered_rules (

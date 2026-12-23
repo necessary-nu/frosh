@@ -169,6 +169,7 @@ The error pages of such a route keep their wrappers. The route's URL is its plac
 
 - Static segments take precedence over dynamic `[param]`, optional `[[param]]`, and catch-all `[...rest]` segments.
 - If a path matches a route that does not handle the requested HTTP method, Frosh automatically responds with `405 Method Not Allowed` and an `Allow` header listing the supported methods (`HEAD` is automatically supported on `GET` routes).
+- An app can take several routers (`.fs_routes(a).fs_routes(b)`). Their routes are ranked together, so a catch-all in one does not hide a static route in another.
 
 ## Programmatic Routing, `base_path`, and Sub-Apps
 

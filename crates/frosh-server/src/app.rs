@@ -18,7 +18,7 @@ use crate::context::{
 use crate::dispatch::{Dispatcher, Fallthrough, OwnRoutes, PathOwner, RouteProbe};
 use crate::error::ErrorPages;
 use crate::fingerprint::AssetManifest;
-use crate::fs_routes::{FsRouter, FsRouterEndpoint, MatchedParams};
+use crate::fs_routes::{FsRouter, MatchedParams};
 use crate::info::ConnectionInfo;
 use crate::layout::{LayoutChain, RsxLayoutChain};
 use crate::request_path::normalize_uri;
@@ -217,24 +217,6 @@ struct AppEndpoint<S> {
     answers_unmatched: bool,
 }
 
-struct MultiFsRouterEndpoint<S> {
-    routers: Vec<Arc<FsRouterEndpoint<S>>>,
-}
-
-impl<S: Clone + Send + Sync + 'static> Endpoint for MultiFsRouterEndpoint<S> {
-    type Output = Response;
-
-    async fn call(&self, req: Request) -> poem::Result<Self::Output> {
-        let path = req.uri().path();
-        for router in &self.routers {
-            if let Some(matched) = router.match_route(path) {
-                return router.serve(req, matched).await;
-            }
-        }
-        Err(poem::error::NotFoundError.into())
-    }
-}
-
 impl<S: Clone + Send + Sync + 'static> Endpoint for AppEndpoint<S> {
     type Output = Response;
 
@@ -298,7 +280,7 @@ pub struct App<S = ()> {
     routes: Vec<(String, MethodMap<S>)>,
     route_index: HashMap<String, usize>,
     mounts: Vec<(String, BoxEndpoint<'static>)>,
-    fs_routers: Vec<FsRouter<S>>,
+    fs_router: FsRouter<S>,
     middlewares: Vec<Arc<dyn Middleware<S>>>,
     layouts: LayoutChain,
     rsx_layouts: RsxLayoutChain<S>,
@@ -330,7 +312,7 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
             routes: Vec::new(),
             route_index: HashMap::new(),
             mounts: Vec::new(),
-            fs_routers: Vec::new(),
+            fs_router: FsRouter::default(),
             middlewares: Vec::new(),
             layouts: LayoutChain::default(),
             rsx_layouts: RsxLayoutChain::default(),
@@ -578,8 +560,11 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
         self
     }
 
+    /// Adds a router's file routes to the app's. The routes of all its routers are
+    /// ranked together; of two with the same pattern, the first added wins.
+    // [spec:frosh:sem:routing.specificity]
     pub fn fs_routes(mut self, router: FsRouter<S>) -> Self {
-        self.fs_routers.push(router);
+        self.fs_router = self.fs_router.merge(router);
         self
     }
 
@@ -612,27 +597,17 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
             inner = inner.nest(prefix, sub_ep);
         }
 
-        let fs_routers: Vec<Arc<FsRouterEndpoint<S>>> = self
-            .fs_routers
-            .into_iter()
-            .map(FsRouter::into_router_endpoint)
-            .map(Arc::new)
-            .collect();
-
-        let terminal = if fs_routers.is_empty() {
+        let terminal = if self.fs_router.is_empty() {
             inner.boxed()
         } else if has_registered {
             Dispatcher {
                 registered: inner.boxed(),
-                fs_routers,
+                file_routes: Arc::new(self.fs_router.into_router_endpoint()),
                 error_pages: error_pages.clone(),
             }
             .boxed()
         } else {
-            MultiFsRouterEndpoint {
-                routers: fs_routers,
-            }
-            .boxed()
+            self.fs_router.into_router_endpoint().boxed()
         };
 
         let terminal = if self.base_path.is_empty() {
@@ -683,6 +658,70 @@ mod tests {
 
     use crate::{App, CsrfConfig, FsRoute, FsRouter, IpFilterConfig, csrf, ip_filter};
 
+    // [spec:frosh:sem:routing.specificity/test]
+    #[tokio::test]
+    async fn specificity_spans_every_file_router() -> Result<(), String> {
+        struct Report {
+            alone: String,
+            beside_a_route: String,
+            behind_a_mount: String,
+            same_pattern: String,
+        }
+
+        async fn produce() -> Report {
+            let page = |pattern: &str, page: &'static str| {
+                FsRoute::<()>::new(pattern).get(move |_ctx| async move { page })
+            };
+            let app = || {
+                App::<()>::new()
+                    .fs_routes(
+                        FsRouter::default()
+                            .route(page("/*rest", "catch-all"))
+                            .route(page("/blog/:slug", "first slug")),
+                    )
+                    .fs_routes(
+                        FsRouter::default()
+                            .route(page("/blog/:name", "second slug"))
+                            .route(page("/blog/featured", "featured")),
+                    )
+            };
+            let get = async |app: App<()>, path: &str| {
+                let response = app.test_client().get(path).send().await;
+                response.0.into_body().into_string().await.unwrap()
+            };
+            Report {
+                alone: get(app(), "/blog/featured").await,
+                beside_a_route: get(app().get("/up", |_ctx| async { "up" }), "/blog/featured")
+                    .await,
+                behind_a_mount: get(app().mount_app("/blog", App::<()>::new()), "/blog/featured")
+                    .await,
+                same_pattern: get(app(), "/blog/hello").await,
+            }
+        }
+
+        fn assert_report(
+            Report {
+                alone,
+                beside_a_route,
+                behind_a_mount,
+                same_pattern,
+            }: Report,
+        ) -> Result<(), String> {
+            for (label, got, expected) in [
+                ("only file routes", alone, "featured"),
+                ("beside a registered route", beside_a_route, "featured"),
+                ("behind a mount", behind_a_mount, "featured"),
+                ("the same pattern twice", same_pattern, "first slug"),
+            ] {
+                if got != expected {
+                    return Err(format!("{label}: expected {expected:?}, got {got:?}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
     // [spec:frosh:req:app.test-client/test]
     #[tokio::test]
     async fn test_client_needs_its_own_feature() -> Result<(), String> {
@@ -750,42 +789,6 @@ mod tests {
         }
 
         assert_report(produce().await)
-    }
-
-    #[test]
-    fn single_fs_router_builds_without_expect() -> Result<(), String> {
-        struct Report {
-            status: u16,
-            body: String,
-        }
-
-        fn produce() -> Report {
-            let rt = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .unwrap();
-            rt.block_on(async {
-                let router = FsRouter::<()>::default()
-                    .route(FsRoute::new("/hello").get(|_ctx| async { "fs-ok" }));
-                let client = App::<()>::new().fs_routes(router).test_client();
-                let res = client.get("/hello").send().await;
-                let status = res.0.status().as_u16();
-                let body = res.0.into_body().into_string().await.unwrap_or_default();
-                Report { status, body }
-            })
-        }
-
-        fn assert_report(Report { status, body }: Report) -> Result<(), String> {
-            if status != StatusCode::OK.as_u16() {
-                return Err(format!("expected 200 status, got {status}"));
-            }
-            if body != "fs-ok" {
-                return Err(format!("expected fs-ok body, got {body}"));
-            }
-            Ok(())
-        }
-
-        assert_report(produce())
     }
 
     // [spec:frosh:req:app.trust-proxy+2/test]

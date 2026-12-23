@@ -513,6 +513,15 @@ impl<S: Clone + Send + Sync + 'static> FsRouter<S> {
         self
     }
 
+    pub(crate) fn merge(mut self, other: Self) -> Self {
+        self.routes.extend(other.routes);
+        self
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.routes.is_empty()
+    }
+
     pub(crate) fn into_router_endpoint(mut self) -> FsRouterEndpoint<S> {
         self.routes
             .sort_by(|a, b| compare_patterns(&a.segments, &b.segments));

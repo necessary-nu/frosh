@@ -37,7 +37,7 @@ impl PathOwner {
 
 pub(crate) struct Dispatcher<S> {
     pub(crate) registered: BoxEndpoint<'static>,
-    pub(crate) fs_routers: Vec<Arc<FsRouterEndpoint<S>>>,
+    pub(crate) file_routes: Arc<FsRouterEndpoint<S>>,
     pub(crate) error_pages: Option<Arc<ErrorPages<S>>>,
 }
 
@@ -47,23 +47,22 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for Dispatcher<S> {
     // [spec:frosh:req:app.route-ownership]
     // [spec:frosh:req:runtime-net.upgrade-routing+1]
     async fn call(&self, mut req: Request) -> poem::Result<Self::Output> {
-        let path = req.uri().path();
-        let file_route = self
-            .fs_routers
-            .iter()
-            .find_map(|router| Some((router, router.match_route(path)?)));
-        let Some((router, matched)) = file_route else {
+        let Some(matched) = self.file_routes.match_route(req.uri().path()) else {
             return self.registered.call(req).await;
         };
         if req.extensions().get::<RouteProbe>().is_some() {
             return Ok(PathOwner::Route.answer());
         }
         match PathOwner::find(&self.registered, req.uri().clone()).await {
-            None => router.serve(req, matched).await,
+            None => self.file_routes.serve(req, matched).await,
             Some(PathOwner::Route) => self.registered.call(req).await,
             Some(PathOwner::Mount) => {
-                let pages = self.error_pages.clone();
-                let fallthrough = Fallthrough::new(&mut req, Arc::clone(router), matched, pages)?;
+                let fallthrough = Fallthrough::new(
+                    &mut req,
+                    Arc::clone(&self.file_routes),
+                    matched,
+                    self.error_pages.clone(),
+                )?;
                 req.extensions_mut().insert(fallthrough);
                 self.registered.call(req).await
             }

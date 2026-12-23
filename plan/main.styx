@@ -1225,12 +1225,27 @@ children (
                 id routing.multiple-routers
                 title "Rank routes by specificity across every mounted FsRouter"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-23T16:57:58.246481Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Low severity.\ncrates/frosh-server/src/app.rs MultiFsRouterEndpoint takes the first router that matches, so a catch-all in one FsRouter beats a static route in the next. Merge the routers before sorting. Rule: routing.specificity."
+                    }
+
+                    {
+                        at 2026-12-23T18:02:44.066005Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-23T18:05:40.031333Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

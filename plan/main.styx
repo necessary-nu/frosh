@@ -266,12 +266,27 @@ children (
                 id app.redirect-encoding
                 title "Percent-encode redirect targets"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-23T16:57:58.541205Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Medium severity.\ncrates/frosh-server/src/context.rs Context::redirect passes the target to the header builder as it is. redirect(\"/søk\") sends 302 with no Location header, so the browser shows an empty page. Percent-encode non-ASCII characters, and answer 500 rather than send a redirect without a target."
+                    }
+
+                    {
+                        at 2026-12-23T18:30:44.387103Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-23T18:33:50.097927Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

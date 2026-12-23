@@ -556,6 +556,12 @@ try {
     "a layout's <Head> must not add its stylesheet again",
   );
 
+  // 10. A redirect to a path with non-ASCII letters arrives
+  assert.equal(
+    await cdp.eval(`fetch("/to-search").then(async (r) => decodeURI(r.url) + " " + (await r.text()))`),
+    `${BASE_URL}/søk?q=blåbær blåbær`,
+  );
+
   assert.deepEqual(errors, [], `Browser reported errors:\n${errors.join("\n")}`);
 
   // The error checks end here: the pages below name no icon, and Chrome logs the

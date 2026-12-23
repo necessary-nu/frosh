@@ -117,4 +117,6 @@ pub async fn post(mut ctx: Context<AppState>) -> RouteResult {
 
 ## Safe Redirects (`ctx.redirect`)
 
-`ctx.redirect(path, status)` sanitizes protocol-relative redirect targets (such as `//evil.example/bounce`) to prevent open-redirect vulnerabilities, normalizing them safely to relative paths on your origin.
+`ctx.redirect(path, status)` turns targets that would leave your site without saying so into `/`: protocol-relative ones (`//evil.example/bounce`), other schemes (`javascript:`), and malformed absolute URLs that a browser would repair (`https:evil.example`). A complete `http://` or `https://` URL is kept, so check the host yourself before you redirect to one a visitor supplied.
+
+Non-ASCII letters and other characters that a URL cannot hold are percent-encoded, so `ctx.redirect("/søk", StatusCode::FOUND)` works as written. Encode a literal `%` yourself: existing escapes are left alone.

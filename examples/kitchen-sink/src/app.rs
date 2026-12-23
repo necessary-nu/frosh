@@ -393,6 +393,12 @@ pub fn build_kitchen_sink_app(
         .get("/redirect-check", |ctx| async move {
             ctx.redirect("//evil.example/bounce", StatusCode::FOUND)
         })
+        .get("/to-search", |ctx| async move {
+            ctx.redirect("/søk?q=blåbær", StatusCode::FOUND)
+        })
+        .get("/s%C3%B8k", |ctx| async move {
+            ctx.query_param("q").unwrap_or_default()
+        })
         .get("/ws", |ctx| async move {
             ctx.upgrade(|mut socket| async move {
                 while let Some(Ok(msg)) = socket.next().await {
@@ -744,6 +750,44 @@ mod tests {
             let region = r#"<!--frosh-partial:tab:replace--><p id="tab">Second tab</p><!--/frosh-partial-->"#;
             if !partial.ends_with(region) || partial.contains("<nav") {
                 return Err(format!("expected only the tab region, got {partial}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    // [spec:frosh:req:app.redirect-safety+1/test]
+    #[tokio::test]
+    async fn search_redirect_encodes_its_target() -> Result<(), String> {
+        struct Report {
+            location: Option<String>,
+            page: String,
+        }
+
+        async fn produce() -> Report {
+            let client = build_kitchen_sink_app(Path::new("static"), None, None).test_client();
+            let redirect = client.get("/to-search").send().await.0;
+            let location = redirect
+                .headers()
+                .get("location")
+                .map(|value| value.to_str().unwrap().to_owned());
+            let page = client
+                .get(location.clone().unwrap_or_default())
+                .send()
+                .await;
+            Report {
+                location,
+                page: page.0.into_body().into_string().await.unwrap(),
+            }
+        }
+
+        fn assert_report(Report { location, page }: Report) -> Result<(), String> {
+            if location.as_deref() != Some("/s%C3%B8k?q=bl%C3%A5b%C3%A6r") {
+                return Err(format!("unexpected redirect target {location:?}"));
+            }
+            if page != "blåbær" {
+                return Err(format!("the search page answered {page:?}"));
             }
             Ok(())
         }

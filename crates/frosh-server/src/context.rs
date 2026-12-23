@@ -1,10 +1,11 @@
+use std::borrow::Cow;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
 use dioxus::prelude::Element;
 use poem::error::ResponseError;
-use poem::http::{StatusCode, Uri, header};
+use poem::http::{HeaderValue, StatusCode, Uri, header};
 use poem::{IntoResponse, Request, Response};
 
 use crate::app::{RenderExtensionsSnap, RequestHeadSnap};
@@ -500,13 +501,18 @@ impl<S: Clone + Send + Sync + 'static> Context<S> {
         }
     }
 
-    // [spec:frosh:req:app.redirect-safety]
+    // [spec:frosh:req:app.redirect-safety+1]
     pub fn redirect(&self, path: &str, status: StatusCode) -> Response {
-        let location = sanitize_redirect_target(path);
-        Response::builder()
-            .status(status)
-            .header(header::LOCATION, location)
-            .finish()
+        let target = encode_uri(sanitize_redirect_target(path));
+        match HeaderValue::from_str(&target) {
+            Ok(location) => Response::builder()
+                .status(status)
+                .header(header::LOCATION, location)
+                .finish(),
+            Err(_) => Response::builder()
+                .status(StatusCode::INTERNAL_SERVER_ERROR)
+                .finish(),
+        }
     }
 }
 
@@ -551,7 +557,7 @@ fn sanitize_redirect_target(path: &str) -> &str {
     if path.bytes().any(|b| b < 0x20 || b == 0x7f) {
         return "/";
     }
-    let trimmed = path.trim_start();
+    let trimmed = path.trim();
     if trimmed.is_empty()
         || trimmed.starts_with("//")
         || trimmed.starts_with("/\\")
@@ -559,12 +565,43 @@ fn sanitize_redirect_target(path: &str) -> &str {
     {
         return "/";
     }
-    if let Some((scheme, _)) = trimmed.split_once(':')
-        && !scheme.contains('/')
-        && !scheme.eq_ignore_ascii_case("http")
-        && !scheme.eq_ignore_ascii_case("https")
+    if let Some((scheme, rest)) = trimmed.split_once(':')
+        && !scheme.contains(['/', '?', '#'])
+        && !is_http_url(scheme, rest)
     {
         return "/";
     }
     trimmed
+}
+
+/// Browsers repair `https:host`, `https:/host` and `https://\host` into a URL that
+/// leaves the site, and end the host at a backslash. A check that ran before the
+/// redirect may read such a target differently, so only the plain form passes.
+fn is_http_url(scheme: &str, rest: &str) -> bool {
+    let Some(address) = rest.strip_prefix("//") else {
+        return false;
+    };
+    let authority = address.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = authority.rsplit('@').next().unwrap_or_default();
+    (scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
+        && !host.is_empty()
+        && !host.starts_with(':')
+        && !authority.contains(['\\', ' '])
+}
+
+/// Percent-encodes what a URI cannot hold. Escapes already in `target` stay.
+fn encode_uri(target: &str) -> Cow<'_, str> {
+    let fits = |b: u8| b.is_ascii_graphic() && !b"\"<>\\^`{|}".contains(&b);
+    if target.bytes().all(fits) {
+        return Cow::Borrowed(target);
+    }
+    let mut encoded = String::with_capacity(target.len() * 2);
+    for byte in target.bytes() {
+        if fits(byte) {
+            encoded.push(char::from(byte));
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    Cow::Owned(encoded)
 }

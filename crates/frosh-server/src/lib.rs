@@ -185,7 +185,7 @@ mod tests {
         res.assert_text("blocked").await;
     }
 
-    // [spec:frosh:req:app.redirect-safety/test]
+    // [spec:frosh:req:app.redirect-safety+1/test]
     #[tokio::test]
     async fn redirect_location_and_open_redirect_guard() {
         let client = App::<()>::new()
@@ -484,5 +484,76 @@ mod tests {
         }
 
         assert_report(produce())
+    }
+
+    // [spec:frosh:req:app.redirect-safety+1/test]
+    #[tokio::test]
+    async fn redirect_encodes_targets_and_rejects_malformed_urls() -> Result<(), String> {
+        struct Report {
+            locations: Vec<(String, u16, Option<String>)>,
+        }
+
+        async fn produce() -> Report {
+            let client = App::<()>::new()
+                .get("/go", |ctx| async move {
+                    let target = ctx.req().headers()["x-target"].as_bytes().to_vec();
+                    ctx.redirect(&String::from_utf8(target).unwrap(), StatusCode::FOUND)
+                })
+                .test_client();
+            let mut locations = Vec::new();
+            for target in [
+                "/søk?q=blåbær",
+                "/a b\"<c>",
+                "/done%20already#top",
+                "?tab=a:b",
+                "https://partner.example/x?y=1",
+                "HTTP://partner.example:8080",
+                "https://münchen.example/ü",
+                "https:evil.example",
+                "https:/evil.example",
+                "https:///evil.example",
+                "https:\\\\evil.example",
+                "https://\\evil.example",
+                "https://good.example\\@evil.example",
+                "https://good.example @evil.example",
+                "https://",
+                "https://:443/",
+                "https://user@/",
+                "ftp://evil.example",
+            ] {
+                let header = HeaderValue::from_bytes(target.as_bytes()).unwrap();
+                let response = client.get("/go").header("x-target", header).send().await.0;
+                let location = response.headers().get(header::LOCATION);
+                locations.push((
+                    target.to_owned(),
+                    response.status().as_u16(),
+                    location.map(|value| value.to_str().unwrap().to_owned()),
+                ));
+            }
+            Report { locations }
+        }
+
+        fn assert_report(Report { locations }: Report) -> Result<(), String> {
+            for (target, status, location) in locations {
+                let expected = match target.as_str() {
+                    "/søk?q=blåbær" => "/s%C3%B8k?q=bl%C3%A5b%C3%A6r",
+                    "/a b\"<c>" => "/a%20b%22%3Cc%3E",
+                    "https://münchen.example/ü" => "https://m%C3%BCnchen.example/%C3%BC",
+                    unchanged @ ("/done%20already#top"
+                    | "?tab=a:b"
+                    | "https://partner.example/x?y=1"
+                    | "HTTP://partner.example:8080") => unchanged,
+                    _ => "/",
+                };
+                if status != 302 || location.as_deref() != Some(expected) {
+                    return Err(format!(
+                        "{target}: expected a redirect to {expected}, got {status} to {location:?}"
+                    ));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
     }
 }

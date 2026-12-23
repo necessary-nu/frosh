@@ -28,10 +28,15 @@
 > build does not compile Poem's test support. A project made by `frosh init`
 > MUST enable the feature in its dev-dependencies and nowhere else.
 
-> [spec:frosh:req:app.redirect-safety]
+> [spec:frosh:req:app.redirect-safety+1]
 > `Context::redirect` MUST return the requested 3xx status code with a
-> `Location` header. Protocol-relative targets beginning with `//` MUST be
-> collapsed to `/` so untrusted redirect paths cannot redirect off-origin.
+> `Location` header, in which characters that a URI cannot hold, such as
+> non-ASCII letters, are percent-encoded. Protocol-relative targets
+> beginning with `//` MUST be collapsed to `/` so untrusted redirect paths
+> cannot redirect off-origin. So MUST targets with another scheme than
+> `http` or `https`, and malformed absolute URLs such as
+> `https:host` that a browser would repair into an off-origin one. A
+> well-formed absolute `http` or `https` URL MUST be kept.
 
 ## App Composition & Scoped Hooks
 

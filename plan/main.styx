@@ -4781,12 +4781,27 @@ children (
                 id kitchen-sink.runtime-tests-in-checks
                 title "Run the runtime's JavaScript tests in the project checks"
                 kind @ci
+                sealed true
                 log (
                     {
                         at 2026-12-23T18:09:52.774043Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Low severity. js/runtime.test.js holds the unit tests of js/runtime.js, but no check in .config/nplan/config.styx runs it, so a broken runtime can land. Add a javascript platform over js/** with node --test js/runtime.test.js, and make a missing node a clear failure."
+                    }
+
+                    {
+                        at 2026-12-23T18:50:17.770485Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-23T18:53:06.846567Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

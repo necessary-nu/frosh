@@ -1,7 +1,17 @@
 platforms (
     {
         platform rust
-        files ("Cargo.toml" "crates/**/*.rs" "crates/**/Cargo.toml" "examples/**/*.rs" "examples/**/Cargo.toml")
+        // The tests build js/runtime.js into an example and run it in Chrome.
+        files (
+            "Cargo.toml"
+            "crates/**/*.rs"
+            "crates/**/Cargo.toml"
+            "examples/**/*.rs"
+            "examples/**/Cargo.toml"
+            "examples/**/*.js"
+            "examples/**/*.mjs"
+            "js/**"
+        )
         checks {
             format {
                 cmd "cargo fmt --all -- --check"
@@ -12,6 +22,15 @@ platforms (
             }
             test {
                 cmd "cargo test --workspace"
+            }
+        }
+    }
+    {
+        platform javascript
+        files ("js/**")
+        checks {
+            test {
+                cmd "command -v node >/dev/null || { echo 'the tests in js/ need Node.js, and there is no node on the PATH' >&2; exit 1; }; node --test js/runtime.test.js"
             }
         }
     }

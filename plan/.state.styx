@@ -379,6 +379,7 @@ assertions (
     {id islands.slot-revival, kind @complete, author "brendan@necessary.nu", at 2026-12-23T17:52:58.4704Z}
     {id islands.wasm-tracing-off, kind @complete, author "brendan@necessary.nu", at 2026-12-10T11:12:06.18174Z}
     {id islands.zero-clone-wire-props, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:57:58.272559Z}
+    {id kitchen-sink.runtime-tests-in-checks, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:53:06.846567Z}
     {id partials.client-runtime-hardening, kind @complete, author "brendan@necessary.nu", at 2026-12-22T01:33:19.86847Z}
     {id partials.client-runtime-perf, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:19:25.058402Z}
     {id partials.head-delta, kind @complete, author "brendan@necessary.nu", at 2026-12-23T17:52:47.299995Z}
@@ -894,7 +895,7 @@ impl_evidence (
         {impl_name main, rule frosh:syn:partials.marker-format}
     ), rule_versions_seen (
         {id frosh:req:partials.server-protocol, version 0}
-        {id frosh:syn:partials.marker-format, version 0}
+        {id frosh:syn:partials.marker-format, version 1}
     )}
     {id partials.signal-values, covered_rules (
         frosh:req:partials.signal-values

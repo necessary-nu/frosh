@@ -72,6 +72,14 @@ let opts = MarkdownOptions {
 };
 ```
 
+The first highlighted code block after the server starts compiles every grammar, and later ones reuse them. In a release build that takes about a third of a second, or a few seconds with `frosh-server`'s `markdown-all-languages` feature. To spare the first visitor that wait, compile them in the background when your app starts:
+
+```rust
+tokio::task::spawn_blocking(|| {
+    let _ = frosh::markdawn::Highlighter::new();
+});
+```
+
 ## Helper Utilities
 
 - `split_frontmatter(src)` → `(Option<&str>, &str)` — Splits YAML frontmatter without parsing it.

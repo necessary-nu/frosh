@@ -856,12 +856,34 @@ children (
                 id ssr.markdown-warmup
                 title "Avoid compiling every grammar on the first highlighted render"
                 kind @perf
+                sealed true
                 log (
                     {
                         at 2026-12-23T18:29:43.256918Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Low severity. The first highlighted Markdown render of a process took 9.4 s in a debug build; later ones about a microsecond. Measure a release build first. If it matters there, compile a grammar when its language is first used, or offer a warm-up call for startup."
+                    }
+
+                    {
+                        at 2026-12-23T18:30:01.602139Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan worktree)"
+                    }
+
+                    {
+                        at 2026-12-23T18:52:04.231871Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Measured in a release build on an Apple laptop under heavy load, so CPU time is the figure to trust. First highlighted render, 13 default languages: 0.35 s CPU, 0.4 to 0.8 s elapsed. With markdown-all-languages (104 languages): 3.5 s CPU, 7 to 12 s elapsed. Later renders: about 0.1 ms. Debug build, 13 languages: 1.7 s CPU, 5.5 s elapsed. The cost is paid once per process, and markdawn::Highlighter::new() already pays it at startup, so docs/concepts/markdown.md now shows that and no code changed. Compiling one language at a time would have to happen in ntreesitter's Registry::build."
+                    }
+
+                    {
+                        at 2026-12-23T18:52:04.358581Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

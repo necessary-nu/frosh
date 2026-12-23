@@ -2,6 +2,7 @@ pub mod build;
 #[cfg(test)]
 mod build_script;
 pub mod cli;
+mod client_sources;
 pub mod dev;
 pub mod init;
 pub mod js_bundle;

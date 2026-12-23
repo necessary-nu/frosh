@@ -3,13 +3,13 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::SystemTime;
 
 use frosh_build::{FROSH_EMBEDDED_ASSETS_ENV, JsFrameworkAdapter};
 use frosh_server::{client_runtime_js, content_hash};
 use serde::{Deserialize, Serialize};
 use toml_edit::DocumentMut;
 
+use crate::client_sources::client_sources;
 use crate::js_bundle::{JsBundler, bundle_js_islands_detailed};
 pub use crate::precompress::generate_embedded_module;
 use crate::precompress::precompress_assets;
@@ -80,6 +80,10 @@ pub struct ManifestEntry {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BuildManifest {
     pub entries: BTreeMap<String, ManifestEntry>,
+    /// Fingerprints of what the islands were built from, by path from the
+    /// manifest. A starting app warns if they have changed.
+    #[serde(default)]
+    pub sources: BTreeMap<String, Option<String>>,
 }
 
 #[derive(Clone, Debug)]
@@ -584,21 +588,32 @@ pub(crate) fn package_client(
         &work_dir.join("previous"),
     )?;
 
-    let manifest_json = serde_json::to_string_pretty(&manifest).map_err(io::Error::other)?;
-    fs::write(config.out_dir.join(MANIFEST_FILE), manifest_json)?;
+    manifest.sources = client_sources(config, plan)?;
+    write_manifest(config, &manifest)?;
     Ok(PackagedClient {
         manifest,
         is_missing_wasm_opt,
     })
 }
 
-/// Renews the date of the manifest. An app that starts takes any island edited
-/// after it for one that has not been built.
-// [spec:frosh:req:cli.stale-assets-warning]
-pub(crate) fn confirm_client(config: &BuildConfig) -> io::Result<()> {
-    let manifest = config.out_dir.join(MANIFEST_FILE);
-    let manifest = fs::File::options().write(true).open(manifest)?;
-    manifest.set_modified(SystemTime::now())
+fn write_manifest(config: &BuildConfig, manifest: &BuildManifest) -> io::Result<()> {
+    let json = serde_json::to_string_pretty(manifest).map_err(io::Error::other)?;
+    fs::write(config.out_dir.join(MANIFEST_FILE), json)
+}
+
+/// Records that the client is up to date with its sources as they are. An edit
+/// may leave it so, and a starting app would warn of it nonetheless.
+// [spec:frosh:req:cli.stale-assets-warning+1]
+pub(crate) fn confirm_client(config: &BuildConfig, plan: &BuildPlan) -> io::Result<()> {
+    let manifest = fs::read(config.out_dir.join(MANIFEST_FILE))?;
+    let mut manifest: BuildManifest =
+        serde_json::from_slice(&manifest).map_err(io::Error::other)?;
+    let sources = client_sources(config, plan)?;
+    if manifest.sources == sources {
+        return Ok(());
+    }
+    manifest.sources = sources;
+    write_manifest(config, &manifest)
 }
 
 // [spec:frosh:req:cli.dual-target-build+1]

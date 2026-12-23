@@ -232,7 +232,10 @@ mod tests {
                     encodings: Vec::new(),
                 },
             );
-            let mut manifest = BuildManifest { entries };
+            let mut manifest = BuildManifest {
+                entries,
+                ..BuildManifest::default()
+            };
 
             let ok = precompress_assets(&dir, &mut manifest).is_ok();
             let encodings = manifest

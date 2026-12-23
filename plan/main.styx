@@ -5133,6 +5133,7 @@ children (
                 id cli.guard-shared-sources
                 title "Warn about stale assets when shared code changes"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-23T19:17:22.975606Z
@@ -5146,6 +5147,13 @@ children (
                         author "brendan@necessary.nu"
                         kind @status
                         text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-23T21:57:38.975303Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

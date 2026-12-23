@@ -175,10 +175,23 @@
 > nearest `cargo` above it when a `rustc` wrapper starts the build script
 > from a process of its own.
 
-> [spec:frosh:req:cli.stale-assets-warning]
+> [spec:frosh:req:cli.stale-assets-warning+1]
 > Cargo reuses a build script's result, so `cargo build` after `cargo
-> check` passes the guard. `ClientBootConfig::from_build_manifest` MUST
-> therefore warn, when the server starts, if the manifest is missing or if
-> a Rust or JS island source beside it was edited after it was written,
+> check` passes the guard. `frosh build` and `frosh dev` MUST therefore
+> record in the manifest what the islands were built from:
+>
+> - each Rust file in an island folder, and each module of the crate that
+>   the code of one refers to, directly or not, if it was compiled for the
+>   browser;
+> - each JS island and what it imports by a relative path, directly or not.
+>
+> `ClientBootConfig::from_build_manifest` MUST warn when the server starts
+> if the manifest is missing, if the code in one of these files has
+> changed, or if an island folder has a file that the build did not know,
 > and say to use `frosh build` or `frosh dev`. The warning MUST reach
 > standard error in an application without a `tracing` subscriber.
+>
+> One that is wrong teaches people to ignore it, so it MUST go by contents
+> and not by dates, MUST ignore white space and lines that are only a
+> comment, and MUST NOT mention a file that is not there or that islands
+> have not been found to use.

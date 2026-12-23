@@ -43,6 +43,8 @@ pub use assets::{
     EmbeddedAsset, EmbeddedAssets, StaticFilesMiddleware, content_hash, mime_from_path,
     static_files, static_files_embedded,
 };
+#[doc(hidden)]
+pub use client_build::{island_files, source_fingerprint};
 pub use compression::{ContentEncoding, accepted_encodings, is_compressible_content_type};
 pub use context::{
     Context, ErrorHandler, FallibleResponse, Handler, IntoRouteResult, Middleware, Next,

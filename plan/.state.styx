@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-23T21:44:27.306731Z
+last_sync_at 2026-12-23T22:05:20.172379Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -54,7 +54,7 @@ rule_versions (
     {id frosh:req:cli.single-binary-output, version 1}
     {id frosh:req:cli.smart-dev-watcher, version 4}
     {id frosh:req:cli.staged-output, version 0}
-    {id frosh:req:cli.stale-assets-warning, version 0}
+    {id frosh:req:cli.stale-assets-warning, version 1}
     {id frosh:req:cli.wasm-release-profile, version 0}
     {id frosh:req:islands.client-boot, version 0}
     {id frosh:req:islands.client-head, version 2}
@@ -378,7 +378,7 @@ assertions (
     {id cli.dev-watch-scope, kind @complete, author "brendan@necessary.nu", at 2026-12-23T21:41:03.717946Z}
     {id cli.dev-workspace-target, kind @complete, author "brendan@necessary.nu", at 2026-12-23T16:16:37.68812Z}
     {id cli.embed-scaffold, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:10:23.209533Z}
-    {id cli.guard-shared-sources, kind @doing, author "brendan@necessary.nu", at 2026-12-23T21:43:43.87502Z}
+    {id cli.guard-shared-sources, kind @complete, author "brendan@necessary.nu", at 2026-12-23T21:57:38.975303Z}
     {id cli.init-overwrites, kind @complete, author "brendan@necessary.nu", at 2026-12-23T17:58:10.381433Z}
     {id cli.macos-guard-build, kind @complete, author "brendan@necessary.nu", at 2026-12-10T10:56:53.255051Z}
     {id cli.module-size-hygiene, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:15:18.242578Z}

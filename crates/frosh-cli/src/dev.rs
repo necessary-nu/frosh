@@ -168,7 +168,7 @@ impl<'a, P: ServerProcess> DevSession<'a, P> {
         let wasm = modified_at(&self.plan.wasm);
         let is_packaged = wasm.is_some() && wasm == self.packaged_wasm;
         // The second fails when the output directory has been deleted.
-        if !is_packaged || confirm_client(&self.build).is_err() {
+        if !is_packaged || confirm_client(&self.build, &self.plan).is_err() {
             package_client(&self.build, &self.plan, self.runner)?;
             self.packaged_wasm = wasm;
             return Ok(DevReaction::RebuiltClient);
@@ -279,6 +279,7 @@ mod tests {
         BuildConfig, BuildManifest, CommandRunner, CommandSpec, Workspace, cargo_metadata,
         run_build,
     };
+    use crate::client_sources::ClientSources;
 
     static DEV_TMP_SEQ: AtomicUsize = AtomicUsize::new(0);
 
@@ -738,14 +739,13 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:cli.stale-assets-warning/test]
+    // [spec:frosh:req:cli.stale-assets-warning+1/test]
     #[test]
     fn restarted_apps_find_their_assets_current() -> Result<(), String> {
         struct Report {
             packaged: usize,
             starts: usize,
-            manifest: SystemTime,
-            island: SystemTime,
+            sources: ClientSources,
         }
 
         fn produce() -> Report {
@@ -754,36 +754,32 @@ mod tests {
             // Cargo has nothing to compile for a file that no module names.
             let island = cargo.root.join("src/islands/unused.rs");
             fs::write(&island, "").unwrap();
-            session
-                .handle_changes(std::slice::from_ref(&island))
-                .unwrap();
+            session.handle_changes(&[island]).unwrap();
             let route = cargo.root.join("src/route.rs");
             fs::write(&route, "route changed").unwrap();
             session.handle_changes(&[route]).unwrap();
-            let edited_at = |path: PathBuf| fs::metadata(path).unwrap().modified().unwrap();
-            let report = Report {
+            let manifest = fs::read(cargo.root.join("dist/frosh-assets.json")).unwrap();
+            let manifest: BuildManifest = serde_json::from_slice(&manifest).unwrap();
+            let _ = fs::remove_dir_all(&cargo.root);
+            Report {
                 packaged: cargo.packaged.get(),
                 starts: session.server.starts,
-                manifest: edited_at(cargo.root.join("dist/frosh-assets.json")),
-                island: edited_at(island),
-            };
-            let _ = fs::remove_dir_all(&cargo.root);
-            report
+                sources: manifest.sources,
+            }
         }
 
         fn assert_report(
             Report {
                 packaged,
                 starts,
-                manifest,
-                island,
+                sources,
             }: Report,
         ) -> Result<(), String> {
             if (packaged, starts) != (1, 2) {
                 return Err(format!("packaged {packaged} times, started {starts} times"));
             }
-            if manifest < island {
-                return Err("the app would call its current assets out of date".to_owned());
+            if !sources.contains_key("../src/islands/unused.rs") {
+                return Err(format!("the app would warn of a new file: {sources:?}"));
             }
             Ok(())
         }

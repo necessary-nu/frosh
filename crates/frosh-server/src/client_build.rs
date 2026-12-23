@@ -1,14 +1,17 @@
+use std::collections::HashSet;
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::path::{Component, Path, PathBuf};
 
+use frosh_core::serde_json::{self, Value};
 use tracing::subscriber::NoSubscriber;
+
+use crate::assets::content_hash;
 
 /// Nothing else notices that a server came from plain `cargo build`: Cargo
 /// reuses the build script result of an earlier `cargo check` or `cargo test`,
 /// and with it the script's permission to go on.
-// [spec:frosh:req:cli.stale-assets-warning]
+// [spec:frosh:req:cli.stale-assets-warning+1]
 pub(crate) fn warn_unless_current(manifest: &Path) {
     let Some(problem) = client_build_problem(manifest) else {
         return;
@@ -22,8 +25,8 @@ pub(crate) fn warn_unless_current(manifest: &Path) {
 
 fn client_build_problem(manifest: &Path) -> Option<String> {
     let shown = manifest.display();
-    let built = match fs::metadata(manifest).and_then(|meta| meta.modified()) {
-        Ok(built) => built,
+    let contents = match fs::read(manifest) {
+        Ok(contents) => contents,
         Err(err) if err.kind() == io::ErrorKind::NotFound => {
             return Some(format!(
                 "{shown} does not exist, so islands will not start. Build the app with `frosh \
@@ -32,19 +35,60 @@ fn client_build_problem(manifest: &Path) -> Option<String> {
         }
         Err(err) => return Some(format!("{shown}: {err}, so islands will not start")),
     };
-    let project = manifest.parent()?.parent()?;
-    let (edited, source) = newest_island_source(project)?;
-    (edited > built).then(|| {
-        format!(
-            "the islands in {shown} are out of date: {} was edited after they were built. Build \
-             the app with `frosh build` or `frosh dev`, not `cargo build`",
-            source.display()
-        )
-    })
+    let (source, change) = changed_source(manifest, &contents)?;
+    Some(format!(
+        "the islands in {shown} are out of date: {} was {change} after they were built. Build \
+         the app with `frosh build` or `frosh dev`, not `cargo build`",
+        source.display()
+    ))
 }
 
-fn newest_island_source(project: &Path) -> Option<(SystemTime, PathBuf)> {
-    let mut newest: Option<(SystemTime, PathBuf)> = None;
+/// Compares contents, since dates tell little: a checkout renews them all.
+fn changed_source(manifest: &Path, contents: &[u8]) -> Option<(PathBuf, &'static str)> {
+    let contents: Value = serde_json::from_slice(contents).ok()?;
+    let dir = manifest.parent()?;
+    let mut known = HashSet::new();
+    for (path, built_from) in contents.get("sources")?.as_object()? {
+        let path = join_lexically(dir, Path::new(path));
+        // An app that runs where its sources are not has nothing to compare.
+        if let Some(built_from) = built_from.as_str()
+            && let Ok(source) = fs::read(&path)
+            && source_fingerprint(&source) != built_from
+        {
+            return Some((path, "edited"));
+        }
+        known.insert(path);
+    }
+    let mut islands = island_files(dir.parent()?).into_iter();
+    let new = islands.find(|path| !known.contains(path))?;
+    Some((new, "added"))
+}
+
+/// A path to show, without the `dist/..` it would begin with.
+fn join_lexically(dir: &Path, path: &Path) -> PathBuf {
+    let mut joined = dir.to_path_buf();
+    for part in path.components() {
+        if part != Component::ParentDir || !joined.pop() {
+            joined.push(part);
+        }
+    }
+    joined
+}
+
+/// Stands for the code in a file. White space and lines that are only a comment
+/// make no difference to it, as they make none to an island.
+pub fn source_fingerprint(source: &[u8]) -> String {
+    let source = String::from_utf8_lossy(source);
+    let lines = source.lines().map(str::trim_start);
+    let code = lines.filter(|line| !line.starts_with("//"));
+    let code: String = code.flat_map(str::split_whitespace).collect();
+    content_hash(code.as_bytes())
+}
+
+/// The files in an app's island folders that can hold an island, or a part of
+/// one.
+pub fn island_files(project: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
     let mut pending = vec![
         (project.join("islands"), true),
         (project.join("src/islands"), true),
@@ -58,22 +102,27 @@ fn newest_island_source(project: &Path) -> Option<(SystemTime, PathBuf)> {
             if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
                 let holds_islands = holds_islands || entry.file_name() == "_islands";
                 pending.push((path, holds_islands));
-            } else if holds_islands
-                && is_island_source(&path)
-                && let Ok(edited) = entry.metadata().and_then(|meta| meta.modified())
-                && newest.as_ref().is_none_or(|(latest, _)| edited > *latest)
-            {
-                newest = Some((edited, path));
+            } else if holds_islands && is_island_source(&path) {
+                found.push(path);
             }
         }
     }
-    newest
+    found.sort();
+    found
 }
 
 fn is_island_source(path: &Path) -> bool {
-    path.extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| ["rs", "js", "mjs", "ts", "tsx", "jsx"].contains(&ext))
+    let extension = path.extension().and_then(|ext| ext.to_str());
+    let name = path.file_name().and_then(|name| name.to_str());
+    let (Some(extension), Some(name)) = (extension, name) else {
+        return false;
+    };
+    let is_other_script = name.starts_with(['_', '.'])
+        || [".test.", ".spec.", ".d.ts"]
+            .iter()
+            .any(|mark| name.contains(mark));
+    extension == "rs"
+        || (["js", "mjs", "ts", "tsx", "jsx"].contains(&extension) && !is_other_script)
 }
 
 #[cfg(test)]
@@ -81,11 +130,12 @@ mod tests {
     use std::fs;
     use std::path::{Path, PathBuf};
     use std::sync::{Arc, Mutex};
-    use std::time::{Duration, SystemTime};
 
+    use frosh_core::serde_json::json;
     use tracing::field::{Field, Visit};
     use tracing::span;
 
+    use super::source_fingerprint;
     use crate::ClientBootConfig;
 
     #[derive(Clone, Default)]
@@ -121,15 +171,27 @@ mod tests {
         log.0.lock().unwrap().join("\n")
     }
 
-    // [spec:frosh:req:cli.stale-assets-warning/test]
+    // [spec:frosh:req:cli.stale-assets-warning+1/test]
     #[test]
     fn missing_or_old_client_assets_are_reported() -> Result<(), String> {
         struct Report {
             missing: String,
-            current: String,
-            route_edited: String,
-            edited: Vec<(&'static str, String)>,
+            logs: Vec<(&'static str, String)>,
         }
+
+        /// What happens to an app after its client was built, and what of it the
+        /// warning has to name.
+        const EDITS: [(&str, &str, Option<&str>); 9] = [
+            ("src/islands/counter.rs", "fn a() {}\n", None),
+            ("src/islands/counter.rs", "// New.\n  fn  a()\n{ }", None),
+            ("src/islands/counter.rs", "fn b() {}", Some("edited")),
+            ("src/shared.rs", "fn c() {}", Some("edited")),
+            ("src/islands/server_side.rs", "fn d() {}", None),
+            ("src/routes/blog/index.rs", "fn e() {}", None),
+            ("src/routes/blog/_islands/like.rs", "", Some("added")),
+            ("js_islands/charts/Chart.tsx", "", Some("added")),
+            ("js_islands/charts/Chart.test.tsx", "", None),
+        ];
 
         fn produce() -> Report {
             let project: PathBuf =
@@ -138,63 +200,50 @@ mod tests {
             let manifest = project.join("dist/frosh-assets.json");
             let missing = log_of_loading(&manifest);
 
-            let built = SystemTime::now() - Duration::from_secs(60);
-            let write = |file: &str, contents: &str, modified: SystemTime| {
+            let write = |file: &str, contents: &str| {
                 let path = project.join(file);
                 fs::create_dir_all(path.parent().unwrap()).unwrap();
-                fs::write(&path, contents).unwrap();
-                let file = fs::File::options().write(true).open(&path).unwrap();
-                file.set_modified(modified).unwrap();
+                fs::write(path, contents).unwrap();
             };
-            let sources = [
-                "src/islands/counter.rs",
-                "js_islands/charts/Chart.tsx",
-                "src/routes/blog/_islands/like.rs",
-            ];
-            let before = built - Duration::from_secs(60);
-            let after = built + Duration::from_secs(1);
-            for source in sources {
-                write(source, "", before);
-            }
-            write("dist/frosh-assets.json", "{\"entries\":{}}", built);
-            let current = log_of_loading(&manifest);
-            write("src/routes/blog/index.rs", "", after);
-            write("src/islands/README.md", "", after);
-            let route_edited = log_of_loading(&manifest);
-            let edited = sources
-                .map(|source| {
-                    write(source, "", after);
-                    let log = log_of_loading(&manifest);
-                    write(source, "", before);
-                    (source, log)
-                })
-                .to_vec();
+            let island = source_fingerprint(b"fn a() {}");
+            let shared = source_fingerprint(b"fn shared() {}");
+            let manifest_json = json!({
+                "entries": {},
+                "sources": {
+                    "../src/islands/counter.rs": island,
+                    "../src/islands/server_side.rs": null,
+                    "../src/shared.rs": shared,
+                    "../src/gone.rs": shared,
+                },
+            });
+            write("dist/frosh-assets.json", &manifest_json.to_string());
+            let logs = EDITS.map(|(file, contents, _)| {
+                write("src/islands/counter.rs", "fn a() {}");
+                write("src/islands/server_side.rs", "");
+                write("src/shared.rs", "fn shared() {}");
+                write(file, contents);
+                let log = log_of_loading(&manifest);
+                fs::remove_file(project.join(file)).unwrap();
+                (file, log)
+            });
             let _ = fs::remove_dir_all(&project);
             Report {
                 missing,
-                current,
-                route_edited,
-                edited,
+                logs: logs.into(),
             }
         }
 
-        fn assert_report(
-            Report {
-                missing,
-                current,
-                route_edited,
-                edited,
-            }: Report,
-        ) -> Result<(), String> {
+        fn assert_report(Report { missing, logs }: Report) -> Result<(), String> {
             if !missing.contains("dist/frosh-assets.json does not exist") {
                 return Err(format!("missing assets are not reported: {missing:?}"));
             }
-            if !current.is_empty() || !route_edited.is_empty() {
-                return Err(format!("a false warning: {current:?} {route_edited:?}"));
-            }
-            for (source, log) in edited {
-                if !log.contains("out of date") || !log.contains(source) {
-                    return Err(format!("an edit to {source} is not reported: {log:?}"));
+            for ((file, log), (_, contents, change)) in logs.iter().zip(EDITS) {
+                let is_right = match change {
+                    None => log.is_empty(),
+                    Some(change) => log.contains(&format!("{file} was {change}")),
+                };
+                if !is_right || log.contains("dist/..") {
+                    return Err(format!("{contents:?} in {file} gave {log:?}"));
                 }
             }
             Ok(())

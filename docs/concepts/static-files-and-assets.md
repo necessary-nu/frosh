@@ -81,6 +81,14 @@ During SSR, Frosh automatically rewrites local `<img src="/...">` attributes to 
 img { src: "/logo.svg", "data-frosh-disable-lock": "true" }
 ```
 
+### Below a base path
+
+With [`.base_path("/app")`](routing.md#base-path), keep naming files as they are in `static/`: `ctx.asset("/styles.css")` returns `/app/styles.css?__frosh=<hash>`. A path that is not in the manifest gets the base path too, one that starts with it already does not get it twice, and absolute URLs stay as they are.
+
+A URL that you write into a page by hand is the one the browser loads, so it needs the base path: `<img src="/app/logo.svg">` gets its hash, `<img src="/logo.svg">` is left alone. The same goes for the module path of a `JsIsland`, which you can wrap in `ctx.asset(...)`.
+
+On a page of a mounted app, `ctx.asset` adds the base path of the outermost app, but not the prefix the app is mounted at. If the mounted app serves its own files, write that prefix yourself: `ctx.asset("/admin/chart.css")`.
+
 ## Built-In SCSS Compilation (`grass`)
 
 Frosh compiles SCSS natively in Rust with `grass` (no Node or Sass CLI required).

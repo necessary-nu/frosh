@@ -8,13 +8,14 @@ use poem::listener::TcpListener;
 use poem::test::TestClient;
 use poem::{Endpoint, EndpointExt, Request, Response, Server};
 
+use crate::base_path::BasePath;
 use crate::chain::{ErrorStateSlot, Next};
 use crate::compression::CompressionEndpoint;
 use crate::context::{
     Context, ErrorHandler, FnErrorHandler, FnHandler, FnMiddleware, Handler, IntoRouteResult,
     Middleware,
 };
-use crate::dispatch::{AppRoutes, Fallthrough, Mount};
+use crate::dispatch::{AppRoutes, Fallthrough, MountedApp};
 use crate::error::ErrorPages;
 use crate::fingerprint::AssetManifest;
 use crate::fs_routes::{FsRouter, MatchedParams};
@@ -22,7 +23,7 @@ use crate::info::{ConnectionInfo, ProxyTrust};
 use crate::layout::{LayoutChain, RsxLayoutChain};
 use crate::partial_redirects::AskedFor;
 use crate::registered::RouteTable;
-use crate::request_path::{normalize_uri, normalized};
+use crate::request_path::{below, normalize_uri};
 use crate::security::{CspNonce, CsrfToken, IpNet, LazyCspNonce, answer_cors_error};
 use crate::ssr::{ClientBootConfig, PreparedClientBoot};
 
@@ -116,13 +117,15 @@ impl RenderExtensionsSnap {
 struct OuterConnection(ConnectionInfo);
 
 struct AppEndpoint<S> {
+    base_path: BasePath,
     middlewares: Arc<[Arc<dyn Middleware<S>>]>,
     terminal: Arc<BoxEndpoint<'static>>,
     initial_state: S,
     proxies: ProxyTrust,
     layouts: LayoutChain,
     rsx_layouts: RsxLayoutChain<S>,
-    assets: AssetManifest,
+    /// `None` for a mounted app without files, which uses the outer app's.
+    assets: Option<AssetManifest>,
     client_boot: Option<Arc<PreparedClientBoot>>,
     error_pages: Option<Arc<ErrorPages<S>>>,
     answers_unmatched: bool,
@@ -131,14 +134,19 @@ struct AppEndpoint<S> {
 impl<S: Clone + Send + Sync + 'static> Endpoint for AppEndpoint<S> {
     type Output = Response;
 
+    // [spec:frosh:req:app.base-path+1]
     // [spec:frosh:req:app.trust-proxy+2]
     async fn call(&self, mut req: Request) -> poem::Result<Self::Output> {
         normalize_uri(req.uri_mut());
-        if self.answers_unmatched {
-            Fallthrough::yield_to_not_found(&mut req);
+        if below(req.uri().path(), self.base_path.as_str()).is_none() {
+            return Err(poem::error::NotFoundError.into());
         }
-        if !self.assets.is_empty() {
-            req.extensions_mut().insert(self.assets.clone());
+        if self.answers_unmatched {
+            Fallthrough::yield_to_not_found(&mut req, &self.base_path);
+        }
+        req.extensions_mut().insert(self.base_path.clone());
+        if let Some(ref assets) = self.assets {
+            req.extensions_mut().insert(assets.clone());
         }
         if let Some(ref boot) = self.client_boot {
             req.extensions_mut().insert(Arc::clone(boot));
@@ -169,23 +177,13 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for AppEndpoint<S> {
     }
 }
 
-/// The prefix as request paths spell it, without a slash at its end: `/` is empty.
-fn normalize_prefix(prefix: &str) -> String {
-    prefix
-        .trim()
-        .split('/')
-        .filter(|segment| !segment.is_empty())
-        .map(|segment| format!("/{}", normalized(segment)))
-        .collect()
-}
-
 // [spec:frosh:def:app.builder]
 pub struct App<S = ()> {
     state: S,
-    base_path: String,
+    base_path: BasePath,
     proxies: ProxyTrust,
     routes: RouteTable<S>,
-    mounts: Vec<Mount>,
+    mounts: Vec<MountedApp>,
     fs_router: FsRouter<S>,
     middlewares: Vec<Arc<dyn Middleware<S>>>,
     layouts: LayoutChain,
@@ -213,7 +211,7 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
     pub fn with_state(state: S) -> Self {
         Self {
             state,
-            base_path: String::new(),
+            base_path: BasePath::default(),
             proxies: ProxyTrust::Nobody,
             routes: RouteTable::default(),
             mounts: Vec::new(),
@@ -229,7 +227,6 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
         }
     }
 
-    // [spec:frosh:req:app.base-path]
     pub fn asset_manifest(mut self, manifest: AssetManifest) -> Self {
         self.assets = manifest;
         self
@@ -241,8 +238,11 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
         self
     }
 
+    /// Serves the app below `prefix` only. Any other path is a 404 that no
+    /// middleware sees.
+    // [spec:frosh:req:app.base-path+1]
     pub fn base_path(mut self, prefix: &str) -> Self {
-        self.base_path = normalize_prefix(prefix);
+        self.base_path = BasePath::new(prefix);
         self
     }
 
@@ -335,8 +335,11 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
     where
         SubS: Clone + Send + Sync + 'static,
     {
-        let app = sub_app.into_uncompressed_endpoint();
-        self.mounts.push(Mount::new(normalize_prefix(prefix), app));
+        self.mounts.push(MountedApp {
+            prefix: BasePath::new(prefix),
+            base_path: sub_app.base_path.clone(),
+            build: Box::new(|outermost| sub_app.into_uncompressed_endpoint(Some(outermost))),
+        });
         self
     }
 
@@ -473,7 +476,7 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
     pub fn into_endpoint(self) -> BoxEndpoint<'static> {
         let compression = self.compression;
         let endpoint = self
-            .into_uncompressed_endpoint()
+            .into_uncompressed_endpoint(None)
             .around(|app, req| async move {
                 let asked = AskedFor::by(&req);
                 let response = app.call(req).await.or_else(answer_cors_error)?;
@@ -489,7 +492,11 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
 
     // A mounted sub-app is never compressed on its own: the outer app's
     // middlewares may still read or rewrite its response bodies.
-    fn into_uncompressed_endpoint(self) -> BoxEndpoint<'static> {
+    //
+    // `outermost` is the base path of the app that the browser reaches, which every
+    // URL starts with. A mounted app cannot know it before that app is built.
+    fn into_uncompressed_endpoint(self, outermost: Option<&BasePath>) -> BoxEndpoint<'static> {
+        let page_urls = outermost.unwrap_or(&self.base_path).clone();
         let fs_router = if self.not_found.is_some() {
             self.fs_router.without_boundaries()
         } else {
@@ -498,27 +505,34 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
         let answers_unmatched = self.not_found.is_some() || fs_router.has_boundaries();
         let error_pages = ErrorPages::new(self.not_found, self.on_error);
         let routes = AppRoutes::new(
-            self.base_path,
+            self.base_path.clone(),
             self.routes,
-            self.mounts,
+            self.mounts
+                .into_iter()
+                .map(|mounted| mounted.build(&page_urls))
+                .collect(),
             fs_router,
             error_pages.clone(),
         );
 
+        let has_assets = !self.assets.is_empty() || (outermost.is_none() && !page_urls.is_empty());
+        let assets = self.assets.served_below(page_urls.clone());
         let client_boot = self
             .client_boot
-            .or_else(|| ClientBootConfig::from_manifest(&self.assets))
+            .map(|config| config.served_below(&page_urls))
+            .or_else(|| ClientBootConfig::from_manifest(&assets))
             .map(PreparedClientBoot::new)
             .map(Arc::new);
 
         AppEndpoint {
+            base_path: self.base_path,
             middlewares: Arc::from(self.middlewares),
             terminal: Arc::new(routes.boxed()),
             initial_state: self.state,
             proxies: self.proxies,
             layouts: self.layouts,
             rsx_layouts: self.rsx_layouts,
-            assets: self.assets,
+            assets: has_assets.then_some(assets),
             client_boot,
             error_pages,
             answers_unmatched,

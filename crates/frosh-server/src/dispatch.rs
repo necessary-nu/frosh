@@ -4,6 +4,7 @@ use poem::endpoint::BoxEndpoint;
 use poem::http::{Extensions, Uri};
 use poem::{Endpoint, EndpointExt, Request, Response};
 
+use crate::base_path::BasePath;
 use crate::chain::{ErrorStateSlot, Next, RequestEnvelope};
 use crate::context::RouteResult;
 use crate::either_slash::EitherSlash;
@@ -16,37 +17,50 @@ use crate::route_name::MountPoint;
 use crate::route_pattern::{Precedence, RoutePattern};
 use crate::ssr::PreparedClientBoot;
 
-pub(crate) struct Mount {
-    /// Without a slash at its end, so that of an app mounted at `/` is empty.
-    prefix: String,
-    /// That of a catch-all route at the prefix.
-    precedence: Precedence,
-    app: BoxEndpoint<'static>,
+/// An app to mount once the base path of the outermost app is known.
+pub(crate) struct MountedApp {
+    pub(crate) prefix: BasePath,
+    /// The mounted app's own.
+    pub(crate) base_path: BasePath,
+    pub(crate) build: Box<dyn FnOnce(&BasePath) -> BoxEndpoint<'static> + Send + Sync>,
 }
 
-impl Mount {
+impl MountedApp {
     /// # Panics
     ///
-    /// If `prefix` has parameters, which nothing could read.
-    pub(crate) fn new(prefix: String, app: BoxEndpoint<'static>) -> Self {
+    /// If the prefix has parameters, which nothing could read.
+    pub(crate) fn build(self, outermost: &BasePath) -> Mount {
+        let scope = format!("{}{}", self.prefix.as_str(), self.base_path.as_str());
         assert!(
-            !prefix.contains([':', '*']),
-            "`{prefix}` cannot be a mount prefix: it holds a parameter"
+            !scope.contains([':', '*']),
+            "`{scope}` cannot be a mount prefix: it holds a parameter"
         );
-        let everything = RoutePattern::parse(&format!("{prefix}/*")).expect("a prefix is text");
-        Self {
+        let everything = RoutePattern::parse(&format!("{scope}/*")).expect("a prefix is text");
+        Mount {
+            prefix: self.prefix,
             precedence: everything.precedence(),
-            prefix,
-            app,
+            scope,
+            app: (self.build)(outermost),
         }
     }
 }
 
+pub(crate) struct Mount {
+    /// What the app does not see of a path.
+    prefix: BasePath,
+    /// The prefix and the app's own base path. Without a slash at its end, so that
+    /// of an app mounted at `/` is empty.
+    scope: String,
+    /// That of a catch-all route below the scope.
+    precedence: Precedence,
+    app: BoxEndpoint<'static>,
+}
+
 /// What an app has behind its middleware.
 pub(crate) struct AppRoutes<S> {
-    base_path: String,
+    base_path: BasePath,
     registered: RouteTable<S>,
-    /// The longest prefix first.
+    /// The longest scope first.
     mounts: Vec<Mount>,
     file_routes: Arc<FsRouterEndpoint<S>>,
     error_pages: Option<Arc<ErrorPages<S>>>,
@@ -58,23 +72,23 @@ impl<S: Clone + Send + Sync + 'static> AppRoutes<S> {
     /// If a mounted app could never answer, because another is mounted at the
     /// same prefix or a registered route takes all of its paths.
     pub(crate) fn new(
-        base_path: String,
+        base_path: BasePath,
         registered: RouteTable<S>,
         mut mounts: Vec<Mount>,
         file_routes: FsRouter<S>,
         error_pages: Option<Arc<ErrorPages<S>>>,
     ) -> Self {
-        mounts.sort_by_key(|mount| std::cmp::Reverse(mount.prefix.len()));
+        mounts.sort_by_key(|mount| std::cmp::Reverse(mount.scope.len()));
         for (index, mount) in mounts.iter().enumerate() {
             let is_hidden = registered.holds(&mount.precedence)
                 || mounts[..index]
                     .iter()
-                    .any(|other| other.prefix == mount.prefix);
+                    .any(|other| other.scope == mount.scope);
             assert!(
                 !is_hidden,
                 "the app mounted at `{}/` would never answer: a route or another app takes all \
                  of its paths",
-                mount.prefix
+                mount.scope
             );
         }
         Self {
@@ -95,16 +109,17 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for AppRoutes<S> {
     // [spec:frosh:req:runtime-net.upgrade-routing+1]
     async fn call(&self, mut req: Request) -> poem::Result<Self::Output> {
         let outer = req.extensions().get::<Fallthrough>().cloned();
-        if below(req.uri().path(), &self.base_path).is_none() {
+        req.extensions_mut().remove::<BasePath>();
+        if below(req.uri().path(), self.base_path.as_str()).is_none() {
             return Fallthrough::answer(outer, req).await;
         }
-        enter(&mut req, &self.base_path);
+        enter(&mut req, self.base_path.as_str());
         let either_slash = req.extensions().get::<EitherSlash>().copied();
         let path = req.uri().path();
         let mount = self
             .mounts
             .iter()
-            .find(|mount| below(path, &mount.prefix).is_some());
+            .find(|mount| below(path, &mount.scope).is_some());
         if let Some((route, params)) = self.registered.find(path, either_slash)
             && mount.is_none_or(|mount| route.precedence < mount.precedence)
         {
@@ -122,7 +137,7 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for AppRoutes<S> {
                 let fallthrough = Fallthrough::new(&mut req, Arc::clone(router), matched, pages)?;
                 req.extensions_mut().insert(fallthrough);
             }
-            enter(&mut req, &mount.prefix);
+            enter(&mut req, mount.prefix.as_str());
             return mount.app.call(req).await;
         }
         match page {
@@ -170,11 +185,12 @@ impl Fallthrough {
     /// For a mounted app that answers unmatched paths itself: drops the outer
     /// route unless its pattern spells out the prefix the app is mounted at.
     // [spec:frosh:req:app.mount-fallthrough]
-    pub(crate) fn yield_to_not_found(req: &mut Request) {
+    pub(crate) fn yield_to_not_found(req: &mut Request, base_path: &BasePath) {
         let Some(outer) = req.extensions().get::<Self>() else {
             return;
         };
-        let below_mount = segment_count(req.uri().path());
+        let path = segment_count(req.uri().path());
+        let below_mount = path - segment_count(base_path.as_str());
         let spelled_out = outer
             .static_segments
             .is_some_and(|leading| leading + below_mount >= outer.path_segments);

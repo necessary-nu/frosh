@@ -5,6 +5,7 @@ use std::path::Path;
 
 use frosh_core::island::FroshPageState;
 
+use crate::base_path::BasePath;
 use crate::fingerprint::AssetManifest;
 
 // [spec:frosh:req:islands.client-boot]
@@ -230,11 +231,26 @@ impl ClientBootConfig {
             return None;
         }
         Some(Self {
-            runtime_js: runtime_js.unwrap_or_else(|| "/_frosh/runtime.js".to_owned()),
+            runtime_js: runtime_js.unwrap_or_else(|| assets.asset("/_frosh/runtime.js")),
             wasm_js,
             wasm_bg,
             js_islands,
         })
+    }
+
+    // [spec:frosh:req:app.base-path+1]
+    pub(crate) fn served_below(self, base_path: &BasePath) -> Self {
+        let add_to = |url: String| base_path.add_to(&url);
+        Self {
+            runtime_js: add_to(self.runtime_js),
+            wasm_js: self.wasm_js.map(add_to),
+            wasm_bg: self.wasm_bg.map(add_to),
+            js_islands: self
+                .js_islands
+                .into_iter()
+                .map(|(name, url)| (name, add_to(url)))
+                .collect(),
+        }
     }
 
     pub fn from_build_manifest(path: &Path) -> io::Result<Self> {

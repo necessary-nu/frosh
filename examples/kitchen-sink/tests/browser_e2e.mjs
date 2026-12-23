@@ -8,8 +8,11 @@ import * as labChecks from "./lab_e2e.mjs";
 import { checkNavigation } from "./navigation.mjs";
 import { checkWasmTests } from "./wasm_tests.mjs";
 
-const [BASE_URL, ...WASM_TESTED] = process.argv.slice(2);
-assert.ok(BASE_URL, "usage: node browser_e2e.mjs <base_url> [<crate with WASM tests> ...]");
+const [BASE_URL, BASE_PATH_URL, ...WASM_TESTED] = process.argv.slice(2);
+assert.ok(
+  BASE_PATH_URL,
+  "usage: node browser_e2e.mjs <url> <url with a base path> [<crate with WASM tests> ...]",
+);
 
 const CHROME_BIN =
   process.env.CHROME_BIN ||
@@ -675,6 +678,27 @@ try {
     }).then((response) => response.status)`);
   assert.equal(await post(earlier), 200);
   assert.equal(await post(earlier.replace(/^./, (c) => (c === "0" ? "1" : "0"))), 403);
+
+  // 20. Below a base path, a page still finds its scripts, stylesheet and islands
+  await cdp.send("Page.navigate", { url: BASE_PATH_URL });
+  const heroCounter = '[data-frosh-key="hero-counter"]';
+  await cdp.waitFor(
+    `document.querySelector('${heroCounter}[data-frosh-hydrated="1"]') !== null`,
+    "island hydration below a base path",
+    15000,
+  );
+  await click(`${heroCounter} button`);
+  await waitForText(`${heroCounter} button`, "Count: 4", "island below a base path");
+  assert.equal(await cdp.eval(`getComputedStyle(document.body).marginTop`), "32px");
+  const { pathname: basePath, origin } = new URL(BASE_PATH_URL);
+  assert.deepEqual(
+    await cdp.eval(`performance.getEntriesByType("resource")
+      .filter((entry) => /\\.(js|css|wasm)/.test(entry.name))
+      .map((entry) => entry.name)
+      .filter((url) => !url.startsWith("${origin}${basePath}/"))`),
+    [],
+    "scripts and styles must load from below the base path",
+  );
 
   console.log("ALL HEADLESS CHROME E2E CHECKS PASSED!");
   cdp.ws.close();

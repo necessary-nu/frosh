@@ -325,12 +325,27 @@ children (
                 id app.base-path-scope
                 title "Apply base_path to middleware as well as routes"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-23T17:38:45.566312Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Medium severity.\nFrom the external security review of 2026-12-23. Confirmed: App::base_path(\"/app\").with(static_files(dir)) serves dir's files at /a.txt, outside the prefix, although the rule app.base-path asks for 404 there. Middleware runs before the prefix is checked. Check the prefix first."
+                    }
+
+                    {
+                        at 2026-12-23T19:59:56.127976Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-23T20:12:12.15153Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

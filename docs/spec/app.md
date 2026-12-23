@@ -40,10 +40,21 @@
 
 ## App Composition & Scoped Hooks
 
-> [spec:frosh:req:app.base-path]
-> `App::base_path` MUST prefix every registered route and mounted sub-app
-> with the normalized base path (stripping trailing slashes except `/`)
-> and MUST respond with `404 Not Found` for requests outside that prefix.
+> [spec:frosh:req:app.base-path+1]
+> `App::base_path` MUST prefix every registered route, file route and
+> mounted sub-app with the normalized base path (stripping trailing slashes
+> except `/`). A request outside that prefix MUST get `404 Not Found`
+> before any middleware of the app runs. Middleware MUST see the path with
+> the base path, handlers without it, and `static_files` MUST look a file
+> up by what follows it. The base path of a mounted sub-app MUST count as
+> part of the prefix it is mounted at.
+>
+> Every URL that Frosh writes into a page MUST start with the base path of
+> the outermost app, exactly once: those of `asset` and `asset_srcset`,
+> client boot scripts, WASM modules, JS island modules and preloads. A URL
+> that an `<img>` has already MUST NOT get the prefix, and only one below
+> the base path counts as a file of the app. Without a base path, or with
+> `/`, URLs MUST stay as they are.
 
 > [spec:frosh:req:app.trust-proxy+2]
 > When `App::trust_proxy(true)` is enabled, `Context::info` MUST resolve

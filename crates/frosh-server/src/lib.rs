@@ -1,6 +1,7 @@
 pub mod active_links;
 mod app;
 pub mod assets;
+mod base_path;
 mod boot;
 mod byte_range;
 mod chain;
@@ -217,7 +218,7 @@ mod tests {
         res.assert_header(header::LOCATION, "/");
     }
 
-    // [spec:frosh:req:app.base-path/test]
+    // [spec:frosh:req:app.base-path+1/test]
     #[tokio::test]
     async fn base_path_prefixes_routes_and_rejects_outside() {
         let sub = App::<()>::new().get("/stats", |_ctx| async { "stats" });

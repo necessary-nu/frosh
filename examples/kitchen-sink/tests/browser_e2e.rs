@@ -1,13 +1,17 @@
 #![cfg(not(target_arch = "wasm32"))]
 
 use std::fs;
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use frosh::App;
+use frosh::poem::Server;
 use frosh::poem::listener::{Acceptor, Listener, TcpListener};
 use frosh::serde_json::Value;
 use frosh_cli::{BuildConfig, SystemRunner, run_build};
-use kitchen_sink::app::build_kitchen_sink_app;
+use kitchen_sink::app::{AppState, build_kitchen_sink_app};
+use tokio::task::JoinHandle;
 
 fn manifest_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -72,6 +76,19 @@ fn build_wasm_tests(out_dir: &Path) {
     }
 }
 
+async fn serve(app: App<AppState>) -> (SocketAddr, JoinHandle<()>) {
+    let acceptor = TcpListener::bind("127.0.0.1:0")
+        .into_acceptor()
+        .await
+        .unwrap();
+    let addr = *acceptor.local_addr()[0].as_socket_addr().unwrap();
+    let endpoint = app.into_endpoint();
+    let server = tokio::spawn(async move {
+        let _ = Server::new_with_acceptor(acceptor).run(endpoint).await;
+    });
+    (addr, server)
+}
+
 // [spec:frosh:req:kitchen-sink.browser-e2e/test]
 #[tokio::test]
 async fn live_frosh_build_and_headless_chrome_e2e() {
@@ -115,29 +132,17 @@ async fn live_frosh_build_and_headless_chrome_e2e() {
     write_silent_wav(&dist_dir.join("assets/silence.wav")).unwrap();
     build_wasm_tests(&dist_dir.join("assets/wasm-tests"));
 
-    let acceptor = TcpListener::bind("127.0.0.1:0")
-        .into_acceptor()
-        .await
-        .unwrap();
-    let addr = acceptor.local_addr()[0]
-        .as_socket_addr()
-        .unwrap()
-        .to_owned();
-
     let static_dir = project.join("static");
-    let endpoint = build_kitchen_sink_app(&static_dir, Some(&dist_dir), None).into_endpoint();
-    let server_task = tokio::spawn(async move {
-        let _ = frosh::poem::Server::new_with_acceptor(acceptor)
-            .run(endpoint)
-            .await;
-    });
+    let app = || build_kitchen_sink_app(&static_dir, Some(&dist_dir), None);
+    let (at_root, root_server) = serve(app()).await;
+    let (below_base_path, base_path_server) = serve(app().base_path("/app")).await;
 
     let script = project.join("tests/browser_e2e.mjs");
-    let base_url = format!("http://{addr}");
     let output = tokio::task::spawn_blocking(move || {
         Command::new("node")
             .arg(&script)
-            .arg(&base_url)
+            .arg(format!("http://{at_root}"))
+            .arg(format!("http://{below_base_path}/app"))
             .args(WASM_TESTED)
             .output()
             .expect("spawn node browser_e2e.mjs")
@@ -145,7 +150,8 @@ async fn live_frosh_build_and_headless_chrome_e2e() {
     .await
     .unwrap();
 
-    server_task.abort();
+    root_server.abort();
+    base_path_server.abort();
     let _ = fs::remove_dir_all(&dist_dir);
 
     let stdout = String::from_utf8_lossy(&output.stdout);

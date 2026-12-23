@@ -191,6 +191,17 @@ let app = App::<AppState>::new()
 
 Registered patterns take `:name` for a segment, `*name` for the rest of the path, and `:name<\d+>` or `<\d+>` for what a regular expression matches. A parameter may start inside a segment: `/v:major/docs`. Read them with `ctx.param("name")`; Poem's own `Path` extractor does not see them. If several patterns match, text comes before a regular expression, that before `:name`, and `*name` last. A malformed pattern panics while the app is being built.
 
+### Base path
+
+`.base_path("/app")` serves the whole app below `/app`, for a site that shares its host with others. The reverse proxy in front must pass the path on as it is.
+
+- A path outside `/app` gets a plain `404`. None of the app's middleware runs for it, nor its `.not_found(...)` handler, and no static file answers.
+- Middleware sees the path as the browser sent it: compare `ctx.url().path()` with `/app/admin`. Handlers see it without the base path.
+- `static_files` looks up what follows the base path: `static/logo.svg` is at `/app/logo.svg`.
+- `ctx.asset("/logo.svg")` and everything else Frosh writes into a page for the browser to load start with `/app`. A URL you write yourself has to include it, as in `a { href: "/app/about" }`. See [Static Files, Assets & SCSS](static-files-and-assets.md#below-a-base-path).
+
+A mounted app can have a base path of its own. It counts as part of the mount prefix: an app with `.base_path("/v1")` that is mounted at `/api` answers for `/api/v1` and leaves the rest of `/api` to the outer app.
+
 ### Which route answers
 
 The path alone decides who answers a request. The first that applies wins:

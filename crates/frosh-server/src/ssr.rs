@@ -206,7 +206,8 @@ pub(crate) fn resolve_client_boot(
     assets: &AssetManifest,
 ) -> Option<Arc<PreparedClientBoot>> {
     if let Some(config) = &options.client_boot {
-        return Some(Arc::new(PreparedClientBoot::new(config.clone())));
+        let config = config.clone().served_below(assets.base_path());
+        return Some(Arc::new(PreparedClientBoot::new(config)));
     }
     options.shared_client_boot.clone().or_else(|| {
         ClientBootConfig::from_manifest(assets).map(|cfg| Arc::new(PreparedClientBoot::new(cfg)))

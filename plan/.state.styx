@@ -11,7 +11,7 @@ rule_versions (
     {id frosh:def:islands.slot-type, version 0}
     {id frosh:def:ssr.head-component, version 0}
     {id frosh:def:ssr.http-errors, version 0}
-    {id frosh:req:app.base-path, version 0}
+    {id frosh:req:app.base-path, version 1}
     {id frosh:req:app.error-and-not-found, version 1}
     {id frosh:req:app.method-routing, version 0}
     {id frosh:req:app.middleware-chain, version 0}
@@ -339,6 +339,7 @@ derived_priorities (
 )
 
 assertions (
+    {id app.base-path-scope, kind @complete, author "brendan@necessary.nu", at 2026-12-23T20:12:12.15153Z}
     {id app.compression-tuning, kind @complete, author "brendan@necessary.nu", at 2026-12-21T16:54:20.828635Z}
     {id app.error-pages-in-chain, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:02:08.478107Z}
     {id app.lazy-error-fallback, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:04:48.624423Z}
@@ -484,7 +485,7 @@ impl_evidence (
         {impl_name main, rule frosh:req:app.route-ownership}
     ), rule_versions_seen (
         {id frosh:req:app.mount-fallthrough, version 0}
-        {id frosh:req:app.route-ownership, version 0}
+        {id frosh:req:app.route-ownership, version 1}
     )}
     {id app.registered-path-decoding, covered_rules (
         frosh:req:routing.path-matching

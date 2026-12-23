@@ -9,10 +9,12 @@ use std::sync::Arc;
 use frosh_core::html_scan::{Edits, Token, Tokens};
 
 use crate::assets::{EmbeddedAssets, content_hash};
+use crate::base_path::BasePath;
 
 #[derive(Clone, Debug, Default)]
 pub struct AssetManifest {
     hashes: Arc<HashMap<String, String>>,
+    base_path: BasePath,
 }
 
 impl AssetManifest {
@@ -23,6 +25,7 @@ impl AssetManifest {
         }
         Ok(Self {
             hashes: Arc::new(hashes),
+            base_path: BasePath::default(),
         })
     }
 
@@ -36,6 +39,7 @@ impl AssetManifest {
         }
         Self {
             hashes: Arc::new(hashes),
+            base_path: BasePath::default(),
         }
     }
 
@@ -57,82 +61,119 @@ impl AssetManifest {
         self.hashes.iter()
     }
 
-    // [spec:frosh:req:assets.url-helpers]
-    pub fn asset(&self, path: &str) -> String {
-        if path.starts_with("http://")
-            || path.starts_with("https://")
-            || path.starts_with("//")
-            || path.starts_with("data:")
-        {
-            return path.to_owned();
-        }
-        let (before_frag, frag) = match path.split_once('#') {
-            Some((a, b)) => (a, Some(b)),
-            None => (path, None),
-        };
-        let (pathname, query) = match before_frag.split_once('?') {
-            Some((a, b)) => (a, Some(b)),
-            None => (before_frag, None),
-        };
-        if query.is_some_and(|q| q.split('&').any(|kv| kv.starts_with("__frosh="))) {
-            return path.to_owned();
-        }
-        let key: Cow<'_, str> = if pathname.starts_with('/') {
-            Cow::Borrowed(pathname)
-        } else {
-            Cow::Owned(format!("/{pathname}"))
-        };
-        let Some(hash) = self.hashes.get(key.as_ref()) else {
-            return path.to_owned();
-        };
+    /// The manifest of an app whose pages are at URLs that start with `base_path`.
+    // [spec:frosh:req:app.base-path+1]
+    pub(crate) fn served_below(mut self, base_path: BasePath) -> Self {
+        self.base_path = base_path;
+        self
+    }
 
-        let mut out = pathname.to_owned();
-        match query {
-            Some(q) if !q.is_empty() => {
-                out.push('?');
-                out.push_str(q);
-                out.push_str("&__frosh=");
-                out.push_str(hash);
-            }
-            _ => {
-                out.push_str("?__frosh=");
-                out.push_str(hash);
-            }
+    pub(crate) fn base_path(&self) -> &BasePath {
+        &self.base_path
+    }
+
+    fn hash(&self, pathname: &str) -> Option<&str> {
+        let hash = if pathname.starts_with('/') {
+            self.hashes.get(pathname)
+        } else {
+            self.hashes.get(&format!("/{pathname}"))
+        };
+        hash.map(String::as_str)
+    }
+
+    /// The URL of a file, which `path` names as the static directory does. One
+    /// that starts with the base path already does not get it twice.
+    // [spec:frosh:req:assets.url-helpers]
+    // [spec:frosh:req:app.base-path+1]
+    pub fn asset(&self, path: &str) -> String {
+        let Some(pathname) = lockable_pathname(path) else {
+            return path.to_owned();
+        };
+        if let Some(hash) = self.hash(pathname) {
+            let url = with_hash(path, hash);
+            return match pathname.starts_with('/') {
+                true => format!("{}{url}", self.base_path.as_str()),
+                false => url,
+            };
         }
-        if let Some(f) = frag {
-            out.push('#');
-            out.push_str(f);
+        let below_base_path = self.base_path.strip(pathname);
+        match below_base_path.and_then(|file| self.hash(file)) {
+            Some(hash) => with_hash(path, hash),
+            None => self.base_path.add_to(path),
         }
-        out
     }
 
     // [spec:frosh:req:assets.url-helpers]
     // [spec:frosh:req:assets.srcset-candidates]
     pub fn asset_srcset(&self, srcset: &str) -> String {
-        let mut out = String::with_capacity(srcset.len());
-        let mut rest = srcset;
-        while let Some(start) = rest.find(|c: char| c != ',' && !c.is_ascii_whitespace()) {
-            let (separators, candidate) = rest.split_at(start);
-            let url_end = candidate.find(|c: char| c.is_ascii_whitespace());
-            let (url, after) = candidate.split_at(url_end.unwrap_or(candidate.len()));
-            // A comma inside a URL is part of it. One at the end closes the
-            // candidate, before any descriptor.
-            let bare_url = url.trim_end_matches(',');
-            let is_closed = bare_url.len() < url.len();
-            let (descriptors, next) = after.split_at(if is_closed {
-                0
-            } else {
-                srcset_descriptors_len(after)
-            });
-            out.push_str(separators);
-            out.push_str(&self.asset(bare_url));
-            out.push_str(&url[bare_url.len()..]);
-            out.push_str(descriptors);
-            rest = next;
-        }
-        out.push_str(rest);
-        out
+        map_srcset_urls(srcset, |url| self.asset(url))
     }
+
+    /// Adds the hash to a URL written in a page. Its author chose what the browser
+    /// loads, so a URL outside the base path is not one of the app's files.
+    // [spec:frosh:req:assets.auto-img-lock]
+    // [spec:frosh:req:app.base-path+1]
+    fn lock_page_url(&self, url: &str) -> String {
+        let file = lockable_pathname(url).and_then(|pathname| match pathname.starts_with('/') {
+            true => self.base_path.strip(pathname),
+            false => Some(pathname),
+        });
+        match file.and_then(|file| self.hash(file)) {
+            Some(hash) => with_hash(url, hash),
+            None => url.to_owned(),
+        }
+    }
+}
+
+/// The path of a URL. `None` if the URL is absolute or has a hash already.
+fn lockable_pathname(url: &str) -> Option<&str> {
+    let is_absolute = ["http://", "https://", "//", "data:"]
+        .iter()
+        .any(|start| url.starts_with(start));
+    let before_fragment = url.split('#').next()?;
+    let (pathname, query) = before_fragment
+        .split_once('?')
+        .unwrap_or((before_fragment, ""));
+    let has_hash = query.split('&').any(|pair| pair.starts_with("__frosh="));
+    (!is_absolute && !has_hash).then_some(pathname)
+}
+
+fn with_hash(url: &str, hash: &str) -> String {
+    let fragment_start = url.find('#').unwrap_or(url.len());
+    let (before_fragment, fragment) = url.split_at(fragment_start);
+    let separator = match before_fragment.split_once('?') {
+        None => "?",
+        Some((_, "")) => "",
+        Some(_) => "&",
+    };
+    format!("{before_fragment}{separator}__frosh={hash}{fragment}")
+}
+
+// [spec:frosh:req:assets.srcset-candidates]
+fn map_srcset_urls(srcset: &str, map_url: impl Fn(&str) -> String) -> String {
+    let mut out = String::with_capacity(srcset.len());
+    let mut rest = srcset;
+    while let Some(start) = rest.find(|c: char| c != ',' && !c.is_ascii_whitespace()) {
+        let (separators, candidate) = rest.split_at(start);
+        let url_end = candidate.find(|c: char| c.is_ascii_whitespace());
+        let (url, after) = candidate.split_at(url_end.unwrap_or(candidate.len()));
+        // A comma inside a URL is part of it. One at the end closes the
+        // candidate, before any descriptor.
+        let bare_url = url.trim_end_matches(',');
+        let is_closed = bare_url.len() < url.len();
+        let (descriptors, next) = after.split_at(if is_closed {
+            0
+        } else {
+            srcset_descriptors_len(after)
+        });
+        out.push_str(separators);
+        out.push_str(&map_url(bare_url));
+        out.push_str(&url[bare_url.len()..]);
+        out.push_str(descriptors);
+        rest = next;
+    }
+    out.push_str(rest);
+    out
 }
 
 /// The length of what precedes the comma that ends a `srcset` candidate. The
@@ -256,9 +297,9 @@ fn write_img_locks(html: &str, manifest: &AssetManifest) -> Option<String> {
                 continue;
             };
             let locked = if is_srcset {
-                manifest.asset_srcset(&value)
+                map_srcset_urls(&value, |url| manifest.lock_page_url(url))
             } else {
-                manifest.asset(&value)
+                manifest.lock_page_url(&value)
             };
             if locked == value || !locked.contains("__frosh=") {
                 continue;

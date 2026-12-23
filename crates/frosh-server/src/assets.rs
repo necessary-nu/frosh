@@ -9,6 +9,7 @@ use poem::http::{HeaderValue, Method, StatusCode, header};
 use poem::{Body, Response};
 use tokio::task::spawn_blocking;
 
+use crate::base_path::BasePath;
 use crate::byte_range::RequestedPart;
 use crate::compression::{
     ContentEncoding, PRECOMPRESSED, accepted_encodings, vary_on_accept_encoding,
@@ -475,7 +476,7 @@ impl<S: Clone + Send + Sync + 'static> Middleware<S> for StaticFilesMiddleware {
                 return ctx.next().await;
             }
 
-            let Some(rel) = relative_file_path(ctx.url().path()) else {
+            let Some(rel) = BasePath::path_in_app(ctx.req()).and_then(relative_file_path) else {
                 return ctx.next().await;
             };
 

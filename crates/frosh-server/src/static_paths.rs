@@ -143,7 +143,10 @@ async fn no_spelling_serves_a_guarded_file() -> Result<(), String> {
             let below_a_base_path = App::new().base_path("/base");
             for (prefix, app) in [
                 ("", guarded(App::new(), "").with(files(&root))),
-                ("", guarded(below_a_base_path, "").with(files(&root))),
+                (
+                    "/base",
+                    guarded(below_a_base_path, "/base").with(files(&root)),
+                ),
                 (
                     "/assets",
                     guarded(App::new(), "/assets").mount_app("/assets", mounted),

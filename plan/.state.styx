@@ -22,7 +22,7 @@ rule_versions (
     {id frosh:req:app.route-ownership, version 0}
     {id frosh:req:app.test-client, version 0}
     {id frosh:req:app.trailing-slashes, version 1}
-    {id frosh:req:app.trust-proxy, version 1}
+    {id frosh:req:app.trust-proxy, version 2}
     {id frosh:req:assets.auto-img-lock, version 0}
     {id frosh:req:assets.chunk-names, version 0}
     {id frosh:req:assets.directory-index, version 0}
@@ -450,7 +450,7 @@ impl_evidence (
         {id frosh:req:app.base-path, version 0}
         {id frosh:req:app.error-and-not-found, version 1}
         {id frosh:req:app.mount-app, version 0}
-        {id frosh:req:app.trust-proxy, version 1}
+        {id frosh:req:app.trust-proxy, version 2}
         {id frosh:sem:app.layout-hooks, version 0}
     )}
     {id app.fallback-dispatch, covered_rules (

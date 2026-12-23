@@ -4,7 +4,7 @@ use poem::endpoint::BoxEndpoint;
 use poem::http::StatusCode;
 use poem::{Endpoint, Request};
 
-use crate::context::{Context, Middleware, RouteResult};
+use crate::context::{Context, IntoRouteResult, Middleware, PlainResponse, RouteResult};
 use crate::error::{ErrorPages, FailedRequest};
 use crate::info::ConnectionInfo;
 use crate::layout::{LayoutChain, RsxLayoutChain};
@@ -90,6 +90,7 @@ impl<S: Clone + Send + Sync + 'static> Next<S> {
     }
 
     // [spec:frosh:req:app.middleware-chain]
+    // [spec:frosh:req:ssr.suspended-components]
     async fn step(
         self,
         mut req: Request,
@@ -98,7 +99,7 @@ impl<S: Clone + Send + Sync + 'static> Next<S> {
         layouts: LayoutChain,
         rsx_layouts: RsxLayoutChain<S>,
     ) -> RouteResult {
-        if let Some(mw) = self.middlewares.get(self.index).cloned() {
+        let outcome = if let Some(mw) = self.middlewares.get(self.index).cloned() {
             let next = Next {
                 middlewares: Arc::clone(&self.middlewares),
                 index: self.index + 1,
@@ -115,6 +116,88 @@ impl<S: Clone + Send + Sync + 'static> Next<S> {
                 rsx_layouts,
             });
             self.terminal.call(req).await
+        };
+        // The page of a route without a handler, or of a `Middleware` that renders
+        // for itself, has not been checked for suspended components yet.
+        outcome.and_then(IntoRouteResult::<PlainResponse>::into_route_result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use dioxus::prelude::*;
+
+    use crate::context::BoxFuture;
+    use crate::{App, Context, FsRoute, FsRouter, Middleware, RouteResult};
+
+    #[component]
+    fn Suspended() -> Element {
+        let _query = use_resource(std::future::pending::<()>).suspend()?;
+        rsx! { "settled" }
+    }
+
+    /// Hands back a rendered page as it is, unlike a `middleware_fn`.
+    struct RendersItself;
+
+    impl Middleware<()> for RendersItself {
+        fn call(&self, ctx: Context<()>) -> BoxFuture<'static, RouteResult> {
+            Box::pin(async move {
+                if ctx.url().path() != "/middleware" {
+                    return ctx.next().await;
+                }
+                Ok(ctx.render(rsx! { Suspended {} }))
+            })
         }
+    }
+
+    // [spec:frosh:req:ssr.suspended-components/test]
+    #[tokio::test]
+    async fn suspended_pages_reach_the_error_pages() -> Result<(), String> {
+        struct Report {
+            answers: Vec<(&'static str, u16, String)>,
+        }
+
+        async fn produce() -> Report {
+            let page = |pattern| {
+                FsRoute::page(pattern, |_ctx| async {
+                    rsx! { Suspended {} }
+                })
+            };
+            let client = App::<()>::new()
+                .with(RendersItself)
+                .on_error(|_ctx, err| async move { (err.status(), "app page") })
+                .fs_routes(FsRouter::default().route(page("/plain")).route(
+                    page("/guarded").with_error_handler(|_ctx, err| async move {
+                        (err.status(), "route page")
+                    }),
+                ))
+                .test_client();
+            let mut answers = Vec::new();
+            for path in ["/plain", "/guarded", "/middleware"] {
+                let response = client.get(path).send().await.0;
+                let status = response.status().as_u16();
+                let body = response.into_body().into_string().await.unwrap();
+                answers.push((path, status, body));
+            }
+            Report { answers }
+        }
+
+        fn assert_report(Report { answers }: Report) -> Result<(), String> {
+            for (path, status, body) in answers {
+                let expected = if path == "/guarded" {
+                    "route page"
+                } else {
+                    "app page"
+                };
+                if status != 500 || body != expected {
+                    return Err(format!(
+                        "{path}: expected {expected:?}, got {status} {body:?}"
+                    ));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
     }
 }

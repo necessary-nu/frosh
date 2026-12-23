@@ -44,7 +44,7 @@
 
 ## Smart Dev Server
 
-> [spec:frosh:req:cli.smart-dev-watcher+3]
+> [spec:frosh:req:cli.smart-dev-watcher+4]
 > `frosh dev` MUST act on every edit made after it starts, including those
 > made while it builds, and MUST do no more work than the edit needs:
 >
@@ -55,6 +55,11 @@
 >   rebuilt when the WASM has changed.
 > - Any other edit MUST rebuild the hashed client assets as well, since a
 >   JS island or a stylesheet may include the file.
+> - A file outside the project MUST count if the app is built from it: every
+>   source that Cargo compiled from disk with its manifest, the manifest and
+>   lock file of the workspace, and what a JS island imports by a relative
+>   path. A directory inside the project MUST NOT be left out for its name
+>   when it is in one of the source directories, as `src/routes/dist/` is.
 > - A file that git ignores MUST NOT count as an edit, since the app may
 >   have written it, unless it is in one of the project's source directories
 >   or is an `.env` file.

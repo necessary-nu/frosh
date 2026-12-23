@@ -15,8 +15,10 @@ frosh dev
 | Changed Path | Action |
 | --- | --- |
 | `static/**` | Reload the browser (no Rust compile) |
-| `**/*.rs` | Re-sync `routes/mod.rs`, compile the server and the WASM, and restart the server. Cargo knows which of the two a file belongs to, so an edit to a route leaves the client assets alone. |
-| Anything else (`js_islands/**`, `assets/**/*.scss`, `Cargo.toml`, ...) | As above, and rebuild the client assets: `wasm-bindgen`, JS/TS islands and SCSS |
+| `**/*.rs`, `Cargo.toml`, `Cargo.lock` | Re-sync `routes/mod.rs`, compile the server and the WASM, and restart the server. Cargo knows which of the two a file belongs to, so an edit to a route leaves the client assets alone. |
+| Anything else (`js_islands/**`, `assets/**/*.scss`, ...) | As above, and rebuild the client assets: `wasm-bindgen`, JS/TS islands and SCSS |
+
+That includes files outside the project: those of the crates your app uses by path, such as others in its workspace, and those your JS/TS islands import by a relative path. A script that comes through an import map or `node_modules` is not watched.
 
 Files that git ignores are left out, except in the source directories (`src/`, `assets/`, `static/`, ...) and `.env*` files. Have git ignore what your app writes into the project, such as a SQLite database: `frosh dev` would otherwise take every write for an edit, and restart the app for it.
 

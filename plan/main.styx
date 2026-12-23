@@ -5104,12 +5104,27 @@ children (
                 id cli.dev-watch-scope
                 title "Watch every source an app builds from"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-23T19:17:22.803804Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "frosh dev does not watch workspace crates outside the app directory (crates/frosh-cli/src/dev.rs), and ignores folders named dist or target at any depth, including src/routes/dist."
+                    }
+
+                    {
+                        at 2026-12-23T21:01:25.092285Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-23T21:41:03.717946Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

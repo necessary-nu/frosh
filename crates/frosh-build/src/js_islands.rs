@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -114,6 +115,43 @@ pub fn discover_js_islands(project_root: &Path) -> io::Result<Vec<DiscoveredJsIs
     Ok(islands)
 }
 
+/// The files of all JavaScript islands and those they import by a relative path,
+/// directly or not. Bundlers do not agree on a way to ask them.
+// [spec:frosh:req:cli.smart-dev-watcher+4]
+pub fn js_island_sources(project_root: &Path) -> io::Result<BTreeSet<PathBuf>> {
+    let islands = discover_js_islands(project_root)?;
+    let mut pending: Vec<PathBuf> = islands.into_iter().map(|i| i.source_file).collect();
+    let mut sources = BTreeSet::new();
+    while let Some(file) = pending.pop() {
+        let Ok(file) = fs::canonicalize(file) else {
+            continue;
+        };
+        if sources.insert(file.clone())
+            && is_js_island_file(&file)
+            && let Ok(source) = fs::read_to_string(&file)
+            && let Some(dir) = file.parent()
+        {
+            let texts = source.split(['"', '\'', '`']);
+            let imports = texts.filter(|text| text.starts_with("./") || text.starts_with("../"));
+            pending.extend(imports.filter_map(|import| imported_file(&dir.join(import))));
+        }
+    }
+    Ok(sources)
+}
+
+/// The file that an import means, whose ending may be left out or be that of the
+/// script compiled from it.
+fn imported_file(path: &Path) -> Option<PathBuf> {
+    let with_endings = JS_EXTENSIONS.iter().flat_map(|ending| {
+        let mut complete = path.as_os_str().to_owned();
+        complete.push(format!(".{ending}"));
+        let index = path.join("index").with_extension(ending);
+        [complete.into(), path.with_extension(ending), index]
+    });
+    let mut candidates = std::iter::once(path.to_path_buf()).chain(with_endings);
+    candidates.find(|path| path.is_file())
+}
+
 // [spec:frosh:req:islands.js-bundle]
 pub fn generate_js_islands_manifest(islands: &[DiscoveredJsIsland]) -> String {
     let mut out = String::from(
@@ -223,7 +261,7 @@ mod tests {
 
     use super::{
         JsFrameworkAdapter, discover_js_islands, format_js_island_rerun_directives,
-        generate_js_island_entry_shim, generate_js_islands_manifest,
+        generate_js_island_entry_shim, generate_js_islands_manifest, js_island_sources,
     };
 
     // [spec:frosh:req:islands.js-bundle/test]
@@ -453,6 +491,60 @@ mod tests {
                 if outcome.trim() != "hydrate NOK, render SEK, render null" {
                     return Err(format!("the component should render again: {outcome:?}"));
                 }
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:cli.smart-dev-watcher+4/test]
+    #[test]
+    fn js_sources_include_what_islands_import() -> Result<(), String> {
+        struct Report {
+            sources: Vec<String>,
+        }
+
+        fn produce() -> Report {
+            let root = std::env::temp_dir().join(format!("frosh-js-src-{}", std::process::id()));
+            let app = root.join("app");
+            for (file, text) in [
+                (
+                    "app/js_islands/Chart.tsx",
+                    "// It doesn't use \"../lib/unused\".\n\
+                     import axis from '../lib/axis';\n\
+                     import { scale } from \"../../shared/scale.js\";\n\
+                     import data from './data.json';\n\
+                     import 'preact'; import './gone';",
+                ),
+                ("app/js_islands/data.json", "{}"),
+                ("app/lib/axis/index.ts", "await import(`../tick.mjs`)"),
+                ("app/lib/tick.mjs", "import '../js_islands/Chart.tsx'"),
+                ("app/lib/other.ts", ""),
+                ("shared/scale.ts", ""),
+            ] {
+                let file = root.join(file);
+                fs::create_dir_all(file.parent().unwrap()).unwrap();
+                fs::write(file, text).unwrap();
+            }
+            let sources = js_island_sources(&app).unwrap();
+            let base = fs::canonicalize(&root).unwrap();
+            let sources = sources.iter().map(|file| file.strip_prefix(&base).unwrap());
+            let sources = sources.map(|file| file.display().to_string()).collect();
+            let _ = fs::remove_dir_all(&root);
+            Report { sources }
+        }
+
+        fn assert_report(Report { sources }: Report) -> Result<(), String> {
+            let expected = [
+                "app/js_islands/Chart.tsx",
+                "app/js_islands/data.json",
+                "app/lib/axis/index.ts",
+                "app/lib/tick.mjs",
+                "shared/scale.ts",
+            ];
+            if sources != expected {
+                return Err(format!("the sources are {sources:?}"));
             }
             Ok(())
         }

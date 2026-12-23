@@ -503,20 +503,22 @@ mod tests {
     // [spec:frosh:req:cli.single-binary-output+1/test]
     #[test]
     fn embed_warns_when_the_app_ignores_it() -> Result<(), String> {
-        /// Leaves the dependency list that Cargo writes beside a binary.
+        /// Leaves the dependency list that Cargo writes beside a binary, naming
+        /// the module or not.
         struct CargoRunner {
-            includes_module: bool,
+            includes_module: Option<bool>,
         }
 
         impl CommandRunner for CargoRunner {
             fn run(&self, spec: &CommandSpec) -> std::io::Result<()> {
-                let Some(module) = spec.env.get("FROSH_EMBEDDED_ASSETS") else {
+                let module = spec.env.get("FROSH_EMBEDDED_ASSETS");
+                let (Some(module), Some(includes_module)) = (module, self.includes_module) else {
                     return Ok(());
                 };
                 let target = spec.cwd.join("target/debug");
                 std::fs::create_dir_all(&target)?;
                 let mut dep_info = "/app/target/debug/demo: /app/src/main.rs".to_owned();
-                if self.includes_module {
+                if includes_module {
                     dep_info.push_str(&format!(" {}", module.replace(' ', "\\ ")));
                 }
                 std::fs::write(target.join("demo.d"), dep_info + "\n")
@@ -527,6 +529,7 @@ mod tests {
             ignored: String,
             included: String,
             not_embedded: String,
+            unknown: String,
         }
 
         fn produce() -> Report {
@@ -535,7 +538,7 @@ mod tests {
             std::fs::create_dir_all(dir.join("src")).unwrap();
             std::fs::write(dir.join("src/main.rs"), "fn main() {}\n").unwrap();
             std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"demo\"\n").unwrap();
-            let build = |embed: bool, includes_module: bool| {
+            let build = |embed: bool, includes_module: Option<bool>| {
                 let command = CliCommand::Build {
                     project_dir: dir.clone(),
                     out_dir: None,
@@ -545,9 +548,10 @@ mod tests {
                 dispatch(command, &CargoRunner { includes_module }).unwrap()
             };
             let report = Report {
-                ignored: build(true, false),
-                included: build(true, true),
-                not_embedded: build(false, false),
+                unknown: build(true, None),
+                ignored: build(true, Some(false)),
+                included: build(true, Some(true)),
+                not_embedded: build(false, Some(false)),
             };
             let _ = std::fs::remove_dir_all(&dir);
             report
@@ -558,12 +562,13 @@ mod tests {
                 ignored,
                 included,
                 not_embedded,
+                unknown,
             }: Report,
         ) -> Result<(), String> {
             if !ignored.contains("warning: --embed had no effect") {
                 return Err(format!("no warning about the unused module: {ignored}"));
             }
-            for summary in [included, not_embedded] {
+            for summary in [included, not_embedded, unknown] {
                 if summary.contains("warning") {
                     return Err(format!("a false warning: {summary}"));
                 }

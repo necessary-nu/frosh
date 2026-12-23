@@ -7,7 +7,7 @@ use std::thread;
 
 use frosh_server::{ContentEncoding, is_compressible_content_type, mime_from_path};
 
-use crate::build::{BuildManifest, BuildOutput};
+use crate::build::{BuildManifest, BuildOutput, sources_of};
 
 const PRECOMPRESS_MIN_SIZE: usize = 1024;
 
@@ -47,9 +47,10 @@ pub fn generate_embedded_module(assets_dir: &Path, manifest: &BuildManifest) -> 
 // [spec:frosh:req:cli.single-binary-output+1]
 pub(crate) fn unused_embed_warning(output: &BuildOutput) -> Option<String> {
     let module = output.embedded_module_path.as_deref()?;
-    // Cargo lists every source file the binary was compiled from here.
-    let sources = fs::read_to_string(output.server_binary.with_extension("d")).ok()?;
-    if dep_info_names(&sources, module) {
+    let sources = sources_of(&output.server_binary).ok()?;
+    let resolve = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let module = resolve(module);
+    if sources.iter().any(|source| resolve(source) == module) {
         return None;
     }
     Some(
@@ -59,16 +60,6 @@ pub(crate) fn unused_embed_warning(output: &BuildOutput) -> Option<String> {
          https://github.com/necessary-nu/frosh/blob/main/docs/advanced/cli-and-deployment.md"
             .to_owned(),
     )
-}
-
-fn dep_info_names(dep_info: &str, file: &Path) -> bool {
-    let resolve = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let file = resolve(file);
-    dep_info
-        .replace("\\ ", "\0")
-        .split_whitespace()
-        .map(|source| PathBuf::from(source.replace('\0', " ")))
-        .any(|source| source.file_name() == file.file_name() && resolve(&source) == file)
 }
 
 // Compression at maximum quality is too slow for every response (brotli 11

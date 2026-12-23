@@ -130,7 +130,7 @@ pub(crate) fn cargo_metadata(project_dir: &Path) -> Command {
 
 /// What a project's own manifest does not settle. `.cargo/config.toml` files
 /// and the environment have a say in where its builds go.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 pub(crate) struct Workspace {
     #[serde(rename = "workspace_root")]
     pub(crate) root: PathBuf,
@@ -169,6 +169,20 @@ pub struct BuildPlan {
     pub optimize_wasm: Option<CommandSpec>,
     pub compile_server: CommandSpec,
     pub server_binary: PathBuf,
+    pub(crate) workspace: Workspace,
+}
+
+/// The source files of `artifact` and of every crate it has from disk, as far as
+/// Cargo compiled any.
+pub(crate) fn sources_of(artifact: &Path) -> io::Result<Vec<PathBuf>> {
+    let dep_info = fs::read_to_string(artifact.with_extension("d"))?;
+    // A rule of a makefile, in which a space inside a path is escaped.
+    let (_, sources) = dep_info.split_once(": ").unwrap_or_default();
+    let sources = sources.replace("\\ ", "\0");
+    Ok(sources
+        .split_whitespace()
+        .map(|source| PathBuf::from(source.replace('\0', " ")))
+        .collect())
 }
 
 // [spec:frosh:req:cli.dual-target-build+1]
@@ -295,6 +309,7 @@ pub fn plan_build_commands(
         optimize_wasm,
         compile_server,
         server_binary: workspace.target_dir.join(profile).join(package_name),
+        workspace,
     })
 }
 
@@ -380,7 +395,7 @@ fn replace_dir(dir: &Path, replacement: &Path, previous: &Path) -> io::Result<()
 }
 
 /// As `fs::canonicalize`, for a path that need not exist.
-fn resolve_path(path: &Path) -> io::Result<PathBuf> {
+pub(crate) fn resolve_path(path: &Path) -> io::Result<PathBuf> {
     let missing = match fs::canonicalize(path) {
         Err(err) if err.kind() == io::ErrorKind::NotFound => err,
         outcome => return outcome,

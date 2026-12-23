@@ -152,7 +152,7 @@ fn is_ignored_component(name: &str) -> bool {
         || name == ".DS_Store"
 }
 
-// [spec:frosh:req:cli.smart-dev-watcher]
+// [spec:frosh:req:cli.smart-dev-watcher+1]
 pub fn classify_path(project_dir: &Path, path: &Path) -> ChangeKind {
     let rel = path.strip_prefix(project_dir).unwrap_or(path);
     let parts: Vec<&str> = rel
@@ -189,7 +189,7 @@ pub fn classify_path(project_dir: &Path, path: &Path) -> ChangeKind {
     ChangeKind::Server
 }
 
-// [spec:frosh:req:cli.smart-dev-watcher]
+// [spec:frosh:req:cli.smart-dev-watcher+1]
 pub fn classify_batch(project_dir: &Path, paths: &[PathBuf]) -> ChangeKind {
     paths
         .iter()
@@ -292,13 +292,6 @@ impl<'a, P: ServerProcess, B: ReloadBroadcaster> DevSession<'a, P, B> {
         server: P,
         broadcaster: B,
     ) -> io::Result<Self> {
-        // Rebuild commands and the server run in the project directory, where
-        // a path relative to this process would name a different place.
-        let config = DevConfig {
-            project_dir: std::path::absolute(&config.project_dir)?,
-            out_dir: std::path::absolute(&config.out_dir)?,
-            ..config
-        };
         let package_name = match &config.package_name {
             Some(name) => name.clone(),
             None => detect_package_name(&config.project_dir)?,
@@ -322,48 +315,11 @@ impl<'a, P: ServerProcess, B: ReloadBroadcaster> DevSession<'a, P, B> {
             .join(&self.package_name)
     }
 
-    fn wasm_rebuild_commands(&self) -> Vec<CommandSpec> {
-        let lib_name = self.package_name.replace('-', "_");
-        let wasm_input = crate::build::resolve_target_dir(&self.config.project_dir)
-            .join("wasm32-unknown-unknown")
-            .join("debug")
-            .join(format!("{lib_name}.wasm"));
-        let pkg_dir = self.config.out_dir.join("pkg");
-
-        let mut wasm_env = BTreeMap::new();
-        wasm_env.insert("FROSH_CLI".to_owned(), "dev".to_owned());
-
-        vec![
-            CommandSpec {
-                program: "cargo".to_owned(),
-                args: vec![
-                    "build".to_owned(),
-                    "--target".to_owned(),
-                    "wasm32-unknown-unknown".to_owned(),
-                    "--lib".to_owned(),
-                ],
-                cwd: self.config.project_dir.clone(),
-                env: wasm_env,
-            },
-            CommandSpec {
-                program: "wasm-bindgen".to_owned(),
-                args: vec![
-                    wasm_input.to_string_lossy().into_owned(),
-                    "--target".to_owned(),
-                    "web".to_owned(),
-                    "--out-dir".to_owned(),
-                    pkg_dir.to_string_lossy().into_owned(),
-                    "--no-typescript".to_owned(),
-                ],
-                cwd: self.config.project_dir.clone(),
-                env: BTreeMap::new(),
-            },
-        ]
-    }
-
     fn native_build_command(&self) -> CommandSpec {
+        // The same value as `run_build` sets: Cargo rebuilds the app whenever
+        // it changes.
         let mut env = BTreeMap::new();
-        env.insert("FROSH_CLI".to_owned(), "dev".to_owned());
+        env.insert("FROSH_CLI".to_owned(), "build".to_owned());
         CommandSpec {
             program: "cargo".to_owned(),
             args: vec!["build".to_owned()],
@@ -372,16 +328,30 @@ impl<'a, P: ServerProcess, B: ReloadBroadcaster> DevSession<'a, P, B> {
         }
     }
 
-    pub fn initial_start(&mut self) -> io::Result<()> {
+    fn build_all(&self) -> io::Result<()> {
         let mut build_cfg = BuildConfig::for_project(&self.config.project_dir);
         build_cfg.out_dir = self.config.out_dir.clone();
         build_cfg.package_name = Some(self.package_name.clone());
         crate::build::run_build(&build_cfg, self.runner)?;
+        Ok(())
+    }
+
+    pub fn initial_start(&mut self) -> io::Result<()> {
+        self.build_all()?;
         let bin = self.server_binary();
         self.server.start(&bin, &self.config.project_dir)
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher]
+    fn rebuild_islands(&mut self) -> io::Result<()> {
+        // First, so that an island that does not compile for the server stops
+        // here, before the assets the running server uses are replaced.
+        self.runner.run(&self.native_build_command())?;
+        self.build_all()?;
+        let bin = self.server_binary();
+        self.server.restart(&bin, &self.config.project_dir)
+    }
+
+    // [spec:frosh:req:cli.smart-dev-watcher+1]
     pub fn handle_changes(&mut self, changed_paths: &[PathBuf]) -> io::Result<DevReaction> {
         match classify_batch(&self.config.project_dir, changed_paths) {
             ChangeKind::Ignored => Ok(DevReaction::Noop),
@@ -390,21 +360,12 @@ impl<'a, P: ServerProcess, B: ReloadBroadcaster> DevSession<'a, P, B> {
                 Ok(DevReaction::ReloadedStatic)
             }
             ChangeKind::JsIslandOnly => {
-                let _ = crate::js_bundle::bundle_js_islands(
-                    &self.config.project_dir,
-                    &self.config.out_dir,
-                    crate::js_bundle::JsBundler::Auto,
-                    frosh_build::JsFrameworkAdapter::Auto,
-                    false,
-                    self.runner,
-                )?;
+                self.rebuild_islands()?;
                 self.broadcaster.notify(ReloadEvent::JsIslandBundle);
                 Ok(DevReaction::RebuiltJsIslands)
             }
             ChangeKind::IslandOnly => {
-                for spec in self.wasm_rebuild_commands() {
-                    self.runner.run(&spec)?;
-                }
+                self.rebuild_islands()?;
                 self.broadcaster.notify(ReloadEvent::IslandBundle);
                 Ok(DevReaction::RebuiltIslands)
             }
@@ -586,7 +547,7 @@ mod tests {
         }
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+1/test]
     #[test]
     fn dev_watcher_classifies_changes_and_minimizes_rebuilds() {
         let root = temp_dev_project();
@@ -643,21 +604,21 @@ mod tests {
             .handle_changes(&[root.join("islands/counter.rs")])
             .unwrap();
         assert_eq!(r_island, DevReaction::RebuiltIslands);
-        assert_eq!(runner.cmds.borrow().len(), 2);
+        assert_eq!(runner.cmds.borrow().len(), 4);
         assert!(
-            runner.cmds.borrow()[0]
+            runner.cmds.borrow()[1]
                 .args
                 .contains(&"wasm32-unknown-unknown".to_owned())
         );
-        assert_eq!(runner.cmds.borrow()[1].program, "wasm-bindgen");
+        assert_eq!(runner.cmds.borrow()[2].program, "wasm-bindgen");
 
         let r_server = session.handle_changes(&[root.join("src/main.rs")]).unwrap();
         assert_eq!(r_server, DevReaction::RestartedServer);
-        assert_eq!(runner.cmds.borrow().len(), 3);
-        assert_eq!(runner.cmds.borrow()[2].args, vec!["build"]);
+        assert_eq!(runner.cmds.borrow().len(), 5);
+        assert_eq!(runner.cmds.borrow()[4].args, vec!["build"]);
 
         let (server, broadcaster) = session.into_parts();
-        assert_eq!(server.restarts, 1);
+        assert_eq!(server.restarts, 2);
         assert_eq!(
             *broadcaster.events.borrow(),
             vec![
@@ -735,40 +696,91 @@ mod tests {
         assert_report(produce())
     }
 
+    // [spec:frosh:req:cli.smart-dev-watcher+1/test]
     #[test]
-    fn island_rebuilds_use_absolute_paths() -> Result<(), String> {
+    fn island_edits_reach_the_served_assets() -> Result<(), String> {
         struct Report {
-            bindgen_args: Vec<String>,
+            served: Vec<String>,
+            restarts: usize,
+            served_after_error: Vec<String>,
+            restarts_after_error: usize,
+        }
+
+        /// Stands in for Cargo and wasm-bindgen: bundles the island's source.
+        struct SourceBundler {
+            root: PathBuf,
+        }
+
+        impl CommandRunner for SourceBundler {
+            fn run(&self, spec: &CommandSpec) -> io::Result<()> {
+                let source = fs::read(self.root.join("islands/counter.rs"))?;
+                if source.starts_with(b"broken") && spec.program == "cargo" {
+                    return Err(io::Error::other("does not compile"));
+                }
+                if spec.program == "wasm-bindgen" {
+                    fs::write(self.root.join("dist/pkg/live_demo_bg.wasm"), source)?;
+                }
+                Ok(())
+            }
+        }
+
+        fn served_wasm(root: &Path) -> Vec<String> {
+            fs::read_dir(root.join("dist/assets/_frosh"))
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .filter(|path| path.extension().is_some_and(|ext| ext == "wasm"))
+                .map(|path| fs::read_to_string(path).unwrap())
+                .collect()
         }
 
         fn produce() -> Report {
-            let runner = RecordingRunner::default();
+            let root = temp_dev_project();
+            let island = root.join("islands/counter.rs");
+            fs::write(&island, "first").unwrap();
+            let runner = SourceBundler { root: root.clone() };
             let mut session = DevSession::new(
-                DevConfig::for_project("."),
+                DevConfig::for_project(&root),
                 &runner,
                 FakeServer::default(),
                 RecordingBroadcaster::default(),
             )
             .unwrap();
+            session.initial_start().unwrap();
+            fs::write(&island, "second").unwrap();
             session
-                .handle_changes(&[PathBuf::from("islands/counter.rs")])
+                .handle_changes(std::slice::from_ref(&island))
                 .unwrap();
-            let mut commands = runner.cmds.into_inner();
+            let served = served_wasm(&root);
+            let restarts = session.server.restarts;
+            fs::write(&island, "broken").unwrap();
+            let failed = session.handle_changes(std::slice::from_ref(&island));
+            assert!(failed.is_err());
+            let served_after_error = served_wasm(&root);
+            let restarts_after_error = session.server.restarts;
+            let _ = fs::remove_dir_all(&root);
             Report {
-                bindgen_args: commands.pop().unwrap().args,
+                served,
+                restarts,
+                served_after_error,
+                restarts_after_error,
             }
         }
 
-        fn assert_report(Report { bindgen_args }: Report) -> Result<(), String> {
-            let input = bindgen_args.first();
-            let out_dir = bindgen_args
-                .iter()
-                .skip_while(|arg| *arg != "--out-dir")
-                .nth(1);
-            for path in [input, out_dir] {
-                if !path.is_some_and(|path| Path::new(path).is_absolute()) {
-                    return Err(format!("expected absolute paths, got {bindgen_args:?}"));
-                }
+        fn assert_report(
+            Report {
+                served,
+                restarts,
+                served_after_error,
+                restarts_after_error,
+            }: Report,
+        ) -> Result<(), String> {
+            if served != ["second"] || restarts != 1 {
+                return Err(format!("served {served:?} after {restarts} restarts"));
+            }
+            if served_after_error != ["second"] || restarts_after_error != 1 {
+                return Err(format!(
+                    "a compile error disturbed the running app: {served_after_error:?}"
+                ));
             }
             Ok(())
         }

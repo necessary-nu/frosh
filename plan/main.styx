@@ -2300,6 +2300,22 @@ children (
                 title "Serve edited Rust and JS islands under frosh dev by rebuilding the hashed assets and the server"
                 kind @fix
                 deps (cli.dev-workspace-target)
+                sealed true
+                log (
+                    {
+                        at 2026-12-23T16:17:09.016803Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-23T16:19:57.752834Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
+                    }
+                )
             }
         )
     }

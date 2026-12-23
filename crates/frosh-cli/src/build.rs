@@ -342,15 +342,6 @@ pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result
 
     let pkg_dir = config.out_dir.join("pkg");
     let assets_dir = config.out_dir.join("assets");
-    if pkg_dir.exists() {
-        fs::remove_dir_all(&pkg_dir)?;
-    }
-    if assets_dir.exists() {
-        fs::remove_dir_all(&assets_dir)?;
-    }
-    fs::create_dir_all(&pkg_dir)?;
-    fs::create_dir_all(&assets_dir)?;
-
     let embedded_module_path = config
         .embed
         .then(|| config.out_dir.join("embedded_assets.rs"));
@@ -360,7 +351,20 @@ pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result
         return Err(io::Error::other("build plan missing native command"));
     };
 
-    for spec in &commands {
+    let Some((compile_wasm, package_wasm)) = commands.split_first() else {
+        return Err(io::Error::other("build plan missing WASM command"));
+    };
+    runner.run(compile_wasm)?;
+
+    // A dev server may be serving the previous output, so nothing is removed
+    // until the new code has compiled.
+    for dir in [&pkg_dir, &assets_dir] {
+        if dir.exists() {
+            fs::remove_dir_all(dir)?;
+        }
+        fs::create_dir_all(dir)?;
+    }
+    for spec in package_wasm {
         runner.run(spec)?;
     }
 

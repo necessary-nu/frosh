@@ -20,13 +20,16 @@
 
 ## Smart Dev Server
 
-> [spec:frosh:req:cli.smart-dev-watcher]
+> [spec:frosh:req:cli.smart-dev-watcher+1]
 > `frosh dev` MUST classify filesystem changes across `static/`,
-> `islands/`, and server sources: static asset changes MUST trigger
-> immediate live reload with zero Cargo rebuilds, island-only edits MUST
-> rebuild only the `wasm32` client bundle when server code is unchanged,
-> and server edits MUST rebuild and restart the native server cleanly
-> before signaling browser reload.
+> `islands/`, `js_islands/`, and server sources. Static asset changes MUST
+> trigger immediate live reload with zero Cargo rebuilds. Rust and JS
+> island edits MUST rebuild the hashed client assets and restart the
+> server, which renders islands and names those assets in its pages.
+> Server edits MUST rebuild and restart the native server without
+> rebuilding client assets. Every rebuild MUST finish before the browser
+> is told to reload, and an edit whose Rust does not compile MUST leave
+> the running server and its assets in place.
 
 ## Project Scaffolding
 

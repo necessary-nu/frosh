@@ -16,7 +16,7 @@ frosh dev
 | --- | --- |
 | `static/**` | Refresh assets & trigger live reload (no Rust compile) |
 | `assets/**/*.scss` | Recompile SCSS via `grass` & trigger live reload |
-| `js_islands/**` | Re-bundle changed JS/TS islands & trigger live reload |
+| `js_islands/**` | Re-bundle JS/TS islands + restart server |
 | `src/islands/**` | Rebuild WASM + `wasm-bindgen` + server |
 | `src/routes/**` or `routes/**` | Re-sync `routes/mod.rs` + rebuild server |
 | Other Rust source | Rebuild server binary |

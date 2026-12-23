@@ -86,12 +86,7 @@ impl<S: Clone + Send + Sync + 'static> poem::Endpoint for GroupOuterTail<S> {
     type Output = poem::Response;
 
     async fn call(&self, mut req: poem::Request) -> poem::Result<Self::Output> {
-        let env = req
-            .extensions_mut()
-            .remove::<crate::chain::RequestEnvelope<S>>()
-            .ok_or_else(|| {
-                poem::Error::from_status(poem::http::StatusCode::INTERNAL_SERVER_ERROR)
-            })?;
+        let env = crate::chain::RequestEnvelope::<S>::take(&mut req)?;
         let outer = self
             .outer_next
             .lock()

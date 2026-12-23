@@ -16,7 +16,6 @@ use crate::context::{
 };
 use crate::dispatch::{PathOwner, RouteProbe};
 use crate::error::{HttpError, MethodNotAllowedError};
-use crate::info::ConnectionInfo;
 use crate::layout::{LayoutChain, RouteConfig, RsxLayoutChain};
 use crate::layout_export::LayoutExport;
 use crate::middleware_list::{IntoMiddlewareStack, SharedMiddleware};
@@ -515,13 +514,7 @@ impl<S: Clone + Send + Sync + 'static> FsRouter<S> {
         self
     }
 
-    pub(crate) fn into_router_endpoint(
-        mut self,
-        initial_state: S,
-        trust_proxy: bool,
-        app_layouts: LayoutChain,
-        app_rsx_layouts: RsxLayoutChain<S>,
-    ) -> FsRouterEndpoint<S> {
+    pub(crate) fn into_router_endpoint(mut self) -> FsRouterEndpoint<S> {
         self.routes
             .sort_by(|a, b| compare_patterns(&a.segments, &b.segments));
         let mut static_routes = HashMap::new();
@@ -556,10 +549,6 @@ impl<S: Clone + Send + Sync + 'static> FsRouter<S> {
             routes: Arc::from(compiled),
             static_routes,
             dynamic_routes,
-            initial_state,
-            trust_proxy,
-            app_layouts,
-            app_rsx_layouts,
         }
     }
 }
@@ -624,10 +613,6 @@ pub(crate) struct FsRouterEndpoint<S> {
     routes: Arc<[CompiledFsRoute<S>]>,
     static_routes: HashMap<String, usize>,
     dynamic_routes: Vec<usize>,
-    initial_state: S,
-    trust_proxy: bool,
-    app_layouts: LayoutChain,
-    app_rsx_layouts: RsxLayoutChain<S>,
 }
 
 /// The index of a matched route and the parameters its pattern captured.
@@ -697,21 +682,14 @@ impl<S: Clone + Send + Sync + 'static> FsRouterEndpoint<S> {
         let route = &compiled.route;
         RouteName::record(&req, route.pattern());
 
-        let (state, info, inherited_layouts, inherited_rsx_layouts) =
-            if let Ok(env) = RequestEnvelope::<S>::take(&mut req) {
-                (env.state, env.info, env.layouts, env.rsx_layouts)
-            } else {
-                let info = ConnectionInfo::from_request(&req, self.trust_proxy);
-                (
-                    self.initial_state.clone(),
-                    info,
-                    self.app_layouts.clone(),
-                    self.app_rsx_layouts.clone(),
-                )
-            };
-
-        let merged_layouts = inherited_layouts.extend(&route.layouts);
-        let merged_rsx_layouts = inherited_rsx_layouts.extend(&route.rsx_layouts);
+        let RequestEnvelope {
+            state,
+            info,
+            layouts,
+            rsx_layouts,
+        } = RequestEnvelope::<S>::take(&mut req)?;
+        let merged_layouts = layouts.extend(&route.layouts);
+        let merged_rsx_layouts = rsx_layouts.extend(&route.rsx_layouts);
         req.extensions_mut().insert(MatchedParams(Arc::new(params)));
 
         let error_snap = if route.error_handler.is_some() {

@@ -10,7 +10,7 @@ pub struct ConnectionInfo {
 }
 
 impl ConnectionInfo {
-    // [spec:frosh:req:app.trust-proxy+1]
+    // [spec:frosh:req:app.trust-proxy+2]
     pub fn from_request(req: &Request, trust_proxy: bool) -> Self {
         let peer_ip = req
             .remote_addr()
@@ -419,7 +419,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:app.trust-proxy+1/test]
+    // [spec:frosh:req:app.trust-proxy+2/test]
     #[test]
     fn forwarded_headers_are_read_across_lines() -> Result<(), String> {
         const PEER: &str = "192.0.2.1";

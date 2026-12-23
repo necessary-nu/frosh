@@ -235,7 +235,7 @@ mod tests {
         res.assert_status(StatusCode::NOT_FOUND);
     }
 
-    // [spec:frosh:req:app.trust-proxy+1/test]
+    // [spec:frosh:req:app.trust-proxy+2/test]
     #[tokio::test]
     async fn trust_proxy_controls_forwarded_header_resolution() {
         let untrusted = App::<()>::new()

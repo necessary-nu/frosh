@@ -151,11 +151,7 @@ impl<S> MethodMap<S> {
 }
 
 struct PathEndpoint<S> {
-    map: Arc<MethodMap<S>>,
-    initial_state: S,
-    trust_proxy: bool,
-    layouts: LayoutChain,
-    rsx_layouts: RsxLayoutChain<S>,
+    map: MethodMap<S>,
 }
 
 impl<S: Clone + Send + Sync + 'static> Endpoint for PathEndpoint<S> {
@@ -167,18 +163,12 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for PathEndpoint<S> {
             return Ok(PathOwner::Route.answer());
         }
         RouteName::record(&req, "");
-        let (state, info, layouts, rsx_layouts) =
-            if let Ok(env) = RequestEnvelope::<S>::take(&mut req) {
-                (env.state, env.info, env.layouts, env.rsx_layouts)
-            } else {
-                let info = ConnectionInfo::from_request(&req, self.trust_proxy);
-                (
-                    self.initial_state.clone(),
-                    info,
-                    self.layouts.clone(),
-                    self.rsx_layouts.clone(),
-                )
-            };
+        let RequestEnvelope {
+            state,
+            info,
+            layouts,
+            rsx_layouts,
+        } = RequestEnvelope::<S>::take(&mut req)?;
 
         let method = req.method().clone();
         if let Some(handler) = self.map.methods.get(&method) {
@@ -206,6 +196,10 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for PathEndpoint<S> {
             .finish())
     }
 }
+
+/// The connection an outer app resolved, for the apps mounted under it.
+#[derive(Clone)]
+struct OuterConnection(ConnectionInfo);
 
 struct AppEndpoint<S> {
     middlewares: Arc<[Arc<dyn Middleware<S>>]>,
@@ -255,6 +249,7 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for AppEndpoint<S> {
     type Output = Response;
 
     // [spec:frosh:req:app.error-and-not-found]
+    // [spec:frosh:req:app.trust-proxy+2]
     async fn call(&self, mut req: Request) -> poem::Result<Self::Output> {
         if req.extensions().get::<RouteProbe>().is_some() {
             return Ok(PathOwner::Mount.answer());
@@ -269,7 +264,11 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for AppEndpoint<S> {
         if let Some(ref boot) = self.client_boot {
             req.extensions_mut().insert(Arc::clone(boot));
         }
-        let info = ConnectionInfo::from_request(&req, self.trust_proxy);
+        let info = match req.extensions().get::<OuterConnection>() {
+            Some(OuterConnection(outer)) if !self.trust_proxy => outer.clone(),
+            _ => ConnectionInfo::from_request(&req, self.trust_proxy),
+        };
+        req.extensions_mut().insert(OuterConnection(info.clone()));
         let fallback_snap = if self.on_error.is_some() || self.not_found.is_some() {
             let slot = ErrorStateSlot(Arc::new(std::sync::Mutex::new(None)));
             req.extensions_mut().insert(slot.clone());
@@ -427,7 +426,7 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
         self
     }
 
-    // [spec:frosh:req:app.trust-proxy+1]
+    // [spec:frosh:req:app.trust-proxy+2]
     pub fn trust_proxy(mut self, trust: bool) -> Self {
         self.trust_proxy = trust;
         self
@@ -672,14 +671,7 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
 
         let mut inner = Route::new();
         for (path, map) in self.routes {
-            let ep = PathEndpoint {
-                map: Arc::new(map),
-                initial_state: self.state.clone(),
-                trust_proxy: self.trust_proxy,
-                layouts: self.layouts.clone(),
-                rsx_layouts: self.rsx_layouts.clone(),
-            };
-            inner = inner.at(path, ep);
+            inner = inner.at(path, PathEndpoint { map });
         }
         for (prefix, sub_ep) in self.mounts {
             inner = inner.nest(prefix, sub_ep);
@@ -688,14 +680,7 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
         let fs_routers: Vec<Arc<FsRouterEndpoint<S>>> = self
             .fs_routers
             .into_iter()
-            .map(|fs_router| {
-                fs_router.into_router_endpoint(
-                    self.state.clone(),
-                    self.trust_proxy,
-                    self.layouts.clone(),
-                    self.rsx_layouts.clone(),
-                )
-            })
+            .map(FsRouter::into_router_endpoint)
             .map(Arc::new)
             .collect();
 
@@ -758,9 +743,9 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
 
 #[cfg(test)]
 mod tests {
-    use poem::http::StatusCode;
+    use poem::http::{Method, StatusCode, header};
 
-    use crate::{App, FsRoute, FsRouter};
+    use crate::{App, CsrfConfig, FsRoute, FsRouter, IpFilterConfig, csrf, ip_filter};
 
     // [spec:frosh:req:app.test-client/test]
     #[tokio::test]
@@ -865,5 +850,102 @@ mod tests {
         }
 
         assert_report(produce())
+    }
+
+    // [spec:frosh:req:app.trust-proxy+2/test]
+    #[tokio::test]
+    async fn mounted_apps_share_the_resolved_connection() -> Result<(), String> {
+        struct Report {
+            denied_client: u16,
+            forged_origin: u16,
+            nested: String,
+            untrusted: String,
+            opted_in: String,
+        }
+
+        fn show_connection(app: App<()>) -> App<()> {
+            app.get("/whoami", |ctx| async move {
+                let info = ctx.info();
+                format!("{:?} {}", info.remote_addr.as_deref(), info.scheme)
+            })
+        }
+
+        async fn visit(app: App<()>, method: Method, path: &str) -> (u16, String) {
+            let response = app
+                .test_client()
+                .request(method, path)
+                .header("x-forwarded-for", "198.51.100.5")
+                .header("x-forwarded-proto", "https")
+                .header(header::HOST, "app.example")
+                .header(header::ORIGIN, "http://app.example")
+                .send()
+                .await
+                .0;
+            let status = response.status().as_u16();
+            (status, response.into_body().into_string().await.unwrap())
+        }
+
+        async fn produce() -> Report {
+            let deny = IpFilterConfig::default().deny("198.51.100.5/32".parse().unwrap());
+            let filtered = show_connection(App::new().with(ip_filter(deny)));
+            let guarded = App::<()>::new()
+                .with(csrf(CsrfConfig::default()))
+                .post("/save", |_ctx| async { "saved" });
+            let nested = App::<()>::new().mount_app("/inner", show_connection(App::new()));
+            let outer = |sub: App<()>| App::<()>::new().mount_app("/sub", sub);
+            let behind_proxy = |sub: App<()>| outer(sub).trust_proxy(true);
+            let whoami = "/sub/whoami";
+            Report {
+                denied_client: visit(behind_proxy(filtered), Method::GET, whoami).await.0,
+                forged_origin: visit(behind_proxy(guarded), Method::POST, "/sub/save")
+                    .await
+                    .0,
+                nested: visit(behind_proxy(nested), Method::GET, "/sub/inner/whoami")
+                    .await
+                    .1,
+                untrusted: visit(outer(show_connection(App::new())), Method::GET, whoami)
+                    .await
+                    .1,
+                opted_in: visit(
+                    outer(show_connection(App::new().trust_proxy(true))),
+                    Method::GET,
+                    whoami,
+                )
+                .await
+                .1,
+            }
+        }
+
+        fn assert_report(
+            Report {
+                denied_client,
+                forged_origin,
+                nested,
+                untrusted,
+                opted_in,
+            }: Report,
+        ) -> Result<(), String> {
+            for (label, status) in [
+                ("denied client", denied_client),
+                ("http origin on an https site", forged_origin),
+            ] {
+                if status != StatusCode::FORBIDDEN.as_u16() {
+                    return Err(format!("{label}: expected 403, got {status}"));
+                }
+            }
+            let forwarded = "Some(\"198.51.100.5\") https";
+            for (label, got, expected) in [
+                ("nested mount", nested, forwarded),
+                ("untrusted headers", untrusted, "None http"),
+                ("sub-app that trusts the proxy itself", opted_in, forwarded),
+            ] {
+                if got != expected {
+                    return Err(format!("{label}: expected {expected}, got {got}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
     }
 }

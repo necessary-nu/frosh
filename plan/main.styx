@@ -266,12 +266,27 @@ children (
                 title "Apply the parent's trust_proxy setting to mounted sub-apps"
                 kind @fix
                 deps (app.fallback-dispatch)
+                sealed true
                 log (
                     {
                         at 2026-12-23T16:57:59.795169Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "High severity.\ncrates/frosh-server/src/app.rs AppEndpoint::call resolves ConnectionInfo from the sub-app's own trust_proxy, which defaults to false. Behind a proxy, a sub-app's ip_filter and csrf see the proxy's address and scheme: a sub-app denying 198.51.100.5 answered 200 to X-Forwarded-For: 198.51.100.5 although the outer app trusts the proxy. Resolve the connection once, in the outermost app, and hand it to mounts. Depends on app.fallback-dispatch, which settles how a mount receives the original request."
+                    }
+
+                    {
+                        at 2026-12-23T17:57:00.50338Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-23T17:59:21.958332Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

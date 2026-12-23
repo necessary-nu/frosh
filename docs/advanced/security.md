@@ -108,6 +108,7 @@ With `trust_proxy(true)`, `ctx.info()` takes the client's address and scheme fro
 - `X-Forwarded-For` and `Forwarded` are read from right to left, over all their lines. Private, loopback, link-local and carrier-grade NAT (`100.64.0.0/10`) addresses are taken for your own proxies and skipped, so a client that itself has such an address can pretend to be another.
 - The address is unknown (`None`) if a proxy recorded something other than an address, or if the two headers name different clients. Have your proxy remove the header it does not write, or any client can make its own address unknown by sending it.
 - Never enable `trust_proxy` for a server that clients can reach without the proxy.
+- A mounted app uses the client address and scheme its outer app resolved, so `.trust_proxy(true)` belongs on the outermost app.
 
 ## Trailing-Slash Canonicalization (`trailing_slashes`)
 

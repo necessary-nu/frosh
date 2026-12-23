@@ -2211,12 +2211,22 @@ children (
                 id partials.form-submission
                 title "Submit forms through client navigation as the browser would"
                 kind @fix
+                implements {
+                    runtime ([spec:frosh:req:partials.form-submission] [spec:frosh:req:partials.f-partial-without-address])
+                }
                 log (
                     {
                         at 2026-12-23T17:07:02.545129Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "High severity: ordinary forms fail.\njs/runtime.js:\n1) a POST form without enctype is sent as multipart/form-data; poem's Form extractor answers 415 and nothing is shown. Send URLSearchParams unless the form asks for multipart;\n2) f-partial on a form is ignored when it is sent by its submit button;\n3) requestSubmit() on a GET form with f-partial drops the query;\n4) without window.navigation (the popstate fallback) GET forms lose their query and POST bodies are empty;\n5) a button or link with f-partial and no href does nothing, although docs/concepts/partials.md describes it."
+                    }
+
+                    {
+                        at 2026-12-23T18:06:33.983187Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
                     }
                 )
             }

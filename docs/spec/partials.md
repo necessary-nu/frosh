@@ -42,6 +42,24 @@
 > change the page or the address. The loading state MUST last until no
 > request is in flight.
 
+> [spec:frosh:req:partials.form-submission]
+> Client navigation MUST send a form as the browser would: a GET form's
+> fields as the query, a POST form's urlencoded unless it asks for
+> `multipart/form-data`, the submit button's name and value included, and
+> the button's `formaction`, `formmethod`, `formenctype`, `formtarget`
+> and `f-partial` ahead of the form's own attributes. A GET form's fields
+> MUST also reach its `f-partial` URL. The browser keeps what is not a
+> navigation of this page: links and forms aimed at another window,
+> downloads, dialogs, `text/plain` forms and events a script has
+> prevented.
+
+> [spec:frosh:req:partials.f-partial-without-address]
+> A click on a link without `href`, or on a button that submits no form,
+> MUST swap in the regions its `f-partial` URL answers with and leave the
+> address and the history as they are. The responses to several such
+> clicks MUST be swapped in the order of the clicks, and dropped once the
+> page has changed.
+
 > [spec:frosh:req:partials.swap-modes-and-head+3]
 > Upon receiving a partial response, `js/runtime.js` MUST update every
 > matching `<Partial>` region according to its `replace`, `append`, or

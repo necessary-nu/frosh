@@ -69,6 +69,7 @@ async function requestPage(env, { targetUrl, partialUrl, method = "GET", body, s
     return {
       resp,
       html,
+      isFragment: Boolean(partialUrl),
       url: targetUrl,
       swappable: isHtml && ownSite && hasMatchingRegion(doc, html),
     };
@@ -107,7 +108,7 @@ async function openResponse(env, request, page) {
   const html =
     page.html ??
     `<pre>${(await resp.text()).replace(/&/g, "&amp;").replace(/</g, "&lt;")}</pre>`;
-  return { ...page, html };
+  return { ...page, html, isFragment: true };
 }
 
 // Answers the page to show in place, or null when there is none: the browser
@@ -144,7 +145,8 @@ async function showPage(env, page, viewTransition) {
   const { document: doc } = env;
   const swap = () => {
     if (!page.swappable) replaceBody(env, page.html);
-    applyPartialResponse(doc, page.swappable ? page.html : withoutModes(page.html), env);
+    const html = page.swappable ? page.html : withoutModes(page.html);
+    applyPartialResponse(doc, html, env, { isFragment: page.isFragment });
     updateActiveLinks(doc, page.url);
   };
   if (viewTransition && typeof doc.startViewTransition === "function") {
@@ -153,6 +155,60 @@ async function showPage(env, page, viewTransition) {
     swap();
   }
 }
+
+// A submit button speaks for its form, attribute by attribute.
+function submission(source) {
+  const isForm = source.tagName === "FORM";
+  const form = isForm ? source : /^(BUTTON|INPUT)$/.test(source.tagName) ? source.form : null;
+  if (!form) return null;
+  const button = isForm ? null : source;
+  const attr = (name) => button?.getAttribute(`form${name}`) ?? form.getAttribute(name);
+  const partial =
+    button?.getAttribute("f-partial") ??
+    (button?.getAttribute("formaction") ? null : form.getAttribute("f-partial"));
+  return { form, attr, partial };
+}
+
+// An encoded form has CRLF line ends, and a file's name in place of the file.
+function urlEncoded(formData) {
+  const encode = (value) =>
+    (typeof value === "string" ? value : value.name).replace(/\r\n?|\n/g, "\r\n");
+  return new URLSearchParams([...formData].map(([name, value]) => [encode(name), encode(value)]));
+}
+
+const opensElsewhere = (target) => Boolean(target) && target.toLowerCase() !== "_self";
+
+// The request behind a link or form, or null when the browser is to make it.
+// [spec:frosh:req:partials.form-submission]
+function navigationRequest(env, source, targetUrl, formData = null) {
+  const submitted = submission(source);
+  const enabled = isClientNavEnabled(source) && isClientNavEnabled(submitted?.form ?? source);
+  if (!enabled || !localUrl(targetUrl, env)) return null;
+  const attr = submitted?.attr ?? ((name) => source.getAttribute(name));
+  if (opensElsewhere(attr("target"))) return null;
+
+  const partial = submitted ? submitted.partial : source.getAttribute("f-partial");
+  let partialUrl = partial ? localUrl(partial, env) : undefined;
+  if (partialUrl === null) return null;
+  const request = { method: "GET", targetUrl, viewTransition: isViewTransitionEnabled(source) };
+  if (formData) {
+    const enctype = (attr("enctype") || "").toLowerCase();
+    if (enctype === "text/plain") return null;
+    request.method = "POST";
+    request.body = enctype === "multipart/form-data" ? formData : urlEncoded(formData);
+  } else if (submitted && partialUrl) {
+    const url = new URL(partialUrl);
+    const fields = new URL(targetUrl).search.slice(1);
+    url.search = [url.search.slice(1), fields].filter(Boolean).join("&");
+    partialUrl = url.href;
+  }
+  return { ...request, partialUrl };
+}
+
+const isPlainClick = (event) =>
+  !event.defaultPrevented &&
+  !event.button &&
+  !(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey);
 
 // A traversal has no source element to read `f-client-nav` from, so the
 // history entry decides it: frosh swaps back to an entry it made, or to the
@@ -199,6 +255,41 @@ export function installClientNav(env = globalThis) {
     else loadInFull(env, null);
   };
 
+  // Regions loaded without an address arrive as if answered in the order asked
+  // for, and not at all once the page they were for has gone.
+  let lastLoad = Promise.resolve();
+  const loadRegions = async (targetUrl, viewTransition, earlier) => {
+    const mine = visit;
+    try {
+      const page = await requestPage(env, { targetUrl });
+      await earlier;
+      if (mine !== visit) return;
+      if (page.swappable) {
+        const shown = { ...page, url: env.location.href, isFragment: true };
+        await showPage(env, shown, viewTransition);
+      } else if (page.resp.redirected) {
+        loadInFull(env, page.resp.url);
+      } else {
+        throw new Error(`${targetUrl} answered with no region this page has`);
+      }
+    } catch (err) {
+      console.error("frosh: f-partial could not be loaded", err);
+    }
+  };
+
+  // [spec:frosh:req:partials.f-partial-without-address]
+  const onPartialClick = (event) => {
+    const el = isPlainClick(event) && event.target?.closest?.("a, button");
+    const partial = el ? el.getAttribute("f-partial") : null;
+    if (!partial || !isClientNavEnabled(el)) return;
+    const navigates = el.getAttribute("href") !== null || (el.type === "submit" && el.form);
+    const url = localUrl(partial, env);
+    if (navigates || !url) return;
+    lastLoad = loadRegions(url, isViewTransitionEnabled(el), lastLoad);
+  };
+  doc.addEventListener("click", onPartialClick);
+  cleanups.push(() => doc.removeEventListener("click", onPartialClick));
+
   // Without a precommit handler the address changes before the response is
   // known to be usable; the events below do better.
   if (env.navigation && typeof env.NavigationPrecommitController === "function") {
@@ -219,28 +310,19 @@ export function installClientNav(env = globalThis) {
       }
       // Another script's history.pushState or replaceState.
       if (event.destination.sameDocument) return;
-      const sourceEl = event.sourceElement || doc.body;
-      if (!isClientNavEnabled(sourceEl)) return;
-      const partial = sourceEl.getAttribute("f-partial");
-      const partialUrl = partial ? localUrl(partial, env) : undefined;
-      if (partialUrl === null) return;
-      const viewTransition = isViewTransitionEnabled(sourceEl);
+      const source = event.sourceElement || doc.body;
+      const request = navigationRequest(env, source, event.destination.url, event.formData);
+      if (!request) return;
       let page = null;
       event.intercept({
         async precommitHandler() {
-          page = await requestNavigation(env, {
-            targetUrl: event.destination.url,
-            partialUrl,
-            method: event.formData ? "POST" : "GET",
-            body: event.formData || undefined,
-            signal: event.signal,
-          });
+          page = await requestNavigation(env, { ...request, signal: event.signal });
           if (!page) throw new DOMException("There is no page to swap in", "AbortError");
         },
         async handler() {
           visit += 1;
           markCurrentEntry();
-          await showPage(env, page, viewTransition);
+          await showPage(env, page, request.viewTransition);
         },
       });
     };
@@ -267,40 +349,33 @@ export function installClientNav(env = globalThis) {
   };
 
   const onClick = (event) => {
-    if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
-      return;
-    }
-    const link = event.target?.closest ? event.target.closest("a[href]") : null;
-    if (!link || !isClientNavEnabled(link)) return;
-    const targetUrl = localUrl(link.getAttribute("href"), env);
-    const partial = link.getAttribute("f-partial");
-    const partialUrl = partial ? localUrl(partial, env) : undefined;
-    if (!targetUrl || partialUrl === null) return;
-    if (link.getAttribute("href").trim().startsWith("#")) return;
-    if (link.getAttribute("target") === "_blank") return;
+    const link = isPlainClick(event) && event.target?.closest?.("a[href]");
+    if (!link || link.getAttribute("download") !== null) return;
+    const href = link.getAttribute("href");
+    const targetUrl = localUrl(href, env);
+    // A link into this same page only scrolls.
+    const [page] = env.location.href.split("#");
+    if (!targetUrl || (href.includes("#") && targetUrl.split("#")[0] === page)) return;
+    const request = navigationRequest(env, link, targetUrl);
+    if (!request) return;
     event.preventDefault();
-    void navigate({
-      targetUrl,
-      partialUrl,
-      viewTransition: isViewTransitionEnabled(link),
-    });
+    void navigate(request);
   };
 
   const onSubmit = (event) => {
-    const form = event.target;
-    if (!form || !isClientNavEnabled(form)) return;
-    const targetUrl = localUrl(form.getAttribute("action") || env.location.href, env);
-    const partial = form.getAttribute("f-partial");
-    const partialUrl = partial ? localUrl(partial, env) : undefined;
-    if (!targetUrl || partialUrl === null) return;
+    if (event.defaultPrevented) return;
+    const source = event.submitter || event.target;
+    const { form, attr } = submission(source);
+    const method = (attr("method") || "get").toLowerCase();
+    const targetUrl = localUrl(attr("action") || env.location.href, env);
+    if (method === "dialog" || !targetUrl) return;
+    const formData = new env.FormData(form, event.submitter);
+    const url = new URL(targetUrl);
+    if (method !== "post") url.search = urlEncoded(formData);
+    const request = navigationRequest(env, source, url.href, method === "post" ? formData : null);
+    if (!request) return;
     event.preventDefault();
-    void navigate({
-      targetUrl,
-      partialUrl,
-      method: (form.getAttribute("method") || "GET").toUpperCase(),
-      body: form._body,
-      viewTransition: isViewTransitionEnabled(form),
-    });
+    void navigate(request);
   };
 
   const onPopState = (event) => {

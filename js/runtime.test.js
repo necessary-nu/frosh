@@ -665,22 +665,22 @@ async function postIsSentOnce(navigationApi, t) {
   const reported = t.mock.method(console, "error", () => {});
 
   answer = () => Promise.reject(new TypeError("Failed to fetch"));
-  await browser.submit(form, { method: "POST" });
+  await browser.submit(form);
   assert.equal(reported.mock.callCount(), 1);
   answer = () => new Response(null, { status: 204 });
-  await browser.submit(form, { method: "POST" });
+  await browser.submit(form);
   assert.deepEqual(saved, []);
   const headers = {
     "content-type": "text/csv",
     "content-disposition": 'attachment; filename="report.csv"',
   };
   answer = () => new Response("a,b", { headers });
-  await browser.submit(form, { method: "POST" });
+  await browser.submit(form);
   assert.deepEqual(saved, ["report.csv"]);
   assert.equal(browser.address(), "/", "the page stays");
 
   answer = () => htmlResponse("signed in", { url: "/home" });
-  await browser.submit(form, { method: "POST" });
+  await browser.submit(form);
   assert.equal(browser.requests.length, 4);
   assert.deepEqual(browser.pageLoads, ["/home"], "a redirect leads to a page to load");
   detach();
@@ -731,6 +731,104 @@ async function lateResponseIsIgnored(navigationApi) {
   detach();
 }
 
+// [spec:frosh:req:partials.form-submission/test]
+async function formIsSentAsTheBrowserWould(navigationApi) {
+  const { doc, frame, link } = createInnerFrameDoc();
+  const button = el("button", { name: "act", value: "save" });
+  const form = el("form", { action: "/notes?old=1", method: "POST" }, [button]);
+  button.form = form;
+  frame.appendChild(form);
+  const sent = [];
+  const browser = createBrowser(doc, {
+    url: "/ledger",
+    navigationApi,
+    parseFragment: parseMiniFragment,
+    respond: (url, { method, body }) => {
+      sent.push([method, url, body]);
+      return htmlResponse(region("<p>sent</p>"));
+    },
+  });
+  const detach = installClientNav(browser.env);
+  const data = new FormData();
+  data.set("note", "one\ntwo");
+  data.set("act", "save");
+  const encoded = "note=one%0D%0Atwo&act=save";
+  const submit = async (attrs = {}, buttonAttrs = {}) => {
+    form.attrs = new Map(Object.entries({ action: "/notes?old=1", method: "POST", ...attrs }));
+    button.attrs = new Map(Object.entries(buttonAttrs));
+    sent.length = 0;
+    await browser.submit(form, { submitter: button, data });
+    return sent.map(([method, url, body]) => [method, url, body && String(body)]);
+  };
+
+  assert.deepEqual(await submit(), [["POST", "/notes?old=1", encoded]]);
+  assert.ok(sent[0][2] instanceof URLSearchParams, "which sets the content type");
+  await submit({}, { formenctype: "multipart/form-data" });
+  assert.equal(sent[0][2], data);
+
+  const [[, getUrl]] = await submit({ method: "get", "f-partial": "/notes/list?view=1" });
+  assert.equal(getUrl, `/notes/list?view=1&${encoded}`);
+  assert.equal(browser.address(), `/notes?${encoded}`);
+
+  const elsewhere = { "f-partial": "/notes/list" };
+  assert.equal((await submit(elsewhere, { formaction: "/notes/draft" }))[0][1], "/notes/draft");
+  assert.equal((await submit(elsewhere, { "f-partial": "/notes/row" }))[0][1], "/notes/row");
+  assert.equal(regionText(frame), "sent");
+
+  assert.deepEqual(await submit({ enctype: "text/plain" }), []);
+  assert.deepEqual(await submit({ target: "preview" }), []);
+  assert.deepEqual(await submit({}, { "f-client-nav": "false" }), []);
+  link.setAttribute("target", "preview");
+  await browser.click(link);
+  assert.deepEqual(sent, [], "a named target is another window");
+  detach();
+}
+
+// [spec:frosh:req:partials.f-partial-without-address/test]
+async function partialLoadsWithoutAddress(navigationApi, t) {
+  const { doc, frame, link } = createInnerFrameDoc();
+  const answers = new Map();
+  const browser = createBrowser(doc, {
+    url: "/ledger",
+    navigationApi,
+    parseFragment: parseMiniFragment,
+    respond: (url) => new Promise((resolve) => answers.set(url, resolve)),
+  });
+  const detach = installClientNav(browser.env);
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const answer = async (url, html = region(`<p>${url}</p>`)) => {
+    answers.get(url)(htmlResponse(html));
+    await settle();
+  };
+  const click = (tag, partialUrl) => {
+    const node = el(tag, { "f-partial": partialUrl });
+    frame.appendChild(node);
+    node.closest = (selector) => (selector === "a, button" ? node : null);
+    void browser.click(node);
+  };
+
+  click("button", "/tab/1");
+  click("a", "/tab/2");
+  await answer("/tab/2");
+  assert.equal(regionText(frame), "/ledger", "the first click is swapped in first");
+  await answer("/tab/1");
+  assert.equal(regionText(frame), "/tab/2");
+  assert.equal(browser.address(), "/ledger");
+
+  click("button", "/tab/3");
+  void browser.click(link);
+  await answer("/ledger/drafts/7");
+  await answer("/tab/3");
+  assert.equal(regionText(frame), "/ledger/drafts/7", "the page it was for has gone");
+
+  const reported = t.mock.method(console, "error", () => {});
+  click("button", "/tab/4");
+  await answer("/tab/4", "<p>no region</p>");
+  assert.equal(reported.mock.callCount(), 1);
+  assert.deepEqual([browser.pageLoads, browser.errors], [[], []]);
+  detach();
+}
+
 const eitherWay = {
   "a traversal swaps the page when f-client-nav is set below body": traversalSwapsBelowBody,
   "a page without client navigation leaves traversals alone": traversalIsLeftAlone,
@@ -738,6 +836,8 @@ const eitherWay = {
   "a response that cannot be swapped loads as a page": unswappableResponseLoads,
   "a POST is sent once whatever its answer": postIsSentOnce,
   "a late response does not replace a newer page": lateResponseIsIgnored,
+  "a form is sent as the browser would send it": formIsSentAsTheBrowserWould,
+  "f-partial without an href leaves the address alone": partialLoadsWithoutAddress,
 };
 for (const [name, run] of Object.entries(eitherWay)) {
   test(`${name}, by the Navigation API`, (t) => run(true, t));
@@ -1121,7 +1221,7 @@ test("runtime blocks cross-origin urls, bad partial responses, remote imports, a
     const badForm = el("form", { action: url, method: "POST" });
     for (const node of [...badLinks, badForm]) doc.body.appendChild(node);
     for (const link of badLinks) await browser.click(link);
-    await browser.submit(badForm, { method: "POST" });
+    await browser.submit(badForm);
   }
   assert.deepEqual(browser.requests, []);
   assert.equal(browser.pageLoads.length, 3 * bad.length);

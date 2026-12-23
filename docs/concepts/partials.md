@@ -31,7 +31,7 @@ rsx! {
 Opt into partial navigation on any ancestor element (or individual link/form) using Fresh's attributes:
 
 - **`f-client-nav="true"`** — Intercepts clicks on descendant `<a>` links and `<form>` submissions, fetches the target URL with `Frosh-Partial: true`, and swaps matching `<Partial>` regions plus `<Head>` tags.
-- **`f-partial="/path"`** — Fetches a dedicated partial endpoint URL while updating browser history to the link's `href` (or leaving history unchanged if no `href` is set).
+- **`f-partial="/path"`** — Fetches a dedicated partial endpoint URL while updating browser history to the link's `href`. On a link without `href`, or a button that submits no form, it swaps the regions in and leaves the address unchanged.
 - **`f-view-transition="true"`** — Wraps the DOM swap in `document.startViewTransition(...)` when supported by the browser.
 
 ```rust
@@ -55,6 +55,19 @@ A response is swapped when it is `text/html` and holds a `<Partial>` the current
 Anything else becomes an ordinary page load of the link's URL: a page without a matching `<Partial>`, a text file or download, a redirect to another site, a failed connection. The address changes only once the response has arrived and can be shown.
 
 A `POST` is never sent twice. If its response has no matching region, Frosh shows it in place of the whole page body, or saves it when it is a file. Islands in such a page do not hydrate unless they are inside a `<Partial>`. If the connection fails, the page and the form stay as they were and the error goes to the console. Set `f-client-nav="false"` on a form whose response is a new kind of page, or whose handler redirects to another site; the browser then submits it itself.
+
+### Forms
+
+A form inside `f-client-nav` sends what the browser would send without it, so the same handler serves both. A `POST` form is sent urlencoded, or as `multipart/form-data` when its `enctype` says so. The submit button's `name`, `formaction`, `formmethod` and `formenctype` count, and so does its own `f-partial`. The fields of a `GET` form go into the address, and are added to the `f-partial` URL if there is one:
+
+```rust
+form { action: "/search", "f-client-nav": "true", "f-partial": "/partials/results",
+    input { name: "q" }
+    button { "Search" }
+}
+```
+
+Forms with a `target`, `method="dialog"` or `enctype="text/plain"`, and submissions your own script has prevented, are left to the browser. So are links with a `target` or `download` attribute.
 
 ## Detecting Partial Requests on the Server
 

@@ -40,6 +40,17 @@ async function walk(cdp, baseUrl) {
   await arrived("/nav/refuse", "<refused>", "a POST's plain text answer");
   assert.equal(await inPlace(), true, "a POST is not sent again to show its answer");
 
+  // Forms reach the server as the browser would send them.
+  await start();
+  await click("#greet");
+  await arrived("/nav/greet", 'greet {"how": "warmly", "who": "Ada & co"}', "a urlencoded POST");
+  await start();
+  await click("#search");
+  await arrived("/nav/search?q=rust+islands", "results view=list&q=rust+islands", "a GET form's f-partial");
+  await start();
+  await click("#load-fast");
+  await arrived("/nav", "fast", "f-partial on a button leaves the address alone");
+
   // The slow page answers after the fast one it was given up for.
   await start();
   await click("#to-slow");

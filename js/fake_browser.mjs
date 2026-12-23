@@ -18,6 +18,7 @@ export function createBrowser(doc, { url, respond, navigationApi = true, ...hook
   const entries = [{ url: new URL(url, ORIGIN).href, state: null, historyState: null }];
   let index = 0;
   let ongoing = null;
+  let formData = null;
   const requests = [];
   const pageLoads = [];
   const errors = [];
@@ -81,6 +82,9 @@ export function createBrowser(doc, { url, respond, navigationApi = true, ...hook
   const env = {
     document: doc,
     ...hooks,
+    FormData: function FormData() {
+      return formData;
+    },
     location: {
       origin: ORIGIN,
       get href() {
@@ -144,6 +148,15 @@ export function createBrowser(doc, { url, respond, navigationApi = true, ...hook
     return prevented;
   };
 
+  // What the browser does with a link or form that no listener took over.
+  const follow = async (url, init) => {
+    const destination = { url: url.href, sameDocument: false, getState: () => undefined };
+    await navigate({ navigationType: "push", destination, ...init }, (at, target) => {
+      if (target) commit({ url: at, state: target.state, historyState: null }, target.navigationType);
+      else pageLoads.push(relative(at));
+    });
+  };
+
   return {
     env,
     requests,
@@ -152,29 +165,18 @@ export function createBrowser(doc, { url, respond, navigationApi = true, ...hook
     address: () => relative(current().url),
     async click(link) {
       const prevented = dispatch("click", { target: link });
-      if (!prevented) {
-        const destination = { url: absolute(link.getAttribute("href")), sameDocument: false };
-        await navigate({ navigationType: "push", destination, sourceElement: link }, (at, target) => {
-          if (target) commit({ url: at, state: target.state, historyState: null }, target.navigationType);
-          else pageLoads.push(relative(at));
-        });
-      }
+      const href = link.getAttribute("href");
+      if (!prevented && href !== null) await follow(new URL(absolute(href)), { sourceElement: link });
       await settle();
     },
-    async submit(form, { method = "GET", data = new FormData() } = {}) {
-      const prevented = dispatch("submit", { target: form, submitter: null });
-      if (!prevented) {
-        const destination = { url: absolute(form.getAttribute("action")), sameDocument: false };
-        const init = {
-          navigationType: "push",
-          destination,
-          sourceElement: form,
-          formData: method === "POST" ? data : null,
-        };
-        await navigate(init, (at, target) => {
-          if (target) commit({ url: at, state: target.state, historyState: null }, target.navigationType);
-          else pageLoads.push(relative(at));
-        });
+    async submit(form, { submitter = null, data = new FormData() } = {}) {
+      formData = data;
+      const attr = (name) => submitter?.getAttribute(`form${name}`) ?? form.getAttribute(name);
+      if (!dispatch("submit", { target: form, submitter })) {
+        const url = new URL(absolute(attr("action") ?? ""));
+        const isPost = attr("method")?.toLowerCase() === "post";
+        if (!isPost) url.search = String(new URLSearchParams(data)).replaceAll("%0A", "%0D%0A");
+        await follow(url, { sourceElement: submitter ?? form, formData: isPost ? data : null });
       }
       await settle();
     },

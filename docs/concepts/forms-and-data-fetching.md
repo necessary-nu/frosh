@@ -88,7 +88,10 @@ Put `<Head>` tags in the shell. The document head has already been sent by the t
 Handle standard HTML `POST` forms by exporting `pub async fn post(mut ctx: Context<S>)` in the same route file. When [CSRF middleware](../advanced/security.md#csrf-protection) is active, embed `<CsrfInput token: ... />` inside your form:
 
 ```rust
+use std::collections::HashMap;
+
 use frosh::poem::http::StatusCode;
+use frosh::poem::{FromRequest, RequestBody, web::Form};
 use frosh::prelude::*;
 use crate::state::AppState;
 
@@ -104,7 +107,8 @@ pub async fn page(ctx: Context<AppState>) -> Element {
 }
 
 pub async fn post(mut ctx: Context<AppState>) -> RouteResult {
-    let form: std::collections::HashMap<String, String> = ctx.req_mut().params().await?;
+    let mut body = RequestBody::new(ctx.req_mut().take_body());
+    let Form(form) = Form::<HashMap<String, String>>::from_request(ctx.req(), &mut body).await?;
     let email = form.get("email").cloned().unwrap_or_default();
     save_subscriber(&email).await;
     Ok(ctx.redirect("/contact?subscribed=1", StatusCode::SEE_OTHER))

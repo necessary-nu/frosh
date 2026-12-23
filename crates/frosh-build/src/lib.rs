@@ -5,6 +5,7 @@ mod route_names;
 pub mod routes;
 pub mod runner;
 pub mod scss;
+mod source_files;
 
 pub use islands::{
     DiscoveredIsland, discover_islands, generate_island_registry, generate_islands_manifest,
@@ -26,3 +27,4 @@ pub use scss::{
     CompiledCss, compile_scss_file, compile_scss_to_file, discover_default_scss_entrypoints,
     format_scss_rerun_directives,
 };
+pub use source_files::published_files;

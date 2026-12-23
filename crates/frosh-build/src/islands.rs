@@ -2,47 +2,15 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::route_exports::refuse;
+use crate::route_names::module_ident;
+use crate::source_files::files_with_extension;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DiscoveredIsland {
     pub component: String,
     pub module_path: String,
     pub source_file: PathBuf,
-}
-
-fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
-    if !dir.is_dir() {
-        return Ok(());
-    }
-    let mut entries: Vec<_> = fs::read_dir(dir)?.collect::<Result<_, _>>()?;
-    entries.sort_by_key(|e| e.path());
-    for entry in entries {
-        let path = entry.path();
-        if path.is_dir() {
-            collect_rs_files(&path, out)?;
-        } else if path.extension().and_then(|e| e.to_str()) == Some("rs") {
-            out.push(path);
-        }
-    }
-    Ok(())
-}
-
-fn collect_colocated_island_files(routes_dir: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
-    if !routes_dir.is_dir() {
-        return Ok(());
-    }
-    let mut entries: Vec<_> = fs::read_dir(routes_dir)?.collect::<Result<_, _>>()?;
-    entries.sort_by_key(|e| e.path());
-    for entry in entries {
-        let path = entry.path();
-        if path.is_dir() {
-            if path.file_name().and_then(|n| n.to_str()) == Some("_islands") {
-                collect_rs_files(&path, out)?;
-            } else {
-                collect_colocated_island_files(&path, out)?;
-            }
-        }
-    }
-    Ok(())
 }
 
 fn extract_island_components(source: &str) -> Vec<String> {
@@ -81,49 +49,49 @@ fn extract_island_components(source: &str) -> Vec<String> {
     names
 }
 
-fn file_to_module_path(root: &Path, file: &Path) -> String {
-    let rel = file.strip_prefix(root).unwrap_or(file);
-    let mut parts: Vec<String> = rel
-        .components()
-        .map(|c| c.as_os_str().to_string_lossy().into_owned())
-        .collect();
-    if parts.first().map(String::as_str) == Some("src") {
-        parts.remove(0);
+/// The Rust path of the module in `file`, without `crate::`.
+// [spec:frosh:req:cli.generated-names]
+fn module_path(root: &Path, file: &Path) -> io::Result<String> {
+    let rel = file.strip_prefix(root).unwrap_or(file).with_extension("");
+    let mut modules = Vec::new();
+    for name in rel.strip_prefix("src").unwrap_or(&rel) {
+        let name = name.to_string_lossy();
+        modules.push(module_ident(&name).ok_or_else(|| {
+            let problem = format!(
+                "defines an island, but `{name}` cannot name a Rust module, so the browser code \
+                 has no path to it: rename it, or move the island to `src/islands/`"
+            );
+            refuse(file, &problem)
+        })?);
     }
-    if let Some(last) = parts.last_mut() {
-        if let Some(stem) = last.strip_suffix(".rs") {
-            *last = stem.to_owned();
-        }
-        if last == "mod" {
-            parts.pop();
-        }
+    if modules.last().is_some_and(|last| last == "r#mod") {
+        modules.pop();
     }
-    parts.join("::")
+    Ok(modules.join("::"))
 }
 
 // [spec:frosh:req:islands.discovery]
 pub fn discover_islands(project_root: &Path) -> io::Result<Vec<DiscoveredIsland>> {
     let mut files = Vec::new();
-    for root_dir in [
-        project_root.join("islands"),
-        project_root.join("src/islands"),
-    ] {
-        collect_rs_files(&root_dir, &mut files)?;
+    for dir in ["islands", "src/islands"] {
+        files.extend(files_with_extension(&project_root.join(dir), "rs")?);
     }
-    for routes_dir in [project_root.join("routes"), project_root.join("src/routes")] {
-        collect_colocated_island_files(&routes_dir, &mut files)?;
+    for dir in ["routes", "src/routes"] {
+        let mut routes = files_with_extension(&project_root.join(dir), "rs")?;
+        routes.retain(|file| {
+            let below = file.strip_prefix(project_root).unwrap_or(file);
+            below.iter().any(|name| name == "_islands")
+        });
+        files.extend(routes);
     }
-    files.sort();
-    files.dedup();
 
     let mut islands = Vec::new();
     for file in files {
         let source = fs::read_to_string(&file)?;
-        let module_path = file_to_module_path(project_root, &file);
         for component in extract_island_components(&source) {
             islands.push(DiscoveredIsland {
                 component,
-                module_path: module_path.clone(),
+                module_path: module_path(project_root, &file)?,
                 source_file: file.clone(),
             });
         }

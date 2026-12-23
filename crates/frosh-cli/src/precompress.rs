@@ -19,6 +19,7 @@ fn encoding_suffix(encoding: &str) -> Option<&'static str> {
 }
 
 // [spec:frosh:req:cli.single-binary-output+1]
+// [spec:frosh:req:cli.generated-names]
 pub fn generate_embedded_module(assets_dir: &Path, manifest: &BuildManifest) -> io::Result<String> {
     let canonical_dir = fs::canonicalize(assets_dir).unwrap_or_else(|_| assets_dir.to_path_buf());
     let mut code = String::from(
@@ -29,20 +30,13 @@ pub fn generate_embedded_module(assets_dir: &Path, manifest: &BuildManifest) -> 
     for (url_path, entry) in &manifest.entries {
         let rel = entry.hashed_path.trim_start_matches('/');
         let abs = canonical_dir.join(rel);
-        let escaped_abs = abs
-            .to_string_lossy()
-            .replace('\\', "\\\\")
-            .replace('"', "\\\"");
-        let escaped_url = url_path.replace('"', "\\\"");
-        code.push_str(&format!(
-            "    assets = assets.insert(\"{escaped_url}\", include_bytes!(\"{escaped_abs}\"));\n"
-        ));
-        for encoding in &entry.encodings {
-            let Some(suffix) = encoding_suffix(encoding) else {
-                continue;
-            };
+        let abs = abs.to_string_lossy();
+        let siblings = entry.encodings.iter().filter_map(|e| encoding_suffix(e));
+        for suffix in std::iter::once("").chain(siblings) {
+            let url = format!("{url_path}{suffix}");
+            let file = format!("{abs}{suffix}");
             code.push_str(&format!(
-                "    assets = assets.insert(\"{escaped_url}{suffix}\", include_bytes!(\"{escaped_abs}{suffix}\"));\n"
+                "    assets = assets.insert({url:?}, include_bytes!({file:?}));\n"
             ));
         }
     }

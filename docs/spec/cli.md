@@ -88,6 +88,20 @@
 > browser-only items with `#[cfg(browser)]`, and MUST NOT gate them on
 > `target_arch`.
 
+> [spec:frosh:req:cli.generated-names]
+> The Rust and JavaScript that `frosh-build` and the `frosh` CLI generate,
+> and the directives they give Cargo, MUST be correct whatever a project's
+> files and directories are called. A module named after a keyword MUST be
+> spelled as a raw identifier, and an import as its bundler reads it.
+> Where nothing correct can be written, generation MUST fail and name the
+> file: an island whose path is no Rust module path, a watched path with a
+> line break, or a `state` in `Cargo.toml` that is no Rust type.
+
+> [spec:frosh:req:cli.source-links]
+> Scans of `routes/`, `islands/`, `js_islands/`, `assets/` and `static/`
+> MUST follow symbolic links, ignore a link that leads nowhere, and fail,
+> naming the link, when one leads to a directory that it lies in.
+
 > [spec:frosh:req:cli.embedded-assets-cfg]
 > `frosh_build::build()` MUST declare the `frosh_embedded_assets` cfg and
 > rebuild when `FROSH_EMBEDDED_ASSETS` changes, and MUST set

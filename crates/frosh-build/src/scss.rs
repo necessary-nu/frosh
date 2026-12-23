@@ -2,34 +2,12 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::source_files::entries_below;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompiledCss {
     pub css: String,
     pub watched_paths: Vec<PathBuf>,
-}
-
-fn collect_scss_paths(dir: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
-    if !dir.is_dir() {
-        return Ok(());
-    }
-    out.push(dir.to_path_buf());
-    let mut entries: Vec<PathBuf> = fs::read_dir(dir)?
-        .collect::<Result<Vec<_>, _>>()?
-        .into_iter()
-        .map(|e| e.path())
-        .collect();
-    entries.sort();
-    for path in entries {
-        if path.is_dir() {
-            collect_scss_paths(&path, out)?;
-        } else if matches!(
-            path.extension().and_then(|e| e.to_str()),
-            Some("scss" | "sass" | "css")
-        ) {
-            out.push(path);
-        }
-    }
-    Ok(())
 }
 
 // [spec:frosh:req:assets.scss-compile]
@@ -61,8 +39,15 @@ pub fn compile_scss_file(
         .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err.to_string()))?;
 
     let mut watched_paths = vec![entry.to_path_buf()];
-    for dir in &search_dirs {
-        collect_scss_paths(dir, &mut watched_paths)?;
+    for dir in search_dirs {
+        for entry in entries_below(&dir, |_| true) {
+            let entry = entry?;
+            let extension = entry.path().extension().and_then(|e| e.to_str());
+            if entry.file_type().is_dir() || matches!(extension, Some("scss" | "sass" | "css")) {
+                watched_paths.push(entry.into_path());
+            }
+        }
+        watched_paths.push(dir);
     }
     watched_paths.sort();
     watched_paths.dedup();

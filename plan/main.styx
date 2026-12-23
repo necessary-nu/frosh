@@ -4374,12 +4374,27 @@ children (
                 id cli.codegen-escaping
                 title "Generate correct code for unusual file names"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-23T17:38:45.976038Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Low severity: it takes write access to the project's source, so this is about correctness more than attack.\nFrom the external security review of 2026-12-23. Not confirmed when filed: reproduce it before fixing.\ncrates/frosh-build islands.rs and runner.rs and crates/frosh-cli build.rs write path components into Rust source without checking that they are identifiers, escape quotes but not backslashes in embedded asset names, and print paths with newlines into cargo directives. replace('\\\\', \"/\") turns a literal backslash in a Unix file name into a separator. The directory walkers follow symlinks, so a loop never ends and static/ can publish files from outside it. The state type from Cargo.toml goes into generated code unchecked. Paths starting with `-` reach bundlers as flags."
+                    }
+
+                    {
+                        at 2026-12-23T19:17:35.452389Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan worktree)"
+                    }
+
+                    {
+                        at 2026-12-23T19:39:02.992982Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

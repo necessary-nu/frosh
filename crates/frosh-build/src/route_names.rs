@@ -76,6 +76,13 @@ pub(crate) fn field_ident(param: &str) -> String {
     format!("{raw}{param}")
 }
 
+/// How Rust spells the module in a file or directory called `name`, if it can.
+pub(crate) fn module_ident(name: &str) -> Option<String> {
+    let ident = field_ident(name);
+    let parsed: syn::Ident = syn::parse_str(&ident).ok()?;
+    (parsed == ident).then_some(ident)
+}
+
 fn spell_kind(segment: &str) -> String {
     let inner = |open: &str, close: &str| segment.strip_prefix(open)?.strip_suffix(close);
     if let Some(name) = inner("[[", "]]") {

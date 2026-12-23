@@ -195,3 +195,5 @@ if cfg!(browser) {
 ## Build-Time Island Discovery
 
 `frosh_build::build()` scans `src/islands/` (or `islands/`) in `build.rs`, generates the WASM hydration registry (`frosh_hydrate_document` and `frosh_hydrate_root`), and `frosh::include_islands!()` wires it into `src/lib.rs`. See [Getting Started](../getting-started/index.md#build-script-buildrs).
+
+The registry refers to an island by its file's path, as `crate::islands::counter::Counter` for `src/islands/counter.rs`, so the build fails for an island in a file that is not named like a Rust module, such as `my-counter.rs`.

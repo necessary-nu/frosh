@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 
 use crate::scaffold::{GITIGNORE_PATH, ScaffoldWriter};
 
@@ -135,6 +135,7 @@ fn frosh_source(
     ))
 }
 
+// [spec:frosh:req:cli.generated-names]
 fn dependency(frosh: &FroshSource, crate_name: &str) -> String {
     // Every JSON string is a TOML basic string; Rust's `{:?}` escapes are not.
     let quote = |text: &str| serde_json::Value::from(text).to_string();
@@ -144,7 +145,7 @@ fn dependency(frosh: &FroshSource, crate_name: &str) -> String {
         }
         FroshSource::Checkout(checkout) => {
             let path = checkout.join("crates").join(crate_name);
-            let path = path.to_string_lossy().replace('\\', "/");
+            let path = path.to_string_lossy().replace(MAIN_SEPARATOR, "/");
             format!("{{ path = {} }}", quote(&path))
         }
     }
@@ -677,6 +678,32 @@ mod tests {
     };
 
     static INIT_TEST_SEQ: AtomicUsize = AtomicUsize::new(0);
+
+    // [spec:frosh:req:cli.generated-names/test]
+    #[cfg(unix)]
+    #[test]
+    fn manifest_keeps_a_backslash_in_the_checkout() -> Result<(), String> {
+        struct Report {
+            manifest: String,
+        }
+
+        fn produce() -> Report {
+            let checkout = FroshSource::Checkout(PathBuf::from("/src/a\\b/frosh"));
+            Report {
+                manifest: render_cargo_toml("app", "app", &checkout),
+            }
+        }
+
+        fn assert_report(Report { manifest }: Report) -> Result<(), String> {
+            let path = r#"frosh-build = { path = "/src/a\\b/frosh/crates/frosh-build" }"#;
+            if !manifest.contains(path) {
+                return Err(format!("expected {path} in {manifest}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
 
     fn temp_dir(label: &str) -> PathBuf {
         let id = INIT_TEST_SEQ.fetch_add(1, Ordering::Relaxed);

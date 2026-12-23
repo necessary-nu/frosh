@@ -21,6 +21,12 @@
 > Apart from that, `assets.directory-index` gives an `index.html` the path
 > of its directory.
 
+> [spec:frosh:req:assets.published-files]
+> `frosh build` MUST publish what `static_files()` would serve from
+> `static/`, and nothing else. It MUST fail, naming the file, for a
+> symbolic link that leads out of the directory and for a name with a
+> backslash, which no URL can hold.
+
 > [spec:frosh:req:assets.single-binary-embed]
 > When built with embedded assets enabled, `static_files()` MUST serve
 > `static/` files and compiled client island and runtime assets directly

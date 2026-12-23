@@ -399,14 +399,7 @@ pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result
         )?;
     }
 
-    let mut static_files = Vec::new();
-    collect_dir_files(&config.static_dir, &mut static_files)?;
-    for file in static_files {
-        let rel = file
-            .strip_prefix(&config.static_dir)
-            .map_err(io::Error::other)?
-            .to_string_lossy()
-            .replace('\\', "/");
+    for (rel, file) in frosh_build::published_files(&config.static_dir)? {
         let bytes = fs::read(&file)?;
         write_asset(
             &assets_dir,

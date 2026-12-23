@@ -20,7 +20,7 @@ A file at `static/images/logo.svg` is served at `/images/logo.svg` with:
 - A directory's `index.html` at the directory's path (`static/talk/index.html` at `/talk`), as in Fresh
 - A precompressed sibling (`logo.svg.br`, `logo.svg.gz`) in place of the file when the browser accepts that encoding. A sibling that no longer matches its file, because only the file was edited, is ignored
 
-Anything `static_files` cannot serve goes on to your other middleware and routes. That includes paths that try to leave the directory (`/../secret`, `/%2e%2e/secret`, a symbolic link to a file outside it): no file is opened for them, and unless a route matches they end in a `404`.
+Anything `static_files` cannot serve goes on to your other middleware and routes. That includes paths that try to leave the directory (`/../secret`, `/%2e%2e/secret`, a symbolic link to a file outside it): no file is opened for them, and unless a route matches they end in a `404`. `frosh build` fails and names the file when `static/` holds a link that leads out of it, so put a copy there. A link to another file or directory inside `static/` is fine.
 
 ### One path per file
 

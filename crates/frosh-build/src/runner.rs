@@ -126,6 +126,7 @@ impl Builder {
     // [spec:frosh:req:cli.build-helper]
     // [spec:frosh:req:cli.guard-cargo-build+1]
     // [spec:frosh:req:cli.embedded-assets-cfg]
+    // [spec:frosh:req:cli.generated-names]
     pub fn run(self) -> io::Result<BuildReport> {
         let frosh_cli_val = match self.frosh_cli_override {
             Some(v) => v,
@@ -272,6 +273,13 @@ impl Builder {
             compiled_scss.push(compiled);
         }
 
+        // Cargo would read what comes after a line break as another directive.
+        if let Some(line) = directives.iter().find(|line| line.contains(['\n', '\r'])) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("a path has a line break in it, so Cargo cannot watch it: {line:?}"),
+            ));
+        }
         if self.emit_cargo_directives {
             for line in &directives {
                 println!("{line}");

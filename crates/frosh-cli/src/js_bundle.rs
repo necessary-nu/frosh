@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{self, MAIN_SEPARATOR, Path, PathBuf};
 use std::process::Command;
 
 use frosh_build::{
@@ -218,12 +218,37 @@ pub fn plan_js_split_bundle_command(
     }
 }
 
+/// How the module written for `bundler` imports `file`: Deno reads the import
+/// as a URL, and the other bundlers read it as a path and know no `file:` URLs.
+// [spec:frosh:req:cli.generated-names]
+fn import_specifier(file: &Path, bundler: JsBundler) -> io::Result<String> {
+    let path = fs::canonicalize(file)?;
+    let path = path.to_string_lossy().replace(MAIN_SEPARATOR, "/");
+    if bundler != JsBundler::Deno {
+        return Ok(path);
+    }
+    let mut url = String::from("file://");
+    if !path.starts_with('/') {
+        url.push('/');
+    }
+    for byte in path.bytes() {
+        if byte.is_ascii_alphanumeric() || b"/:-._~".contains(&byte) {
+            url.push(char::from(byte));
+        } else {
+            url.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    Ok(url)
+}
+
 fn prepare_entry_file(
     island: &DiscoveredJsIsland,
     shim_dir: &Path,
     adapter_override: JsFrameworkAdapter,
+    bundler: JsBundler,
 ) -> io::Result<PathBuf> {
-    let Some(shim_src) = generate_js_island_entry_shim(island, adapter_override) else {
+    let import = import_specifier(&island.source_file, bundler)?;
+    let Some(shim_src) = generate_js_island_entry_shim(island, adapter_override, &import) else {
         return Ok(island.source_file.clone());
     };
     fs::create_dir_all(shim_dir)?;
@@ -233,35 +258,26 @@ fn prepare_entry_file(
     Ok(shim_path)
 }
 
-fn path_to_file_url(target: &Path) -> String {
-    let canonical = fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
-    let normalized = canonical.to_string_lossy().replace('\\', "/");
-    if normalized.starts_with('/') {
-        format!("file://{normalized}")
-    } else {
-        format!("file:///{normalized}")
-    }
-}
-
 fn prepare_split_entry_file(
     island: &DiscoveredJsIsland,
     shim_dir: &Path,
     adapter_override: JsFrameworkAdapter,
+    bundler: JsBundler,
 ) -> io::Result<PathBuf> {
-    let (ext, src) = match generate_js_island_entry_shim(island, adapter_override) {
+    let import = import_specifier(&island.source_file, bundler)?;
+    let (ext, src) = match generate_js_island_entry_shim(island, adapter_override, &import) {
         Some(shim_src) => ("tsx", shim_src),
         None => {
-            let import_url = path_to_file_url(&island.source_file);
             let has_default = fs::read_to_string(&island.source_file)
                 .is_ok_and(|src| src.contains("export default"));
             let body = if has_default {
                 format!(
-                    "export * from {import_url:?};\n\
-                     import * as __frosh_ns from {import_url:?};\n\
+                    "export * from {import:?};\n\
+                     import * as __frosh_ns from {import:?};\n\
                      export default __frosh_ns.default;\n"
                 )
             } else {
-                format!("export * from {import_url:?};\n")
+                format!("export * from {import:?};\n")
             };
             ("js", body)
         }
@@ -402,6 +418,10 @@ pub(crate) fn bundle_js_islands_detailed(
     release: bool,
     runner: &dyn CommandRunner,
 ) -> io::Result<Vec<BundledJsFile>> {
+    // Bundlers run in the project directory, and take a path that starts with
+    // `-` for an option.
+    let project_dir = &path::absolute(project_dir)?;
+    let out_dir = &path::absolute(out_dir)?;
     let islands = discover_js_islands(project_dir)?;
     if islands.is_empty() {
         return Ok(Vec::new());
@@ -423,7 +443,8 @@ pub(crate) fn bundle_js_islands_detailed(
         let mut entry_urls = BTreeSet::new();
         let mut bundled = Vec::with_capacity(islands.len());
         for island in &islands {
-            let entry_path = prepare_split_entry_file(island, &shim_dir, adapter_override)?;
+            let entry_path =
+                prepare_split_entry_file(island, &shim_dir, adapter_override, bundler)?;
             entries.push(entry_path);
             let url_path = format!("/_frosh/js/{}.js", island.name);
             let out_file = js_out_dir.join(format!("{}.js", island.name));
@@ -455,7 +476,7 @@ pub(crate) fn bundle_js_islands_detailed(
                 .strip_prefix(&js_out_dir)
                 .map_err(io::Error::other)?
                 .to_string_lossy()
-                .replace('\\', "/");
+                .replace(MAIN_SEPARATOR, "/");
             let url_path = format!("/_frosh/js/{rel}");
             if !entry_urls.contains(&url_path) {
                 bundled.push(BundledJsFile {
@@ -485,7 +506,7 @@ pub(crate) fn bundle_js_islands_detailed(
                 .and_then(|e| e.to_str())
                 .unwrap_or("");
             if !matches!(ext, "js" | "mjs")
-                || generate_js_island_entry_shim(island, adapter_override).is_some()
+                || generate_js_island_entry_shim(island, adapter_override, "").is_some()
             {
                 return Err(io::Error::other(format!(
                     "JS island `{}` requires a bundler (deno, bun, or esbuild) for `.{ext}` / framework adapter",
@@ -494,7 +515,7 @@ pub(crate) fn bundle_js_islands_detailed(
             }
             fs::copy(&island.source_file, &out_file)?;
         } else {
-            let entry_path = prepare_entry_file(island, &shim_dir, adapter_override)?;
+            let entry_path = prepare_entry_file(island, &shim_dir, adapter_override, bundler)?;
             if let Some(spec) =
                 plan_js_bundle_command(project_dir, &entry_path, &out_file, bundler, release)
             {
@@ -781,6 +802,65 @@ mod tests {
             for name in ["One.js", "Two.js", "One.css", "ring-1.js"] {
                 if !files.contains_key(name) {
                     return Err(format!("{name} must keep its name: {files:?}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:islands.js-bundle/test]
+    // [spec:frosh:req:cli.generated-names/test]
+    #[test]
+    fn bundlers_find_islands_under_any_path() -> Result<(), String> {
+        struct Report {
+            bundles: Vec<(JsBundler, io::Result<String>)>,
+        }
+
+        fn bundle(bundler: JsBundler) -> io::Result<String> {
+            let dir = std::env::temp_dir()
+                .join(format!("frosh 100% #{bundler:?} {}", std::process::id()));
+            fs::create_dir_all(dir.join("js_islands"))?;
+            for island in ["One", "Two"] {
+                let source = format!("export function mount() {{ return 'from {island}'; }}");
+                fs::write(dir.join(format!("js_islands/{island}.js")), source)?;
+            }
+            // As `frosh build --project-dir` may, name it from the current directory.
+            let up: PathBuf = std::env::current_dir()?
+                .iter()
+                .skip(1)
+                .map(|_| "..")
+                .collect();
+            let project_dir = up.join(dir.strip_prefix("/").unwrap_or(&dir));
+            let out_dir = project_dir.join("dist");
+            let auto = JsFrameworkAdapter::Auto;
+            let text =
+                bundle_js_islands(&project_dir, &out_dir, bundler, auto, false, &SystemRunner)
+                    .and_then(|files| {
+                        files
+                            .iter()
+                            .map(|(_, path)| fs::read_to_string(path))
+                            .collect()
+                    });
+            let _ = fs::remove_dir_all(&dir);
+            text
+        }
+
+        fn produce() -> Report {
+            let installed = [("deno", JsBundler::Deno), ("bun", JsBundler::Bun)]
+                .into_iter()
+                .filter(|(program, _)| super::tool_is_available(program));
+            Report {
+                bundles: installed.map(|(_, tool)| (tool, bundle(tool))).collect(),
+            }
+        }
+
+        fn assert_report(Report { bundles }: Report) -> Result<(), String> {
+            for (bundler, text) in bundles {
+                let text = text.map_err(|err| format!("{bundler:?}: {err}"))?;
+                if !text.contains("from One") || !text.contains("from Two") {
+                    return Err(format!("{bundler:?} left an island out: {text}"));
                 }
             }
             Ok(())

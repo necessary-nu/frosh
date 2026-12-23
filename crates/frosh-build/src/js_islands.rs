@@ -2,6 +2,10 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use walkdir::DirEntry;
+
+use crate::source_files::{entries_below, url_path};
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum JsFrameworkAdapter {
     #[default]
@@ -25,10 +29,7 @@ fn is_js_island_file(path: &Path) -> bool {
     let Some(file_name) = path.file_name().and_then(|n| n.to_str()) else {
         return false;
     };
-    if file_name.starts_with('_')
-        || file_name.ends_with(".d.ts")
-        || file_name.contains(".test.")
-        || file_name.contains(".spec.")
+    if file_name.ends_with(".d.ts") || file_name.contains(".test.") || file_name.contains(".spec.")
     {
         return false;
     }
@@ -36,29 +37,6 @@ fn is_js_island_file(path: &Path) -> bool {
         return false;
     };
     JS_EXTENSIONS.contains(&ext)
-}
-
-fn collect_js_files(dir: &Path, out: &mut Vec<(PathBuf, PathBuf)>, root: &Path) -> io::Result<()> {
-    if !dir.is_dir() {
-        return Ok(());
-    }
-    let mut entries: Vec<_> = fs::read_dir(dir)?.collect::<Result<_, _>>()?;
-    entries.sort_by_key(|e| e.path());
-    for entry in entries {
-        let path = entry.path();
-        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-            continue;
-        };
-        if name.starts_with('_') || name.starts_with('.') {
-            continue;
-        }
-        if path.is_dir() {
-            collect_js_files(&path, out, root)?;
-        } else if is_js_island_file(&path) {
-            out.push((root.to_path_buf(), path));
-        }
-    }
-    Ok(())
 }
 
 pub fn detect_js_adapter(source: &str, ext: &str) -> JsFrameworkAdapter {
@@ -92,46 +70,32 @@ pub fn detect_js_adapter(source: &str, ext: &str) -> JsFrameworkAdapter {
     JsFrameworkAdapter::Vanilla
 }
 
-fn logical_js_island_name(scan_root: &Path, file: &Path) -> String {
-    let rel = file.strip_prefix(scan_root).unwrap_or(file);
-    let unix = rel.to_string_lossy().replace('\\', "/");
-    for ext in JS_EXTENSIONS {
-        let suffix = format!(".{ext}");
-        if let Some(stem) = unix.strip_suffix(&suffix) {
-            return stem.to_owned();
-        }
-    }
-    unix
-}
-
 // [spec:frosh:req:islands.js-bundle]
 pub fn discover_js_islands(project_root: &Path) -> io::Result<Vec<DiscoveredJsIsland>> {
-    let mut found_files = Vec::new();
-    for root_dir in [
-        project_root.join("js_islands"),
-        project_root.join("islands"),
-        project_root.join("src/islands"),
-    ] {
-        collect_js_files(&root_dir, &mut found_files, &root_dir)?;
-    }
-
     let mut islands = Vec::new();
-    for (scan_root, file) in found_files {
-        let source = fs::read_to_string(&file)?;
-        let ext = file.extension().and_then(|e| e.to_str()).unwrap_or("");
-        let name = logical_js_island_name(&scan_root, &file);
-        let rel_path = file
-            .strip_prefix(project_root)
-            .unwrap_or(&file)
-            .to_string_lossy()
-            .replace('\\', "/");
-        let adapter = detect_js_adapter(&source, ext);
-        islands.push(DiscoveredJsIsland {
-            name,
-            rel_path,
-            source_file: file,
-            adapter,
-        });
+    for dir in ["js_islands", "islands", "src/islands"] {
+        let scan_root = project_root.join(dir);
+        let visible = |entry: &DirEntry| {
+            let name = entry.file_name().to_string_lossy();
+            entry.depth() == 0 || !name.starts_with(['_', '.'])
+        };
+        for entry in entries_below(&scan_root, visible) {
+            let entry = entry?;
+            if !entry.file_type().is_file() || !is_js_island_file(entry.path()) {
+                continue;
+            }
+            let file = entry.into_path();
+            let source = fs::read_to_string(&file)?;
+            let ext = file.extension().and_then(|e| e.to_str()).unwrap_or("");
+            let mut name = url_path(&scan_root, &file)?;
+            name.truncate(name.len() - ext.len() - 1);
+            islands.push(DiscoveredJsIsland {
+                name,
+                rel_path: url_path(project_root, &file)?,
+                adapter: detect_js_adapter(&source, ext),
+                source_file: file,
+            });
+        }
     }
     islands.sort_by(|a, b| {
         a.name
@@ -183,32 +147,23 @@ pub fn format_js_island_rerun_directives(
         .collect()
 }
 
-fn path_to_import_specifier(target: &Path) -> String {
-    let canonical = fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
-    let normalized = canonical.to_string_lossy().replace('\\', "/");
-    if normalized.starts_with('/') {
-        format!("file://{normalized}")
-    } else {
-        format!("file:///{normalized}")
-    }
-}
-
+/// `import` is how the shim's bundler finds the island's source file.
 // [spec:frosh:req:islands.js-bundle]
 // [spec:frosh:req:islands.js-fallback]
 pub fn generate_js_island_entry_shim(
     island: &DiscoveredJsIsland,
     adapter_override: JsFrameworkAdapter,
+    import: &str,
 ) -> Option<String> {
     let effective = match adapter_override {
         JsFrameworkAdapter::Auto => island.adapter,
         other => other,
     };
-    let import_url = path_to_import_specifier(&island.source_file);
     match effective {
         JsFrameworkAdapter::Auto | JsFrameworkAdapter::Vanilla => None,
         JsFrameworkAdapter::Preact => Some(format!(
             "import {{ h, hydrate, render }} from \"preact\";\n\
-             import * as __mod from {import_url:?};\n\n\
+             import * as __mod from {import:?};\n\n\
              export function mount(el, props, ctx) {{\n\
                if (typeof __mod.mount === \"function\") return __mod.mount(el, props, ctx);\n\
                const exportName = (ctx && ctx.exportName) || \"default\";\n\
@@ -229,7 +184,7 @@ pub fn generate_js_island_entry_shim(
         JsFrameworkAdapter::React => Some(format!(
             "import React from \"react\";\n\
              import {{ createRoot, hydrateRoot }} from \"react-dom/client\";\n\
-             import * as __mod from {import_url:?};\n\n\
+             import * as __mod from {import:?};\n\n\
              export function mount(el, props, ctx) {{\n\
                if (typeof __mod.mount === \"function\") return __mod.mount(el, props, ctx);\n\
                const exportName = (ctx && ctx.exportName) || \"default\";\n\
@@ -300,13 +255,13 @@ mod tests {
         assert_eq!(found[1].adapter, JsFrameworkAdapter::Preact);
         assert_eq!(found[2].adapter, JsFrameworkAdapter::React);
 
-        assert!(generate_js_island_entry_shim(&found[0], JsFrameworkAdapter::Auto).is_none());
+        assert!(generate_js_island_entry_shim(&found[0], JsFrameworkAdapter::Auto, "/a").is_none());
         let preact_shim =
-            generate_js_island_entry_shim(&found[1], JsFrameworkAdapter::Auto).unwrap();
+            generate_js_island_entry_shim(&found[1], JsFrameworkAdapter::Auto, "/a").unwrap();
         assert!(preact_shim.contains("from \"preact\""));
         assert!(preact_shim.contains("hydrate(vnode, el)"));
         let react_shim =
-            generate_js_island_entry_shim(&found[2], JsFrameworkAdapter::Auto).unwrap();
+            generate_js_island_entry_shim(&found[2], JsFrameworkAdapter::Auto, "/a").unwrap();
         assert!(react_shim.contains("from \"react-dom/client\""));
 
         let manifest = generate_js_islands_manifest(&found);
@@ -366,8 +321,12 @@ mod tests {
                 fs::write(path, source).unwrap();
             }
             let islands = discover_js_islands(&dir).unwrap();
-            let shim =
-                generate_js_island_entry_shim(&islands[0], JsFrameworkAdapter::Preact).unwrap();
+            let shim = generate_js_island_entry_shim(
+                &islands[0],
+                JsFrameworkAdapter::Preact,
+                "./js_islands/Picker.mjs",
+            )
+            .unwrap();
             fs::write(dir.join("shim.mjs"), shim).unwrap();
             let output = std::process::Command::new("node")
                 .arg("main.mjs")

@@ -8,7 +8,7 @@ use poem::endpoint::BoxEndpoint;
 use poem::http::{Method, StatusCode};
 use poem::{Body, Endpoint, EndpointExt, Request, Response};
 
-use crate::app::{RenderExtensionsSnap, RequestHeadSnap};
+use crate::app::{RenderExtensionsSnap, RequestHeadSnap, RouteProbe};
 use crate::context::{
     Context, ErrorHandler, ErrorStateSlot, FnErrorHandler, FnHandler, Handler, IntoRouteResult,
     Next, PageRenderer, RequestEnvelope,
@@ -691,6 +691,9 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for FsRouterEndpoint<S> {
         let Some((route_idx, params)) = self.match_route(req.uri().path()) else {
             return Err(poem::error::NotFoundError.into());
         };
+        if req.extensions().get::<RouteProbe>().is_some() {
+            return Ok(Response::default());
+        }
         let compiled = &self.routes[route_idx];
         let route = &compiled.route;
 

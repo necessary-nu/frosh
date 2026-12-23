@@ -52,7 +52,164 @@ mod tests {
     use tokio::net::TcpStream;
 
     use super::WsMessage;
-    use crate::App;
+    use crate::{App, Context, FsRoute, FsRouter, RouteResult};
+
+    async fn handshake(app: App<()>, path: &str, headers: &[(&str, &str)]) -> String {
+        let acceptor = TcpListener::bind("127.0.0.1:0")
+            .into_acceptor()
+            .await
+            .unwrap();
+        let addr = *acceptor.local_addr()[0].as_socket_addr().unwrap();
+        let server =
+            tokio::spawn(poem::Server::new_with_acceptor(acceptor).run(app.into_endpoint()));
+
+        let extra: String = headers
+            .iter()
+            .map(|(name, value)| format!("{name}: {value}\r\n"))
+            .collect();
+        let request = format!(
+            "GET {path} HTTP/1.1\r\n\
+             Host: {addr}\r\n\
+             Upgrade: websocket\r\n\
+             Connection: Upgrade\r\n\
+             Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
+             Sec-WebSocket-Version: 13\r\n\
+             {extra}\r\n"
+        );
+        let head = tokio::time::timeout(Duration::from_secs(3), async {
+            let mut stream = TcpStream::connect(addr).await.unwrap();
+            stream.write_all(request.as_bytes()).await.unwrap();
+            let mut head = Vec::new();
+            while !head.ends_with(b"\r\n\r\n") {
+                head.push(stream.read_u8().await.unwrap());
+            }
+            String::from_utf8(head).unwrap()
+        })
+        .await
+        .unwrap();
+        server.abort();
+        head
+    }
+
+    async fn accept_socket(ctx: Context<()>) -> RouteResult {
+        ctx.upgrade(|_socket| async {}).await
+    }
+
+    fn socket_file_route() -> FsRouter<()> {
+        FsRouter::default().route(FsRoute::new("/live").get(accept_socket))
+    }
+
+    // [spec:frosh:req:runtime-net.upgrade-routing/test]
+    #[tokio::test]
+    async fn upgrades_reach_file_routes_beside_other_routes() -> Result<(), String> {
+        struct Report {
+            beside_static: String,
+            beside_dynamic: String,
+            beside_root_mount: String,
+            under_base_path: String,
+        }
+
+        async fn produce() -> Report {
+            let beside_static = App::new()
+                .get("/health", |_ctx| async { "ok" })
+                .fs_routes(socket_file_route());
+            let beside_dynamic = App::new()
+                .get("/items/:id", |_ctx| async { "item" })
+                .fs_routes(socket_file_route());
+            let beside_root_mount = App::new()
+                .mount_app(
+                    "/",
+                    App::<()>::new()
+                        .get("/admin", |_ctx| async { "admin" })
+                        .not_found(|_ctx| async { "sub-app fallback" }),
+                )
+                .fs_routes(socket_file_route());
+            let under_base_path = App::new()
+                .base_path("/app")
+                .get("/items/:id", |_ctx| async { "item" })
+                .fs_routes(socket_file_route());
+            Report {
+                beside_static: handshake(beside_static, "/live", &[]).await,
+                beside_dynamic: handshake(beside_dynamic, "/live", &[]).await,
+                beside_root_mount: handshake(beside_root_mount, "/live", &[]).await,
+                under_base_path: handshake(under_base_path, "/app/live", &[]).await,
+            }
+        }
+
+        fn assert_report(
+            Report {
+                beside_static,
+                beside_dynamic,
+                beside_root_mount,
+                under_base_path,
+            }: Report,
+        ) -> Result<(), String> {
+            for (label, head) in [
+                ("static route", beside_static),
+                ("dynamic route", beside_dynamic),
+                ("root mount", beside_root_mount),
+                ("base path", under_base_path),
+            ] {
+                if !head.starts_with("HTTP/1.1 101 ") {
+                    return Err(format!("{label}: expected an upgrade, got {head}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    // [spec:frosh:req:runtime-net.upgrade-routing/test]
+    #[tokio::test]
+    async fn upgrades_prefer_registered_and_mounted_routes() -> Result<(), String> {
+        struct Report {
+            registered: String,
+            mounted: String,
+            mounted_file_route: String,
+        }
+
+        async fn produce() -> Report {
+            let catch_all = || {
+                FsRouter::default().route(FsRoute::new("/*rest").get(|_ctx| async { "file route" }))
+            };
+            let registered = App::new()
+                .get("/live", accept_socket)
+                .fs_routes(catch_all());
+            let mounted = App::new()
+                .mount_app("/sub", App::<()>::new().get("/live", accept_socket))
+                .fs_routes(catch_all());
+            let mounted_file_route = App::new()
+                .mount_app("/sub", App::<()>::new().fs_routes(socket_file_route()))
+                .fs_routes(catch_all());
+            Report {
+                registered: handshake(registered, "/live", &[]).await,
+                mounted: handshake(mounted, "/sub/live", &[]).await,
+                mounted_file_route: handshake(mounted_file_route, "/sub/live", &[]).await,
+            }
+        }
+
+        fn assert_report(
+            Report {
+                registered,
+                mounted,
+                mounted_file_route,
+            }: Report,
+        ) -> Result<(), String> {
+            for (label, head) in [
+                ("registered route", registered),
+                ("mounted route", mounted),
+                ("mounted file route", mounted_file_route),
+            ] {
+                if !head.starts_with("HTTP/1.1 101 ") {
+                    return Err(format!("{label}: expected an upgrade, got {head}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
 
     fn build_masked_text_frame(payload: &[u8]) -> Vec<u8> {
         let mask = [0x37u8, 0xfa, 0x21, 0x3d];

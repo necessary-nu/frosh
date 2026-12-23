@@ -1893,6 +1893,41 @@ children (
                     }
                 )
             }
+
+            {
+                id runtime-net.upgrade-routing
+                title "Route Upgrade requests to the matching file route when the App also has registered routes or mounts"
+                kind @fix
+                implements {
+                    main ([spec:frosh:req:runtime-net.upgrade-routing])
+                }
+                deps (runtime-net.ws app.no-fallback-body-buffer)
+                log (
+                    {
+                        at 2026-12-23T15:24:03.191482Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
+            }
+
+            {
+                id runtime-net.ws-subprotocols
+                title "Negotiate WebSocket subprotocols through Context::upgrade_with_protocols with the Origin check kept"
+                kind @feat
+                implements {
+                    main ([spec:frosh:req:runtime-net.websocket-subprotocols])
+                }
+                deps (runtime-net.ws security.csrf-and-ws-origin-hardening)
+            }
+
+            {
+                id runtime-net.graphql-guide
+                title "Document serving and consuming GraphQL from a frosh app"
+                kind @docs
+                deps (runtime-net.upgrade-routing runtime-net.ws-subprotocols)
+            }
         )
     }
 

@@ -64,6 +64,8 @@ rule_versions (
     {id frosh:req:routing.optional-segments, version 0}
     {id frosh:req:routing.typed-params, version 0}
     {id frosh:req:runtime-net.opentelemetry, version 0}
+    {id frosh:req:runtime-net.upgrade-routing, version 0}
+    {id frosh:req:runtime-net.websocket-subprotocols, version 0}
     {id frosh:req:runtime-net.websocket-upgrade, version 0}
     {id frosh:req:security.cors, version 0}
     {id frosh:req:security.csp, version 0}
@@ -153,10 +155,13 @@ derived_priorities (
     {id routing.generated-module, priority 6, derived_at 2026-12-06T20:57:40.5414Z}
     {id routing.optional-segments, priority 5, derived_at 2026-12-06T19:25:38.471705Z}
     {id routing.scanner, priority 2, derived_at 2026-12-06T16:43:30.950911Z}
+    {id runtime-net.graphql-guide, priority 6, derived_at 2026-12-23T15:35:35.110628Z}
     {id runtime-net.middleware-allocs, priority 7, derived_at 2026-12-21T16:05:56.056638Z}
     {id runtime-net.otel, priority 2, derived_at 2026-12-06T16:43:30.950911Z}
     {id runtime-net.otel-tracestate-bounds, priority 0, derived_at 2026-12-22T01:05:24.773192Z}
+    {id runtime-net.upgrade-routing, priority 5, derived_at 2026-12-23T15:35:35.110628Z}
     {id runtime-net.ws, priority 1, derived_at 2026-12-06T16:43:30.950911Z}
+    {id runtime-net.ws-subprotocols, priority 2, derived_at 2026-12-23T15:35:35.110628Z}
     {id security.csp-static-fast-path, priority 3, derived_at 2026-12-21T18:04:17.039519Z}
     {id security.csrf-and-ws-origin-hardening, priority 0, derived_at 2026-12-22T01:05:24.773192Z}
     {id security.middleware, priority 2, derived_at 2026-12-06T16:43:30.950911Z}
@@ -180,54 +185,54 @@ derived_priorities (
 )
 
 assertions (
+    {id app.compression-tuning, kind @complete, author "brendan@necessary.nu", at 2026-12-21T16:54:20.828635Z}
+    {id app.lazy-error-fallback, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:04:48.624423Z}
+    {id app.middleware-and-request-clones, kind @complete, author "brendan@necessary.nu", at 2026-12-21T19:54:29.057458Z}
+    {id app.no-fallback-body-buffer, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:02:22.344247Z}
+    {id assets.disk-hash-cache, kind @complete, author "brendan@necessary.nu", at 2026-12-21T16:55:56.641504Z}
+    {id assets.shared-manifest-boot, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:04:36.674852Z}
+    {id assets.static-nosniff-header, kind @complete, author "brendan@necessary.nu", at 2026-12-22T01:25:31.649276Z}
+    {id assets.static-serving-perf, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:09:43.835482Z}
+    {id cli-relative-project-dir, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:47:58.671863Z}
+    {id cli.dev-os-watcher, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:23:11.109263Z}
     {id cli.macos-guard-build, kind @complete, author "brendan@necessary.nu", at 2026-12-10T10:56:53.255051Z}
-    {id islands.empty-registry, kind @complete, author "brendan@necessary.nu", at 2026-12-10T11:39:12.809793Z}
-    {id islands.wasm-tracing-off, kind @complete, author "brendan@necessary.nu", at 2026-12-10T11:12:06.18174Z}
-    {id partials.traversal-swap, kind @doing, author "brendan@necessary.nu", at 2026-12-10T06:40:21.775594618Z}
+    {id cli.module-size-hygiene, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:15:18.242578Z}
+    {id cli.parallel-build-and-bundles, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:23:11.002763Z}
     {id deps-alignment, kind @complete, author "brendan@necessary.nu", at 2026-12-12T02:29:34.068345Z}
     {id dioxus-fork, kind @doing, author "brendan@necessary.nu", at 2026-12-12T02:30:17.419188Z}
-    {id app.compression-tuning, kind @complete, author "brendan@necessary.nu", at 2026-12-21T16:54:20.828635Z}
-    {id assets.disk-hash-cache, kind @complete, author "brendan@necessary.nu", at 2026-12-21T16:55:56.641504Z}
-    {id ssr.markdown-highlighter-cache, kind @complete, author "brendan@necessary.nu", at 2026-12-21T16:59:48.939239Z}
-    {id ssr.single-pass-html, kind @complete, author "brendan@necessary.nu", at 2026-12-21T16:59:49.14901Z}
-    {id app.no-fallback-body-buffer, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:02:22.344247Z}
-    {id routing.fs-router-fast-path, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:02:22.542833Z}
-    {id assets.shared-manifest-boot, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:04:36.674852Z}
-    {id app.lazy-error-fallback, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:04:48.624423Z}
-    {id partials.wasm-island-unmount, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:08:13.420436Z}
-    {id islands.slot-cleanup, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:08:13.610533Z}
-    {id islands.signal-sync-roundtrips, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:19:24.914202Z}
-    {id partials.client-runtime-perf, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:19:25.058402Z}
-    {id islands.js-bridge-perf, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:21:03.863122Z}
-    {id runtime-net.middleware-allocs, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:21:03.984634Z}
-    {id cli.parallel-build-and-bundles, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:23:11.002763Z}
-    {id cli.dev-os-watcher, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:23:11.109263Z}
-    {id assets.static-serving-perf, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:09:43.835482Z}
-    {id security.csp-static-fast-path, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:09:43.967046Z}
-    {id ssr.streaming-fast-path-and-cancel, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:09:44.071967Z}
-    {id islands.js-shared-chunks, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:12:21.645301Z}
-    {id cli.module-size-hygiene, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:15:18.242578Z}
-    {id partials.vdom-disposal, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:27:07.628316Z}
-    {id cli-relative-project-dir, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:47:58.671863Z}
-    {id ssr.shared-layout-chains, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:49:46.857927Z}
-    {id ssr.zero-alloc-active-links, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:49:47.012044Z}
-    {id islands.lazy-wasm-client-nav, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:49:47.164243Z}
     {id islands.boot-manifest-and-preload, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:53:44.824098Z}
-    {id islands.zero-clone-wire-props, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:57:58.272559Z}
-    {id ssr.safe-utf8-slicing-and-locks, kind @complete, author "brendan@necessary.nu", at 2026-12-21T19:52:21.880099Z}
-    {id app.middleware-and-request-clones, kind @complete, author "brendan@necessary.nu", at 2026-12-21T19:54:29.057458Z}
-    {id ssr.zero-copy-noop-passes, kind @complete, author "brendan@necessary.nu", at 2026-12-21T19:56:26.685611Z}
+    {id islands.boot-url-escaping, kind @complete, author "brendan@necessary.nu", at 2026-12-22T01:29:26.678857Z}
+    {id islands.empty-registry, kind @complete, author "brendan@necessary.nu", at 2026-12-10T11:39:12.809793Z}
+    {id islands.js-bridge-perf, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:21:03.863122Z}
+    {id islands.js-bridge-sandbox-hardening, kind @complete, author "brendan@necessary.nu", at 2026-12-22T01:33:19.242383Z}
+    {id islands.js-shared-chunks, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:12:21.645301Z}
+    {id islands.lazy-wasm-client-nav, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:49:47.164243Z}
     {id islands.signal-and-slot-clones, kind @complete, author "brendan@necessary.nu", at 2026-12-21T19:56:26.795276Z}
-    {id ssr.unwind-safe-tls-and-expects, kind @complete, author "brendan@necessary.nu", at 2026-12-21T20:04:23.019074Z}
+    {id islands.signal-sync-roundtrips, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:19:24.914202Z}
+    {id islands.slot-cleanup, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:08:13.610533Z}
+    {id islands.wasm-tracing-off, kind @complete, author "brendan@necessary.nu", at 2026-12-10T11:12:06.18174Z}
+    {id islands.zero-clone-wire-props, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:57:58.272559Z}
+    {id partials.client-runtime-hardening, kind @complete, author "brendan@necessary.nu", at 2026-12-22T01:33:19.86847Z}
+    {id partials.client-runtime-perf, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:19:25.058402Z}
+    {id partials.traversal-swap, kind @doing, author "brendan@necessary.nu", at 2026-12-10T06:40:21.775594618Z}
+    {id partials.vdom-disposal, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:27:07.628316Z}
+    {id partials.wasm-island-unmount, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:08:13.420436Z}
+    {id routing.fs-router-fast-path, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:02:22.542833Z}
+    {id runtime-net.middleware-allocs, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:21:03.984634Z}
+    {id runtime-net.otel-tracestate-bounds, kind @complete, author "brendan@necessary.nu", at 2026-12-22T01:25:37.31259Z}
+    {id security.csp-static-fast-path, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:09:43.967046Z}
+    {id security.csrf-and-ws-origin-hardening, kind @complete, author "brendan@necessary.nu", at 2026-12-22T01:25:30.223806Z}
     {id security.open-redirect-hardening, kind @complete, author "brendan@necessary.nu", at 2026-12-22T01:13:46.332262Z}
     {id security.proxy-header-spoofing, kind @complete, author "brendan@necessary.nu", at 2026-12-22T01:13:46.750481Z}
-    {id security.csrf-and-ws-origin-hardening, kind @complete, author "brendan@necessary.nu", at 2026-12-22T01:25:30.223806Z}
-    {id assets.static-nosniff-header, kind @complete, author "brendan@necessary.nu", at 2026-12-22T01:25:31.649276Z}
-    {id runtime-net.otel-tracestate-bounds, kind @complete, author "brendan@necessary.nu", at 2026-12-22T01:25:37.31259Z}
+    {id ssr.markdown-highlighter-cache, kind @complete, author "brendan@necessary.nu", at 2026-12-21T16:59:48.939239Z}
+    {id ssr.safe-utf8-slicing-and-locks, kind @complete, author "brendan@necessary.nu", at 2026-12-21T19:52:21.880099Z}
     {id ssr.script-escaping-and-stream-nonce, kind @complete, author "brendan@necessary.nu", at 2026-12-22T01:29:26.349232Z}
-    {id islands.boot-url-escaping, kind @complete, author "brendan@necessary.nu", at 2026-12-22T01:29:26.678857Z}
-    {id islands.js-bridge-sandbox-hardening, kind @complete, author "brendan@necessary.nu", at 2026-12-22T01:33:19.242383Z}
-    {id partials.client-runtime-hardening, kind @complete, author "brendan@necessary.nu", at 2026-12-22T01:33:19.86847Z}
+    {id ssr.shared-layout-chains, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:49:46.857927Z}
+    {id ssr.single-pass-html, kind @complete, author "brendan@necessary.nu", at 2026-12-21T16:59:49.14901Z}
+    {id ssr.streaming-fast-path-and-cancel, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:09:44.071967Z}
+    {id ssr.unwind-safe-tls-and-expects, kind @complete, author "brendan@necessary.nu", at 2026-12-21T20:04:23.019074Z}
+    {id ssr.zero-alloc-active-links, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:49:47.012044Z}
+    {id ssr.zero-copy-noop-passes, kind @complete, author "brendan@necessary.nu", at 2026-12-21T19:56:26.685611Z}
 )
 
 impl_evidence (
@@ -250,21 +255,21 @@ impl_evidence (
     {id app.composition, covered_rules (
         frosh:req:app.base-path
         frosh:req:app.error-and-not-found
-        frosh:sem:app.layout-hooks
         frosh:req:app.mount-app
         frosh:req:app.trust-proxy
+        frosh:sem:app.layout-hooks
     ), covered_claims (
         {impl_name main, rule frosh:req:app.base-path}
         {impl_name main, rule frosh:req:app.error-and-not-found}
-        {impl_name main, rule frosh:sem:app.layout-hooks}
         {impl_name main, rule frosh:req:app.mount-app}
         {impl_name main, rule frosh:req:app.trust-proxy}
+        {impl_name main, rule frosh:sem:app.layout-hooks}
     ), rule_versions_seen (
         {id frosh:req:app.base-path, version 0}
         {id frosh:req:app.error-and-not-found, version 0}
-        {id frosh:sem:app.layout-hooks, version 0}
         {id frosh:req:app.mount-app, version 0}
         {id frosh:req:app.trust-proxy, version 0}
+        {id frosh:sem:app.layout-hooks, version 0}
     )}
     {id app.response-compression, covered_rules (
         frosh:req:app.response-compression
@@ -444,14 +449,14 @@ impl_evidence (
         {id frosh:req:islands.signal-sync, version 0}
     )}
     {id islands.slots, covered_rules (
-        frosh:req:islands.slot-reviver
         frosh:def:islands.slot-type
+        frosh:req:islands.slot-reviver
     ), covered_claims (
-        {impl_name main, rule frosh:req:islands.slot-reviver}
         {impl_name main, rule frosh:def:islands.slot-type}
+        {impl_name main, rule frosh:req:islands.slot-reviver}
     ), rule_versions_seen (
-        {id frosh:req:islands.slot-reviver, version 0}
         {id frosh:def:islands.slot-type, version 0}
+        {id frosh:req:islands.slot-reviver, version 0}
     )}
     {id kitchen-sink.browser-e2e, covered_rules (
         frosh:req:kitchen-sink.browser-e2e
@@ -503,14 +508,14 @@ impl_evidence (
         {id frosh:req:partials.landing, version 0}
     )}
     {id partials.server, covered_rules (
-        frosh:syn:partials.marker-format
         frosh:req:partials.server-protocol
+        frosh:syn:partials.marker-format
     ), covered_claims (
-        {impl_name main, rule frosh:syn:partials.marker-format}
         {impl_name main, rule frosh:req:partials.server-protocol}
+        {impl_name main, rule frosh:syn:partials.marker-format}
     ), rule_versions_seen (
-        {id frosh:syn:partials.marker-format, version 0}
         {id frosh:req:partials.server-protocol, version 0}
+        {id frosh:syn:partials.marker-format, version 0}
     )}
     {id routing.auto-codegen, covered_rules (
         frosh:req:routing.auto-router-codegen
@@ -521,16 +526,16 @@ impl_evidence (
     )}
     {id routing.dispatch, covered_rules (
         frosh:req:routing.auto-get-and-methods
-        frosh:sem:routing.specificity
         frosh:req:routing.typed-params
+        frosh:sem:routing.specificity
     ), covered_claims (
         {impl_name main, rule frosh:req:routing.auto-get-and-methods}
-        {impl_name main, rule frosh:sem:routing.specificity}
         {impl_name main, rule frosh:req:routing.typed-params}
+        {impl_name main, rule frosh:sem:routing.specificity}
     ), rule_versions_seen (
         {id frosh:req:routing.auto-get-and-methods, version 0}
-        {id frosh:sem:routing.specificity, version 0}
         {id frosh:req:routing.typed-params, version 0}
+        {id frosh:sem:routing.specificity, version 0}
     )}
     {id routing.generated-module, covered_rules (
         frosh:req:routing.generated-module
@@ -548,16 +553,16 @@ impl_evidence (
     )}
     {id routing.scanner, covered_rules (
         frosh:req:routing.codegen-determinism
-        frosh:syn:routing.file-conventions
         frosh:req:routing.middleware-forms
+        frosh:syn:routing.file-conventions
     ), covered_claims (
         {impl_name main, rule frosh:req:routing.codegen-determinism}
-        {impl_name main, rule frosh:syn:routing.file-conventions}
         {impl_name main, rule frosh:req:routing.middleware-forms}
+        {impl_name main, rule frosh:syn:routing.file-conventions}
     ), rule_versions_seen (
         {id frosh:req:routing.codegen-determinism, version 0}
-        {id frosh:syn:routing.file-conventions, version 0}
         {id frosh:req:routing.middleware-forms, version 0}
+        {id frosh:syn:routing.file-conventions, version 0}
     )}
     {id runtime-net.otel, covered_rules (
         frosh:req:runtime-net.opentelemetry
@@ -565,6 +570,13 @@ impl_evidence (
         {impl_name main, rule frosh:req:runtime-net.opentelemetry}
     ), rule_versions_seen (
         {id frosh:req:runtime-net.opentelemetry, version 0}
+    )}
+    {id runtime-net.upgrade-routing, covered_rules (
+        frosh:req:runtime-net.upgrade-routing
+    ), covered_claims (
+        {impl_name main, rule frosh:req:runtime-net.upgrade-routing}
+    ), rule_versions_seen (
+        {id frosh:req:runtime-net.upgrade-routing, version 0}
     )}
     {id runtime-net.ws, covered_rules (
         frosh:req:runtime-net.websocket-upgrade

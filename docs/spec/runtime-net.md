@@ -8,6 +8,18 @@
 > streams to route handlers and returning an HTTP 4xx error when upgrade
 > headers are missing or invalid.
 
+> [spec:frosh:req:runtime-net.websocket-subprotocols]
+> `Context::upgrade_with_protocols` MUST answer a WebSocket handshake
+> with the first subprotocol the client offers that the handler supports,
+> echoed in `Sec-WebSocket-Protocol`, and MUST omit that header when none
+> match. It MUST apply the same `Origin` check as `Context::upgrade`.
+
+> [spec:frosh:req:runtime-net.upgrade-routing]
+> A request carrying an `Upgrade` header MUST reach the file route
+> matching its path with its connection upgrade intact, whether or not
+> the `App` also registers routes or mounts sub-apps, unless a registered
+> route or a route of a mounted sub-app matches the same path.
+
 ## OpenTelemetry
 
 > [spec:frosh:req:runtime-net.opentelemetry]

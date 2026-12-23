@@ -103,6 +103,18 @@ impl RenderExtensionsSnap {
     }
 }
 
+/// Asks an endpoint tree whether one of its routes matches a path. Middleware,
+/// handlers and not-found hooks do not run.
+#[derive(Clone, Copy)]
+pub(crate) struct RouteProbe;
+
+impl RouteProbe {
+    async fn matches(endpoint: &BoxEndpoint<'static>, uri: Uri) -> bool {
+        let probe = Request::builder().uri(uri).extension(RouteProbe).finish();
+        endpoint.call(probe).await.is_ok()
+    }
+}
+
 struct MethodMap<S> {
     methods: HashMap<Method, Arc<dyn Handler<S>>>,
     all: Option<Arc<dyn Handler<S>>>,
@@ -158,6 +170,9 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for PathEndpoint<S> {
 
     // [spec:frosh:req:app.method-routing]
     async fn call(&self, mut req: Request) -> poem::Result<Self::Output> {
+        if req.extensions().get::<RouteProbe>().is_some() {
+            return Ok(Response::default());
+        }
         let (state, info, layouts, rsx_layouts) =
             if let Some(env) = req.extensions_mut().remove::<RequestEnvelope<S>>() {
                 (env.state, env.info, env.layouts, env.rsx_layouts)
@@ -258,10 +273,8 @@ struct FallbackEndpoint<S> {
 impl<S: Clone + Send + Sync + 'static> Endpoint for FallbackEndpoint<S> {
     type Output = Response;
 
+    // [spec:frosh:req:runtime-net.upgrade-routing]
     async fn call(&self, mut req: Request) -> poem::Result<Self::Output> {
-        if req.headers().contains_key(header::UPGRADE) {
-            return self.primary.call(req).await;
-        }
         let path = req.uri().path();
         let matching_fs = self.fs_routers.iter().position(|r| r.matches_path(path));
         if !self.primary_matcher.could_match(path) {
@@ -273,6 +286,16 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for FallbackEndpoint<S> {
         let Some(fs_idx) = matching_fs else {
             return self.primary.call(req).await;
         };
+
+        // A connection upgrade cannot be cloned, so the retry below would lose
+        // it: the owning side has to be known before either one is called.
+        if req.headers().contains_key(header::UPGRADE) {
+            return if RouteProbe::matches(&self.primary, req.uri().clone()).await {
+                self.primary.call(req).await
+            } else {
+                self.fs_routers[fs_idx].call(req).await
+            };
+        }
 
         let head = RequestHeadSnap::capture(&req);
         let body_bytes = req.take_body().into_bytes().await?;
@@ -318,6 +341,9 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for AppEndpoint<S> {
 
     // [spec:frosh:req:app.error-and-not-found]
     async fn call(&self, mut req: Request) -> poem::Result<Self::Output> {
+        if req.extensions().get::<RouteProbe>().is_some() {
+            return self.terminal.call(req).await;
+        }
         if !self.assets.is_empty() {
             req.extensions_mut().insert(self.assets.clone());
         }

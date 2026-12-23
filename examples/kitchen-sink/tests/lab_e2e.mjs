@@ -66,6 +66,9 @@ export async function checkSlotToggling(cdp, base) {
   await waitForText(cdp, "#tabs [data-frosh-island=Counter]", "Count: 41", "island in the other slot");
   assert.equal(await cdp.eval(`${all("#tabs p")}.length`), 1);
   assert.equal(await textOf(cdp, "#tabs footer"), "", "an omitted slot must stay empty");
+
+  await click(cdp, "#propless button");
+  await waitForText(cdp, "#propless", "Dark", "island without props");
 }
 
 export async function checkNestedSlots(cdp, base) {

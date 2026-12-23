@@ -51,6 +51,16 @@ pub fn SearchBox(label: String) -> Element {
     }
 }
 
+#[island]
+pub fn ThemeToggle() -> Element {
+    let mut dark = use_signal(|| false);
+    rsx! {
+        button { onclick: move |_| dark.toggle(),
+            if dark() { "Dark" } else { "Light" }
+        }
+    }
+}
+
 #[cfg(test)]
 #[cfg(server)]
 mod tests {
@@ -62,6 +72,7 @@ mod tests {
             disclosure: String,
             tabs: String,
             card: String,
+            toggle: String,
         }
 
         fn text(content: &str) -> Slot {
@@ -89,6 +100,7 @@ mod tests {
                     body: nested,
                     frosh_key: None,
                 })),
+                toggle: frosh::render_element(ThemeToggle(ThemeToggleProps { frosh_key: None })),
             }
         }
 
@@ -97,6 +109,7 @@ mod tests {
                 disclosure,
                 tabs,
                 card,
+                toggle,
             }: Report,
         ) -> Result<(), String> {
             if disclosure.contains("closed") {
@@ -104,6 +117,9 @@ mod tests {
             }
             if !tabs.contains("<p>first</p>") || tabs.contains("<p>second</p>") {
                 return Err(format!("the first tab should show: {tabs}"));
+            }
+            if !toggle.contains("<button>Light</button>") {
+                return Err(format!("the propless island did not render: {toggle}"));
             }
             if !card.contains("Find") {
                 return Err(format!("the card lost its slot: {card}"));

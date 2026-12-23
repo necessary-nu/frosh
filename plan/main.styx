@@ -1846,12 +1846,27 @@ children (
                 id islands.propless-macro
                 title "Compile islands that take no props"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-23T17:07:03.455087Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "High severity.\ncrates/frosh-macros/src/lib.rs:132 names __frosh_inner_<Name>Props, which Dioxus does not generate for a component without parameters: `#[island] pub fn X() -> Element` fails with E0425 and E0422. Handle the empty parameter list and add it to the macro's tests."
+                    }
+
+                    {
+                        at 2026-12-23T18:16:45.383554Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-23T18:21:32.462372Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

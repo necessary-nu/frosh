@@ -72,6 +72,62 @@ pub fn SeatingChart(seats: BTreeMap<(u8, u8), String>) -> Element {
     }
 }
 
+#[island]
+pub fn ThemeToggle() -> Element {
+    let dark = use_signal(|| false);
+    rsx! { button { "Dark: {dark}" } }
+}
+
+#[island]
+pub fn Toolbar(label: String) -> Element {
+    rsx! {
+        "{label}"
+        ThemeToggle {}
+    }
+}
+
+#[tokio::test]
+async fn propless_islands_render_alone_and_nested() -> Result<(), String> {
+    struct Report {
+        html: String,
+        hydrated_props: Result<(), String>,
+    }
+
+    async fn produce() -> Report {
+        let client = App::<()>::new()
+            .get("/toolbar", |ctx| async move {
+                ctx.render(rsx! {
+                    ThemeToggle { frosh_key: "theme" }
+                    Toolbar { label: "Tools" }
+                })
+            })
+            .test_client();
+        let page = client.get("/toolbar").send().await;
+        let props = frosh::serde_json::json!({});
+        Report {
+            html: page.0.into_body().into_string().await.unwrap(),
+            hydrated_props: __frosh_hydrate_ThemeToggle(props).map_err(|err| err.to_string()),
+        }
+    }
+
+    fn assert_report(
+        Report {
+            html,
+            hydrated_props,
+        }: Report,
+    ) -> Result<(), String> {
+        if html.matches("<button>Dark: false</button>").count() != 2 {
+            return Err(format!("both toggles should render: {html}"));
+        }
+        if !html.contains(r#"{"id":0,"name":"ThemeToggle","props":{},"key":"theme"}"#) {
+            return Err(format!("the state lacks the propless island: {html}"));
+        }
+        hydrated_props
+    }
+
+    assert_report(produce().await)
+}
+
 #[derive(Clone, Default)]
 struct Recorder {
     messages: Arc<Mutex<Vec<String>>>,

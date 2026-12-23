@@ -33,6 +33,7 @@ impl Parse for IslandArgs {
 
 // [spec:frosh:req:islands.wrapper-names]
 // [spec:frosh:req:islands.unserializable-props]
+// [spec:frosh:def:islands.attribute]
 fn expand_island(attr: TokenStream2, item: TokenStream2) -> syn::Result<TokenStream2> {
     let args: IslandArgs = syn::parse2(attr)?;
     let func: ItemFn = syn::parse2(item)?;
@@ -98,6 +99,18 @@ fn expand_island(attr: TokenStream2, item: TokenStream2) -> syn::Result<TokenStr
         ))
         .collect();
 
+    // Dioxus generates no props struct for a component without parameters.
+    let (inner_props_type, inner_props, inner_call) = if param_idents.is_empty() {
+        (quote! { () }, quote! { () }, quote! { #inner_name() })
+    } else {
+        let props = quote! { #inner_props_name { #(#param_idents,)* } };
+        (
+            quote! { #inner_props_name },
+            props.clone(),
+            quote! { #inner_name(#props) },
+        )
+    };
+
     let ssr_serialize_props = if param_idents.is_empty() {
         quote! {
             let props_json = ::frosh::serde_json::Value::Object(
@@ -112,11 +125,15 @@ fn expand_island(attr: TokenStream2, item: TokenStream2) -> syn::Result<TokenStr
             let ::core::option::Option::Some(props_json) =
                 ::frosh::island::serialize_island_props(#fn_name_str, &wire)
             else {
-                return #inner_name(#inner_props_name {
-                    #(#param_idents,)*
-                });
+                return #inner_call;
             };
         }
+    };
+
+    let hydrate_props = if param_idents.is_empty() {
+        quote! { () }
+    } else {
+        quote! { #inner_props_name { #(#param_idents: wire.#param_idents,)* } }
     };
 
     let ssr_wire_ref_def = if param_idents.is_empty() {
@@ -149,11 +166,10 @@ fn expand_island(attr: TokenStream2, item: TokenStream2) -> syn::Result<TokenStr
         #[allow(non_snake_case)]
         #vis fn #hydrate_name(
             props_json: ::frosh::serde_json::Value,
-        ) -> ::core::result::Result<#inner_props_name, ::frosh::serde_json::Error> {
+        ) -> ::core::result::Result<#inner_props_type, ::frosh::serde_json::Error> {
+            #[allow(unused_variables)]
             let wire: #wire_name = ::frosh::serde_json::from_value(props_json)?;
-            ::core::result::Result::Ok(#inner_props_name {
-                #(#param_idents: wire.#param_idents,)*
-            })
+            ::core::result::Result::Ok(#hydrate_props)
         }
 
         #[allow(non_snake_case)]
@@ -162,9 +178,7 @@ fn expand_island(attr: TokenStream2, item: TokenStream2) -> syn::Result<TokenStr
             #[cfg(target_arch = "wasm32")]
             {
                 let _ = frosh_key;
-                #inner_name(#inner_props_name {
-                    #(#param_idents,)*
-                })
+                #inner_call
             }
 
             #[cfg(not(target_arch = "wasm32"))]
@@ -172,21 +186,16 @@ fn expand_island(attr: TokenStream2, item: TokenStream2) -> syn::Result<TokenStr
                 #ssr_wire_ref_def
                 if ::frosh::island::is_inside_island() {
                     let _ = frosh_key;
-                    return #inner_name(#inner_props_name {
-                        #(#param_idents,)*
-                    });
+                    return #inner_call;
                 }
 
                 #ssr_serialize_props
-                let props = #inner_props_name {
-                    #(#param_idents,)*
-                };
                 ::frosh::island::render_island_boundary(
                     #fn_name_str,
                     #wrapper_expr,
                     frosh_key,
                     props_json,
-                    props,
+                    #inner_props,
                     #inner_name,
                 )
             }
@@ -332,6 +341,44 @@ mod tests {
             }
             if default.contains("is_wrapper_name") {
                 return Err(format!("the default wrapper needs no check: {default}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:def:islands.attribute/test]
+    #[test]
+    fn propless_islands_use_no_props_struct() -> Result<(), String> {
+        struct Report {
+            propless: String,
+            with_props: String,
+        }
+
+        fn produce() -> Report {
+            let expand = |item| expand_island(quote! {}, item).unwrap().to_string();
+            Report {
+                propless: expand(quote! { pub fn Toggle() -> Element { rsx! {} } }),
+                with_props: expand(quote! { pub fn Toggle(on: bool) -> Element { rsx! {} } }),
+            }
+        }
+
+        fn assert_report(
+            Report {
+                propless,
+                with_props,
+            }: Report,
+        ) -> Result<(), String> {
+            let inner_props = "__frosh_inner_ToggleProps";
+            if propless.contains(inner_props) {
+                return Err(format!("Dioxus generates no such struct: {propless}"));
+            }
+            if !propless.contains("return __frosh_inner_Toggle () ;") {
+                return Err(format!("a nested island gets no arguments: {propless}"));
+            }
+            if !with_props.contains(inner_props) {
+                return Err(format!("props must reach the component: {with_props}"));
             }
             Ok(())
         }

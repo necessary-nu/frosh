@@ -62,6 +62,14 @@
 > them, and MUST NOT let such HTML stand in for any of these. A JavaScript
 > island MUST NOT load a module from another origin.
 
+> [spec:frosh:req:security.forged-markers]
+> Raw HTML in a rendered page can hold every attribute, element and comment
+> that Frosh writes itself. The server MUST treat as islands, slots,
+> `<Partial>` regions, `<Head>` elements, streamed boundaries and `<Document>`
+> only what its own components rendered in the same response. It MUST send
+> the look-alikes in a form that neither the client runtime nor the WASM
+> module takes for Frosh's, and leave the rest of the HTML as it is.
+
 > [spec:frosh:req:security.trailing-slashes]
 > `trailing_slashes(TrailingSlash::Always | TrailingSlash::Never)` MUST
 > redirect non-conforming URL paths (preserving query strings and

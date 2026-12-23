@@ -1021,6 +1021,9 @@ children (
                 id ssr.unforgeable-markers
                 title "Tell frosh's own markers from the same markup in raw HTML"
                 kind @fix
+                implements {
+                    main ([spec:frosh:req:security.forged-markers] [spec:frosh:req:partials.response-parts])
+                }
                 deps (ssr.html-scanning)
                 log (
                     {
@@ -1028,6 +1031,13 @@ children (
                         author "brendan@necessary.nu"
                         kind @note
                         text "Medium severity. The server finds its markers by their fixed attributes (<template data-frosh-head>, data-frosh-boundary, data-frosh-id, partial comments), so raw HTML an app inserts, for example from a CMS, can carry one: a template is promoted into <head>, an id brings in another island's props. The tokenizer from ssr.html-scanning cannot know who wrote an element. Tag markers with a random value per render, strip the tag before sending, and ignore markers without it. Still matching plain text: extract_usize_attrs in ssr.rs, the boundary markers in streaming.rs, rebase_attr_ids in island.rs."
+                    }
+
+                    {
+                        at 2026-12-23T20:09:50.377729Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan worktree)"
                     }
                 )
             }

@@ -89,6 +89,7 @@ rule_versions (
     {id frosh:req:partials.layout-regions, version 0}
     {id frosh:req:partials.navigation-order, version 0}
     {id frosh:req:partials.redirected-post-method, version 0}
+    {id frosh:req:partials.response-parts, version 0}
     {id frosh:req:partials.scroll-and-focus, version 0}
     {id frosh:req:partials.server-protocol, version 0}
     {id frosh:req:partials.signal-values, version 0}
@@ -111,6 +112,7 @@ rule_versions (
     {id frosh:req:security.cors, version 1}
     {id frosh:req:security.csp, version 2}
     {id frosh:req:security.csrf, version 4}
+    {id frosh:req:security.forged-markers, version 0}
     {id frosh:req:security.ip-filter, version 1}
     {id frosh:req:security.trailing-slashes, version 0}
     {id frosh:req:security.user-html, version 0}
@@ -1205,6 +1207,16 @@ impl_evidence (
         {impl_name main, rule frosh:req:ssr.suspended-components}
     ), rule_versions_seen (
         {id frosh:req:ssr.suspended-components, version 0}
+    )}
+    {id ssr.unforgeable-markers, covered_rules (
+        frosh:req:partials.response-parts
+        frosh:req:security.forged-markers
+    ), covered_claims (
+        {impl_name main, rule frosh:req:partials.response-parts}
+        {impl_name main, rule frosh:req:security.forged-markers}
+    ), rule_versions_seen (
+        {id frosh:req:partials.response-parts, version 0}
+        {id frosh:req:security.forged-markers, version 0}
     )}
 )
 

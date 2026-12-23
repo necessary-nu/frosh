@@ -418,7 +418,7 @@ mod tests {
                         .to_owned(),
                 ),
             ] {
-                if got != expected {
+                if crate::ssr::partial_parts(&got).concat() != expected {
                     return Err(format!("{label}: expected {expected}, got {got}"));
                 }
             }

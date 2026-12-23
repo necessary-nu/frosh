@@ -4,6 +4,8 @@ pub mod html_scan;
 pub mod island;
 pub mod js_island;
 pub mod lifecycle;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod markers;
 pub mod partial;
 pub mod signal;
 pub mod signal_hub;
@@ -12,18 +14,15 @@ pub mod signal_ref;
 pub mod slot;
 
 use dioxus::prelude::*;
-pub use document::{Document, unwrap_document_element};
+pub use document::Document;
 pub use head::{
-    Head, HeadElement, compute_head_dedup_key, deduplicate_head_elements, extract_head_templates,
+    Head, HeadElement, compute_head_dedup_key, deduplicate_head_elements,
     inject_head_into_document, split_head_elements,
 };
 pub use island::JsIslandInstance;
 pub use js_island::JsIsland;
 pub use lifecycle::IslandLifecycle;
-pub use partial::{
-    Partial, PartialMode, PartialRegion, materialize_partial_markers,
-    materialize_partial_markers_owned, parse_partial_regions,
-};
+pub use partial::{Partial, PartialMode, PartialRegion, parse_partial_regions};
 pub use serde;
 pub use serde_json;
 pub use signal::{Each, If, IslandSignal};

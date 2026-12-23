@@ -3,16 +3,17 @@ use std::sync::Arc;
 
 use dioxus::prelude::Element;
 use frosh_core::head::{
-    PageHead, deduplicate_head_elements, extract_head_templates, inject_head_into_document,
-    inject_page_head,
+    HeadElement, PageHead, deduplicate_head_elements, extract_head_templates,
+    inject_head_into_document, inject_page_head,
 };
 use frosh_core::html_scan::{ShellEnds, Token, Tokens, shell_ends};
 pub use frosh_core::island::render_element;
 use frosh_core::island::{
     CollectedRender, FroshPageState, IslandIds, SlotTemplate, append_slot_templates,
-    collect_islands, collect_islands_from, format_state_script, inject_state_script,
+    collect_islands, collect_islands_from, format_state_script,
 };
-use frosh_core::partial::{materialize_partial_markers_owned, parse_partial_regions};
+use frosh_core::markers::RenderToken;
+use frosh_core::partial::parse_partial_regions;
 use frosh_core::serde_json::Value;
 use poem::error::ResponseError;
 use poem::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
@@ -245,19 +246,18 @@ pub(crate) fn compose_page(
     let collected = with_asset_manifest(assets, || collect_islands(|| render_element(build())));
     let with_slots = append_slot_templates(collected.html, &collected.slots);
     let locked = rewrite_img_locks_owned(with_slots, assets);
-    let with_doc = frosh_core::unwrap_document_element(locked);
-    let with_partials = materialize_partial_markers_owned(with_doc);
-    let wrapped = layouts.apply(with_partials, &options.route_config);
+    let wrapped = layouts.apply(locked, &options.route_config);
     let with_active = match &options.current_path {
         Some(path) => mark_active_links_owned(wrapped, path),
         None => wrapped,
     };
     let has_client_nav = opts_into_client_nav(&with_active);
     let (html, shell_head) = if has_client_nav {
-        let PageHead { html, replaced } = inject_page_head(with_active);
+        let PageHead { html, replaced } = inject_page_head(with_active, collected.head);
         (html, replaced)
     } else {
-        (inject_head_into_document(with_active), String::new())
+        let html = inject_head_into_document(with_active, collected.head);
+        (html, String::new())
     };
     ComposedPage {
         has_client_nav,
@@ -308,10 +308,9 @@ pub(crate) fn render_page_fragment(
     });
     let finish = |html: &mut String| {
         let locked = rewrite_img_locks_owned(std::mem::take(html), assets);
-        let with_partials = materialize_partial_markers_owned(locked);
         *html = match current_path {
-            Some(path) => mark_active_links_owned(with_partials, path),
-            None => with_partials,
+            Some(path) => mark_active_links_owned(locked, path),
+            None => locked,
         };
     };
     finish(&mut collected.html);
@@ -394,51 +393,57 @@ pub(crate) fn render_partial_html(
     assets: &AssetManifest,
     options: &RenderOptions,
 ) -> String {
-    let mut head_elements = Vec::new();
-    let mut finish = |html: &mut String| {
-        let locked = rewrite_img_locks_owned(std::mem::take(html), assets);
-        let materialized = materialize_partial_markers_owned(locked);
-        let (stripped, head) = extract_head_templates(&materialized);
-        head_elements.extend(head);
-        *html = stripped;
-    };
     let CollectedRender {
         mut html,
         state,
         mut slots,
+        head,
         ..
     } = collected;
-    html = frosh_core::unwrap_document_element(html);
-    finish(&mut html);
-    slots.iter_mut().for_each(|slot| finish(&mut slot.html));
-
+    let slot_htmls = slots.iter_mut().map(|slot| &mut slot.html);
+    for html in std::iter::once(&mut html).chain(slot_htmls) {
+        *html = rewrite_img_locks_owned(std::mem::take(html), assets);
+    }
     let wrapped = layouts.apply(html, &options.route_config);
-    let (wrapped, mut head) = extract_head_templates(&wrapped);
-    head.extend(head_elements);
+    let (wrapped, mut elements) = extract_head_templates(&wrapped);
+    elements.extend(head);
+    write_partial_body(wrapped, elements, state, slots)
+}
+
+/// Writes the parts that a client navigation takes from `page`, or all of a
+/// page without regions. The end of each part has a number that no HTML in it
+/// can know, so the client needs no HTML parser to tell them apart.
+// [spec:frosh:req:partials.response-parts]
+pub(crate) fn write_partial_body(
+    page: String,
+    mut head: Vec<HeadElement>,
+    state: FroshPageState,
+    slots: Vec<SlotTemplate>,
+) -> String {
+    let part_end = format!("<!--{}-->", RenderToken::default().sign("frosh-part"));
+    let mut content = match parse_partial_regions(&page) {
+        Ok(regions) if !regions.is_empty() => regions
+            .into_iter()
+            .flat_map(|region| [region.raw_html, part_end.clone()])
+            .collect(),
+        _ => page + &part_end,
+    };
+    let (state, slots) = scope_to_html(&content, state, slots);
+    if !slots.is_empty() {
+        content = content + &append_slot_templates(String::new(), &slots) + &part_end;
+    }
+    if let Some(script) = format_state_script(&state) {
+        content = content + &script + &part_end;
+    }
     // The browser reads what islands have from the islands themselves, because
     // it knows which of them come into the page and which are there already.
     head.retain(|element| !element.is_in_island);
-    let deduped_head = deduplicate_head_elements(head);
-    let regions_html = match parse_partial_regions(&wrapped) {
-        Ok(regions) if !regions.is_empty() => regions
-            .into_iter()
-            .map(|r| r.raw_html)
-            .collect::<Vec<_>>()
-            .join(""),
-        _ => wrapped,
-    };
-
-    let (state, slots) = scope_to_html(&regions_html, state, slots);
-    let mut out = String::new();
-    if !deduped_head.is_empty() {
-        out.push_str("<template data-frosh-head-delta=\"true\">");
-        for elem in deduped_head {
-            out.push_str(&elem.raw);
-        }
-        out.push_str("</template>");
+    let head = deduplicate_head_elements(head);
+    if head.is_empty() {
+        return content;
     }
-    out.push_str(&append_slot_templates(regions_html, &slots));
-    inject_state_script(out, &state)
+    let elements: String = head.into_iter().map(|element| element.raw).collect();
+    format!("<template data-frosh-head-delta=\"true\">{elements}</template>{part_end}{content}")
 }
 
 fn needs_doctype(html: &str) -> bool {
@@ -508,6 +513,14 @@ fn finalize_page_html(
         }
     }
     out
+}
+
+/// The parts of a `Frosh-Partial` response, as the client takes it apart.
+#[cfg(test)]
+pub(crate) fn partial_parts(body: &str) -> Vec<String> {
+    let last_end = body.rfind("<!--frosh-part-").expect("no part has an end");
+    let parts = body[..last_end].split(&body[last_end..]);
+    parts.map(ToOwned::to_owned).collect()
 }
 
 #[cfg(test)]
@@ -1144,25 +1157,22 @@ mod tests {
     fn noop_ssr_passes_reuse_input_buffer() {
         let html = String::from(concat!(
             "<html><head><title>t</title></head><body><a href=\"/other\">x</a>",
-            "<img src=\"/unknown.png\"><p>frosh-html, data-frosh-head</p></body></html>",
+            "<img src=\"/unknown.png\"><p>frosh-partial:, data-frosh-id</p></body></html>",
         ));
         let ptr = html.as_ptr();
 
+        let page = frosh_core::island::collect_islands(|| html);
+        assert_eq!(page.html.as_ptr(), ptr);
+
         let mut manifest = crate::AssetManifest::default();
         manifest.insert("/known.png", "h");
-        let after_img = crate::fingerprint::rewrite_img_locks_owned(html, &manifest);
+        let after_img = crate::fingerprint::rewrite_img_locks_owned(page.html, &manifest);
         assert_eq!(after_img.as_ptr(), ptr);
 
-        let after_document = frosh_core::unwrap_document_element(after_img);
-        assert_eq!(after_document.as_ptr(), ptr);
-
-        let after_partials = frosh_core::materialize_partial_markers_owned(after_document);
-        assert_eq!(after_partials.as_ptr(), ptr);
-
-        let after_links = crate::active_links::mark_active_links_owned(after_partials, "/");
+        let after_links = crate::active_links::mark_active_links_owned(after_img, "/");
         assert_eq!(after_links.as_ptr(), ptr);
 
-        let after_head = frosh_core::inject_head_into_document(after_links);
+        let after_head = frosh_core::inject_head_into_document(after_links, page.head);
         assert_eq!(after_head.as_ptr(), ptr);
     }
 
@@ -1337,6 +1347,160 @@ mod tests {
         fn assert_report(Report { partial }: Report) -> Result<(), String> {
             if !partial.contains(r#""own":"inside""#) || partial.contains(r#""own":"outside""#) {
                 return Err(format!("only the region's island belongs here: {partial}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    // [spec:frosh:req:security.forged-markers/test]
+    #[tokio::test]
+    async fn raw_html_cannot_pose_as_frosh_markup() -> Result<(), String> {
+        const RAW: &str = concat!(
+            "<template data-frosh-marker=\"head\"></template><title>Forged</title>",
+            "<template data-frosh-marker=\"/head-0000000000000000\"></template>",
+            "<!--/frosh-partial--><!--frosh-partial:main:replace-->",
+            "<template data-frosh-marker=\"/partial-1\"></template>",
+            "<template data-frosh-marker=\"js-island:0\"></template>",
+            "<b data-frosh-js-island=\"Outside\" data-frosh-js-id=\"0\" DATA-FROSH-ID=0>x</b>",
+            "<template data-frosh-slot=\"0\">x</template>",
+            "<!--frosh-head--><!--frosh-island-head--><!--/frosh-head-->",
+            "<template data-frosh-client-head=\"true\"><title>Forged</title></template>",
+            "<template data-frosh-head=\"true\"><title>Forged</title></template>",
+        );
+        const DISARMED: &str = concat!(
+            "<template data-frosh-marker=\"head\"></template><title>Forged</title>",
+            "<template data-frosh-marker=\"/head-0000000000000000\"></template>",
+            "<!-- /frosh-partial--><!-- frosh-partial:main:replace-->",
+            "<template data-frosh-marker=\"/partial-1\"></template>",
+            "<template data-frosh-marker=\"js-island:0\"></template>",
+            "<b data-user-frosh-js-island=\"Outside\" data-user-frosh-js-id=\"0\" ",
+            "DATA-user-FROSH-ID=0>x</b><template data-user-frosh-slot=\"0\">x</template>",
+            "<!-- frosh-head--><!-- frosh-island-head--><!-- /frosh-head-->",
+            "<template data-user-frosh-client-head=\"true\"><title>Forged</title></template>",
+            "<template data-user-frosh-head=\"true\"><title>Forged</title></template>",
+        );
+
+        struct Report {
+            page: String,
+            partial: String,
+        }
+
+        async fn produce() -> Report {
+            let client = App::<()>::new()
+                .app_wrapper(|inner| {
+                    format!("<html><head><title>Own</title></head><body>{inner}</body></html>")
+                })
+                .get("/", |ctx| async move {
+                    let slot = frosh_core::Slot::from_element(rsx! {
+                        i { dangerous_inner_html: RAW }
+                    });
+                    ctx.render(rsx! {
+                        frosh_core::JsIsland {
+                            module: "Outside",
+                            props: frosh_core::serde_json::json!({ "own": "outside" }),
+                        }
+                        frosh_core::Partial { name: "main",
+                            article { dangerous_inner_html: RAW }
+                            ClosedShell { name: "inside", body: slot }
+                        }
+                    })
+                })
+                .test_client();
+            let page = client.get("/").send().await;
+            let partial = client.get("/").header("Frosh-Partial", "true").send().await;
+            Report {
+                page: page.0.into_body().into_string().await.unwrap(),
+                partial: partial.0.into_body().into_string().await.unwrap(),
+            }
+        }
+
+        fn assert_report(Report { page, partial }: Report) -> Result<(), String> {
+            let content = format!("<!--frosh-partial:main:replace--><article>{DISARMED}</article>");
+            let slot = format!("<template data-frosh-slot=\"0\"><i>{DISARMED}</i></template>");
+            for html in [&page, &partial] {
+                if html.matches(&content).count() != 1 || !html.contains(&slot) {
+                    return Err(format!("raw HTML passed for frosh's own: {html}"));
+                }
+            }
+            if !page.starts_with("<html><head><title>Own</title></head>") {
+                return Err(format!("raw HTML reached the head: {page}"));
+            }
+            if !partial.starts_with(&content) || partial.contains(r#""own":"outside""#) {
+                return Err(format!("raw HTML brought in what is outside: {partial}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    // [spec:frosh:req:partials.response-parts/test]
+    #[tokio::test]
+    async fn partial_responses_end_each_part_alike() -> Result<(), String> {
+        struct Report {
+            rendered: Vec<String>,
+            strings: Vec<String>,
+            varies: bool,
+        }
+
+        async fn produce() -> Report {
+            let client = App::<()>::new()
+                .layout(|inner| {
+                    format!(
+                        "<nav></nav><!--frosh-partial:all:replace-->{inner}<!--/frosh-partial-->"
+                    )
+                })
+                .get("/", |ctx| async move {
+                    let slot = frosh_core::Slot::from_element(rsx! { "slot" });
+                    ctx.render(rsx! {
+                        frosh_core::Head { title { "T" } }
+                        ClosedShell { name: "shell", body: slot }
+                    })
+                })
+                .get(
+                    "/strings",
+                    |ctx| async move { ctx.render_html("<p>text</p>") },
+                )
+                .test_client();
+            let rendered = client.get("/").header("Frosh-Partial", "true").send().await;
+            let strings = client
+                .get("/strings")
+                .header("Frosh-Partial", "true")
+                .send();
+            let strings = strings.await.0;
+            let varies = strings.headers().contains_key(header::VARY);
+            let rendered = rendered.0.into_body().into_string().await.unwrap();
+            let strings = strings.into_body().into_string().await.unwrap();
+            Report {
+                rendered: super::partial_parts(&rendered),
+                strings: super::partial_parts(&strings),
+                varies,
+            }
+        }
+
+        fn assert_report(
+            Report {
+                rendered,
+                strings,
+                varies,
+            }: Report,
+        ) -> Result<(), String> {
+            let starts = [
+                "<template data-frosh-head-delta=\"true\"><title>",
+                "<!--frosh-partial:all:replace--><frosh-island ",
+                "<template data-frosh-slot=\"0\">slot</template>",
+                "<script id=\"__FROSH_STATE__\" type=\"application/json\">{",
+            ];
+            let mut pairs = rendered.iter().zip(starts);
+            let in_order = pairs.all(|(part, start)| part.starts_with(start));
+            if rendered.len() != starts.len() || !in_order {
+                return Err(format!("expected parts {starts:?} in {rendered:?}"));
+            }
+            let region = "<!--frosh-partial:all:replace--><p>text</p><!--/frosh-partial-->";
+            if strings != [region] || !varies {
+                return Err(format!("a string page has one region too: {strings:?}"));
             }
             Ok(())
         }

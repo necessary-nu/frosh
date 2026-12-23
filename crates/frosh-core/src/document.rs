@@ -1,7 +1,5 @@
 use dioxus::prelude::*;
 
-use crate::html_scan::{Edits, Token, Tokens};
-
 // [spec:frosh:req:ssr.context-layouts]
 #[component]
 pub fn Document(
@@ -10,76 +8,58 @@ pub fn Document(
     #[props(into, default)] class: Option<String>,
     children: Element,
 ) -> Element {
-    rsx! {
-        frosh-html {
-            lang: lang,
-            dir: dir,
-            class: class,
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use crate::markers::Marker;
+        rsx! {
+            Marker { name: "document", lang, dir, class }
             {children}
+            Marker { name: "/document" }
         }
     }
-}
 
-const DOCUMENT_TAG: &str = "frosh-html";
-
-// [spec:frosh:req:ssr.html-scanning]
-pub fn unwrap_document_element(html: String) -> String {
-    if !html.contains(DOCUMENT_TAG) {
-        return html;
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (lang, dir, class);
+        children
     }
-    let mut tokens = Tokens::new(&html);
-    let Some(open) = tokens.find_map(|token| match token {
-        Token::Open(tag) if tag.is(DOCUMENT_TAG) => Some(tag),
-        _ => None,
-    }) else {
-        return html;
-    };
-    let mut edits = Edits::new(&html);
-    edits
-        .replace(open.start..open.attrs_start)
-        .push_str("<!DOCTYPE html><html");
-    if let Some(close) = tokens.close_of(open) {
-        edits.replace(close.start..close.end).push_str("</html>");
-    }
-    edits.finish().unwrap_or(html)
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
-    use super::unwrap_document_element;
+    use dioxus::prelude::*;
 
-    // [spec:frosh:req:ssr.html-scanning/test]
+    use super::{Document, DocumentProps};
+    use crate::island::{collect_islands, render_element};
+
+    // [spec:frosh:req:ssr.context-layouts/test]
+    // [spec:frosh:req:security.forged-markers/test]
     #[test]
-    fn document_unwraps_only_its_own_element() -> Result<(), String> {
+    fn document_writes_the_page_around_its_children() -> Result<(), String> {
         struct Report {
-            pages: Vec<(String, &'static str)>,
+            page: String,
         }
 
         fn produce() -> Report {
-            let pages = [
-                (
-                    "<frosh-html-demo>d</frosh-html-demo>",
-                    "<frosh-html-demo>d</frosh-html-demo>",
-                ),
-                (
-                    "<!-- <frosh-html> --><p title='</frosh-html>'>p</p>",
-                    "<!-- <frosh-html> --><p title='</frosh-html>'>p</p>",
-                ),
-                (
-                    "<frosh-html lang=\"en\"><script>'</frosh-html>'</script></frosh-html>",
-                    "<!DOCTYPE html><html lang=\"en\"><script>'</frosh-html>'</script></html>",
-                ),
-            ]
-            .map(|(page, expected)| (unwrap_document_element(page.to_owned()), expected))
-            .to_vec();
-            Report { pages }
+            let raw = "<frosh-html dir=rtl><template data-frosh-marker=\"/document\"></template>";
+            let page = Document(DocumentProps {
+                lang: Some("en".to_owned()),
+                dir: None,
+                class: Some("a \"b\"".to_owned()),
+                children: rsx! { body { dangerous_inner_html: raw } },
+            });
+            Report {
+                page: collect_islands(|| render_element(page)).html,
+            }
         }
 
-        fn assert_report(Report { pages }: Report) -> Result<(), String> {
-            for (found, expected) in pages {
-                if found != expected {
-                    return Err(format!("expected {expected}\n     got {found}"));
-                }
+        fn assert_report(Report { page }: Report) -> Result<(), String> {
+            let expected = concat!(
+                "<!DOCTYPE html><html lang=\"en\" class=\"a &#34;b&#34;\"><body><frosh-html dir=rtl>",
+                "<template data-frosh-marker=\"/document\"></template></body></html>",
+            );
+            if page != expected {
+                return Err(format!("expected {expected}\n     got {page}"));
             }
             Ok(())
         }

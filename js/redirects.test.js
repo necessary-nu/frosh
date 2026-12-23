@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { installClientNav } from "./client_nav.js";
-import { createBrowser } from "./fake_browser.mjs";
+import { createBrowser, partialResponse } from "./fake_browser.mjs";
 
 function element(tagName, attrs = {}, childNodes = []) {
   const found = {
@@ -38,7 +38,7 @@ function openPage(navigationApi, respond) {
   return browser;
 }
 
-const REGION = "<!--frosh-partial:main:replace--><p>moved</p><!--/frosh-partial-->";
+const REGION = partialResponse("<!--frosh-partial:main:replace--><p>moved</p><!--/frosh-partial-->");
 const clientNav = { "f-client-nav": "true" };
 
 // [spec:frosh:req:partials.cross-site-redirects/test]

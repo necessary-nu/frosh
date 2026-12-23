@@ -2,9 +2,6 @@
 // import.
 import { applyHeadDelta } from "./page_head.js";
 
-const PARTIAL_OPEN_RE = /<!--frosh-partial:([^>]+?):(replace|append|prepend)-->/g;
-const PARTIAL_CLOSE = "<!--/frosh-partial-->";
-
 function createIndicator() {
   let active = false;
   const listeners = new Set();
@@ -87,57 +84,45 @@ export function updateActiveLinks(doc, currentUrlPath) {
   }
 }
 
-const TAG_REST = String.raw`(?:[^>=]|=(?!\s*["'])|=\s*(?:"[^"]*"|'[^']*'))*>`;
-const MARKUP_RE = new RegExp(
-  String.raw`<!--(?<comment>[^]*?)-->|<(script|style|textarea|title)\b${TAG_REST}[^]*?</\2\s*>|</?[a-z]${TAG_REST}`,
-  "gi",
-);
+const PART_END_RE = /(<!--frosh-part-[0-9a-f]{16}-->)\s*$/;
 
-// Regions can hold HTML an app renders for its users, and that HTML can contain
-// the text of every marker below. So each part is taken only from the place
-// the server puts it: the head delta first, then the regions, the slot
-// templates, and the state last. Marker text in an attribute is not a marker.
-// [spec:frosh:req:partials.swap-modes-and-head+3]
+function contentOf(part, start, end) {
+  const isWhole = part.startsWith(start) && part.endsWith(end);
+  return isWhole ? part.slice(start.length, -end.length) : null;
+}
+
+// A region can hold HTML an app renders for its users, with the text of any
+// marker in an attribute. The server ends each of its own parts with a number
+// that such HTML cannot know, so nothing in here has to read HTML.
+// [spec:frosh:req:partials.response-parts]
 // [spec:frosh:req:security.user-html]
 export function parsePartialResponse(html) {
-  const headDelta =
-    /^<template data-frosh-head-delta="true">([^]*?)<\/template>/.exec(html)?.[1] ?? "";
-
-  let state = null;
-  let stateJson = null;
-  const stateScript =
-    /<script id="__FROSH_STATE__" type="application\/json">([^<]*)<\/script>\s*$/.exec(html);
-  if (stateScript) {
-    try {
-      state = JSON.parse(stateScript[1]);
-      stateJson = stateScript[1];
-    } catch {
-      // a response whose state is unreadable has no islands to boot
+  const parsed = { headDelta: "", regions: [], slots: "", state: null, stateJson: null };
+  const partEnd = PART_END_RE.exec(html)?.[1];
+  if (!partEnd) return parsed;
+  for (const part of html.split(partEnd)) {
+    const headDelta = contentOf(part, '<template data-frosh-head-delta="true">', "</template>");
+    const state = contentOf(part, '<script id="__FROSH_STATE__" type="application/json">', "</script>");
+    const [regionStart, name, mode] =
+      /^<!--frosh-partial:([^>]+):(replace|append|prepend)-->/.exec(part) ?? [];
+    if (headDelta !== null) {
+      parsed.headDelta = headDelta;
+    } else if (regionStart) {
+      const region = contentOf(part, regionStart, "<!--/frosh-partial-->");
+      if (region !== null) parsed.regions.push({ name, mode, html: region });
+    } else if (part.startsWith('<template data-frosh-slot="')) {
+      parsed.slots = part;
+    } else if (state !== null) {
+      try {
+        parsed.state = JSON.parse(state);
+        // Parsing rounds integers beyond 2^53, so WASM needs the text itself.
+        parsed.stateJson = state;
+      } catch {
+        // a response whose state is unreadable has no islands to boot
+      }
     }
   }
-
-  const regions = [];
-  let slots = "";
-  let depth = 0;
-  let open = null;
-  for (const { 0: markup, index, groups } of html.matchAll(MARKUP_RE)) {
-    // A slot can hold a Partial of its own, which is not one of this response.
-    if (depth === 0 && markup.startsWith('<template data-frosh-slot="')) {
-      slots = html.slice(index, stateScript?.index);
-      break;
-    }
-    if (groups.comment?.startsWith("frosh-partial:")) {
-      if (depth === 0) open = { marker: markup, start: index + markup.length };
-      depth += 1;
-    } else if (markup === PARTIAL_CLOSE && depth > 0) {
-      depth -= 1;
-      const [, name, mode] = [...open.marker.matchAll(PARTIAL_OPEN_RE)][0] ?? [];
-      if (depth === 0 && name) regions.push({ name, mode, html: html.slice(open.start, index) });
-    }
-  }
-
-  // Parsing rounds integers beyond 2^53, so WASM needs the text itself.
-  return { headDelta, regions, slots, state, stateJson };
+  return parsed;
 }
 
 const ANY_ISLAND = "[data-frosh-island], [data-frosh-js-island]";

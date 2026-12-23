@@ -27,15 +27,17 @@ pub trait HeadHost {
 pub fn Head(children: Element) -> Element {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        // The first template moves to the document's head. The second one stays,
-        // for the island to hydrate and to tell which elements came from it.
-        let in_island = crate::island::is_inside_island();
-        let origin = if in_island { "island" } else { "true" };
+        use crate::markers::Marker;
+        let origin = if crate::island::is_inside_island() {
+            "island"
+        } else {
+            "page"
+        };
+        // What stands between the markers moves to the document's head.
         rsx! {
-            template { "data-frosh-head": origin, {children.clone()} }
-            if in_island {
-                template { "data-frosh-client-head": "true", {children} }
-            }
+            Marker { name: "head:{origin}" }
+            {children}
+            Marker { name: "/head" }
         }
     }
 
@@ -78,18 +80,6 @@ pub struct HeadElement {
     pub dedup_key: Option<String>,
     /// Whether it comes from a `Head` inside an island.
     pub is_in_island: bool,
-}
-
-impl HeadElement {
-    /// What a `Head` with only this element renders.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn to_template(&self) -> String {
-        let origin = if self.is_in_island { "island" } else { "true" };
-        format!(
-            "<template {HEAD_MARKER}=\"{origin}\">{}</template>",
-            self.raw
-        )
-    }
 }
 
 fn first_tag(raw_element: &str) -> Option<Tag<'_>> {
@@ -247,6 +237,8 @@ pub fn deduplicate_head_elements(elements: Vec<HeadElement>) -> Vec<HeadElement>
 
 const HEAD_MARKER: &str = "data-frosh-head";
 
+/// An app that wraps its pages in strings cannot render `Head` there, and
+/// writes these templates in its place.
 // [spec:frosh:req:ssr.html-scanning]
 fn take_head_templates(html: &str) -> Option<(String, Vec<HeadElement>)> {
     if !html.contains(HEAD_MARKER) {
@@ -259,22 +251,13 @@ fn take_head_templates(html: &str) -> Option<(String, Vec<HeadElement>)> {
         let Token::Open(open) = token else {
             continue;
         };
-        if !open.is("template") {
+        if !open.is("template") || !open.attr(HEAD_MARKER).is_some_and(|a| a.value == "true") {
             continue;
         }
-        let is_in_island = match open.attr(HEAD_MARKER).map(|attr| attr.value) {
-            Some("true") => false,
-            Some("island") => true,
-            _ => continue,
-        };
         let Some(close) = tokens.close_of(open) else {
             break;
         };
-        let elements = split_head_elements(&html[open.end..close.start]);
-        collected.extend(elements.into_iter().map(|element| HeadElement {
-            is_in_island,
-            ..element
-        }));
+        collected.extend(split_head_elements(&html[open.end..close.start]));
         edits.replace(open.start..close.end);
     }
     Some((edits.finish()?, collected))
@@ -322,9 +305,9 @@ fn find_head_place(page: &str) -> HeadPlace {
     place
 }
 
-/// Puts the elements of all `Head`s on the page into its `<head>`.
-pub fn inject_head_into_document(html: String) -> String {
-    inject_head(html, ["", ""]).html
+/// Puts `collected`, the elements of all `Head`s on the page, into its `<head>`.
+pub fn inject_head_into_document(html: String, collected: Vec<HeadElement>) -> String {
+    inject_head(html, collected, ["", ""]).html
 }
 
 pub struct PageHead {
@@ -336,17 +319,19 @@ pub struct PageHead {
 /// Does the same on a page that client navigation can leave, and encloses what
 /// goes away with the page then in two comments.
 // [spec:frosh:req:partials.page-head]
-pub fn inject_page_head(html: String) -> PageHead {
-    inject_head(html, ["<!--frosh-head-->", "<!--/frosh-head-->"])
+pub fn inject_page_head(html: String, collected: Vec<HeadElement>) -> PageHead {
+    inject_head(html, collected, ["<!--frosh-head-->", "<!--/frosh-head-->"])
 }
 
 // [spec:frosh:req:ssr.head-dedup+1]
-fn inject_head(html: String, [start, end]: [&str; 2]) -> PageHead {
+fn inject_head(html: String, collected: Vec<HeadElement>, [start, end]: [&str; 2]) -> PageHead {
     let mut replaced = String::new();
-    let Some((page, collected)) = take_head_templates(&html) else {
-        return PageHead { html, replaced };
+    let (page, mut elements_written) = match take_head_templates(&html) {
+        Some(taken) => taken,
+        None => (html, Vec::new()),
     };
-    if collected.is_empty() {
+    elements_written.extend(collected);
+    if elements_written.is_empty() {
         return PageHead {
             html: page,
             replaced,
@@ -356,7 +341,7 @@ fn inject_head(html: String, [start, end]: [&str; 2]) -> PageHead {
     let place = find_head_place(&page);
     let mut elements = split_head_elements(&page[place.inner.clone()]);
     let shell_count = elements.len();
-    elements.extend(collected);
+    elements.extend(elements_written);
     let winners = find_winners(&elements);
     let mut edits = Edits::new(&page);
     let head = edits.replace(place.inner);
@@ -400,7 +385,7 @@ mod tests {
         Head, HeadProps, PageHead, compute_head_dedup_key, deduplicate_head_elements,
         inject_head_into_document, inject_page_head, split_head_elements,
     };
-    use crate::island::{collect_islands, render_island_boundary};
+    use crate::island::{collect_islands, render_element, render_island_boundary};
 
     // [spec:frosh:def:ssr.head-component/test]
     #[test]
@@ -424,7 +409,7 @@ mod tests {
                 dioxus_ssr::render_element(rsx! { {island} Head { title { "Page" } } })
             });
             Report {
-                page: inject_head_into_document(format!("<head></head>{}", page.html)),
+                page: inject_head_into_document(format!("<head></head>{}", page.html), page.head),
             }
         }
 
@@ -517,7 +502,7 @@ mod tests {
                 })
             });
             Report {
-                page: inject_page_head(format!("{SHELL}{}", page.html)),
+                page: inject_page_head(format!("{SHELL}{}", page.html), page.head),
             }
         }
 
@@ -568,7 +553,7 @@ mod tests {
         )
         .to_owned();
 
-        let rendered = inject_head_into_document(html);
+        let rendered = inject_head_into_document(html, Vec::new());
         assert!(!rendered.contains("data-frosh-head"));
         assert!(!rendered.contains("Shell Title"));
         assert!(!rendered.contains("Layout Title"));
@@ -588,6 +573,51 @@ mod tests {
         let extra =
             split_head_elements("<meta charset=\"utf-8\"><link rel=\"icon\" href=\"/a.ico\">");
         assert_eq!(deduplicate_head_elements(extra).len(), 2);
+    }
+
+    // [spec:frosh:req:ssr.html-scanning/test]
+    #[test]
+    fn head_elements_move_out_of_their_component() -> Result<(), String> {
+        struct Report {
+            page: String,
+        }
+
+        #[component]
+        fn Seo() -> Element {
+            rsx! {
+                Head { meta { name: "description", content: "new" } }
+            }
+        }
+
+        fn produce() -> Report {
+            let page = collect_islands(|| {
+                render_element(rsx! {
+                    Head {
+                        title { "New" }
+                        Seo {}
+                        noscript { dangerous_inner_html: "<template><i>n</i></template>" }
+                    }
+                    p { "x" }
+                })
+            });
+            let shell = "<HEAD><TITLE>Old</TITLE><meta name=description content='a > b'></HEAD>";
+            Report {
+                page: inject_head_into_document(shell.to_owned() + &page.html, page.head),
+            }
+        }
+
+        fn assert_report(Report { page }: Report) -> Result<(), String> {
+            let expected = concat!(
+                "<HEAD><meta name=\"description\" content=\"new\"/><title>New</title>",
+                "<noscript><template><i>n</i></template></noscript></HEAD><p>x</p>",
+            );
+            if page != expected {
+                return Err(format!("expected {expected}\n     got {page}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 
     // [spec:frosh:req:ssr.html-scanning/test]
@@ -619,7 +649,12 @@ mod tests {
             let pages = [PAGE]
                 .into_iter()
                 .chain(TEXT.map(|html| (html, html)))
-                .map(|(page, expected)| (inject_head_into_document(page.to_owned()), expected))
+                .map(|(page, expected)| {
+                    (
+                        inject_head_into_document(page.to_owned(), Vec::new()),
+                        expected,
+                    )
+                })
                 .collect();
             Report { pages }
         }
@@ -671,7 +706,7 @@ mod tests {
                     "HEAD",
                     "<template data-frosh-head=\"true\"><title>T</title></template>",
                 );
-                (inject_head_into_document(page), expected)
+                (inject_head_into_document(page, Vec::new()), expected)
             })
             .to_vec();
             Report { pages }

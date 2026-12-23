@@ -30,7 +30,16 @@ fn signal_probe(signal: IslandSignal<i32>) -> Element {
     }
 }
 
-/// Sanitised HTML from a user, with every id and template Frosh looks for.
+/// Markup that would be Frosh's own if Frosh had written it.
+const POSING_HTML: &str = concat!(
+    "<template data-frosh-slot=\"0\"><p class=\"forged\"></p></template>",
+    "<template data-frosh-client-head=\"true\"><meta class=\"forged\"></template>",
+    "<div data-frosh-island=\"Counter\" data-frosh-id=\"0\" data-frosh-key=\"own-2\"></div>",
+    "<div data-frosh-js-island=\"/probe-island.js\" data-frosh-js-id=\"0\"></div>",
+    "<!--/frosh-partial--><!--frosh-partial:user-html:replace-->",
+);
+
+/// Sanitised HTML from a user, with every name Frosh looks for as text.
 fn user_html(page: i32) -> String {
     let ids = "parseFragment bootIslands importer env jsManifest __froshWasm __froshLoadWasm \
                __froshHydrateRoot __froshHydrateJsRoot __froshSignals __froshSignalValues \
@@ -42,7 +51,8 @@ fn user_html(page: i32) -> String {
     let state = r#"{"islands":[{"id":0,"name":"Counter","props":{"initial":666}}]}"#;
     format!(
         r#"{ids}<div id="__FROSH_STATE__">{state}</div>
-        <template data-frosh-slot="0"><p class="forged"></p></template>
+        <svg><title><p title='</title><!--/frosh-partial--><!--frosh-partial:user-html:replace-->
+        <img class="forged"><!--/frosh-partial-->'></p></title></svg>
         <p id="user-text" title='<template data-frosh-head-delta="true"><img class="forged"></template>
         <template data-frosh-slot="0"><p class="forged"></p></template>
         <script id="__FROSH_STATE__" type="application/json">{state}</script>'>page {page}</p>"#
@@ -443,7 +453,7 @@ pub fn build_kitchen_sink_app(
                     a { id: "user-html-2", href: "/user-html?page=2", "Page 2" }
                 }
                 Partial { name: "user-html",
-                    div { dangerous_inner_html: user_html(page) }
+                    div { dangerous_inner_html: user_html(page) + POSING_HTML }
                     Counter { initial: page * 10, frosh_key: "own-{page}" }
                     SlotShell {
                         heading: "Own".to_owned(),
@@ -666,7 +676,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn user_html_reaches_the_page_unchanged() -> Result<(), String> {
+    async fn user_html_keeps_only_its_text() -> Result<(), String> {
         struct Report {
             written: [String; 2],
             page: String,
@@ -693,12 +703,13 @@ mod tests {
             }: Report,
         ) -> Result<(), String> {
             for (html, user_html) in [&page, &partial].into_iter().zip(&written) {
-                if !html.contains(user_html) {
-                    return Err(format!("the page changed its user's HTML: {html}"));
+                let disarmed = super::POSING_HTML
+                    .replace("data-frosh-", "data-user-frosh-")
+                    .replace("data-user-frosh-key", "data-frosh-key")
+                    .replace("<!--", "<!-- ");
+                if !html.contains(&format!("{user_html}{disarmed}")) {
+                    return Err(format!("expected {user_html}{disarmed} in {html}"));
                 }
-            }
-            if !partial.ends_with("</script>") {
-                return Err(format!("the state must come last: {partial}"));
             }
             Ok(())
         }
@@ -890,7 +901,8 @@ mod tests {
 
         fn assert_report(Report { partial }: Report) -> Result<(), String> {
             let region = r#"<!--frosh-partial:tab:replace--><p id="tab">Second tab</p><!--/frosh-partial-->"#;
-            if !partial.ends_with(region) || partial.contains("<nav") {
+            let regions = partial.matches("<!--frosh-partial:").count();
+            if !partial.contains(region) || regions != 1 || partial.contains("<nav") {
                 return Err(format!("expected only the tab region, got {partial}"));
             }
             Ok(())

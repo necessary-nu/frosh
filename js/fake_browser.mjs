@@ -14,6 +14,10 @@ export function htmlResponse(html, { url, ...init } = {}) {
   return resp;
 }
 
+/** The body of an answer to a `Frosh-Partial` request, as the server writes it. */
+export const partialResponse = (...parts) =>
+  parts.map((part) => `${part}<!--frosh-part-0123456789abcdef-->`).join("");
+
 export function createBrowser(doc, { url, respond, onScroll, navigationApi = true, ...hooks }) {
   const entries = [{ url: new URL(url, ORIGIN).href, state: null, historyState: null }];
   let index = 0;

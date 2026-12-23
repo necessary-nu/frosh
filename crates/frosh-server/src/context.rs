@@ -19,7 +19,8 @@ use crate::layout::{LayoutChain, RouteConfig, RsxLayoutChain};
 use crate::partial_redirects::wants_partial;
 use crate::security::{CspNonce, CsrfToken, LazyCspNonce};
 use crate::ssr::{
-    ClientBootConfig, PreparedClientBoot, RenderOptions, SuspendedPage, render_page_with_assets,
+    ClientBootConfig, PreparedClientBoot, RenderOptions, SuspendedPage, html_response,
+    render_page_with_assets, write_partial_body,
 };
 use crate::streaming::{
     SuspenseCollector, render_streamed_partial_response, render_streaming_response,
@@ -465,11 +466,11 @@ impl<S: Clone + Send + Sync + 'static> Context<S> {
     }
 
     pub fn render_html_with(&self, body: impl Into<String>, config: &RouteConfig) -> Response {
-        let html = self.layouts.apply(body.into(), config);
-        Response::builder()
-            .status(StatusCode::OK)
-            .content_type("text/html; charset=utf-8")
-            .body(html)
+        let mut html = self.layouts.apply(body.into(), config);
+        if self.is_partial() {
+            html = write_partial_body(html, Vec::new(), Default::default(), Vec::new());
+        }
+        html_response(&RenderOptions::default(), html)
     }
 
     // [spec:frosh:req:app.middleware-chain]

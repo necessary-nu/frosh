@@ -273,7 +273,7 @@ mod tests {
                 in_slot,
             }: Report,
         ) -> Result<(), String> {
-            if !nested.is_empty() || nested_html.contains("data-frosh-raw-js-island") {
+            if !nested.is_empty() || nested_html.contains("data-frosh-marker") {
                 return Err(format!("{nested:?} left a placeholder: {nested_html}"));
             }
             if !nested_html.ends_with("<p>after</p>") {

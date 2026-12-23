@@ -97,7 +97,7 @@ If the response appends or prepends to a `<Partial>`, the earlier page's stylesh
 
 ### When a Response Cannot Be Swapped
 
-A response is swapped when it is `text/html` and holds a `<Partial>` the current page also has. The status code does not matter, so an error page rendered in the same layout appears in place, and a form handler can answer `422` with the form and its messages.
+A response is swapped when it is `text/html` and holds a `<Partial>` the current page also has. The status code does not matter, so an error page rendered in the same layout appears in place, and a form handler can answer `422` with the form and its messages. It has to come from one of `ctx`'s render methods, which write the [format](#detecting-partial-requests-on-the-server) that the browser reads.
 
 Anything else becomes an ordinary page load of the link's URL: a page without a matching `<Partial>`, a text file or download, a redirect to another site, a failed connection. The address changes only once the response has arrived and can be shown.
 
@@ -132,6 +132,8 @@ pub async fn get(ctx: Context<AppState>) -> Response {
     })
 }
 ```
+
+The answer to such a request is not a page. It holds the page's `<Head>` elements, its outermost `<Partial>` regions, and the slots and state of the islands in them. After each of these parts comes a comment with a random number, `<!--frosh-part-...-->`, by which the browser tells where the part ends whatever HTML is in it. `ctx.render`, `ctx.render_stream`, `ctx.render_html` and their variants write this format. A body that your handler puts together itself does not have it, so the browser does not swap anything in and loads the URL as a full page.
 
 Frosh automatically sets `Vary: Frosh-Partial` on rendered HTML responses so CDNs and browser caches never mix full-document and partial responses, and filters serialized `__FROSH_STATE__` islands and slots to those the returned partial regions use.
 

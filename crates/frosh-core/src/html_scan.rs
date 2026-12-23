@@ -27,12 +27,13 @@ pub struct Tag<'a> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Attr<'a> {
+    pub start: usize,
     pub name: &'a str,
     /// The value as written, with its character references.
     pub value: &'a str,
     pub value_start: usize,
     pub is_quoted: bool,
-    end: usize,
+    pub end: usize,
 }
 
 impl<'a> Tag<'a> {
@@ -56,6 +57,11 @@ impl<'a> Tag<'a> {
     pub fn attr(&self, name: &str) -> Option<Attr<'a>> {
         self.attrs()
             .find(|attr| attr.name.eq_ignore_ascii_case(name))
+    }
+
+    /// An attribute of this tag as it is written.
+    pub fn source(&self, attr: Attr<'a>) -> &'a str {
+        &self.html[attr.start..attr.end]
     }
 
     fn read(html: &'a str, start: usize, name_start: usize) -> Option<Self> {
@@ -121,6 +127,7 @@ fn next_attr(html: &str, mut pos: usize) -> Option<TagPart<'_>> {
         pos += 1;
     }
     let mut attr = Attr {
+        start: name_start,
         name: &html[name_start..pos],
         value: "",
         value_start: pos,
@@ -685,23 +692,21 @@ mod tests {
         fn run_passes(html: &str) -> usize {
             trace(html);
             shell_ends(html);
-            crate::inject_head_into_document(html.to_owned());
-            crate::extract_head_templates(html);
-            crate::unwrap_document_element(html.to_owned());
-            let marked = crate::materialize_partial_markers(html);
-            let _ = crate::parse_partial_regions(&marked);
+            let page = crate::island::collect_islands(|| html.to_owned());
+            let _ = crate::parse_partial_regions(&page.html);
+            let title = crate::split_head_elements("<title>x</title>");
+            crate::inject_head_into_document(page.html, title);
             1
         }
 
         fn produce() -> Report {
             const PAGE: &str = concat!(
-                "<!doctype html><frosh-html lang='sé'><head><title>Ünï <b></title>",
+                "<!doctype html><html lang='sé'><head><title>Ünï <b></title>",
                 "<meta name=description content=🎉></head><body data-x=\"a>b\">",
-                "<template data-frosh-head=\"true\"><title>Nÿ</title><template>é</template></template>",
-                "<template data-frosh-partial-open=\"ø:replace\"></template><p é=ü>ß</p>",
-                "<template data-frosh-partial-close=\"1\"></template><!-- 🦀 --!>",
+                "<template data-frosh-slot=\"é\"><title>Nÿ</title><template>é</template></template>",
+                "<!--frosh-partial:ø:replace--><p é=ü>ß</p><!--/frosh-partial--><!-- 🦀 --!>",
                 "<svg><title>💥</title><![CDATA[ ü ]]></svg>",
-                "<script><!--<script>é</script>--></script></body></frosh-html>",
+                "<script><!--<script>é</script>--></script></body></html>",
             );
             let started = std::time::Instant::now();
             let mut passes = 0;
@@ -725,20 +730,17 @@ mod tests {
                 "<svg>",
                 "</svg>",
                 "<svg><title>",
-                "<template data-frosh-head=\"true\">",
-                "<template data-frosh-partial-open=\"a:replace\">",
-                "<frosh-html>",
+                "<template data-frosh-marker=\"head-0\">",
+                "<!--frosh-partial:a:replace-->",
+                "<b data-frosh-id=0>",
                 "<head>",
                 "<x>",
             ] {
                 let html = repeated.repeat(10_000);
                 trace(&html);
                 shell_ends(&html);
-                crate::unwrap_document_element(html.clone());
                 crate::split_head_elements(&html);
-                let _ = crate::parse_partial_regions(&crate::materialize_partial_markers(&html));
-                crate::inject_head_into_document(html);
-                passes += 1;
+                passes += run_passes(&html);
             }
             Report {
                 passes,

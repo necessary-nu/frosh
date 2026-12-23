@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { installClientNav } from "./client_nav.js";
-import { createBrowser, htmlResponse } from "./fake_browser.mjs";
+import { createBrowser, htmlResponse, partialResponse } from "./fake_browser.mjs";
 import {
   _froshIndicator,
   applyPartialResponse,
@@ -16,6 +16,13 @@ import {
 
 import { readFileSync } from "node:fs";
 import { computeHeadKey } from "./page_head.js";
+
+const region = (html, name = "main", mode = "replace") =>
+  `<!--frosh-partial:${name}:${mode}-->${html}<!--/frosh-partial-->`;
+
+const headDelta = (html) => `<template data-frosh-head-delta="true">${html}</template>`;
+
+const pageState = (json) => `<script id="__FROSH_STATE__" type="application/json">${json}</script>`;
 
 class MiniNode {
   constructor(nodeType, opts = {}) {
@@ -273,12 +280,15 @@ test("partial swaps handle replace/append/prepend, head delta, and keyed islands
 
   const unmounted = [];
   const booted = [];
-  const payload =
-    '<template data-frosh-head-delta="true"><title>Swapped</title><meta name="description" content="fresh"/></template>' +
-    '<!--frosh-partial:main:replace--><frosh-island data-frosh-island="Counter" data-frosh-key="keep-me"></frosh-island><p>new-body</p><!--/frosh-partial-->' +
-    "<!--frosh-partial:feed:append--><li>second</li><!--/frosh-partial-->" +
-    "<!--frosh-partial:alerts:prepend--><span>newest</span><!--/frosh-partial-->" +
-    '<script id="__FROSH_STATE__" type="application/json">{"islands":[{"id":0,"name":"Counter","props":{}}]}</script>';
+  const payload = partialResponse(
+    headDelta('<title>Swapped</title><meta name="description" content="fresh"/>'),
+    region(
+      '<frosh-island data-frosh-island="Counter" data-frosh-key="keep-me"></frosh-island><p>new-body</p>',
+    ),
+    region("<li>second</li>", "feed", "append"),
+    region("<span>newest</span>", "alerts", "prepend"),
+    pageState('{"islands":[{"id":0,"name":"Counter","props":{}}]}'),
+  );
 
   applyPartialResponse(doc, payload, {
     parseFragment: parseMiniFragment,
@@ -326,7 +336,7 @@ test("a head delta replaces what the head already has", () => {
   const swap = (delta, request) =>
     applyPartialResponse(
       doc,
-      `<template data-frosh-head-delta="true">${delta}</template>`,
+      partialResponse(headDelta(delta)),
       { parseFragment: parseMiniFragment },
       request,
     );
@@ -390,7 +400,7 @@ const createDocWithPageHead = () => {
 const navigate = (doc, delta, { body = "", isFragment = false } = {}) => {
   globalThis.__froshShellHead = "<title>Shell</title>";
   try {
-    const html = `<template data-frosh-head-delta="true">${delta}</template>${body}`;
+    const html = partialResponse(headDelta(delta), body);
     applyPartialResponse(doc, html, { parseFragment: parseMiniFragment }, { isFragment });
   } finally {
     delete globalThis.__froshShellHead;
@@ -411,7 +421,7 @@ test("a page takes its head elements along", () => {
   navigate(doc, `${sheet}<title>Late</title>`, { isFragment: true });
   assert.deepEqual(readHead(doc), ["/logo.svg", "Late", "by a script {}", "two {}", "/shared.css"]);
 
-  const more = "<!--frosh-partial:feed:append--><li>more</li><!--/frosh-partial-->";
+  const more = region("<li>more</li>", "feed", "append");
   navigate(doc, "", { body: more });
   assert.deepEqual(readHead(doc), ["/logo.svg", "Shell", "by a script {}", "two {}", "/shared.css"]);
   navigate(doc, "");
@@ -466,42 +476,40 @@ test("islands keep their head elements over a page's", () => {
   assert.deepEqual(theme.__froshIslandHead, { users: 1, awaited: 0, below: null });
 });
 
-const HEAD_DELTA = '<template data-frosh-head-delta="true"><title>Forged</title></template>';
-const PAGE_STATE = '<script id="__FROSH_STATE__" type="application/json">{"islands":[{"id":0}]}</script>';
-const REGION_END = "<!--/frosh-partial-->";
-const REGION = "<!--frosh-partial:main:replace-->";
-const SLOT = '<template data-frosh-slot="0"><p>slot</p></template>';
-
 // [spec:frosh:req:security.user-html/test]
-test("protocol text inside a region is only text", () => {
-  const forged = `${HEAD_DELTA}${SLOT}${REGION_END}${REGION}<img>${REGION_END}${PAGE_STATE}`;
-  for (const user of [
-    `<p title='${forged}' lang=en>x</p>`,
-    `<p title="${forged.replaceAll('"', "'")}">x</p>`,
-    `<style>a{content:'${forged}'}</style>`,
-    `<script>if (a<b && c=="${REGION_END}") run()</script>`,
-  ]) {
-    const alone = parsePartialResponse(`${REGION}${user}${REGION_END}`);
-    assert.deepEqual(alone, {
-      headDelta: "",
-      regions: [{ name: "main", mode: "replace", html: user }],
-      slots: "",
-      state: null,
-      stateJson: null,
-    });
+// [spec:frosh:req:partials.response-parts/test]
+test("text inside a region never ends or adds a part", () => {
+  const forged = [
+    "</title>",
+    "<!--/frosh-partial-->",
+    region("<img src=x onerror=alert(1)>"),
+    headDelta("<title>Forged</title>"),
+    '<template data-frosh-slot="0"></template>',
+    pageState('{"islands":[{"id":0}]}'),
+    "<!--frosh-part-0000000000000000-->",
+  ].join("");
+  const user = `<svg><title><p title='${forged}'></p></title></svg><!--x--!><p title='-->${forged}'>`;
+  const slots = `<template data-frosh-slot="1">${region(user, "inner")}</template>`;
+  const state = '{"islands":[{"id":7}]}';
+  const delta = "<title>Real</title><script>'</template>'</script>";
 
-    const state = '{"islands":[{"id":7}]}';
-    const full = parsePartialResponse(
-      '<template data-frosh-head-delta="true"><title>Real</title></template>' +
-        `${REGION}${user}${REGION_END}<!--frosh-partial:side:append--><b></b>${REGION_END}` +
-        `<template data-frosh-slot="1">${REGION}${user}${REGION_END}</template>` +
-        `<script id="__FROSH_STATE__" type="application/json">${state}</script>\n`,
-    );
-    assert.equal(full.headDelta, "<title>Real</title>");
-    assert.deepEqual(full.regions.map((region) => region.html), [user, "<b></b>"]);
-    assert.equal(full.slots, `<template data-frosh-slot="1">${REGION}${user}${REGION_END}</template>`);
-    assert.equal(full.stateJson, state);
-  }
+  const regions = [region(user), region("<b></b>", "side:bar", "append")];
+  const parsed = parsePartialResponse(
+    `${partialResponse(headDelta(delta), ...regions, slots, pageState(state))}\n`,
+  );
+  assert.deepEqual(parsed, {
+    headDelta: delta,
+    regions: [
+      { name: "main", mode: "replace", html: user },
+      { name: "side:bar", mode: "append", html: "<b></b>" },
+    ],
+    slots,
+    state: { islands: [{ id: 7 }] },
+    stateJson: state,
+  });
+
+  const page = parsePartialResponse(`<p title='${forged}'>`);
+  assert.deepEqual(page.regions, [], "only frosh writes parts");
 });
 
 // [spec:frosh:req:security.user-html/test]
@@ -511,10 +519,12 @@ test("an element's id cannot stand in for a hook", async () => {
   doc.body.appendChild(comment("/frosh-partial"));
   const link = el("a", { href: "/next" });
   doc.body.appendChild(link);
-  const page =
-    `${REGION}<frosh-js-island data-frosh-js-island="Probe" data-frosh-js-id="0"></frosh-js-island>${REGION_END}` +
-    '<script id="__FROSH_STATE__" type="application/json">' +
-    '{"islands":[{"id":0,"name":"A","props":{}}],"js_islands":[{"id":0,"module":"Probe","props":{}}]}</script>';
+  const page = partialResponse(
+    region('<frosh-js-island data-frosh-js-island="Probe" data-frosh-js-id="0"></frosh-js-island>'),
+    pageState(
+      '{"islands":[{"id":0,"name":"A","props":{}}],"js_islands":[{"id":0,"module":"Probe","props":{}}]}',
+    ),
+  );
   const ids = ["parseFragment", "bootIslands", "unmountIsland", "importer", "jsManifest", "env"];
   const browser = createBrowser(doc, {
     url: "/",
@@ -695,7 +705,7 @@ test("client nav handles opt-out, f-partial, transitions, indicator, and active 
     respond: async (_url, init) => {
       assert.equal(doc.documentElement.getAttribute("data-frosh-loading"), "true");
       assert.equal(init.headers["Frosh-Partial"], "true");
-      return htmlResponse("<!--frosh-partial:body:replace--><p>after</p><!--/frosh-partial-->");
+      return htmlResponse(partialResponse(region("<p>after</p>", "body")));
     },
   });
   const detach = installClientNav(browser.env);
@@ -742,17 +752,13 @@ function regionText(frame) {
   return frame.children.find((n) => n.tagName === "P").childNodes[0].textContent;
 }
 
-function region(html, name = "main") {
-  return `<!--frosh-partial:${name}:replace-->${html}<!--/frosh-partial-->`;
-}
-
 // [spec:frosh:req:partials.client-nav/test]
 async function traversalSwapsBelowBody(navigationApi) {
   const { doc, frame, link } = createInnerFrameDoc();
   const browser = createBrowser(doc, {
     url: "/ledger?year=2026",
     navigationApi,
-    respond: (url) => htmlResponse(region(`<p>${url}</p>`)),
+    respond: (url) => htmlResponse(partialResponse(region(`<p>${url}</p>`))),
   });
   const detach = installClientNav(browser.env);
   await browser.click(link);
@@ -797,7 +803,7 @@ async function colonNamedRegionIsSwapped(navigationApi) {
   const browser = createBrowser(doc, {
     url: "/",
     navigationApi,
-    respond: () => htmlResponse(region("<p>new</p>", "comment:42")),
+    respond: () => htmlResponse(partialResponse(region("<p>new</p>", "comment:42"))),
   });
   const detach = installClientNav(browser.env);
   await browser.click(link);
@@ -817,7 +823,7 @@ async function unswappableResponseLoads(navigationApi) {
   const detach = installClientNav(browser.env);
   const unswappable = {
     "no region": () => htmlResponse("<h1>Not found</h1>", { status: 404 }),
-    "another page's region": () => htmlResponse(region("<p>x</p>", "other")),
+    "another page's region": () => htmlResponse(partialResponse(region("<p>x</p>", "other"))),
     "a text file": () => new Response(region("<p>source</p>")),
     "a JSON response": () => Response.json({ comment: region("<p>markup</p>") }),
     "a failed connection": () => Promise.reject(new TypeError("Failed to fetch")),
@@ -837,13 +843,13 @@ async function unswappableResponseLoads(navigationApi) {
   await browser.click(link);
   assert.deepEqual(browser.pageLoads, ["/login"], "a redirect is not followed twice");
 
-  answer = () => htmlResponse(region("<p>pwn</p>"), { url: "https://evil.example/pwn" });
+  answer = () => htmlResponse(partialResponse(region("<p>pwn</p>")), { url: "https://evil.example/pwn" });
   browser.pageLoads.length = 0;
   await browser.click(link);
   assert.deepEqual(browser.pageLoads, ["https://evil.example/pwn"], "another site's answer");
   assert.equal(regionText(frame), "/ledger");
 
-  answer = () => htmlResponse(region("<p>Server error</p>"), { status: 500 });
+  answer = () => htmlResponse(partialResponse(region("<p>Server error</p>")), { status: 500 });
   await browser.click(link);
   assert.equal(regionText(frame), "Server error", "an error page's own region is swapped");
   assert.equal(browser.address(), "/ledger/drafts/7");
@@ -908,7 +914,7 @@ async function lateResponseIsIgnored(navigationApi) {
   const detach = installClientNav(browser.env);
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
   const answer = async (url) => {
-    answers.get(url)(htmlResponse(region(`<p>${url}</p>`)));
+    answers.get(url)(htmlResponse(partialResponse(region(`<p>${url}</p>`))));
     await settle();
   };
   const shown = () => [browser.address(), regionText(frame), _froshIndicator.value];
@@ -951,7 +957,7 @@ async function formIsSentAsTheBrowserWould(navigationApi) {
     navigationApi,
     respond: (url, { method, body }) => {
       sent.push([method, url, body]);
-      return htmlResponse(region("<p>sent</p>"));
+      return htmlResponse(partialResponse(region("<p>sent</p>")));
     },
   });
   const detach = installClientNav(browser.env);
@@ -1001,7 +1007,7 @@ async function partialLoadsWithoutAddress(navigationApi, t) {
   });
   const detach = installClientNav(browser.env);
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
-  const answer = async (url, html = region(`<p>${url}</p>`)) => {
+  const answer = async (url, html = partialResponse(region(`<p>${url}</p>`))) => {
     answers.get(url)(htmlResponse(html));
     await settle();
   };
@@ -1048,7 +1054,7 @@ async function traversalReplacesAppendedItems(navigationApi) {
     url: "/feed?page=1",
     navigationApi,
     respond: (url) =>
-      htmlResponse(`<!--frosh-partial:feed:append--><li>${url.at(-1)}</li><!--/frosh-partial-->`),
+      htmlResponse(partialResponse(region(`<li>${url.at(-1)}</li>`, "feed", "append"))),
   });
   const detach = installClientNav(browser.env);
   const items = () => feed.children.map((li) => li.childNodes[0].textContent);
@@ -1070,7 +1076,7 @@ async function redirectNamesTheAddress(navigationApi) {
   const browser = createBrowser(doc, {
     url: "/ledger",
     navigationApi,
-    respond: () => htmlResponse(region("<p>landed</p>"), { url: landing }),
+    respond: () => htmlResponse(partialResponse(region("<p>landed</p>")), { url: landing }),
   });
   const detach = installClientNav(browser.env);
   landing = "/notes/7";
@@ -1104,7 +1110,7 @@ async function fragmentEntryBelongsToItsPage(navigationApi) {
   const browser = createBrowser(doc, {
     url: "/ledger",
     navigationApi,
-    respond: (url) => htmlResponse(region(`<p>${url}</p>`)),
+    respond: (url) => htmlResponse(partialResponse(region(`<p>${url}</p>`))),
   });
   const detach = installClientNav(browser.env);
   await browser.click(jump);
@@ -1126,7 +1132,7 @@ async function pageScrollsOnceItIsShown(navigationApi) {
   const browser = createBrowser(doc, {
     url: "/ledger",
     navigationApi,
-    respond: (url) => htmlResponse(region(`<p>${url}</p>`)),
+    respond: (url) => htmlResponse(partialResponse(region(`<p>${url}</p>`))),
     onScroll: (position) => scrolls.push([position, regionText(frame)]),
   });
   const detach = installClientNav(browser.env);
@@ -1159,7 +1165,7 @@ async function typingKeepsFocus(navigationApi) {
   const browser = createBrowser(doc, {
     url: "/ledger",
     navigationApi,
-    respond: () => htmlResponse(region("<p>new</p>")),
+    respond: () => htmlResponse(partialResponse(region("<p>new</p>"))),
   });
   const detach = installClientNav(browser.env);
   doc.activeElement = field;
@@ -1303,9 +1309,7 @@ function navigationWithSignals(signalsJson) {
   doc.body.appendChild(comment("frosh-partial:main:replace"));
   doc.body.appendChild(comment("/frosh-partial"));
   const state = `{"islands":[{"id":0,"name":"Cart","props":{}}],"signals":${signalsJson}}`;
-  const html =
-    "<!--frosh-partial:main:replace--><p>next</p><!--/frosh-partial-->" +
-    `<script id="__FROSH_STATE__" type="application/json">${state}</script>`;
+  const html = partialResponse(region("<p>next</p>"), pageState(state));
   return { doc, html, state };
 }
 
@@ -1472,9 +1476,10 @@ test("partial swaps prune superseded slot templates and run wasm cleanup", () =>
   doc.body.appendChild(close);
   doc.body.appendChild(el("template", { "data-frosh-slot": "0" }, [text("old-slot")]));
 
-  const payload =
-    "<!--frosh-partial:main:replace--><p>fresh</p><!--/frosh-partial-->" +
-    '<template data-frosh-slot="0">new-slot</template>';
+  const payload = partialResponse(
+    region("<p>fresh</p>"),
+    '<template data-frosh-slot="0">new-slot</template>',
+  );
   applyPartialResponse(doc, payload, { parseFragment: parseMiniFragment });
 
   assert.equal(cleaned, 1);
@@ -1483,19 +1488,6 @@ test("partial swaps prune superseded slot templates and run wasm cleanup", () =>
   );
   assert.equal(slotTemplates.length, 1);
   assert.equal(slotTemplates[0].childNodes[0].textContent, "new-slot");
-});
-
-test("slot templates are kept whole and apart from the regions", () => {
-  const region = "<!--frosh-partial:main:replace--><p>page</p><!--/frosh-partial-->";
-  const slot =
-    '<template data-frosh-slot="0"><template>own</template>' +
-    "<!--frosh-partial:inner:replace-->late<!--/frosh-partial--></template>";
-  const state = '<script id="__FROSH_STATE__" type="application/json">{"islands":[]}</script>';
-
-  const parsed = parsePartialResponse(region + slot + state);
-  assert.deepEqual(parsed.regions, [{ name: "main", mode: "replace", html: "<p>page</p>" }]);
-  assert.equal(parsed.slots.startsWith(slot), true);
-  assert.deepEqual(parsed.state, { islands: [] });
 });
 
 test("hydrateJsIslands fetches unique modules concurrently and batches wasm boot", async () => {
@@ -1542,9 +1534,12 @@ test("hydrateJsIslands fetches unique modules concurrently and batches wasm boot
   const prevHydrate = globalThis.__froshHydrateRoot;
   globalThis.__froshHydrateRoot = (node, json) => calls.push({ node, json });
   try {
-    const payload =
-      '<!--frosh-partial:main:replace--><p>plain</p><frosh-island data-frosh-island="A" data-frosh-id="0"></frosh-island><frosh-island data-frosh-island="B" data-frosh-id="1"></frosh-island><!--/frosh-partial-->' +
-      '<script id="__FROSH_STATE__" type="application/json">{"islands":[{"id":0,"name":"A","props":{}},{"id":1,"name":"B","props":{}}]}</script>';
+    const payload = partialResponse(
+      region(
+        '<p>plain</p><frosh-island data-frosh-island="A" data-frosh-id="0"></frosh-island><frosh-island data-frosh-island="B" data-frosh-id="1"></frosh-island>',
+      ),
+      pageState('{"islands":[{"id":0,"name":"A","props":{}},{"id":1,"name":"B","props":{}}]}'),
+    );
     applyPartialResponse(doc, payload, { parseFragment: parseMiniFragment });
     assert.equal(calls.length, 1);
     assert.equal(calls[0].node, doc.body);
@@ -1622,8 +1617,10 @@ test("wasm receives the island state exactly as the server wrote it", () => {
   try {
     applyPartialResponse(
       doc,
-      '<!--frosh-partial:main:replace--><frosh-island data-frosh-island="Record" data-frosh-id="0"></frosh-island>' +
-        `<!--/frosh-partial--><script id="__FROSH_STATE__" type="application/json">${state}</script>`,
+      partialResponse(
+        region('<frosh-island data-frosh-island="Record" data-frosh-id="0"></frosh-island>'),
+        pageState(state),
+      ),
       { parseFragment: parseMiniFragment },
     );
   } finally {
@@ -1663,9 +1660,11 @@ function swapPage(initial, slotted = "") {
     islands: [{ id: 0, name: "Counter", props: { initial } }],
     js_islands: slotted ? [{ id: 0, module: "/probe.js", props: {} }] : [],
   };
-  return (
-    `<!--frosh-partial:main:replace--><frosh-island data-frosh-island="Counter" data-frosh-id="0">${slotted}</frosh-island>` +
-    `<!--/frosh-partial--><script id="__FROSH_STATE__" type="application/json">${JSON.stringify(state)}</script>`
+  return partialResponse(
+    region(
+      `<frosh-island data-frosh-island="Counter" data-frosh-id="0">${slotted}</frosh-island>`,
+    ),
+    pageState(JSON.stringify(state)),
   );
 }
 

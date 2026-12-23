@@ -3,7 +3,7 @@ use std::str::FromStr;
 
 use dioxus::prelude::*;
 
-use crate::html_scan::{Edits, Token, Tokens};
+use crate::html_scan::{Token, Tokens};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PartialMode {
@@ -44,61 +44,23 @@ pub fn Partial(name: String, #[props(default)] mode: PartialMode, children: Elem
         tracing::error!("a Partial needs a name; client navigation cannot replace this one");
         return children;
     }
-    let spec = format!("{name}:{}", mode.as_str());
+    #[cfg(not(target_arch = "wasm32"))]
+    let [start, end] = {
+        use crate::markers::Marker;
+        let mode = mode.as_str();
+        [
+            rsx! { Marker { name: "partial:{name}:{mode}" } },
+            rsx! { Marker { name: "/partial" } },
+        ]
+    };
+    // Hydration needs a node for each comment of the server's.
+    #[cfg(target_arch = "wasm32")]
+    let [start, end] = [rsx! { template {} }, rsx! { template {} }];
     rsx! {
-        template { "data-frosh-partial-open": "{spec}" }
+        {start}
         {children}
-        template { "data-frosh-partial-close": "1" }
+        {end}
     }
-}
-
-const OPEN_MARKER: &str = "data-frosh-partial-open";
-const CLOSE_MARKER: &str = "data-frosh-partial-close";
-
-// [spec:frosh:syn:partials.marker-format+1]
-pub fn materialize_partial_markers(html: &str) -> String {
-    write_partial_comments(html).unwrap_or_else(|| html.to_owned())
-}
-
-pub fn materialize_partial_markers_owned(html: String) -> String {
-    if !html.contains("data-frosh-partial-") {
-        return html;
-    }
-    write_partial_comments(&html).unwrap_or(html)
-}
-
-// [spec:frosh:req:ssr.html-scanning]
-fn write_partial_comments(html: &str) -> Option<String> {
-    let mut edits = Edits::new(html);
-    let mut tokens = Tokens::new(html);
-    while let Some(token) = tokens.next() {
-        let Token::Open(tag) = token else {
-            continue;
-        };
-        if !tag.is("template") {
-            continue;
-        }
-        if let Some(spec) = tag.attr(OPEN_MARKER) {
-            // A `>` could end the comment early and let the rest out as markup.
-            if !spec.value.contains('>')
-                && let Some(range) = tokens.take_if_childless(tag)
-            {
-                let out = edits.replace(range);
-                out.push_str("<!--");
-                out.push_str(OPEN_COMMENT);
-                out.push_str(spec.value);
-                out.push_str("-->");
-            }
-        } else if tag.attr(CLOSE_MARKER).is_some()
-            && let Some(range) = tokens.take_if_childless(tag)
-        {
-            let out = edits.replace(range);
-            out.push_str("<!--");
-            out.push_str(CLOSE_COMMENT);
-            out.push_str("-->");
-        }
-    }
-    edits.finish()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -109,8 +71,8 @@ pub struct PartialRegion {
     pub raw_html: String,
 }
 
-const OPEN_COMMENT: &str = "frosh-partial:";
-const CLOSE_COMMENT: &str = "/frosh-partial";
+pub(crate) const OPEN_COMMENT: &str = "frosh-partial:";
+pub(crate) const CLOSE_COMMENT: &str = "/frosh-partial";
 
 struct OpenRegion<'a> {
     name: &'a str,
@@ -171,10 +133,8 @@ pub fn parse_partial_regions(html: &str) -> Result<Vec<PartialRegion>, String> {
 mod tests {
     use dioxus::prelude::*;
 
-    use super::{
-        Partial, PartialMode, PartialProps, PartialRegion, materialize_partial_markers,
-        parse_partial_regions,
-    };
+    use super::{Partial, PartialMode, PartialProps, PartialRegion, parse_partial_regions};
+    use crate::island::{collect_islands, render_element};
 
     // [spec:frosh:syn:partials.marker-format+1/test]
     #[test]
@@ -192,11 +152,12 @@ mod tests {
                     children: rsx! { i { "{name}" } },
                 })
             };
-            let html = dioxus_ssr::render_element(rsx! { {partial("")} {partial("named")} });
-            let html = materialize_partial_markers(&html);
+            // Called before the page renders, as an app's own functions may.
+            let [unnamed, named] = ["", "named"].map(partial);
+            let page = collect_islands(|| render_element(rsx! { {unnamed} {named} }));
             Report {
-                regions: parse_partial_regions(&html).map(|regions| regions.len()),
-                html,
+                regions: parse_partial_regions(&page.html).map(|regions| regions.len()),
+                html: page.html,
             }
         }
 
@@ -213,7 +174,7 @@ mod tests {
     // [spec:frosh:syn:partials.marker-format+1/test]
     #[test]
     fn partial_marker_corpus_handles_modes_nesting_and_errors() {
-        let html = dioxus_ssr::render_element(rsx! {
+        let page = rsx! {
             div {
                 Partial { name: "main".to_owned(),
                     p { "default-replace" }
@@ -225,8 +186,8 @@ mod tests {
                     span { "new-alert" }
                 }
             }
-        });
-        let materialized = materialize_partial_markers(&html);
+        };
+        let materialized = collect_islands(|| render_element(page)).html;
         assert!(materialized.contains(
             "<!--frosh-partial:main:replace--><p>default-replace</p><!--/frosh-partial-->"
         ));
@@ -269,36 +230,28 @@ mod tests {
 
     // [spec:frosh:req:ssr.html-scanning/test]
     #[test]
-    fn partial_markers_are_only_read_from_markup() -> Result<(), String> {
+    fn partial_regions_are_only_read_from_markup() -> Result<(), String> {
         struct Report {
-            pages: Vec<(String, &'static str)>,
+            regions: Result<Vec<PartialRegion>, String>,
         }
 
         fn produce() -> Report {
-            let mut pages = [
-                "<!-- <template data-frosh-partial-close=\"1\"></template> -->",
-                "<textarea><template data-frosh-partial-close=\"1\"></template></textarea>",
-                "<template data-frosh-partial-open=\"--><img src=x onerror=alert(1)>\"></template>",
-                "<template data-frosh-partial-open=\"a:replace\"><p>kept</p></template>",
-            ]
-            .map(|html| (materialize_partial_markers(html), html))
-            .to_vec();
-            let regions = parse_partial_regions(concat!(
-                "<script>'<!--/frosh-partial-->'</script>",
-                "<!--frosh-partial:a:replace--><p title='<!--/frosh-partial-->'>x</p><!--/frosh-partial-->",
-            ));
-            pages.push((
-                regions.map_or_else(|err| err, |mut regions| regions.remove(0).inner_html),
-                "<p title='<!--/frosh-partial-->'>x</p>",
-            ));
-            Report { pages }
+            Report {
+                regions: parse_partial_regions(concat!(
+                    "<script>'<!--/frosh-partial-->'</script>",
+                    "<!--frosh-partial:a:replace--><p title='<!--/frosh-partial-->'>x</p>",
+                    "<!--/frosh-partial-->",
+                )),
+            }
         }
 
-        fn assert_report(Report { pages }: Report) -> Result<(), String> {
-            for (found, expected) in pages {
-                if found != expected {
-                    return Err(format!("expected {expected}\n     got {found}"));
-                }
+        fn assert_report(Report { regions }: Report) -> Result<(), String> {
+            let inner: Vec<_> = regions?
+                .into_iter()
+                .map(|region| region.inner_html)
+                .collect();
+            if inner != ["<p title='<!--/frosh-partial-->'>x</p>"] {
+                return Err(format!("unexpected regions: {inner:?}"));
             }
             Ok(())
         }
@@ -314,10 +267,11 @@ mod tests {
         }
 
         fn produce() -> Report {
-            let html = dioxus_ssr::render_element(rsx! {
+            let page = rsx! {
                 Partial { name: "comment:42", mode: PartialMode::Append, p { "text" } }
-            });
-            let mut regions = parse_partial_regions(&materialize_partial_markers(&html)).unwrap();
+            };
+            let page = collect_islands(|| render_element(page));
+            let mut regions = parse_partial_regions(&page.html).unwrap();
             Report {
                 region: regions.remove(0),
             }

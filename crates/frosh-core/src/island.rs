@@ -62,6 +62,7 @@ mod ssr_support {
     use std::collections::btree_map::Entry;
     use std::collections::{BTreeMap, HashMap};
     use std::hash::{BuildHasher, RandomState};
+    use std::ops::Range;
     use std::sync::LazyLock;
     use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -71,7 +72,10 @@ mod ssr_support {
     use serde_json::Value;
 
     use super::{FroshPageState, IslandInstance, JsIslandInstance, escape_json_for_script};
-    use crate::html_scan::{Edits, Token, Tokens, is_wrapper_name, shell_ends};
+    use crate::head::{HeadElement, split_head_elements};
+    use crate::html_scan::{Edits, Tag, Token, Tokens, is_wrapper_name, shell_ends};
+    use crate::markers::{MARKER_ATTR, Marker, RenderToken, disarm_tag, is_own_comment};
+    use crate::partial::{CLOSE_COMMENT, OPEN_COMMENT};
     use crate::signal_ref::to_wire;
 
     struct RenderedIsland {
@@ -104,13 +108,14 @@ mod ssr_support {
 
     #[derive(Default)]
     struct IslandCollector {
+        token: RenderToken,
         depth: usize,
         next: IslandIds,
         state: FroshPageState,
         rendered: Vec<RenderedIsland>,
         rendered_js: Vec<RenderedJsIsland>,
         slots: Vec<SlotTemplate>,
-        slot_heads: String,
+        slot_heads: Vec<HeadElement>,
         slot_ids: HashMap<u64, usize>,
         suspended: bool,
     }
@@ -132,8 +137,8 @@ mod ssr_support {
         pub html: String,
         pub state: FroshPageState,
         pub slots: Vec<SlotTemplate>,
-        /// The elements that a slot's `Head`s add to the page around it.
-        pub(crate) head: String,
+        /// What every `Head` adds to the page, those in its slots last.
+        pub head: Vec<HeadElement>,
         pub next_ids: IslandIds,
         /// Whether a component suspended where no island can finish it.
         pub suspended: bool,
@@ -219,12 +224,9 @@ mod ssr_support {
                         "data-frosh-slot-target" => self.slots,
                         _ => continue,
                     };
-                    // Raw HTML in a slot can hold any number.
-                    if let Ok(id) = attr.value.parse::<usize>()
-                        && let Some(id) = id.checked_add(offset)
-                    {
+                    if let Ok(id) = attr.value.parse::<usize>() {
                         let value = attr.value_start..attr.value_start + attr.value.len();
-                        let _ = write!(edits.replace(value), "{id}");
+                        let _ = write!(edits.replace(value), "{}", id + offset);
                     }
                 }
             }
@@ -258,13 +260,12 @@ mod ssr_support {
     /// Adds a slot to the running render the first time the slot is used in
     /// it. `key` identifies the slot, not its content.
     // [spec:frosh:req:islands.slot-reviver+1]
-    pub fn register_slot(key: u64, content: &CollectedRender) -> Option<(usize, String)> {
+    pub fn register_slot(key: u64, content: &CollectedRender) -> Option<usize> {
         COLLECTOR.with(|cell| {
             let mut borrow = cell.borrow_mut();
             let collector = borrow.as_mut()?;
             if let Some(&id) = collector.slot_ids.get(&key) {
-                let slot = collector.slots.iter().find(|slot| slot.id == id)?;
-                return Some((id, slot.html.clone()));
+                return Some(id);
             }
             let base = collector.next;
 
@@ -294,7 +295,7 @@ mod ssr_support {
                 });
             }
             collector.suspended |= content.suspended;
-            collector.slot_heads.push_str(&content.head);
+            collector.slot_heads.extend(content.head.iter().cloned());
             collector.next.islands += content.next_ids.islands;
             collector.next.js_islands += content.next_ids.js_islands;
             collector.next.slots += content.next_ids.slots;
@@ -302,12 +303,11 @@ mod ssr_support {
             let id = collector.next.slots;
             collector.next.slots += 1;
             collector.slot_ids.insert(key, id);
-            let html = base.rebase_html(&content.html);
             collector.slots.push(SlotTemplate {
                 id,
-                html: html.clone(),
+                html: base.rebase_html(&content.html),
             });
-            Some((id, html))
+            Some(id)
         })
     }
 
@@ -350,9 +350,7 @@ mod ssr_support {
         });
 
         match outcome {
-            Ok(id) => rsx! {
-                template { "data-frosh-raw-js-island": "{id}" }
-            },
+            Ok(id) => rsx! { Marker { name: "js-island:{id}" } },
             Err(inner_html) => rsx! {
                 div {
                     "data-frosh-js-island": "{module}",
@@ -443,9 +441,7 @@ mod ssr_support {
         });
 
         match outcome {
-            Ok(id) => rsx! {
-                template { "data-frosh-raw-island": "{id}" }
-            },
+            Ok(id) => rsx! { Marker { name: "island:{id}" } },
             Err(inner_html) => rsx! {
                 div {
                     "data-frosh-island": "{name}",
@@ -489,7 +485,7 @@ mod ssr_support {
         usable
     }
 
-    fn write_wrapper_html(out: &mut String, island: &RenderedIsland) {
+    fn write_wrapper_html(out: &mut String, island: &RenderedIsland, html: &str) {
         use std::fmt::Write;
         let wrapper = usable_wrapper(island.wrapper.as_deref(), &island.name);
         let tag = wrapper.unwrap_or("frosh-island");
@@ -509,13 +505,13 @@ mod ssr_support {
             out.push_str(" style=\"display:contents\"");
         }
         out.push('>');
-        out.push_str(&island.html);
+        out.push_str(html);
         out.push_str("</");
         out.push_str(tag);
         out.push('>');
     }
 
-    fn write_js_wrapper_html(out: &mut String, island: &RenderedJsIsland) {
+    fn write_js_wrapper_html(out: &mut String, island: &RenderedJsIsland, html: &str) {
         use std::fmt::Write;
         let wrapper = usable_wrapper(island.wrapper.as_deref(), &island.module);
         let tag = wrapper.unwrap_or("frosh-js-island");
@@ -545,44 +541,154 @@ mod ssr_support {
             out.push_str(" style=\"display:contents\"");
         }
         out.push('>');
-        out.push_str(&island.html);
+        out.push_str(html);
         out.push_str("</");
         out.push_str(tag);
         out.push('>');
     }
 
-    // [spec:frosh:req:ssr.html-scanning]
-    fn expand_island_placeholders(
-        html: String,
-        rendered: &[RenderedIsland],
-        rendered_js: &[RenderedJsIsland],
-    ) -> String {
-        if rendered.is_empty() && rendered_js.is_empty() {
-            return html;
+    /// Gives a marker's name the token of the render that is running. Outside
+    /// of one there is none, and nothing will read the marker.
+    pub(crate) fn sign_marker(name: &str) -> String {
+        COLLECTOR.with(|cell| match cell.borrow().as_ref() {
+            Some(collector) => collector.token.sign(name),
+            None => name.to_owned(),
+        })
+    }
+
+    impl IslandCollector {
+        fn read_marker<'a>(&self, tag: &Tag<'a>) -> Option<&'a str> {
+            let is_template = tag.is("template");
+            let signed = is_template.then(|| tag.attr(MARKER_ATTR)).flatten()?;
+            self.token.read(signed.value)
         }
-        let mut edits = Edits::new(&html);
-        let mut tokens = Tokens::new(&html);
-        while let Some(token) = tokens.next() {
-            let Token::Open(tag) = token else {
-                continue;
-            };
-            if !tag.is("template") {
-                continue;
+
+        /// Moves past the `/head` that belongs to the `head` just read.
+        fn find_head_end(&self, tokens: &mut Tokens<'_>) -> Option<Range<usize>> {
+            let mut open_inside = 0;
+            while let Some(token) = tokens.next() {
+                let Token::Open(tag) = token else {
+                    continue;
+                };
+                match self.read_marker(&tag) {
+                    Some(name) if name.starts_with("head:") => open_inside += 1,
+                    Some("/head") if open_inside == 0 => return tokens.take_if_childless(tag),
+                    Some("/head") => open_inside -= 1,
+                    _ => {}
+                }
             }
-            let id = |marker: &str| tag.attr(marker)?.value.parse::<usize>().ok();
-            if let Some(id) = id("data-frosh-raw-island")
-                && let Ok(idx) = rendered.binary_search_by_key(&id, |i| i.id)
-                && let Some(range) = tokens.take_if_childless(tag)
-            {
-                write_wrapper_html(edits.replace(range), &rendered[idx]);
-            } else if let Some(id) = id("data-frosh-raw-js-island")
-                && let Ok(idx) = rendered_js.binary_search_by_key(&id, |i| i.id)
-                && let Some(range) = tokens.take_if_childless(tag)
-            {
-                write_js_wrapper_html(edits.replace(range), &rendered_js[idx]);
+            None
+        }
+
+        /// Puts what each marker stands for in its place, moves the elements of
+        /// every `Head` to `head`, and disarms markup that only looks like
+        /// frosh's. `None` when nothing changes.
+        // [spec:frosh:req:security.forged-markers]
+        // [spec:frosh:req:ssr.html-scanning]
+        fn finish_html(&self, html: &str, head: &mut Vec<HeadElement>) -> Option<String> {
+            let mut edits = Edits::new(html);
+            let mut tokens = Tokens::new(html);
+            while let Some(token) = tokens.next() {
+                let tag = match token {
+                    Token::Open(tag) => tag,
+                    Token::Comment { text, span } => {
+                        if is_own_comment(text) {
+                            let text_start = span.start + "<!--".len();
+                            edits.replace(text_start..text_start).push(' ');
+                        }
+                        continue;
+                    }
+                    _ => continue,
+                };
+                let Some(marker) = self.read_marker(&tag) else {
+                    disarm_tag(&tag, &mut edits);
+                    continue;
+                };
+                let Some(range) = tokens.take_if_childless(tag) else {
+                    continue;
+                };
+                let mut ahead = tokens.clone();
+                if let Some(origin) = marker.strip_prefix("head:")
+                    && let Some(end) = self.find_head_end(&mut ahead)
+                {
+                    tokens = ahead;
+                    let content = &html[range.end..end.start];
+                    let finished = self.finish_html(content, head);
+                    let content = finished.as_deref().unwrap_or(content);
+                    let out = edits.replace(range.start..end.end);
+                    let is_in_island = origin == "island";
+                    if is_in_island {
+                        // For the island to hydrate, and to tell which elements
+                        // of the head came from it.
+                        out.push_str("<template data-frosh-client-head=\"true\">");
+                        out.push_str(content);
+                        out.push_str("</template>");
+                    }
+                    let elements = split_head_elements(content).into_iter();
+                    head.extend(elements.map(|element| HeadElement {
+                        is_in_island,
+                        ..element
+                    }));
+                    continue;
+                }
+                self.write_marked(edits.replace(range), marker, &tag, head);
+            }
+            edits.finish()
+        }
+
+        fn write_marked(
+            &self,
+            out: &mut String,
+            marker: &str,
+            tag: &Tag<'_>,
+            head: &mut Vec<HeadElement>,
+        ) {
+            use std::fmt::Write;
+            let (kind, name) = marker.split_once(':').unwrap_or((marker, ""));
+            let id = name.parse::<usize>().unwrap_or(usize::MAX);
+            match kind {
+                "island" => {
+                    if let Ok(idx) = self.rendered.binary_search_by_key(&id, |i| i.id) {
+                        let island = &self.rendered[idx];
+                        let finished = self.finish_html(&island.html, head);
+                        let html = finished.as_deref().unwrap_or(&island.html);
+                        write_wrapper_html(out, island, html);
+                    }
+                }
+                "js-island" => {
+                    if let Ok(idx) = self.rendered_js.binary_search_by_key(&id, |i| i.id) {
+                        let island = &self.rendered_js[idx];
+                        let finished = self.finish_html(&island.html, head);
+                        let html = finished.as_deref().unwrap_or(&island.html);
+                        write_js_wrapper_html(out, island, html);
+                    }
+                }
+                "slot" => {
+                    let slot = self.slots.binary_search_by_key(&id, |slot| slot.id);
+                    let html = slot.map_or("", |idx| self.slots[idx].html.as_str());
+                    let _ = write!(
+                        out,
+                        "<div style=\"display:contents\" data-frosh-slot-target=\"{name}\">{html}</div>"
+                    );
+                }
+                "partial" => {
+                    let _ = write!(out, "<!--{OPEN_COMMENT}{name}-->");
+                }
+                "/partial" => {
+                    let _ = write!(out, "<!--{CLOSE_COMMENT}-->");
+                }
+                "document" => {
+                    out.push_str("<!DOCTYPE html><html");
+                    for attr in tag.attrs().filter(|attr| attr.name != MARKER_ATTR) {
+                        out.push(' ');
+                        out.push_str(tag.source(attr));
+                    }
+                    out.push('>');
+                }
+                "/document" => out.push_str("</html>"),
+                _ => {}
             }
         }
-        edits.finish().unwrap_or(html)
     }
 
     struct CollectorGuard {
@@ -630,16 +736,14 @@ mod ssr_support {
         let guard = CollectorGuard::enter(first_ids);
         let html = render_fn();
         let collector = guard.finish();
-        let mut html =
-            expand_island_placeholders(html, &collector.rendered, &collector.rendered_js);
-        if !collector.slot_heads.is_empty() {
-            html = insert_at_body_end(html, &collector.slot_heads);
-        }
+        let mut head = Vec::new();
+        let finished = collector.finish_html(&html, &mut head);
+        head.extend(collector.slot_heads);
         CollectedRender {
-            html,
+            html: finished.unwrap_or(html),
             state: collector.state,
             slots: collector.slots,
-            head: String::new(),
+            head,
             next_ids: collector.next,
             suspended: collector.suspended,
         }
@@ -685,6 +789,8 @@ mod ssr_support {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use ssr_support::sign_marker;
 #[cfg(not(target_arch = "wasm32"))]
 pub use ssr_support::{
     CollectedRender, IslandIds, SlotTemplate, append_slot_templates, collect_islands,
@@ -946,9 +1052,9 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:islands.slot-reviver+1/test]
+    // [spec:frosh:req:security.forged-markers/test]
     #[test]
-    fn slots_keep_numbers_no_island_can_have() -> Result<(), String> {
+    fn only_islands_get_the_page_wide_numbers() -> Result<(), String> {
         #[component]
         fn Boxed(label: String) -> Element {
             render_island_boundary("Box", None, None, json!({}), BoxProps { label }, inner_box)
@@ -959,14 +1065,15 @@ mod tests {
         }
 
         fn produce() -> Report {
-            let user_html = format!("<b data-frosh-id=\"{}\">x</b>", usize::MAX);
             let collected = collect_islands(|| {
-                let first = dioxus_ssr::render_element(rsx! { Boxed { label: "first" } });
-                let slot = crate::Slot::from_element(rsx! {
+                let slot = Slot::from_element(rsx! {
                     Boxed { label: "nested" }
-                    p { dangerous_inner_html: user_html }
+                    p { dangerous_inner_html: "<b data-frosh-id=0 title=x>x</b>" }
                 });
-                first + &slot.html()
+                render_element(rsx! {
+                    Boxed { label: "first" }
+                    SlotView { slot }
+                })
             });
             Report {
                 html: collected.html,
@@ -974,11 +1081,21 @@ mod tests {
         }
 
         fn assert_report(Report { html }: Report) -> Result<(), String> {
-            let largest = format!("<b data-frosh-id=\"{}\">x</b>", usize::MAX);
-            for expected in ["data-frosh-id=\"1\"", largest.as_str()] {
-                if !html.contains(expected) {
-                    return Err(format!("the slot lacks {expected}: {html}"));
-                }
+            let island = |id: usize, label: &str| {
+                format!(
+                    "<frosh-island data-frosh-island=\"Box\" data-frosh-id=\"{id}\" \
+                     style=\"display:contents\"><span>{label}:true</span></frosh-island>"
+                )
+            };
+            // The slot is used, and so numbered, after the island before it.
+            let expected = format!(
+                "{}<div style=\"display:contents\" data-frosh-slot-target=\"0\">{}\
+                 <p><b data-user-frosh-id=0 title=x>x</b></p></div>",
+                island(0, "first"),
+                island(1, "nested"),
+            );
+            if html != expected {
+                return Err(format!("expected {expected}\n     got {html}"));
             }
             Ok(())
         }
@@ -1132,6 +1249,8 @@ mod tests {
                 format!("<BODY><!-- {island} -->{island}</BODY><!-- </body> -->")
             });
             let page = inject_state_script(collected.html, &collected.state);
+            let (comment, page) = page.split_once("-->").unwrap();
+            let is_in_comment = comment.contains("<span>").to_string();
             let slot_page = collect_islands(|| {
                 let _ = crate::Slot::from_element(rsx! { b { "s" } }).id();
                 "<body></BODY><!-- </body> -->".to_owned()
@@ -1139,10 +1258,10 @@ mod tests {
             let slot_html = append_slot_templates(slot_page.html, &slot_page.slots);
             Report {
                 pages: vec![
+                    (is_in_comment, "false"),
                     (
-                        page,
+                        page.to_owned(),
                         concat!(
-                            "<BODY><!-- <template data-frosh-raw-island=\"0\"></template> -->",
                             "<frosh-island data-frosh-island=\"Box\" data-frosh-id=\"0\" style=\"display:contents\">",
                             "<span>hi:true</span></frosh-island>",
                             "<script id=\"__FROSH_STATE__\" type=\"application/json\">",

@@ -48,7 +48,12 @@ pub fn add_lab_routes(app: App<AppState>) -> App<AppState> {
                     let props = json!({ "label": "late" });
                     rsx! { JsIsland { module: "/lab/widget.js", props } }
                 });
+                // A user's templates, with the numbers of slots yet to come.
+                let posing = (0..8)
+                    .map(|id| format!("<template data-frosh-slot=\"{id}\"><p class=\"deep\">forged</p></template>"))
+                    .collect::<String>();
                 rsx! {
+                    div { dangerous_inner_html: posing }
                     section { id: "late-slot",
                         Disclosure { start_open: false, body: Slot::from_element(late) }
                     }

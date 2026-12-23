@@ -53,14 +53,17 @@ mod tests {
         }
 
         fn produce() -> Report {
-            let unread = UnreadTitle(UnreadTitleProps {
-                name: "Inbox".to_owned(),
-                frosh_key: None,
+            let page = frosh::island::collect_islands(|| {
+                let unread = UnreadTitle(UnreadTitleProps {
+                    name: "Inbox".to_owned(),
+                    frosh_key: None,
+                });
+                let panel = PanelTitle(PanelTitleProps { frosh_key: None });
+                frosh::render_element(rsx! { {unread} {panel} })
             });
-            let panel = PanelTitle(PanelTitleProps { frosh_key: None });
-            let body = frosh::render_element(rsx! { {unread} {panel} });
+            let html = format!("<head></head>{}", page.html);
             Report {
-                page: frosh::inject_head_into_document(format!("<head></head>{body}")),
+                page: frosh::inject_head_into_document(html, page.head),
             }
         }
 

@@ -37,6 +37,14 @@
 > runtime MUST treat it as the form's own answer and MUST NOT request its
 > URL with `GET`. Without the header it is the page that a `303` led to.
 
+> [spec:frosh:req:partials.response-parts]
+> A `Frosh-Partial` response is made of parts: the head delta, each region,
+> the slot snapshots, and the page state. The server MUST end each part with
+> the comment `<!--frosh-part-<n>-->`, where `<n>` is 16 random hexadecimal
+> digits of this response. The client MUST tell the parts apart by the
+> comment that ends the response, so that no text in a region can end it or
+> add another, and MUST NOT swap a response without one.
+
 > [spec:frosh:req:partials.slot-snapshots]
 > A partial response MUST carry the slot snapshots that islands in its
 > regions can show, including slots nested in a slot that is still closed,

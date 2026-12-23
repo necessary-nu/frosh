@@ -12,8 +12,6 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 
 #[cfg(not(target_arch = "wasm32"))]
-use crate::head::{HeadElement, extract_head_templates};
-#[cfg(not(target_arch = "wasm32"))]
 use crate::island::{CollectedRender, collect_islands, register_slot, render_element};
 use crate::signal_ref::{SLOT_KEY, SlotRef, genuine};
 
@@ -76,7 +74,7 @@ impl Slot {
     pub fn id(&self) -> usize {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            self.register().0
+            self.register().unwrap_or(0)
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -84,26 +82,12 @@ impl Slot {
         }
     }
 
-    pub fn html(&self) -> String {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.register().1
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            String::new()
-        }
-    }
-
-    /// The slot's id in the render that is running, and its HTML with ids that
-    /// are unique there.
+    /// The slot's id in the render that is running, which has it from now on.
     #[cfg(not(target_arch = "wasm32"))]
-    fn register(&self) -> (usize, String) {
+    fn register(&self) -> Option<usize> {
         match &*self.inner {
-            ServerSlot::Content { key, content } => {
-                register_slot(*key, content).unwrap_or_else(|| (0, content.html.clone()))
-            }
-            ServerSlot::Reference(id) => (*id, String::new()),
+            ServerSlot::Content { key, content } => register_slot(*key, content),
+            ServerSlot::Reference(id) => Some(*id),
         }
     }
 
@@ -121,12 +105,7 @@ impl Slot {
     // [spec:frosh:req:islands.slot-reviver+1]
     #[cfg(not(target_arch = "wasm32"))]
     pub fn from_element(element: Element) -> Self {
-        let mut content = collect_islands(|| render_element(element));
-        // The page gets the slot's HTML twice, but its head elements only once.
-        let (html, head) = extract_head_templates(&content.html);
-        content.html = html;
-        content.head = head.iter().map(HeadElement::to_template).collect();
-        Self::from_content(content)
+        Self::from_content(collect_islands(|| render_element(element)))
     }
 
     pub fn placeholder(id: usize) -> Self {
@@ -205,10 +184,17 @@ impl SlotMount {
 pub fn SlotView(slot: Slot) -> Element {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let (slot_id, html) = slot.register();
+        if let Some(id) = slot.register() {
+            return rsx! { crate::markers::Marker { name: "slot:{id}" } };
+        }
+        // Outside of a page, as in an app's own tests.
+        let html = match &*slot.inner {
+            ServerSlot::Content { content, .. } => content.html.as_str(),
+            ServerSlot::Reference(_) => "",
+        };
         rsx! {
             div {
-                "data-frosh-slot-target": "{slot_id}",
+                "data-frosh-slot-target": "0",
                 style: "display:contents",
                 dangerous_inner_html: "{html}",
             }
@@ -297,17 +283,14 @@ mod tests {
         struct Report {
             wire: Value,
             decoded_as_sent: bool,
-            slot_html: String,
             html: String,
         }
 
         fn produce() -> Report {
             let mut wire = Value::Null;
-            let mut slot_html = String::new();
             let collected = collect_islands(|| {
                 let slot = Slot::from_element(rsx! { p { "server-only" } });
                 wire = json!(slot);
-                slot_html = slot.html();
                 let mut view = VirtualDom::new_with_props(SlotView, SlotViewProps { slot });
                 view.rebuild_in_place();
                 dioxus_ssr::render(&view)
@@ -317,7 +300,6 @@ mod tests {
             Report {
                 wire,
                 decoded_as_sent: decoded.eq(&Slot::placeholder(0)),
-                slot_html,
                 html: append_slot_templates(collected.html, &collected.slots),
             }
         }
@@ -326,15 +308,11 @@ mod tests {
             Report {
                 wire,
                 decoded_as_sent,
-                slot_html,
                 html,
             }: Report,
         ) -> Result<(), String> {
             if wire != json!({ "$frosh_slot": 0 }) || !decoded_as_sent {
                 return Err(format!("wire reference {wire} decodes to another slot"));
-            }
-            if slot_html != "<p>server-only</p>" {
-                return Err(format!("the slot lost its HTML: {slot_html}"));
             }
             let expected = concat!(
                 "<div style=\"display:contents\" data-frosh-slot-target=\"0\">",
@@ -511,11 +489,10 @@ mod tests {
     fn head_elements_of_a_slot_apply_once() -> Result<(), String> {
         struct Report {
             page: String,
-            slot_html: String,
+            slots: Vec<SlotTemplate>,
         }
 
         fn produce() -> Report {
-            let mut slot_html = String::new();
             let collected = collect_islands(|| {
                 let inner = Slot::from_element(rsx! {
                     crate::Head { script { src: "/inner.js" } }
@@ -526,19 +503,21 @@ mod tests {
                     crate::Head { script { src: "/outer.js" } }
                     ShellIsland { body: inner }
                 });
-                slot_html = body.html();
                 dioxus_ssr::render_element(rsx! { ShellIsland { body } })
             });
             let page = append_slot_templates(collected.html, &collected.slots);
             Report {
-                slot_html,
-                page: crate::inject_head_into_document(format!("<head></head>{page}")),
+                slots: collected.slots,
+                page: crate::inject_head_into_document(
+                    format!("<head></head>{page}"),
+                    collected.head,
+                ),
             }
         }
 
-        fn assert_report(Report { page, slot_html }: Report) -> Result<(), String> {
-            if slot_html.contains("<script") || !slot_html.contains("<b>inner</b>") {
-                return Err(format!("only the content belongs in a slot: {slot_html}"));
+        fn assert_report(Report { page, slots }: Report) -> Result<(), String> {
+            if slots.iter().any(|slot| slot.html.contains("<script")) {
+                return Err(format!("only the content belongs in a slot: {slots:?}"));
             }
             let head = concat!(
                 "<head><script src=\"/outer.js\"></script><script src=\"/inner.js\"></script>",

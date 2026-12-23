@@ -1,15 +1,15 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::future::Future;
 use std::io;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use dioxus::prelude::*;
-use frosh_core::head::extract_head_templates;
 use frosh_core::html_scan::{Edits, Tag, Token, Tokens, shell_ends};
 use frosh_core::island::{
     CollectedRender, FroshPageState, IslandIds, append_slot_templates, collect_islands,
 };
+use frosh_core::markers::RenderToken;
 use poem::{Body, Response};
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
@@ -37,37 +37,13 @@ struct Boundaries {
     is_closed: bool,
 }
 
-/// Part of the name of each boundary in one response. A page can hold raw HTML
-/// that looks like a placeholder, but none that knows this.
-#[derive(Clone, Copy)]
-struct PageToken(u64);
-
-impl Default for PageToken {
-    fn default() -> Self {
-        Self(getrandom::u64().expect("OS CSPRNG unavailable"))
-    }
-}
-
-// [spec:frosh:req:security.user-html]
-impl PageToken {
-    fn name(self, id: usize) -> String {
-        format!("{id}-{:016x}", self.0)
-    }
-
-    fn read(self, name: &str) -> Option<usize> {
-        let (id, token) = name.split_once('-')?;
-        let id = id.parse().ok()?;
-        (u64::from_str_radix(token, 16) == Ok(self.0)).then_some(id)
-    }
-
-    /// The start tag of a boundary's placeholder, and the boundary's id.
-    fn placeholder<'a>(self, token: &Token<'a>) -> Option<(Tag<'a>, usize)> {
-        let Token::Open(tag) = token else {
-            return None;
-        };
-        let id = self.read(tag.attr("data-frosh-suspense")?.value)?;
-        Some((*tag, id))
-    }
+/// The start tag of a boundary's placeholder, and the boundary's id.
+fn read_placeholder<'a>(page: RenderToken, token: &Token<'a>) -> Option<(Tag<'a>, usize)> {
+    let Token::Open(tag) = token else {
+        return None;
+    };
+    let name = tag.attr("data-frosh-suspense")?.value;
+    Some((*tag, page.read(name)?.parse().ok()?))
 }
 
 /// Creates a page's boundaries. A boundary's future may use a clone of it to
@@ -75,7 +51,7 @@ impl PageToken {
 #[derive(Clone, Default)]
 pub struct SuspenseCollector {
     boundaries: Arc<Mutex<Boundaries>>,
-    token: PageToken,
+    token: RenderToken,
 }
 
 impl SuspenseCollector {
@@ -100,7 +76,7 @@ impl SuspenseCollector {
         }
         drop(boundaries);
 
-        let name = self.token.name(id);
+        let name = self.token.sign(id);
         rsx! {
             div {
                 id: "__frosh_s_{name}",
@@ -125,7 +101,7 @@ impl SuspenseCollector {
         let placed_ids: HashSet<usize> = html
             .into_iter()
             .flat_map(Tokens::new)
-            .filter_map(|token| self.token.placeholder(&token))
+            .filter_map(|token| read_placeholder(self.token, &token))
             .map(|(_, id)| id)
             .collect();
         let (placed, waiting) = std::mem::take(&mut boundaries.pending)
@@ -243,7 +219,7 @@ enum Unresolved {
 
 /// Boundary contents to put in place of their placeholders.
 struct Fill<'a> {
-    token: PageToken,
+    token: RenderToken,
     resolved: &'a HashMap<usize, String>,
     unresolved: Unresolved,
 }
@@ -264,7 +240,7 @@ impl Fill<'_> {
         let mut edits = Edits::new(html);
         let mut tokens = Tokens::new(html);
         while let Some(token) = tokens.next() {
-            let Some((open, id)) = self.token.placeholder(&token) else {
+            let Some((open, id)) = read_placeholder(self.token, &token) else {
                 continue;
             };
             let content = self.resolved.get(&id).filter(|_| !around.contains(&id));
@@ -412,12 +388,9 @@ async fn send_streamed_page(
         }
         sent.insert(id, rendered.html);
         extend_state(&mut sent_state, rendered.state);
-        // The document's head is sent already, and an island that hydrates here
-        // must not find a template more than it renders.
-        let (html, _) = extract_head_templates(&html);
         let installs_client_nav = !has_client_nav && opts_into_client_nav(&html);
         has_client_nav |= installs_client_nav;
-        let mut chunk = format_boundary_chunk(&token.name(id), &html, csp_nonce.as_deref());
+        let mut chunk = format_boundary_chunk(&token.sign(id), &html, csp_nonce.as_deref());
         let script = boot.as_ref().and_then(|boot| {
             boot.render_boundary_script(
                 &state,
@@ -463,11 +436,15 @@ where
     let body = async move {
         let mut page = shell;
         let mut resolved = HashMap::new();
+        // By number, since their order of completion changes with every request.
+        let mut heads = BTreeMap::new();
         while let Some((id, rendered)) = renders.next().await {
             extend_state(&mut page.state, rendered.state);
             page.slots.extend(rendered.slots);
+            heads.insert(id, rendered.head);
             resolved.insert(id, rendered.html);
         }
+        page.head.extend(heads.into_values().flatten());
         let fill = Fill {
             token: renders.collector.token,
             resolved: &resolved,
@@ -502,6 +479,7 @@ mod tests {
 
     use super::SuspenseCollector;
     use crate::App;
+    use crate::ssr::partial_parts;
 
     // [spec:frosh:req:ssr.async-pages/test]
     #[tokio::test]
@@ -633,14 +611,16 @@ mod tests {
 
     #[component]
     fn ProbeIsland(label: String, slot: Option<frosh_core::Slot>) -> Element {
-        let slot_html = slot.map(|slot| slot.html().to_owned());
         frosh_core::island::render_island_boundary(
             "Probe",
             None,
             None,
             json!({ "label": label }),
-            slot_html,
-            |html: Option<String>| rsx! { b { dangerous_inner_html: html.unwrap_or_default() } },
+            slot,
+            |slot: Option<frosh_core::Slot>| {
+                let slot = slot.map(|slot| rsx! { frosh_core::SlotView { slot } });
+                rsx! { b { {slot} } }
+            },
         )
     }
 
@@ -915,7 +895,7 @@ mod tests {
             let regions = format!(
                 "<aside>{FORGED}</aside><article>{FORGED}</article><b>second</b><!--/frosh-partial-->"
             );
-            if partial != format!("<!--frosh-partial:feed:replace-->{regions}") {
+            if partial_parts(&partial) != [format!("<!--frosh-partial:feed:replace-->{regions}")] {
                 return Err(format!("the partial changed its content: {partial}"));
             }
             if page.matches(FORGED).count() != 2 || page.matches("<b>second</b>").count() != 1 {
@@ -1616,7 +1596,7 @@ mod tests {
                 "<p><!-- <div data-frosh-suspense=\"0\"><div data-frosh-suspense=\"1\"> --></p>",
                 "<b>done</b><div><div>fallback</div></div><!--/frosh-partial-->",
             );
-            if partial != expected {
+            if partial_parts(&partial) != [expected] {
                 return Err(format!("expected {expected}, got {partial}"));
             }
             Ok(())

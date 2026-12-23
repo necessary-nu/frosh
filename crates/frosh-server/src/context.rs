@@ -16,6 +16,7 @@ use crate::fingerprint::AssetManifest;
 use crate::fs_routes::{FromParams, MatchedParams};
 use crate::info::ConnectionInfo;
 use crate::layout::{LayoutChain, RouteConfig, RsxLayoutChain};
+use crate::partial_redirects::wants_partial;
 use crate::security::{CspNonce, CsrfToken, LazyCspNonce};
 use crate::ssr::{
     ClientBootConfig, PreparedClientBoot, RenderOptions, SuspendedPage, render_page_with_assets,
@@ -296,11 +297,7 @@ impl<S: Clone + Send + Sync + 'static> Context<S> {
 
     // [spec:frosh:req:partials.server-protocol]
     pub fn is_partial(&self) -> bool {
-        self.req
-            .headers()
-            .get("frosh-partial")
-            .and_then(|v| v.to_str().ok())
-            .is_some_and(|v| v.trim().eq_ignore_ascii_case("true"))
+        wants_partial(self.req.headers())
     }
 
     pub fn csrf_token(&self) -> Option<&str> {

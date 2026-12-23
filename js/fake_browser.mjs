@@ -141,8 +141,11 @@ export function createBrowser(doc, { url, respond, onScroll, navigationApi = tru
       onScroll?.(top);
     },
     async fetch(target, init) {
-      requests.push(`${init.method} ${relative(absolute(target))}`);
-      return respond(relative(absolute(target)), init);
+      const url = absolute(target);
+      requests.push(`${init.method} ${relative(url)}`);
+      const resp = await respond(relative(url), init);
+      if (!resp.url) Object.defineProperty(resp, "url", { value: url });
+      return resp;
     },
     addEventListener: (type, listener) => listeners.get(type)?.add(listener),
     removeEventListener: (type, listener) => listeners.get(type)?.delete(listener),

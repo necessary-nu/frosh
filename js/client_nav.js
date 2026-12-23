@@ -51,12 +51,24 @@ function loadInFull(env, url) {
   }
 }
 
+// Where the server sends the visitor when that is another site. Only this
+// site's own response may say so, and only the browser may go there.
+// [spec:frosh:req:partials.cross-site-redirects]
+function otherSite(resp, env) {
+  const named = localUrl(resp.url, env) && resp.headers.get("Frosh-Location");
+  if (!named) return null;
+  const target = new URL(named, resp.url);
+  return target.protocol === "https:" || target.protocol === "http:" ? target.href : null;
+}
+
 // The address after a response. A redirect leads to its end, and drops the
 // fragment from the URL a script sees though the browser would keep it. A
 // redirected `f-partial` fetch says where the regions went, not the page.
 // [spec:frosh:req:partials.history-entries]
-function landingUrl(resp, { targetUrl, partialUrl, method }) {
-  if (!resp.redirected || (partialUrl && method !== "POST")) return targetUrl;
+function landingUrl(resp, { targetUrl, partialUrl, method }, elsewhere) {
+  if (partialUrl && method !== "POST") return targetUrl;
+  if (elsewhere) return elsewhere;
+  if (!resp.redirected) return targetUrl;
   const url = new URL(resp.url);
   url.hash = new URL(targetUrl).hash;
   return url.href;
@@ -77,12 +89,14 @@ async function requestPage(env, request) {
     const html = isHtml ? await resp.text() : null;
     signal?.throwIfAborted();
     const ownSite = localUrl(resp.url, env) !== null;
+    const elsewhere = otherSite(resp, env);
     return {
       resp,
       html,
       isFragment: Boolean(partialUrl),
-      url: landingUrl(resp, request),
-      swappable: isHtml && ownSite && hasMatchingRegion(doc, html),
+      elsewhere,
+      url: landingUrl(resp, request, elsewhere),
+      swappable: isHtml && ownSite && !elsewhere && hasMatchingRegion(doc, html),
     };
   } finally {
     countLoad(doc, -1);
@@ -102,10 +116,13 @@ async function openResponse(env, request, page) {
   const { resp } = page;
   if (resp.status === 204 || resp.status === 205) return null;
   const repeatable = request.method !== "POST";
-  if (repeatable || resp.redirected) {
+  if (repeatable || resp.redirected || page.elsewhere) {
     if (page.html === null) void resp.body?.cancel();
     loadInFull(env, page.url);
     return null;
+  }
+  if (resp.status >= 300 && resp.status < 400) {
+    throw new Error('it was sent on to another site, which takes f-client-nav="false" on the form');
   }
   // The server has acted on this request: show its answer, never send it again.
   const type = resp.headers.get("content-type") || "text/plain";
@@ -326,8 +343,8 @@ export function installClientNav(env = globalThis) {
       if (page.swappable) {
         const shown = { ...page, url: env.location.href, isFragment: true };
         await showPage(env, shown, { viewTransition });
-      } else if (page.resp.redirected) {
-        loadInFull(env, page.resp.url);
+      } else if (page.url !== targetUrl) {
+        loadInFull(env, page.url);
       } else {
         throw new Error(`${targetUrl} answered with no region this page has`);
       }

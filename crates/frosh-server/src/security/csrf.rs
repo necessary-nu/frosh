@@ -68,16 +68,18 @@ pub(crate) fn single_value<'a>(
     }
 }
 
-/// Whether an `Origin` or `Referer` names the site its request was sent to. HTTP/2
-/// puts that site in the URI and sends no `Host`.
-pub(crate) fn is_own_origin(req: &Request, origin: &str, request_scheme: &str) -> bool {
+/// The site a request was sent to. HTTP/2 puts it in the URI and sends no `Host`.
+pub(crate) fn own_host(req: &Request) -> Option<&str> {
     // The original URI keeps its authority when middleware rewrites the path.
-    let target = req.original_uri().authority().or(req.uri().authority());
-    let host = match target {
+    match req.original_uri().authority().or(req.uri().authority()) {
         Some(authority) => Some(authority.as_str()),
         None => single_value(req.headers(), "host").ok().flatten(),
-    };
-    host.is_some_and(|host| origin_matches_host(origin, host, request_scheme))
+    }
+}
+
+/// Whether an `Origin` or `Referer` names the site its request was sent to.
+pub(crate) fn is_own_origin(req: &Request, origin: &str, request_scheme: &str) -> bool {
+    own_host(req).is_some_and(|host| origin_matches_host(origin, host, request_scheme))
 }
 
 fn origin_matches_host(origin: &str, host: &str, request_scheme: &str) -> bool {

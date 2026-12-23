@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 const HIDE_NAVIGATION_API =
   "delete window.NavigationPrecommitController; Object.defineProperty(window, 'navigation', { value: undefined });";
 
-async function walk(cdp, baseUrl) {
+async function walk(cdp, baseUrl, askedOtherSite) {
   const click = (selector) => cdp.eval(`document.querySelector(${JSON.stringify(selector)}).click()`);
   const start = async (path = "/nav") => {
     await cdp.send("Page.navigate", { url: baseUrl + path });
@@ -69,6 +69,30 @@ async function walk(cdp, baseUrl) {
   await cdp.waitFor(`document.querySelectorAll("li").length === 1`, "back to the second page");
   assert.equal(await items(), "item 2");
 
+  // The browser follows a redirect to another site; the runtime never asks for it.
+  const otherSite = baseUrl.replace("127.0.0.1", "localhost");
+  for (const [id, path] of [
+    ["#pay", "/nav/paid?by=form"],
+    ["#to-partner", "/nav/paid?by=link"],
+  ]) {
+    await start();
+    askedOtherSite.length = 0;
+    await click(id);
+    await cdp.waitFor(
+      `location.href === ${JSON.stringify(otherSite + path)} && document.body?.innerText === "paid, partial: false"`,
+      `the other site after ${id}`,
+    );
+    assert.deepEqual(askedOtherSite, [`Document GET ${path}`]);
+  }
+  await start();
+  askedOtherSite.length = 0;
+  await click("#pay-kept");
+  const refused = (err) => err.includes("sent on to another site");
+  while (!cdp.errors.some(refused)) await new Promise((resolve) => setTimeout(resolve, 20));
+  cdp.errors.splice(0, cdp.errors.length, ...cdp.errors.filter((err) => !refused(err)));
+  await arrived("/nav", "start", "a form is not posted on to another site");
+  assert.deepEqual(askedOtherSite, []);
+
   // Scroll and focus go where the reader expects them.
   await start();
   await click("#to-total");
@@ -112,11 +136,19 @@ async function walk(cdp, baseUrl) {
 }
 
 export async function checkNavigation(cdp, baseUrl) {
-  await walk(cdp, baseUrl);
+  const askedOtherSite = [];
+  cdp.on("Network.requestWillBeSent", ({ type, request }) => {
+    const { hostname, pathname, search } = new URL(request.url);
+    if (hostname !== "localhost" || pathname === "/favicon.ico") return;
+    askedOtherSite.push(`${type} ${request.method} ${pathname}${search}`);
+  });
+  await cdp.send("Network.enable");
+  await walk(cdp, baseUrl, askedOtherSite);
   const { identifier } = await cdp.send("Page.addScriptToEvaluateOnNewDocument", {
     source: HIDE_NAVIGATION_API,
   });
-  await walk(cdp, baseUrl);
+  await walk(cdp, baseUrl, askedOtherSite);
+  await cdp.send("Network.disable");
   await cdp.send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
 
   // Chrome logs every 4xx and 5xx response, including the ones asked for here.

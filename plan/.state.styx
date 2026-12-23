@@ -74,6 +74,7 @@ rule_versions (
     {id frosh:req:kitchen-sink.fresh2-parity, version 0}
     {id frosh:req:partials.ancestor-aria-current, version 0}
     {id frosh:req:partials.client-nav, version 0}
+    {id frosh:req:partials.cross-site-redirects, version 0}
     {id frosh:req:partials.f-partial-and-transitions, version 0}
     {id frosh:req:partials.f-partial-without-address, version 0}
     {id frosh:req:partials.form-submission, version 0}
@@ -846,6 +847,14 @@ impl_evidence (
         {id frosh:req:partials.indicator-and-active-links, version 0}
         {id frosh:req:partials.island-reconciliation, version 1}
         {id frosh:req:partials.swap-modes-and-head, version 3}
+    )}
+    {id partials.cross-site-post-redirect, covered_rules (
+        frosh:req:partials.cross-site-redirects
+    ), covered_claims (
+        {impl_name main, rule frosh:req:partials.cross-site-redirects}
+        {impl_name runtime, rule frosh:req:partials.cross-site-redirects}
+    ), rule_versions_seen (
+        {id frosh:req:partials.cross-site-redirects, version 0}
     )}
     {id partials.form-submission, covered_rules (
         frosh:req:partials.f-partial-without-address

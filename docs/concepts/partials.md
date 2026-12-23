@@ -77,6 +77,8 @@ nav { "f-client-nav": "true", "f-view-transition": "true",
 
 When a request is redirected, the address becomes the page the redirect led to. After a `POST` answered with `303`, reloading requests that page and not the form's handler.
 
+A redirect to another site, such as a payment page, works too. JavaScript cannot follow one, so Frosh answers a partial request with the target in a `Frosh-Location` header, and the browser loads it as an ordinary page. Your handler returns the same `ctx.redirect(...)` either way. The exception is a form answered with `307` or `308`, which ask the browser to send the form itself to the other site: set `f-client-nav="false"` on such a form.
+
 Back and forward request the entry's URL and show what the server answers. A region in `Append` or `Prepend` mode is replaced then, so going back over "Load more" links shows the items of the page in the address and not everything gathered so far.
 
 ### Scrolling and Focus
@@ -95,7 +97,7 @@ A response is swapped when it is `text/html` and holds a `<Partial>` the current
 
 Anything else becomes an ordinary page load of the link's URL: a page without a matching `<Partial>`, a text file or download, a redirect to another site, a failed connection. The address changes only once the response has arrived and can be shown.
 
-A `POST` is never sent twice. If its response has no matching region, Frosh shows it in place of the whole page body, or saves it when it is a file. Islands in such a page do not hydrate unless they are inside a `<Partial>`. If the connection fails, the page and the form stay as they were and the error goes to the console. Set `f-client-nav="false"` on a form whose response is a new kind of page, or whose handler redirects to another site; the browser then submits it itself.
+A `POST` is never sent twice. If its response has no matching region, Frosh shows it in place of the whole page body, or saves it when it is a file. Islands in such a page do not hydrate unless they are inside a `<Partial>`. If the connection fails, the page and the form stay as they were and the error goes to the console. Set `f-client-nav="false"` on a form whose response is a new kind of page; the browser then submits it itself.
 
 ### Forms
 

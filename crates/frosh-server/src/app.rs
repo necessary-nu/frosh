@@ -22,6 +22,7 @@ use crate::fingerprint::AssetManifest;
 use crate::fs_routes::{FsRouter, MatchedParams};
 use crate::info::{ConnectionInfo, ProxyTrust};
 use crate::layout::{LayoutChain, RsxLayoutChain};
+use crate::partial_redirects::AskedFor;
 use crate::request_path::normalize_uri;
 use crate::route_name::RouteName;
 use crate::security::{CspNonce, CsrfToken, IpNet, LazyCspNonce, answer_cors_error};
@@ -593,7 +594,11 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
         let compression = self.compression;
         let endpoint = self
             .into_uncompressed_endpoint()
-            .around(|app, req| async move { app.call(req).await.or_else(answer_cors_error) })
+            .around(|app, req| async move {
+                let asked = AskedFor::by(&req);
+                let response = app.call(req).await.or_else(answer_cors_error)?;
+                Ok(asked.answer_with(response))
+            })
             .boxed();
         if compression {
             CompressionEndpoint { inner: endpoint }.boxed()

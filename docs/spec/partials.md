@@ -17,6 +17,18 @@
 > emit `<Head>` delta metadata and `__FROSH_STATE__` island state scoped
 > strictly to the returned partial regions.
 
+> [spec:frosh:req:partials.cross-site-redirects]
+> A redirect to another site, which a script can neither see nor follow,
+> MUST reach a `Frosh-Partial` request without its `Location`, with the
+> target in `Frosh-Location` instead. Only the app's own answer may carry
+> that header: one set by a handler MUST be removed. Other requests MUST
+> get the ordinary redirect, and `Vary: Frosh-Partial` MUST be on both. The
+> client runtime MUST let the browser load the target, and MUST take it
+> only from its own site and only when it is an `http` or `https` URL. It
+> MUST NOT request the target itself. A `307` or `308` that would send a
+> form on to the other site MUST NOT be followed: the page stays, and the
+> console says so.
+
 > [spec:frosh:req:partials.slot-snapshots]
 > A partial response MUST carry the slot snapshots that islands in its
 > regions can show, including slots nested in a slot that is still closed,

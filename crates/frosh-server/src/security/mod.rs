@@ -11,7 +11,9 @@ pub(crate) use cors::{ErrorHeaders, answer_cors_error};
 pub(crate) use csp::LazyCspNonce;
 pub use csp::{CspConfig, CspMiddleware, CspNonce, csp};
 pub use csrf::{CsrfConfig, CsrfMiddleware, CsrfToken, csrf};
-pub(crate) use csrf::{CsrfOriginVerified, UnreadableHeader, is_own_origin, single_value};
+pub(crate) use csrf::{
+    CsrfOriginVerified, UnreadableHeader, is_own_origin, own_host, single_value,
+};
 pub use ip_filter::{IpFilterConfig, IpFilterMiddleware, IpNet, ip_filter};
 pub use trailing_slashes::{TrailingSlash, TrailingSlashesMiddleware, trailing_slashes};
 

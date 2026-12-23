@@ -18,6 +18,7 @@ fn page(title: &str, body: Element) -> Element {
             a { id: "to-notes", href: "/nav/notes.txt", "Notes" }
             a { id: "to-bare", href: "/nav/bare", "Bare" }
             a { id: "to-slow", href: "/nav/slow", "Slow" }
+            a { id: "to-partner", href: "/nav/partner", "Partner" }
             a { id: "to-fast", href: "/nav/fast", "Fast" }
             a { id: "to-total", href: "/nav/long#total", "f-view-transition": "true", "Total" }
             form { id: "live", action: "/nav/results",
@@ -31,6 +32,12 @@ fn page(title: &str, body: Element) -> Element {
             Partial { name: "nav:feed", mode: PartialMode::Append }
         }
     }
+}
+
+/// The same server under its other name, which a browser takes for another site.
+fn other_site(ctx: &Context<AppState>, path: &str) -> String {
+    let host = ctx.req().header("host").unwrap_or_default();
+    format!("http://{}{path}", host.replace("127.0.0.1", "localhost"))
 }
 
 /// Pages the browser test walks with and without the Navigation API.
@@ -49,6 +56,15 @@ pub fn add_navigation_routes(app: App<AppState>) -> App<AppState> {
                 }
                 form { method: "post", action: "/nav/save",
                     button { id: "save", "Save" }
+                }
+                form { method: "post", action: "/nav/pay",
+                    button { id: "pay", "Pay" }
+                }
+                form { method: "post", action: "/nav/pay/kept",
+                    button { id: "pay-kept", "Pay by POST" }
+                }
+                form { method: "post", action: "/nav/refuse/",
+                    button { id: "refuse-moved", "Refuse at the old address" }
                 }
                 form { action: "/nav/search", "f-partial": "/nav/results?view=list",
                     input { name: "q", value: "rust islands" }
@@ -76,6 +92,24 @@ pub fn add_navigation_routes(app: App<AppState>) -> App<AppState> {
     })
     .post("/nav/save", |ctx| async move {
         ctx.redirect("/nav/fast", StatusCode::SEE_OTHER)
+    })
+    .get("/nav/partner", |ctx| async move {
+        ctx.redirect(&other_site(&ctx, "/nav/paid?by=link"), StatusCode::FOUND)
+    })
+    .post("/nav/pay", |ctx| async move {
+        ctx.redirect(
+            &other_site(&ctx, "/nav/paid?by=form"),
+            StatusCode::SEE_OTHER,
+        )
+    })
+    .post("/nav/pay/kept", |ctx| async move {
+        ctx.redirect(
+            &other_site(&ctx, "/nav/paid"),
+            StatusCode::TEMPORARY_REDIRECT,
+        )
+    })
+    .get("/nav/paid", |ctx| async move {
+        format!("paid, partial: {}", ctx.is_partial())
     })
     .get("/nav/feed", |ctx| async move {
         let page = ctx.query_param("page").unwrap_or_default();
@@ -196,6 +230,49 @@ mod tests {
         fn assert_report(Report { html }: Report) -> Result<(), String> {
             if !html.contains("<!--frosh-partial:nav:feed:append--><li>item 2</li>") {
                 return Err(format!("expected one item to append: {html}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    #[tokio::test]
+    async fn payment_redirect_leads_to_the_other_site() -> Result<(), String> {
+        struct Report {
+            named: Vec<Option<String>>,
+            paid: String,
+        }
+
+        async fn produce() -> Report {
+            let client = build_kitchen_sink_app(Path::new("static"), None, None).test_client();
+            let mut named = Vec::new();
+            for request in [
+                client.post("/nav/pay"),
+                client.post("/nav/pay/kept"),
+                client.get("/nav/partner"),
+            ] {
+                let request = request.header("host", "127.0.0.1:8080");
+                let response = request.header("frosh-partial", "true").send().await.0;
+                let target = response.headers().get("frosh-location");
+                named.push(target.map(|target| target.to_str().unwrap().to_owned()));
+            }
+            let paid = client.get("/nav/paid").send().await.0;
+            Report {
+                named,
+                paid: paid.into_body().into_string().await.unwrap(),
+            }
+        }
+
+        fn assert_report(Report { named, paid }: Report) -> Result<(), String> {
+            let site = "http://localhost:8080/nav/paid";
+            let expected = [
+                Some(format!("{site}?by=form")),
+                None,
+                Some(format!("{site}?by=link")),
+            ];
+            if named != expected || paid != "paid, partial: false" {
+                return Err(format!("unexpected payment flow: {named:?}, {paid}"));
             }
             Ok(())
         }

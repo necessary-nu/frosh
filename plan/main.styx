@@ -3020,12 +3020,23 @@ children (
                 id partials.cross-site-post-redirect
                 title "Follow a form POST that redirects to another site"
                 kind @fix
+                implements {
+                    main ([spec:frosh:req:partials.cross-site-redirects])
+                    runtime ([spec:frosh:req:partials.cross-site-redirects])
+                }
                 log (
                     {
                         at 2026-12-23T18:29:43.486023Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Low severity. With client navigation a POST answered by a redirect to another origin (a payment page) cannot be followed, because fetch hides the target. The docs say to opt such forms out with f-client-nav=\"false\". For Frosh-Partial requests, let the server answer with the target in a header instead of a 3xx, and have the runtime load it."
+                    }
+
+                    {
+                        at 2026-12-23T20:02:27.144773Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan worktree)"
                     }
                 )
             }

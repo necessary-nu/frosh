@@ -2,6 +2,7 @@ pub mod document;
 pub mod head;
 pub mod island;
 pub mod js_island;
+pub mod lifecycle;
 pub mod partial;
 pub mod signal;
 pub mod slot;
@@ -14,6 +15,7 @@ pub use head::{
 };
 pub use island::JsIslandInstance;
 pub use js_island::JsIsland;
+pub use lifecycle::IslandLifecycle;
 pub use partial::{
     Partial, PartialMode, PartialRegion, materialize_partial_markers,
     materialize_partial_markers_owned, parse_partial_regions,
@@ -23,7 +25,7 @@ pub use serde_json;
 #[cfg(not(target_arch = "wasm32"))]
 pub use signal::with_live_signals;
 pub use signal::{
-    Each, If, IslandLifecycle, IslandSignal, read_hub_signal, seed_signals_from_state,
+    Each, If, IslandSignal, read_hub_signal, replace_signals_from_state, seed_signals_from_state,
     set_external_signal_notifier, subscribe_hub_signal, subscribe_hub_signal_with_id,
     unsubscribe_hub_signal, write_hub_signal, write_hub_signal_from_external,
 };

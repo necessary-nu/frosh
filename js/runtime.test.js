@@ -841,6 +841,70 @@ test("hydrateJsIslands lazily imports, cleans up on swap, and syncs signals", as
   assert.deepEqual(cleanups, ["Chart"]);
 });
 
+function navigationWithSignals(signalsJson) {
+  const doc = createMockDoc();
+  doc.body.appendChild(comment("frosh-partial:main:replace"));
+  doc.body.appendChild(comment("/frosh-partial"));
+  const state = `{"islands":[],"signals":${signalsJson}}`;
+  const html =
+    "<!--frosh-partial:main:replace--><p>next</p><!--/frosh-partial-->" +
+    `<script id="__FROSH_STATE__" type="application/json">${state}</script>`;
+  return { doc, html, state };
+}
+
+// [spec:frosh:req:partials.signal-values/test]
+test("a navigation replaces signal values that a late boundary keeps", async (t) => {
+  const reported = t.mock.method(console, "error", () => {});
+  const calls = [];
+  const env = {
+    __froshWasmWriteSignal: () => {},
+    __froshWasmReplaceSignals: (state) => calls.push(["replace", state]),
+  };
+  const hub = ensureSignalHub(env);
+  hub.seed({ cart: 3, theme: "light" });
+  const seen = [];
+  hub.subscribe("cart", (value) => {
+    if (value === 4) throw new Error("a broken listener");
+  });
+  hub.subscribe("cart", (value) => seen.push(value));
+  hub.set("cart", 5);
+  hub.set("theme", "dark");
+
+  await hydrateJsIslands(el("div"), { signals: { cart: 3 } }, null, { env });
+  assert.equal(hub.get("cart"), 5, "a late boundary must not undo the visitor's change");
+
+  const { doc, html, state } = navigationWithSignals('{"cart":4,"id":9007199254740993}');
+  applyPartialResponse(doc, html, {
+    env,
+    parseFragment: parseMiniFragment,
+    bootIslands: () => calls.push(["boot", hub.get("cart")]),
+  });
+  assert.equal(hub.get("theme"), "dark", "a signal the page did not send keeps its value");
+  assert.deepEqual(seen, [5, 4]);
+  assert.equal(reported.mock.callCount(), 1);
+  assert.deepEqual(calls, [["replace", state], ["boot", 4]]);
+  applyPartialResponse(doc, html, { env, parseFragment: parseMiniFragment });
+  assert.deepEqual(seen, [5, 4], "an unchanged value must not notify");
+});
+
+// [spec:frosh:req:partials.signal-values/test]
+test("the signal hub holds writes until WASM starts, and takes over its values", () => {
+  const env = { __froshSignalValues: new Map([["cart", 7]]) };
+  const hub = ensureSignalHub(env);
+  hub.seed({ cart: 1 });
+  assert.equal(hub.get("cart"), 7, "WASM changed the signal before the hub existed");
+
+  hub.set("cart", 8);
+  const { doc, html, state } = navigationWithSignals('{"id":9007199254740993,"theme":"light"}');
+  applyPartialResponse(doc, html, { env, parseFragment: parseMiniFragment });
+  hub.set("theme", "dark");
+  assert.deepEqual(Object.fromEntries(env.__froshHeldSignals), {
+    cart: '{"signals":{"cart":8}}',
+    id: state,
+    theme: '{"signals":{"theme":"dark"}}',
+  });
+});
+
 test("partial swaps prune superseded slot templates and run wasm cleanup", () => {
   const doc = createMockDoc();
   const oldIsland = el("frosh-island", {

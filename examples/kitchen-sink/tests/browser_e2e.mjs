@@ -295,6 +295,7 @@ try {
   );
   assert.equal(await buttonText(shellCounter), "Count: 8", "shell island must keep its state");
   await waitForText('#late [data-frosh-island="SignalTrigger"] button', "Bump (2)", "live signal in a late island");
+  await waitForText("#late [data-frosh-js-island] button", "JS: 2", "live signal in a late JS island");
   await click('#late [data-frosh-island="SignalTrigger"] button');
   await waitForText('[data-frosh-island="SignalTrigger"] button', "Bump (3)", "late island updates the shell's");
 
@@ -363,7 +364,75 @@ try {
 
   // 9. A signal that only a JS island uses arrives with its value
   await cdp.send("Page.navigate", { url: `${BASE_URL}/signals` });
-  await waitForText('[data-frosh-key="js-only"]', "JS: 42", "a signal without Rust islands");
+  await waitForText("#js-only button", "JS: 42", "a signal without Rust islands");
+
+  // 10. Client navigation replaces a value changed before WASM was loaded
+  const expectTexts = async (texts, label) => {
+    for (const [selector, text] of Object.entries(texts)) {
+      await waitForText(selector, text, `${label} in ${selector}`);
+    }
+  };
+  await click("#kept-js button");
+  await waitForText("#kept-js button", "JS: 6", "JS signal increment");
+  await click("#next-count");
+  await cdp.waitFor(
+    `document.querySelector('#new-unnamed [data-frosh-hydrated="1"]') !== null`,
+    "islands reached from a page without WASM",
+  );
+  await click("#new-unnamed button");
+  await expectTexts(
+    {
+      "#new-unnamed button": "Bump (11)",
+      "#kept-js button": "JS: 10",
+      "#new-js button": "JS: 10",
+      "#new-named span": "Shared: 10",
+    },
+    "the first server value",
+  );
+  await click("#kept-js button");
+  await expectTexts({ "#new-js button": "JS: 11", "#new-named span": "Shared: 11" }, "a JS write");
+
+  // 11. Client navigation takes the server's signal values, in kept islands too
+  await cdp.send("Page.navigate", { url: `${BASE_URL}/signals/0` });
+  await cdp.waitFor(
+    `document.querySelectorAll('[data-frosh-hydrated="1"], [data-frosh-js-hydrated="1"]').length === 6`,
+    "signal page hydration",
+  );
+  assert.equal(await cdp.eval(`document.querySelector('#new-named strong')`), null);
+  await click("#kept-named button");
+  await click("#kept-unnamed button");
+  await expectTexts(
+    {
+      "#kept-named button": "Bump (1)",
+      "#kept-unnamed button": "Bump (101)",
+      "#kept-js button": "JS: 1",
+      "#new-js button": "JS: 1",
+      "#new-named span": "Shared: 1",
+    },
+    "a changed signal",
+  );
+  await click("#next-count");
+  await cdp.waitFor(
+    `document.querySelector('#new-js button')?.textContent.trim() === "JS: 10" && document.querySelector('#new-unnamed [data-frosh-hydrated="1"]') !== null`,
+    "signal page navigation",
+  );
+  await click("#new-unnamed button");
+  await waitForText("#new-unnamed button", "Bump (11)", "an unnamed signal of the new page");
+  await expectTexts(
+    {
+      "#kept-named button": "Bump (10)",
+      "#kept-unnamed button": "Bump (101)",
+      "#kept-js button": "JS: 10",
+      "#new-named span": "Shared: 10",
+      "#new-named strong": "positive",
+    },
+    "the server's value",
+  );
+  await click("#kept-named button");
+  await expectTexts(
+    { "#kept-js button": "JS: 11", "#new-js button": "JS: 11", "#new-named span": "Shared: 11" },
+    "a write after navigation",
+  );
 
   assert.deepEqual(errors, [], `Browser reported errors:\n${errors.join("\n")}`);
   console.log("ALL HEADLESS CHROME E2E CHECKS PASSED!");

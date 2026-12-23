@@ -20,6 +20,15 @@ pub fn kitchen_sink_embedded_assets() -> EmbeddedAssets {
     EmbeddedAssets::default().insert("/embedded.txt", b"embedded-payload")
 }
 
+fn signal_probe(signal: IslandSignal<i32>) -> Element {
+    rsx! {
+        JsIsland {
+            module: "/signal-probe.js",
+            props: frosh::serde_json::json!({ "signal": signal }),
+        }
+    }
+}
+
 fn build_admin_subapp() -> App<AppState> {
     App::<AppState>::new()
         .app_wrapper(|inner| format!("<div class=\"admin-shell\">{inner}</div>"))
@@ -180,7 +189,8 @@ pub fn build_kitchen_sink_app(
                                     heading: "Late slot".to_owned(),
                                     body: Slot::from_element(rsx! { Counter { initial: 70 } }),
                                 }
-                                SignalTrigger { shared: late_shared }
+                                SignalTrigger { shared: late_shared.clone() }
+                                {signal_probe(late_shared)}
                             }
                         }
                     },
@@ -194,11 +204,30 @@ pub fn build_kitchen_sink_app(
         })
         .get("/signals", |ctx| async move {
             let solo = IslandSignal::named("ks_js_only", 42);
+            let count = IslandSignal::named("ks_count", 5);
             ctx.render(rsx! {
-                JsIsland {
-                    module: "/signal-probe.js",
-                    island_key: "js-only",
-                    props: frosh::serde_json::json!({ "signal": solo }),
+                a { id: "next-count", href: "/signals/10", "f-client-nav": "true", "Next" }
+                div { id: "kept-js", {signal_probe(count)} }
+                Partial { name: "counts",
+                    div { id: "js-only", {signal_probe(solo)} }
+                }
+            })
+        })
+        .get("/signals/:count", |ctx| async move {
+            let count = ctx.param("count").and_then(|count| count.parse().ok());
+            let count: i32 = count.unwrap_or_default();
+            let shared = IslandSignal::named("ks_count", count);
+            let tags = IslandSignal::named("ks_count_tags", Vec::new());
+            let next = count + 10;
+            ctx.render(rsx! {
+                a { id: "next-count", href: "/signals/{next}", "f-client-nav": "true", "Next" }
+                div { id: "kept-named", SignalTrigger { shared: shared.clone() } }
+                div { id: "kept-unnamed", SignalTrigger { shared: IslandSignal::new(count + 100) } }
+                div { id: "kept-js", {signal_probe(shared.clone())} }
+                Partial { name: "counts",
+                    div { id: "new-named", SignalDisplay { shared: shared.clone(), tags } }
+                    div { id: "new-unnamed", SignalTrigger { shared: IslandSignal::new(count) } }
+                    div { id: "new-js", {signal_probe(shared)} }
                 }
             })
         })
@@ -341,6 +370,39 @@ mod tests {
         fn assert_report(Report { page }: Report) -> Result<(), String> {
             if !page.contains(r#""ks_js_only":42"#) {
                 return Err(format!("the page state lacks the signal's value: {page}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    #[tokio::test]
+    async fn partial_responses_carry_signal_values() -> Result<(), String> {
+        struct Report {
+            partial: String,
+        }
+
+        async fn produce() -> Report {
+            let client = build_kitchen_sink_app(Path::new("static"), None, None).test_client();
+            let request = client.get("/signals/10").header("Frosh-Partial", "true");
+            let body = request.send().await.0.into_body();
+            Report {
+                partial: body.into_string().await.unwrap(),
+            }
+        }
+
+        fn assert_report(Report { partial }: Report) -> Result<(), String> {
+            if !partial.contains(r#""signals":{"ks_count":10,"ks_count_tags":[],"sig_"#) {
+                return Err(format!("the partial lacks its signals: {partial}"));
+            }
+            if partial.matches(r#"{"$frosh_signal":"ks_count"}"#).count() != 2 {
+                return Err(format!("expected a Rust and a JS island: {partial}"));
+            }
+            if partial.contains(":110") {
+                return Err(format!(
+                    "a signal from outside the region leaked: {partial}"
+                ));
             }
             Ok(())
         }

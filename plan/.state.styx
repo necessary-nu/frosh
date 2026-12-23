@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-23T18:00:44.697697Z
+last_sync_at 2026-12-23T18:05:06.572396Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -60,6 +60,7 @@ rule_versions (
     {id frosh:req:partials.island-reconciliation, version 1}
     {id frosh:req:partials.landing, version 0}
     {id frosh:req:partials.server-protocol, version 0}
+    {id frosh:req:partials.signal-values, version 0}
     {id frosh:req:partials.swap-modes-and-head, version 3}
     {id frosh:req:routing.auto-get-and-methods, version 0}
     {id frosh:req:routing.auto-router-codegen, version 0}
@@ -577,7 +578,7 @@ impl_evidence (
     ), rule_versions_seen (
         {id frosh:def:islands.control-flow-helpers, version 0}
         {id frosh:def:islands.shared-signal, version 0}
-        {id frosh:req:islands.signal-sync, version 0}
+        {id frosh:req:islands.signal-sync, version 1}
     )}
     {id islands.slot-signal-ids, covered_rules (
         frosh:req:islands.unnamed-signals
@@ -654,6 +655,13 @@ impl_evidence (
     ), rule_versions_seen (
         {id frosh:req:partials.server-protocol, version 0}
         {id frosh:syn:partials.marker-format, version 0}
+    )}
+    {id partials.signal-values, covered_rules (
+        frosh:req:partials.signal-values
+    ), covered_claims (
+        {impl_name main, rule frosh:req:partials.signal-values}
+    ), rule_versions_seen (
+        {id frosh:req:partials.signal-values, version 0}
     )}
     {id routing.auto-codegen, covered_rules (
         frosh:req:routing.auto-router-codegen

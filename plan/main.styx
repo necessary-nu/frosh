@@ -1991,12 +1991,22 @@ children (
                 id partials.signal-values
                 title "Carry the server's signal values through client navigation"
                 kind @fix
+                implements {
+                    main ([spec:frosh:req:partials.signal-values])
+                }
                 log (
                     {
                         at 2026-12-23T17:07:01.712929Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Partly a regression introduced by dc58475, not pushed when this was filed.\nHigh severity.\n1) Regression: when a live island is bound to a signal, a swapped-in region shows the server's new value and then returns to the old one. A named `cart` at 3 with the server sending 4 ends at 3; before dc58475 the region kept 4 and the live island stayed at 3.\n2) Regression: unnamed signals reuse sig_0 on every page, so page B's own signal takes the value of an unrelated one in a persistent layout (100 became 2).\n3) Older: the JS signal hub never re-seeds, so after navigating from 10 to 20 a JS island shows 10 and a Rust island 20.\n4) Older: unnamed signals in appended responses share one value.\nDecide one rule and apply it to both hubs: a later streamed boundary of the same page adopts the live value, a navigation takes the server's value and tells live islands. Make unnamed ids unique across responses. Rule: islands.signal-sync."
+                    }
+
+                    {
+                        at 2026-12-23T17:55:55.025404Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
                     }
                 )
             }

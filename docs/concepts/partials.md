@@ -77,6 +77,12 @@ An island matches when both its key and its component (for a JS island, its modu
 UserCard { user: user.clone(), frosh_key: format!("user-{}", user.id) }
 ```
 
+## Signals After Navigation
+
+A partial response carries the values of the `IslandSignal`s its islands use. They replace the values in the browser, and islands that stay on the page follow. For example, if the visitor raised a `cart` signal to 5 and the next page sends 4, every island bound to `cart` shows 4.
+
+A signal that the response does not carry, such as one an island makes for itself with `IslandSignal::named(...)`, keeps its value while an island is still bound to it. Otherwise it starts again from its initial value.
+
 ## Active Link Attributes
 
 Frosh automatically marks rendered `<a href="...">` links against the current request URL:

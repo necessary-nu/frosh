@@ -8,41 +8,60 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
 use crate::island::FroshPageState;
+use crate::lifecycle::IslandLifecycle;
 
 type SubscriberFn = Rc<dyn Fn(&Value)>;
 type ExternalNotifierFn = Rc<dyn Fn(&str, &Value)>;
-type CleanupFn = Box<dyn FnOnce()>;
-
-#[derive(Clone, Default)]
-pub struct IslandLifecycle {
-    cleanups: Rc<RefCell<Vec<CleanupFn>>>,
-}
-
-impl IslandLifecycle {
-    pub fn on_unmount(&self, f: impl FnOnce() + 'static) {
-        self.cleanups.borrow_mut().push(Box::new(f));
-    }
-
-    pub fn teardown(&self) {
-        let callbacks = std::mem::take(&mut *self.cleanups.borrow_mut());
-        for cb in callbacks {
-            cb();
-        }
-    }
-}
 
 struct SignalEntry {
     value: Value,
     /// The value the server last rendered with, while it differs from `value`.
     rendered: Option<Value>,
+    /// The `SignalHub::page` the value belongs to.
+    page: u32,
     subscribers: Vec<(u64, SubscriberFn)>,
 }
 
 #[derive(Default)]
 struct SignalHub {
+    /// Counts client navigations, because a value left over from an earlier
+    /// page must not reach an island of this one.
+    page: u32,
     next_sub_id: u64,
     entries: HashMap<String, SignalEntry>,
     external_notifier: Option<ExternalNotifierFn>,
+}
+
+impl SignalHub {
+    /// Returns the listeners to call if the value changed. They read signals,
+    /// so call them outside `with_hub`.
+    fn store(&mut self, id: &str, value: &Value) -> Option<Vec<SubscriberFn>> {
+        let page = self.page;
+        let Some(entry) = self.entries.get_mut(id) else {
+            self.insert(id, value.clone());
+            return Some(Vec::new());
+        };
+        entry.page = page;
+        if entry.value == *value {
+            return None;
+        }
+        entry.value = value.clone();
+        let listeners = entry.subscribers.iter();
+        Some(listeners.map(|(_, listener)| Rc::clone(listener)).collect())
+    }
+
+    fn insert(&mut self, id: &str, value: Value) -> &mut SignalEntry {
+        let entry = SignalEntry {
+            value,
+            rendered: None,
+            page: self.page,
+            subscribers: Vec::new(),
+        };
+        self.entries
+            .entry(id.to_owned())
+            .insert_entry(entry)
+            .into_mut()
+    }
 }
 
 thread_local! {
@@ -76,31 +95,46 @@ pub fn with_live_signals<R>(page: impl FnOnce() -> R) -> R {
     page()
 }
 
+/// Takes the signal values of server HTML that is about to hydrate. A signal
+/// that is already live keeps its value: a late part of a page must not undo
+/// what the visitor did in the part before it.
 // [spec:frosh:req:islands.signal-sync+1]
 pub fn seed_signals_from_state(state: &FroshPageState) {
     with_hub(|hub| {
         for (id, val) in &state.signals {
-            if let Some(entry) = hub.entries.get_mut(id) {
-                // The islands bound to a signal own its value: replacing it
-                // behind them would hand the next island a different one.
-                entry.rendered = None;
-                if entry.subscribers.is_empty() {
-                    entry.value = val.clone();
-                } else if entry.value != *val {
-                    entry.rendered = Some(val.clone());
+            match hub.entries.get_mut(id) {
+                Some(entry) => entry.rendered = (entry.value != *val).then(|| val.clone()),
+                None => {
+                    hub.insert(id, val.clone());
                 }
-            } else {
-                hub.entries.insert(
-                    id.clone(),
-                    SignalEntry {
-                        value: val.clone(),
-                        rendered: None,
-                        subscribers: Vec::new(),
-                    },
-                );
             }
         }
     });
+}
+
+/// Moves on to the page that a client navigation led to. The values sent with
+/// it replace the live ones, in islands that stay as well. Any other signal
+/// is live on the new page only if an island is still bound to it.
+// [spec:frosh:req:partials.signal-values]
+pub fn replace_signals_from_state(state: &FroshPageState) {
+    let changed: Vec<_> = with_hub(|hub| {
+        hub.page += 1;
+        let page = hub.page;
+        for entry in hub.entries.values_mut() {
+            if !entry.subscribers.is_empty() {
+                entry.page = page;
+            }
+        }
+        let values = state.signals.iter();
+        values
+            .filter_map(|(id, value)| Some((hub.store(id, value)?, value)))
+            .collect()
+    });
+    for (listeners, value) in changed {
+        for listener in listeners {
+            listener(value);
+        }
+    }
 }
 
 // [spec:frosh:req:islands.js-island]
@@ -113,38 +147,9 @@ where
 
 // [spec:frosh:req:islands.js-island]
 pub fn write_hub_signal_from_external(id: &str, json_val: Value) {
-    let dispatch: Option<(Vec<SubscriberFn>, Value)> = with_hub(|hub| {
-        if let Some(entry) = hub.entries.get_mut(id) {
-            if entry.value == json_val {
-                return None;
-            }
-            if entry.subscribers.is_empty() {
-                entry.value = json_val;
-                return None;
-            }
-            entry.value = json_val.clone();
-            let subs = entry
-                .subscribers
-                .iter()
-                .map(|(_, sub)| Rc::clone(sub))
-                .collect();
-            Some((subs, json_val))
-        } else {
-            hub.entries.insert(
-                id.to_owned(),
-                SignalEntry {
-                    value: json_val,
-                    rendered: None,
-                    subscribers: Vec::new(),
-                },
-            );
-            None
-        }
-    });
-    if let Some((listeners, val)) = dispatch {
-        for sub in listeners {
-            sub(&val);
-        }
+    let listeners = with_hub(|hub| hub.store(id, &json_val));
+    for listener in listeners.into_iter().flatten() {
+        listener(&json_val);
     }
 }
 
@@ -158,59 +163,31 @@ pub fn read_hub_signal<T: DeserializeOwned>(id: &str) -> Option<T> {
 fn read_rendered_signal<T: DeserializeOwned>(id: &str) -> Option<T> {
     SIGNAL_HUB.with(|cell| {
         let hub = cell.borrow();
-        T::deserialize(hub.as_ref()?.entries.get(id)?.rendered.as_ref()?).ok()
+        let entry = hub.as_ref()?.entries.get(id)?;
+        T::deserialize(entry.rendered.as_ref().unwrap_or(&entry.value)).ok()
     })
 }
 
 fn write_hub_signal_value(id: &str, json_val: Value) {
-    let dispatch: Option<(Vec<SubscriberFn>, Option<ExternalNotifierFn>, Value)> =
-        with_hub(|hub| {
-            let notifier = hub.external_notifier.clone();
-            if let Some(entry) = hub.entries.get_mut(id) {
-                if entry.value == json_val {
-                    return None;
-                }
-                if entry.subscribers.is_empty() && notifier.is_none() {
-                    entry.value = json_val;
-                    return None;
-                }
-                entry.value = json_val.clone();
-                let subs = entry
-                    .subscribers
-                    .iter()
-                    .map(|(_, sub)| Rc::clone(sub))
-                    .collect();
-                Some((subs, notifier, json_val))
-            } else if notifier.is_none() {
-                hub.entries.insert(
-                    id.to_owned(),
-                    SignalEntry {
-                        value: json_val,
-                        rendered: None,
-                        subscribers: Vec::new(),
-                    },
-                );
-                None
-            } else {
-                hub.entries.insert(
-                    id.to_owned(),
-                    SignalEntry {
-                        value: json_val.clone(),
-                        rendered: None,
-                        subscribers: Vec::new(),
-                    },
-                );
-                Some((Vec::new(), notifier, json_val))
-            }
-        });
-    if let Some((listeners, notifier, val)) = dispatch {
-        for sub in listeners {
-            sub(&val);
-        }
-        if let Some(notify) = notifier {
-            notify(id, &val);
-        }
+    let changed = with_hub(|hub| Some((hub.store(id, &json_val)?, hub.external_notifier.clone())));
+    let Some((listeners, notifier)) = changed else {
+        return;
+    };
+    for listener in listeners {
+        listener(&json_val);
     }
+    if let Some(notify) = notifier {
+        notify(id, &json_val);
+    }
+}
+
+/// A signal that was left behind on an earlier page has no live value.
+fn live_value_after(id: &str, rendered: &Value) -> Option<Value> {
+    with_hub(|hub| {
+        let entry = hub.entries.get(id)?;
+        let is_ahead = entry.page == hub.page && entry.value != *rendered;
+        is_ahead.then(|| entry.value.clone())
+    })
 }
 
 // [spec:frosh:req:islands.signal-sync+1]
@@ -235,18 +212,11 @@ where
     with_hub(|hub| {
         hub.next_sub_id = hub.next_sub_id.wrapping_add(1);
         let sub_id = hub.next_sub_id;
-        if let Some(entry) = hub.entries.get_mut(id) {
-            entry.subscribers.push((sub_id, Rc::new(listener)));
-        } else {
-            hub.entries.insert(
-                id.to_owned(),
-                SignalEntry {
-                    value: initial,
-                    rendered: None,
-                    subscribers: vec![(sub_id, Rc::new(listener))],
-                },
-            );
-        }
+        let entry = match hub.entries.get_mut(id) {
+            Some(entry) => entry,
+            None => hub.insert(id, initial),
+        };
+        entry.subscribers.push((sub_id, Rc::new(listener)));
         sub_id
     })
 }
@@ -257,6 +227,15 @@ pub fn unsubscribe_hub_signal(id: &str, sub_id: u64) {
             entry.subscribers.retain(|(sid, _)| *sid != sub_id);
         }
     });
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn count_subscribers(id: &str) -> usize {
+    with_hub(|hub| {
+        hub.entries
+            .get(id)
+            .map_or(0, |entry| entry.subscribers.len())
+    })
 }
 
 #[derive(Serialize, Deserialize)]
@@ -272,7 +251,6 @@ struct SignalWireRef {
 pub struct IslandSignal<T> {
     id: String,
     initial: T,
-    rendered: Option<T>,
 }
 
 impl<T> IslandSignal<T> {
@@ -302,7 +280,6 @@ impl<T: Clone + Serialize + DeserializeOwned + 'static> IslandSignal<T> {
         Self {
             id: id.into(),
             initial,
-            rendered: None,
         }
     }
 
@@ -324,9 +301,17 @@ impl<T: Clone + Serialize + DeserializeOwned + 'static> IslandSignal<T> {
         }
         // Hydration takes the server's HTML as it is, so the first render has
         // to repeat the server's value. The live one follows as an update.
-        let is_behind = use_hook(|| Rc::new(Cell::new(self.rendered.is_some())));
-        let initial = self.rendered.clone().unwrap_or_else(|| self.get());
-        let mut sig = use_signal(move || initial);
+        let is_hydrating = use_hook(|| {
+            let lifecycle = try_consume_context::<IslandLifecycle>();
+            Rc::new(Cell::new(lifecycle.is_some_and(|l| l.is_hydrating())))
+        });
+        let mut sig = use_signal(|| {
+            if is_hydrating.get() {
+                self.initial.clone()
+            } else {
+                self.get()
+            }
+        });
         let from_hub = use_hook(|| Rc::new(Cell::new(false)));
         let writing_from_effect = use_hook(|| Rc::new(Cell::new(false)));
         let id = self.id.clone();
@@ -368,22 +353,25 @@ impl<T: Clone + Serialize + DeserializeOwned + 'static> IslandSignal<T> {
             let current_json = {
                 let current = sig.read();
                 if from_hub.replace(false) {
+                    is_hydrating.set(false);
                     return;
                 }
                 serde_json::to_value(&*current).ok()
             };
-            if is_behind.replace(false)
-                && let Some(live) = read_hub_signal::<T>(&effect_id)
+            let Some(current_json) = current_json else {
+                return;
+            };
+            if is_hydrating.replace(false)
+                && let Some(live) = live_value_after(&effect_id, &current_json)
+                && let Ok(live) = T::deserialize(live)
             {
                 from_hub.set(true);
                 sig.set(live);
                 return;
             }
-            if let Some(json_val) = current_json {
-                writing_from_effect.set(true);
-                write_hub_signal_value(&effect_id, json_val);
-                writing_from_effect.set(false);
-            }
+            writing_from_effect.set(true);
+            write_hub_signal_value(&effect_id, current_json);
+            writing_from_effect.set(false);
         });
         sig
     }
@@ -403,10 +391,10 @@ impl<T: Serialize> Serialize for IslandSignal<T> {
 impl<'de, T: DeserializeOwned> Deserialize<'de> for IslandSignal<T> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let wire = SignalWireRef::deserialize(deserializer)?;
-        let initial = if let Some(val) = read_hub_signal::<T>(&wire.id) {
-            val
-        } else if let Some(inline) = wire.initial {
+        let initial = if let Some(inline) = wire.initial {
             serde_json::from_value(inline).map_err(serde::de::Error::custom)?
+        } else if let Some(val) = read_rendered_signal::<T>(&wire.id) {
+            val
         } else {
             return Err(serde::de::Error::custom(format!(
                 "missing signal `{}` in __FROSH_STATE__.signals",
@@ -414,7 +402,6 @@ impl<'de, T: DeserializeOwned> Deserialize<'de> for IslandSignal<T> {
             )));
         };
         Ok(Self {
-            rendered: read_rendered_signal(&wire.id),
             id: wire.id,
             initial,
         })
@@ -462,10 +449,9 @@ mod tests {
     use serde::Deserialize;
 
     use super::{
-        Each, If, IslandLifecycle, IslandSignal, read_hub_signal, seed_signals_from_state,
-        set_external_signal_notifier, subscribe_hub_signal, subscribe_hub_signal_with_id,
-        unsubscribe_hub_signal, with_hub, with_live_signals, write_hub_signal,
-        write_hub_signal_from_external,
+        Each, If, IslandLifecycle, IslandSignal, read_hub_signal, replace_signals_from_state,
+        seed_signals_from_state, set_external_signal_notifier, subscribe_hub_signal,
+        with_live_signals, write_hub_signal, write_hub_signal_from_external,
     };
     use crate::JsIsland;
     use crate::island::{FroshPageState, collect_islands};
@@ -515,19 +501,75 @@ mod tests {
         });
     }
 
+    #[component]
+    fn Reader(shared: IslandSignal<i32>) -> Element {
+        let value = shared.bind_signal();
+        rsx! { "{value}" }
+    }
+
+    struct Hydrated {
+        dom: VirtualDom,
+        lifecycle: IslandLifecycle,
+        first_html: String,
+    }
+
+    fn hydrate(mut dom: VirtualDom) -> Hydrated {
+        let lifecycle = IslandLifecycle::hydrate(&mut dom);
+        dom.rebuild_in_place();
+        let first_html = dioxus_ssr::render(&dom);
+        let mut island = Hydrated {
+            dom,
+            lifecycle,
+            first_html,
+        };
+        island.settle();
+        island
+    }
+
+    impl Hydrated {
+        fn settle(&mut self) -> String {
+            self.dom.process_events();
+            self.dom
+                .render_immediate(&mut dioxus::dioxus_vdom::NoOpMutations);
+            dioxus_ssr::render(&self.dom)
+        }
+    }
+
+    fn state_of(signals: serde_json::Value) -> FroshPageState {
+        FroshPageState::deserialize(serde_json::json!({ "signals": signals })).unwrap()
+    }
+
+    fn reader(wire: serde_json::Value) -> VirtualDom {
+        let shared = IslandSignal::deserialize(wire).unwrap();
+        VirtualDom::new_with_props(Reader, ReaderProps { shared })
+    }
+
     // [spec:frosh:req:islands.signal-sync+1/test]
     #[test]
     fn late_islands_adopt_the_live_signal_value() -> Result<(), String> {
         struct Report {
-            live_after_reseed: i32,
-            hydrated: String,
-            settled: String,
+            unhydrated: String,
+            late: [String; 2],
+            conflicting: [String; 2],
+            mounted_later: String,
         }
 
         #[component]
-        fn Late(shared: IslandSignal<i32>) -> Element {
+        fn Panel(shared: IslandSignal<i32>) -> Element {
+            let mut is_open = use_signal(|| false);
+            use_effect(move || is_open.set(true));
+            rsx! {
+                if is_open() {
+                    FirstValue { shared }
+                }
+            }
+        }
+
+        #[component]
+        fn FirstValue(shared: IslandSignal<i32>) -> Element {
             let value = shared.bind_signal();
-            rsx! { "{value}" }
+            let first = use_hook(|| *value.peek());
+            rsx! { "{first}" }
         }
 
         fn produce() -> Report {
@@ -535,49 +577,114 @@ mod tests {
         }
 
         fn run_page() -> Report {
-            let state = FroshPageState {
-                signals: [("late_shared".to_owned(), serde_json::json!(1))].into(),
-                ..FroshPageState::default()
-            };
+            let state = state_of(serde_json::json!({ "late_shared": 1 }));
             seed_signals_from_state(&state);
-            subscribe_hub_signal("late_shared", serde_json::json!(1), |_| {});
             write_hub_signal_from_external("late_shared", serde_json::json!(5));
 
             seed_signals_from_state(&state);
             let wire = serde_json::json!({ "$frosh_signal": "late_shared" });
-            let shared = IslandSignal::<i32>::deserialize(wire).unwrap();
-            let live_after_reseed = shared.get();
-            let mut vdom = VirtualDom::new_with_props(Late, LateProps { shared });
-            vdom.rebuild_in_place();
-            let hydrated = dioxus_ssr::render(&vdom);
-            vdom.process_events();
-            vdom.render_immediate(&mut dioxus::dioxus_vdom::NoOpMutations);
+            let mut unhydrated = reader(wire.clone());
+            unhydrated.rebuild_in_place();
+            let mut late = hydrate(reader(wire.clone()));
+            let mut conflicting = hydrate(reader(serde_json::json!({
+                "$frosh_signal": "late_shared",
+                "initial": 2,
+            })));
+            let shared = IslandSignal::deserialize(wire).unwrap();
+            let mut panel = hydrate(VirtualDom::new_with_props(Panel, PanelProps { shared }));
             Report {
-                live_after_reseed,
-                hydrated,
-                settled: dioxus_ssr::render(&vdom),
+                unhydrated: dioxus_ssr::render(&unhydrated),
+                late: [late.settle(), late.first_html],
+                conflicting: [conflicting.settle(), conflicting.first_html],
+                mounted_later: panel.settle(),
             }
         }
 
         fn assert_report(
             Report {
-                live_after_reseed,
-                hydrated,
-                settled,
+                unhydrated,
+                late,
+                conflicting,
+                mounted_later,
             }: Report,
         ) -> Result<(), String> {
-            if live_after_reseed != 5 {
+            if late != ["5", "1"] {
+                return Err(format!("expected the server's 1, then 5: {late:?}"));
+            }
+            if conflicting != ["5", "2"] {
+                return Err(format!("expected this island's 2, then 5: {conflicting:?}"));
+            }
+            if [&unhydrated, &mounted_later] != ["5", "5"] {
                 return Err(format!(
-                    "re-seeding replaced a live value: {live_after_reseed}"
+                    "only hydration may start from an old value: {unhydrated} {mounted_later}"
                 ));
             }
-            if hydrated != "1" {
-                return Err(format!(
-                    "hydration must repeat the server's 1, got {hydrated}"
-                ));
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:partials.signal-values/test]
+    #[test]
+    fn navigation_brings_the_servers_signal_values() -> Result<(), String> {
+        struct Report {
+            kept: String,
+            incoming: [String; 2],
+            left_behind: [String; 2],
+            still_bound: [String; 2],
+        }
+
+        fn named_reader(id: &str, initial: i32) -> VirtualDom {
+            let shared = IslandSignal::named(id, initial);
+            VirtualDom::new_with_props(Reader, ReaderProps { shared })
+        }
+
+        fn produce() -> Report {
+            with_live_signals(run_page)
+        }
+
+        fn run_page() -> Report {
+            let cart = serde_json::json!({ "$frosh_signal": "cart" });
+            seed_signals_from_state(&state_of(serde_json::json!({ "cart": 3 })));
+            let mut kept = hydrate(reader(cart.clone()));
+            let _theme = hydrate(named_reader("theme", 0));
+            let step = hydrate(named_reader("step", 0));
+            for id in ["cart", "theme", "step"] {
+                write_hub_signal(id, &9);
             }
-            if settled != "5" {
-                return Err(format!("the island never adopted the live 5: {settled}"));
+            step.lifecycle.teardown();
+
+            let next_page = state_of(serde_json::json!({ "cart": 4 }));
+            replace_signals_from_state(&next_page);
+            seed_signals_from_state(&next_page);
+            let mut incoming = hydrate(reader(cart));
+            let mut step = hydrate(named_reader("step", 1));
+            let mut theme = hydrate(named_reader("theme", 1));
+            Report {
+                kept: kept.settle(),
+                incoming: [incoming.settle(), incoming.first_html],
+                left_behind: [step.settle(), step.first_html],
+                still_bound: [theme.settle(), theme.first_html],
+            }
+        }
+
+        fn assert_report(
+            Report {
+                kept,
+                incoming,
+                left_behind,
+                still_bound,
+            }: Report,
+        ) -> Result<(), String> {
+            if kept != "4" || incoming != ["4", "4"] {
+                return Err(format!("the server's 4 is lost: {kept} {incoming:?}"));
+            }
+            if left_behind != ["1", "1"] {
+                return Err(format!("an old page's value came back: {left_behind:?}"));
+            }
+            if still_bound != ["9", "1"] {
+                return Err(format!("expected 1, then the kept 9: {still_bound:?}"));
             }
             Ok(())
         }
@@ -615,100 +722,6 @@ mod tests {
         assert!(!html.contains("hidden"));
         assert!(html.contains("<li>rust</li>"));
         assert!(html.contains("<li>poem</li>"));
-    }
-
-    #[test]
-    fn lifecycle_teardown_unsubscribes_signal_hub() -> Result<(), String> {
-        struct SignalLifecycleReport {
-            before_teardown: usize,
-            after_teardown: usize,
-            local_events: usize,
-            external_events: usize,
-        }
-
-        fn produce() -> SignalLifecycleReport {
-            with_live_signals(run_page)
-        }
-
-        fn run_page() -> SignalLifecycleReport {
-            fn bound_island() -> Element {
-                let sig = IslandSignal::named("teardown_sig", 1i32);
-                let val = sig.bind_signal();
-                rsx! { span { "{val}" } }
-            }
-
-            let lifecycle = IslandLifecycle::default();
-            let mut vdom = VirtualDom::new(bound_island);
-            vdom.insert_any_root_context(Box::new(lifecycle.clone()));
-            vdom.rebuild_in_place();
-
-            let local_hits = Arc::new(Mutex::new(0usize));
-            let local_ref = Arc::clone(&local_hits);
-            subscribe_hub_signal("manual_sig", serde_json::json!(0), move |_| {
-                *local_ref.lock().unwrap() += 1;
-            });
-            let ext_hits = Arc::new(Mutex::new(0usize));
-            let ext_ref = Arc::clone(&ext_hits);
-            let ext_id =
-                subscribe_hub_signal_with_id("manual_sig", serde_json::json!(0), move |_| {
-                    *ext_ref.lock().unwrap() += 1;
-                });
-
-            write_hub_signal("manual_sig", &2i32);
-            unsubscribe_hub_signal("manual_sig", ext_id);
-            write_hub_signal_from_external("manual_sig", serde_json::json!(3));
-
-            let count_subscribers = || {
-                with_hub(|hub| {
-                    hub.entries
-                        .get("teardown_sig")
-                        .map_or(0, |e| e.subscribers.len())
-                })
-            };
-            let before_teardown = count_subscribers();
-            lifecycle.teardown();
-            let after_teardown = count_subscribers();
-
-            SignalLifecycleReport {
-                before_teardown,
-                after_teardown,
-                local_events: *local_hits.lock().unwrap(),
-                external_events: *ext_hits.lock().unwrap(),
-            }
-        }
-
-        fn assert_report(
-            SignalLifecycleReport {
-                before_teardown,
-                after_teardown,
-                local_events,
-                external_events,
-            }: SignalLifecycleReport,
-        ) -> Result<(), String> {
-            if before_teardown != 1 {
-                return Err(format!(
-                    "expected 1 subscriber before teardown, got {before_teardown}"
-                ));
-            }
-            if after_teardown != 0 {
-                return Err(format!(
-                    "expected 0 subscribers after teardown, got {after_teardown}"
-                ));
-            }
-            if local_events != 2 {
-                return Err(format!(
-                    "expected 2 local/external events, got {local_events}"
-                ));
-            }
-            if external_events != 1 {
-                return Err(format!(
-                    "expected 1 event before unsubscribe, got {external_events}"
-                ));
-            }
-            Ok(())
-        }
-
-        assert_report(produce())
     }
 
     #[test]

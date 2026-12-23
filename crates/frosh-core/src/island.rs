@@ -60,6 +60,7 @@ pub fn escape_json_for_script(json: &str) -> String {
 mod ssr_support {
     use std::cell::RefCell;
     use std::collections::BTreeMap;
+    use std::collections::btree_map::Entry;
     use std::hash::{BuildHasher, RandomState};
     use std::sync::LazyLock;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -154,7 +155,18 @@ mod ssr_support {
                     let id = id.clone();
                     if let Some(mut value) = fields.remove("initial") {
                         extract_signal_values(&mut value, signals);
-                        signals.entry(id).or_insert(value);
+                        match signals.entry(id) {
+                            Entry::Vacant(entry) => {
+                                entry.insert(value);
+                            }
+                            // Two signals with one name can be given different
+                            // values. The browser hydrates the later island
+                            // with the value its HTML was rendered with.
+                            Entry::Occupied(sent) if *sent.get() != value => {
+                                fields.insert("initial".to_owned(), value);
+                            }
+                            Entry::Occupied(_) => {}
+                        }
                     }
                     return;
                 }
@@ -702,6 +714,50 @@ mod tests {
             if (&islands, &js_islands, &slots) != (&vec![0, 1], &vec![0, 1, 2, 3], &vec![0, 1]) {
                 return Err(format!(
                     "ids repeat across passes: {islands:?} {js_islands:?} {slots:?}"
+                ));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:islands.signal-sync+1/test]
+    #[test]
+    fn an_island_keeps_a_conflicting_initial_value() -> Result<(), String> {
+        struct Report {
+            signals: serde_json::Value,
+            props: Vec<serde_json::Value>,
+        }
+
+        fn island(props: serde_json::Value) -> Element {
+            render_js_island_boundary("Chart", None, None, None, props, String::new(), false)
+        }
+
+        fn produce() -> Report {
+            let [first, second, third] =
+                [1, 2, 1].map(|initial| json!({ "$frosh_signal": "count", "initial": initial }));
+            let page = collect_islands(|| {
+                dioxus_ssr::render_element(
+                    rsx! { {island(first)} {island(second)} {island(third)} },
+                )
+            });
+            let islands = page.state.js_islands.into_iter();
+            Report {
+                signals: json!(page.state.signals),
+                props: islands.map(|island| island.props).collect(),
+            }
+        }
+
+        fn assert_report(Report { signals, props }: Report) -> Result<(), String> {
+            if signals != json!({ "count": 1 }) {
+                return Err(format!("the first value belongs to the page: {signals}"));
+            }
+            let shared = json!({ "$frosh_signal": "count" });
+            let own = json!({ "$frosh_signal": "count", "initial": 2 });
+            if props != [shared.clone(), own, shared] {
+                return Err(format!(
+                    "only the second island has its own value: {props:?}"
                 ));
             }
             Ok(())

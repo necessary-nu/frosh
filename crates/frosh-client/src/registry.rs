@@ -34,17 +34,25 @@ export function sync_ssr_form_values(root) {
 }
 
 export function notify_js_signal_hub(id, value_json) {
-    if (typeof window !== "undefined" && window.__froshSignals && typeof window.__froshSignals.notifyFromWasm === "function") {
-        try {
-            window.__froshSignals.notifyFromWasm(id, JSON.parse(value_json));
-        } catch (_) {}
-    }
+    if (typeof window === "undefined") return;
+    try {
+        const value = JSON.parse(value_json);
+        if (window.__froshSignals) {
+            window.__froshSignals.notifyFromWasm(id, value);
+        } else {
+            // The first JS island may arrive later. Its hub starts from these.
+            (window.__froshSignalValues ??= new Map()).set(id, value);
+        }
+    } catch (_) {}
 }
 
-export function install_wasm_signal_writer(fn_val) {
-    if (typeof window !== "undefined") {
-        window.__froshWasmWriteSignal = fn_val;
-    }
+export function install_wasm_signal_bridge(write, replace) {
+    if (typeof window === "undefined") return;
+    window.__froshWasmWriteSignal = write;
+    window.__froshWasmReplaceSignals = replace;
+    const held = window.__froshHeldSignals;
+    delete window.__froshHeldSignals;
+    for (const state of new Set(held?.values())) replace(state);
 }
 
 export function install_wasm_island_unmounter(fn_val) {
@@ -65,7 +73,7 @@ export function attach_wasm_island_cleanup(el, mount_id) {
 extern "C" {
     fn sync_ssr_form_values(root: &web_sys::Element);
     fn notify_js_signal_hub(id: &str, value_json: &str);
-    fn install_wasm_signal_writer(fn_val: &wasm_bindgen::JsValue);
+    fn install_wasm_signal_bridge(write: &wasm_bindgen::JsValue, replace: &wasm_bindgen::JsValue);
     fn install_wasm_island_unmounter(fn_val: &wasm_bindgen::JsValue);
     fn attach_wasm_island_cleanup(el: &web_sys::Element, mount_id: u32);
 }
@@ -125,9 +133,8 @@ impl IslandRegistry {
             Box::new(move |props_json, root_el| {
                 sync_ssr_form_values(&root_el);
                 let props = decode(props_json).map_err(|e| e.to_string())?;
-                let lifecycle = frosh_core::IslandLifecycle::default();
                 let mut vdom = VirtualDom::new_with_props(component, props);
-                vdom.insert_any_root_context(Box::new(lifecycle.clone()));
+                let lifecycle = frosh_core::IslandLifecycle::hydrate(&mut vdom);
                 let cfg = dioxus_web::Config::new()
                     .rootelement(root_el.clone())
                     .hydrate(true);
@@ -154,10 +161,9 @@ impl IslandRegistry {
             label,
             Box::new(move |props_json| {
                 let props = decode(props_json).map_err(|e| e.to_string())?;
-                let lifecycle = frosh_core::IslandLifecycle::default();
-                let mount_id = store_island_lifecycle(lifecycle.clone());
                 let mut vdom = VirtualDom::new_with_props(component, props);
-                vdom.insert_any_root_context(Box::new(lifecycle));
+                let mount_id =
+                    store_island_lifecycle(frosh_core::IslandLifecycle::hydrate(&mut vdom));
                 vdom.rebuild_in_place();
                 unmount_island_by_id(mount_id);
                 Ok(component_name.clone())
@@ -324,8 +330,14 @@ pub fn install_global_registry(registry: IslandRegistry) {
             frosh_core::signal::write_hub_signal_from_external(&id, val);
         }
     });
-    install_wasm_signal_writer(writer.as_ref());
+    let replacer = Closure::<dyn FnMut(String)>::new(|state_json: String| {
+        if let Ok(state) = parse_frosh_state(&state_json) {
+            frosh_core::signal::replace_signals_from_state(&state);
+        }
+    });
+    install_wasm_signal_bridge(writer.as_ref(), replacer.as_ref());
     writer.forget();
+    replacer.forget();
     let unmounter = Closure::<dyn FnMut(u32)>::new(unmount_island_by_id);
     install_wasm_island_unmounter(unmounter.as_ref());
     unmounter.forget();
@@ -500,6 +512,64 @@ mod tests {
         assert_report(produce())
     }
 
+    // [spec:frosh:req:islands.signal-sync+1/test]
+    #[test]
+    fn islands_first_render_what_their_html_shows() -> Result<(), String> {
+        use std::sync::{Arc, Mutex};
+
+        struct Report {
+            first_renders: Vec<i32>,
+        }
+
+        #[derive(Clone)]
+        struct ReaderProps {
+            shared: IslandSignal<i32>,
+            renders: Arc<Mutex<Vec<i32>>>,
+        }
+
+        fn reader(props: ReaderProps) -> Element {
+            let value = props.shared.bind_signal();
+            props.renders.lock().unwrap().push(value());
+            rsx! { "{value}" }
+        }
+
+        fn produce() -> Report {
+            let renders = Arc::new(Mutex::new(Vec::new()));
+            let renders_ref = Arc::clone(&renders);
+            let mut registry = IslandRegistry::default();
+            registry.register(
+                "Reader",
+                move |shared| {
+                    Ok(ReaderProps {
+                        shared: serde_json::from_value(shared)?,
+                        renders: Arc::clone(&renders_ref),
+                    })
+                },
+                reader,
+            );
+            let state = json!({
+                "islands": [
+                    { "id": 0, "name": "Reader", "props": { "$frosh_signal": "n" } },
+                    { "id": 1, "name": "Reader", "props": { "$frosh_signal": "n", "initial": 2 } },
+                ],
+                "signals": { "n": 1 },
+            });
+            let state = parse_frosh_state(&state.to_string()).unwrap();
+            registry.hydrate_from_state(&state).unwrap();
+            let first_renders = renders.lock().unwrap().clone();
+            Report { first_renders }
+        }
+
+        fn assert_report(Report { first_renders }: Report) -> Result<(), String> {
+            if first_renders != [1, 2] {
+                return Err(format!("expected the server's 1 and 2: {first_renders:?}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
     #[test]
     fn unmount_island_runs_lifecycle_teardown() -> Result<(), String> {
         use std::sync::{Arc, Mutex};
@@ -599,6 +669,47 @@ mod wasm_tests {
 
     fn dummy_island(_props: DummyProps) -> Element {
         rsx! {}
+    }
+
+    #[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
+export function hold_signals(state) {
+    window.__froshHeldSignals = new Map([["held", state]]);
+}
+
+export function replace_signals(state) {
+    window.__froshWasmReplaceSignals(state);
+}
+"#)]
+    extern "C" {
+        fn hold_signals(state: &str);
+        fn replace_signals(state: &str);
+    }
+
+    #[test]
+    fn wasm_bridge_takes_the_page_signals() -> Result<(), String> {
+        struct Report {
+            held: Option<i32>,
+            replaced: Option<i32>,
+        }
+
+        fn produce() -> Report {
+            hold_signals(r#"{"signals":{"held":3}}"#);
+            install_global_registry(IslandRegistry::default());
+            replace_signals(r#"{"signals":{"replaced":4}}"#);
+            Report {
+                held: frosh_core::read_hub_signal("held"),
+                replaced: frosh_core::read_hub_signal("replaced"),
+            }
+        }
+
+        fn assert_report(Report { held, replaced }: Report) -> Result<(), String> {
+            if (held, replaced) != (Some(3), Some(4)) {
+                return Err(format!("a page's signals are lost: {held:?} {replaced:?}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 
     #[test]

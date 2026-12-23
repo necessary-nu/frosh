@@ -50,6 +50,14 @@
 > unmount islands removed by the swap, and MUST NOT leave a JavaScript
 > island mounted whose element a swap removed while it was loading.
 
+> [spec:frosh:req:partials.signal-values]
+> After a client navigation, every signal in the response MUST take the
+> server's value, for Rust and JS islands alike and in islands that stay on
+> the page as well as in new ones. A part of the same page that arrives
+> later, such as a streamed boundary, MUST adopt the live value instead. In
+> both cases a Rust island MUST first render the value its HTML was rendered
+> with.
+
 > [spec:frosh:req:partials.f-partial-and-transitions]
 > Links and forms declaring `f-partial="<url>"` MUST fetch partial
 > content from `<url>` while updating browser history to the element's

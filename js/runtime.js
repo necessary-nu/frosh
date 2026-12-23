@@ -507,6 +507,7 @@ export function applyPartialResponse(doc, html, options = {}, { isFragment = fal
   }
 
   const { state, stateJson } = parsed;
+  ensureSignalHub(options.env).replace(state?.signals || {}, stateJson ?? "{}");
   const bootJs = () => {
     if (!state?.js_islands?.length) return;
     void hydrateJsIslands(bootedContainers, state, options.jsManifest || null, options);
@@ -831,13 +832,32 @@ export function installClientNav(env = globalThis) {
 }
 
 function createSignalHub(env = globalThis) {
-  const values = new Map();
+  // WASM leaves the signals it changed here while no hub exists yet.
+  const values = env.__froshSignalValues ?? new Map();
   const listeners = new Map();
 
   const notifyLocal = (id, value) => {
     const subs = listeners.get(id);
     if (!subs) return;
-    for (const fn of [...subs]) fn(value);
+    for (const fn of [...subs]) {
+      try {
+        fn(value);
+      } catch (err) {
+        // The write may come from a navigation, which has islands left to boot.
+        console.error(err);
+      }
+    }
+  };
+
+  // A page may start WASM long after its first JS island. It takes the page
+  // states held here, which are kept as text because parsing one would round
+  // large integers.
+  const holdForWasm = (ids, stateText) => {
+    const held = (env.__froshHeldSignals ??= new Map());
+    for (const id of ids) {
+      held.delete(id);
+      held.set(id, stateText);
+    }
   };
 
   const hub = {
@@ -857,7 +877,23 @@ function createSignalHub(env = globalThis) {
       notifyLocal(id, value);
       if (typeof env.__froshWasmWriteSignal === "function") {
         env.__froshWasmWriteSignal(id, JSON.stringify(value));
+      } else {
+        holdForWasm([id], JSON.stringify({ signals: { [id]: value } }));
       }
+    },
+    // [spec:frosh:req:partials.signal-values]
+    replace(signals, stateText) {
+      const changed = Object.entries(signals).filter(
+        ([id, value]) => JSON.stringify(values.get(id)) !== JSON.stringify(value),
+      );
+      for (const [id, value] of changed) values.set(id, value);
+      if (typeof env.__froshWasmReplaceSignals === "function") {
+        env.__froshWasmReplaceSignals(stateText);
+      } else {
+        holdForWasm(Object.keys(signals), stateText);
+      }
+      // A listener may write a signal, and WASM must take that as the newer value.
+      for (const [id, value] of changed) notifyLocal(id, value);
     },
     notifyFromWasm(id, value) {
       values.set(id, value);

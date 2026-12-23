@@ -432,7 +432,7 @@ impl_evidence (
         {id frosh:def:app.builder, version 0}
         {id frosh:req:app.method-routing, version 0}
         {id frosh:req:app.middleware-chain, version 0}
-        {id frosh:req:app.redirect-safety, version 0}
+        {id frosh:req:app.redirect-safety, version 1}
     )}
     {id app.composition, covered_rules (
         frosh:req:app.base-path

@@ -632,7 +632,7 @@ impl_evidence (
     ), covered_claims (
         {impl_name main, rule frosh:req:cli.smart-dev-watcher}
     ), rule_versions_seen (
-        {id frosh:req:cli.smart-dev-watcher, version 2}
+        {id frosh:req:cli.smart-dev-watcher, version 3}
     )}
     {id cli.dev-live-reload, covered_rules (
         frosh:req:cli.live-reload

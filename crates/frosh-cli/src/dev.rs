@@ -13,8 +13,8 @@ use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use walkdir::WalkDir;
 
 use crate::build::{
-    BuildConfig, BuildPlan, CommandRunner, CommandSpec, check_out_dir, detect_package_name,
-    package_client, plan_build_commands, sync_generated_routes_module,
+    BuildConfig, BuildPlan, CommandRunner, CommandSpec, check_out_dir, confirm_client,
+    detect_package_name, package_client, plan_build_commands, sync_generated_routes_module,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -270,7 +270,9 @@ impl<'a, P: ServerProcess> DevSession<'a, P> {
         self.runner.run(&self.plan.compile_wasm)?;
 
         let wasm = modified_at(&self.plan.wasm);
-        if wasm.is_none() || wasm != self.packaged_wasm {
+        let is_packaged = wasm.is_some() && wasm == self.packaged_wasm;
+        // The second fails when the output directory has been deleted.
+        if !is_packaged || confirm_client(&self.build).is_err() {
             package_client(&self.build, &self.plan, self.runner)?;
             self.packaged_wasm = wasm;
             return Ok(DevReaction::RebuiltClient);
@@ -889,6 +891,59 @@ mod tests {
         assert_report(produce())
     }
 
+    // [spec:frosh:req:cli.stale-assets-warning/test]
+    #[test]
+    fn restarted_apps_find_their_assets_current() -> Result<(), String> {
+        struct Report {
+            packaged: usize,
+            starts: usize,
+            manifest: SystemTime,
+            island: SystemTime,
+        }
+
+        fn produce() -> Report {
+            let cargo = FakeCargo::new();
+            let mut session = cargo.start();
+            // Cargo has nothing to compile for a file that no module names.
+            let island = cargo.root.join("src/islands/unused.rs");
+            fs::write(&island, "").unwrap();
+            session
+                .handle_changes(std::slice::from_ref(&island))
+                .unwrap();
+            let route = cargo.root.join("src/route.rs");
+            fs::write(&route, "route changed").unwrap();
+            session.handle_changes(&[route]).unwrap();
+            let edited_at = |path: PathBuf| fs::metadata(path).unwrap().modified().unwrap();
+            let report = Report {
+                packaged: cargo.packaged.get(),
+                starts: session.server.starts,
+                manifest: edited_at(cargo.root.join("dist/frosh-assets.json")),
+                island: edited_at(island),
+            };
+            let _ = fs::remove_dir_all(&cargo.root);
+            report
+        }
+
+        fn assert_report(
+            Report {
+                packaged,
+                starts,
+                manifest,
+                island,
+            }: Report,
+        ) -> Result<(), String> {
+            if (packaged, starts) != (1, 2) {
+                return Err(format!("packaged {packaged} times, started {starts} times"));
+            }
+            if manifest < island {
+                return Err("the app would call its current assets out of date".to_owned());
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
     #[test]
     fn dev_and_build_make_the_same_assets() -> Result<(), String> {
         struct Report {
@@ -1055,8 +1110,7 @@ mod tests {
             let routes = cargo.root.join("src/routes");
             let invalid = routes.join("[post-id].rs");
             fs::create_dir_all(&routes).unwrap();
-            fs::write(routes.join("index.rs"), "").unwrap();
-            fs::write(&invalid, "").unwrap();
+            fs::write(&invalid, "pub async fn page() {}").unwrap();
             let mut edit = |path: &Path| {
                 let reaction = session.handle_changes(&[path.to_path_buf()]);
                 reaction.map_err(|err| err.to_string())

@@ -3,6 +3,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::SystemTime;
 
 use frosh_build::{FROSH_EMBEDDED_ASSETS_ENV, JsFrameworkAdapter};
 use frosh_server::{client_runtime_js, content_hash};
@@ -553,6 +554,15 @@ pub(crate) fn package_client(
     let manifest_json = serde_json::to_string_pretty(&manifest).map_err(io::Error::other)?;
     fs::write(config.out_dir.join(MANIFEST_FILE), manifest_json)?;
     Ok(manifest)
+}
+
+/// Renews the date of the manifest. An app that starts takes any island edited
+/// after it for one that has not been built.
+// [spec:frosh:req:cli.stale-assets-warning]
+pub(crate) fn confirm_client(config: &BuildConfig) -> io::Result<()> {
+    let manifest = config.out_dir.join(MANIFEST_FILE);
+    let manifest = fs::File::options().write(true).open(manifest)?;
+    manifest.set_modified(SystemTime::now())
 }
 
 // [spec:frosh:req:cli.dual-target-build]

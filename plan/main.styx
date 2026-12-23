@@ -1243,6 +1243,14 @@ children (
                     main ([spec:frosh:req:islands.js-bridge-packages])
                 }
                 deps (islands.js-server-bridge islands.js-bridge-sandbox-hardening)
+                log (
+                    {
+                        at 2026-12-23T15:54:01.566828Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
 
             {

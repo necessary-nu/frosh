@@ -411,6 +411,13 @@ impl_evidence (
         {id frosh:req:islands.client-head, version 0}
         {id frosh:req:islands.real-hydration, version 0}
     )}
+    {id islands.js-bridge-packages, covered_rules (
+        frosh:req:islands.js-bridge-packages
+    ), covered_claims (
+        {impl_name main, rule frosh:req:islands.js-bridge-packages}
+    ), rule_versions_seen (
+        {id frosh:req:islands.js-bridge-packages, version 0}
+    )}
     {id islands.js-bundle, covered_rules (
         frosh:req:islands.js-bundle
     ), covered_claims (

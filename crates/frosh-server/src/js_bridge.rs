@@ -278,54 +278,57 @@ fn check_sandbox_runtime(
     Ok(resolved)
 }
 
-fn build_worker_command(
-    config: &JsBridgeConfig,
-    runtime: JsRuntime,
-    worker_script: &Path,
-) -> Command {
-    match runtime {
-        JsRuntime::Deno | JsRuntime::Auto => {
-            let mut cmd = Command::new("deno");
-            cmd.arg("run");
-            let mut read_paths = vec![config.cwd.clone(), worker_script.to_path_buf()];
-            read_paths.extend(config.allow_read.iter().cloned());
-            let mut read_list: Vec<String> = Vec::with_capacity(read_paths.len() * 2);
-            for p in &read_paths {
-                let raw = p.to_string_lossy().into_owned();
-                if !read_list.contains(&raw) {
-                    read_list.push(raw);
-                }
-                if let Ok(canon) = fs::canonicalize(p) {
-                    let canon_str = canon.to_string_lossy().into_owned();
-                    if !read_list.contains(&canon_str) {
-                        read_list.push(canon_str);
-                    }
-                }
-            }
-            cmd.arg(format!("--allow-read={}", read_list.join(",")));
-            if !config.allow_net.is_empty() {
-                cmd.arg(format!("--allow-net={}", config.allow_net.join(",")));
-            }
-            if !config.allow_env.is_empty() {
-                cmd.arg(format!("--allow-env={}", config.allow_env.join(",")));
-            }
-            if let Some(cfg) = detect_deno_config(config) {
-                cmd.arg("-c").arg(cfg);
-            }
-            cmd.arg(worker_script);
-            cmd
+fn build_deno_command(config: &JsBridgeConfig, worker_script: &Path) -> Command {
+    let mut cmd = Command::new("deno");
+    cmd.arg("run");
+    let mut read_paths = vec![config.cwd.clone(), worker_script.to_path_buf()];
+    read_paths.extend(config.allow_read.iter().cloned());
+    let mut read_list: Vec<String> = Vec::with_capacity(read_paths.len() * 2);
+    for p in &read_paths {
+        let raw = p.to_string_lossy().into_owned();
+        if !read_list.contains(&raw) {
+            read_list.push(raw);
         }
-        JsRuntime::Bun => {
-            let mut cmd = Command::new("bun");
-            cmd.arg("run").arg(worker_script);
-            cmd
-        }
-        JsRuntime::Node => {
-            let mut cmd = Command::new("node");
-            cmd.arg(worker_script);
-            cmd
+        if let Ok(canon) = fs::canonicalize(p) {
+            let canon_str = canon.to_string_lossy().into_owned();
+            if !read_list.contains(&canon_str) {
+                read_list.push(canon_str);
+            }
         }
     }
+    cmd.arg(format!("--allow-read={}", read_list.join(",")));
+    if !config.allow_net.is_empty() {
+        cmd.arg(format!("--allow-net={}", config.allow_net.join(",")));
+    }
+    if !config.allow_env.is_empty() {
+        cmd.arg(format!("--allow-env={}", config.allow_env.join(",")));
+    }
+    if let Some(cfg) = detect_deno_config(config) {
+        cmd.arg("-c").arg(cfg);
+    }
+    cmd.arg(worker_script);
+    cmd
+}
+
+/// Makes the project's npm packages resolvable from the worker's directory,
+/// which is where Deno looks for the packages the worker itself imports.
+fn link_project_packages(project_dir: &Path, worker_dir: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    use std::os::unix::fs::symlink;
+    #[cfg(windows)]
+    use std::os::windows::fs::symlink_dir as symlink;
+
+    let project_dir = fs::canonicalize(project_dir)?;
+    for name in ["package.json", "node_modules"] {
+        let nearest = project_dir
+            .ancestors()
+            .map(|dir| dir.join(name))
+            .find(|path| path.exists());
+        if let Some(target) = nearest {
+            symlink(target, worker_dir.join(name))?;
+        }
+    }
+    Ok(())
 }
 
 impl JsBridge {
@@ -368,8 +371,28 @@ impl JsBridge {
         fs::create_dir(&dir).map_err(JsBridgeError::Io)?;
         let path = dir.join("worker.mjs");
         fs::write(&path, BRIDGE_WORKER_JS).map_err(JsBridgeError::Io)?;
+        if let Err(err) = link_project_packages(&self.inner.config.cwd, &dir) {
+            tracing::warn!(target: "frosh::js_bridge", "npm packages may not resolve: {err}");
+        }
         *slot = Some(path.clone());
         Ok(path)
+    }
+
+    // [spec:frosh:req:islands.js-bridge-packages]
+    fn worker_command(&self, runtime: JsRuntime) -> Result<Command, JsBridgeError> {
+        // Node and Bun resolve the imports of inline code from the working
+        // directory. Deno's inline mode would run without its sandbox.
+        let (program, inline_flags): (_, &[&str]) = match runtime {
+            JsRuntime::Deno | JsRuntime::Auto => {
+                let script = self.ensure_worker_script()?;
+                return Ok(build_deno_command(&self.inner.config, &script));
+            }
+            JsRuntime::Bun => ("bun", &["-e"]),
+            JsRuntime::Node => ("node", &["--input-type=module", "-e"]),
+        };
+        let mut cmd = Command::new(program);
+        cmd.args(inline_flags).arg(BRIDGE_WORKER_JS);
+        Ok(cmd)
     }
 
     async fn ensure_worker(&self) -> Result<Arc<ActiveWorker>, JsBridgeError> {
@@ -403,8 +426,7 @@ impl JsBridge {
             }
         }
 
-        let script = self.ensure_worker_script()?;
-        let mut cmd = build_worker_command(&self.inner.config, runtime, &script);
+        let mut cmd = self.worker_command(runtime)?;
         cmd.current_dir(&self.inner.config.cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -600,11 +622,12 @@ fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::path::Path;
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     use serde_json::json;
 
-    use super::{JsBridge, JsBridgeConfig, JsBridgeError, JsRenderFramework};
+    use super::{JsBridge, JsBridgeConfig, JsBridgeError, JsRenderFramework, JsRuntime};
 
     // [spec:frosh:req:islands.js-server-bridge/test]
     #[tokio::test]
@@ -682,6 +705,125 @@ export function crash() {
         assert_eq!(recovered, 15);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    // [spec:frosh:req:islands.js-bridge-packages/test]
+    #[tokio::test]
+    async fn js_bridge_resolves_hoisted_project_packages() -> Result<(), String> {
+        struct Report {
+            rendered: Vec<(JsRuntime, Result<String, String>)>,
+            outside_read: Option<Result<String, String>>,
+            packages_survive_drop: bool,
+        }
+
+        fn write_package(root: &Path, name: &str, esm: &str) {
+            let dir = root.join("node_modules").join(name);
+            fs::create_dir_all(&dir).unwrap();
+            let manifest = json!({
+                "name": name,
+                "version": "1.0.0",
+                "exports": { "import": "./esm.mjs", "require": "./cjs.cjs" },
+            });
+            fs::write(dir.join("package.json"), manifest.to_string()).unwrap();
+            fs::write(dir.join("esm.mjs"), esm).unwrap();
+            fs::write(dir.join("cjs.cjs"), "throw new Error('CommonJS copy');").unwrap();
+        }
+
+        async fn produce() -> Report {
+            let unique = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let root = std::env::temp_dir().join(format!("frosh-js-packages-test-{unique}"));
+            let project = root.join("app");
+            fs::create_dir_all(&project).unwrap();
+            write_package(
+                &root,
+                "preact",
+                "export const shared = {}; export const h = (type, props) => ({ type, props });",
+            );
+            write_package(
+                &root,
+                "preact-render-to-string",
+                "import { shared } from 'preact'; export const renderToString = (node) => { \
+                 shared.renderer = 'one copy'; return node.type(node.props); };",
+            );
+            let dependencies = json!({ "preact": "1.0.0", "preact-render-to-string": "1.0.0" });
+            let manifest = json!({ "type": "module", "dependencies": dependencies });
+            fs::write(project.join("package.json"), manifest.to_string()).unwrap();
+            fs::write(
+                project.join("Card.mjs"),
+                "import { shared } from 'preact'; \
+                 export default (props) => `${shared.renderer}:${props.n}`;",
+            )
+            .unwrap();
+            fs::write(root.join("secret.txt"), "secret").unwrap();
+            fs::write(
+                project.join("escape.mjs"),
+                "import { readFileSync } from 'node:fs'; \
+                 export const read = () => readFileSync('../secret.txt', 'utf8');",
+            )
+            .unwrap();
+
+            let mut rendered = Vec::new();
+            let mut outside_read = None;
+            for (runtime, binary) in [
+                (JsRuntime::Deno, "deno"),
+                (JsRuntime::Bun, "bun"),
+                (JsRuntime::Node, "node"),
+            ] {
+                if !super::runtime_binary_exists(binary) {
+                    continue;
+                }
+                let bridge = JsBridge::new(JsBridgeConfig::for_project(&project).runtime(runtime));
+                let html = bridge
+                    .render_island(
+                        "./Card.mjs",
+                        None,
+                        &json!({ "n": 7 }),
+                        JsRenderFramework::Preact,
+                    )
+                    .await;
+                rendered.push((runtime, html.map_err(|err| err.to_string())));
+                if runtime == JsRuntime::Deno {
+                    let read = bridge.call("./escape.mjs", "read", json!([])).await;
+                    outside_read = Some(read.map_err(|err| err.to_string()));
+                }
+            }
+            let packages_survive_drop = root.join("node_modules/preact/esm.mjs").is_file();
+            let _ = fs::remove_dir_all(&root);
+            Report {
+                rendered,
+                outside_read,
+                packages_survive_drop,
+            }
+        }
+
+        fn assert_report(
+            Report {
+                rendered,
+                outside_read,
+                packages_survive_drop,
+            }: Report,
+        ) -> Result<(), String> {
+            if rendered.is_empty() {
+                return Err("no JS runtime on PATH to test with".to_owned());
+            }
+            for (runtime, html) in rendered {
+                if html.as_deref() != Ok("one copy:7") {
+                    return Err(format!("{runtime:?} rendered {html:?}"));
+                }
+            }
+            if let Some(Ok(contents)) = outside_read {
+                return Err(format!("the Deno sandbox let a module read {contents:?}"));
+            }
+            if !packages_survive_drop {
+                return Err("dropping the bridge deleted the project's packages".to_owned());
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
     }
 
     #[test]

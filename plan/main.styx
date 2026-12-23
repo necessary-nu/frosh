@@ -4016,12 +4016,27 @@ children (
                 id cli.init-overwrites
                 title "Never overwrite existing files in frosh init without --force"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-23T17:43:12.738983Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Critical severity: data loss.\ncrates/frosh-cli/src/init.rs refuses only when Cargo.toml exists. In a directory without one it replaces files without asking: reproduced with src/lib.rs and .gitignore, after which a secrets file listed there was no longer ignored. Check every file the scaffold writes before writing any, list the ones that exist, and refuse. With --force, name what is replaced.\nAlso crates/frosh-cli/src/init.rs:93: a relative --frosh-path is copied into the new app's Cargo.toml, where it points somewhere else (`path = \"./crates/frosh\"`), so the app does not build. Make it absolute."
+                    }
+
+                    {
+                        at 2026-12-23T17:43:28.997433Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan worktree)"
+                    }
+
+                    {
+                        at 2026-12-23T17:58:10.381433Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

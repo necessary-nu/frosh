@@ -1,8 +1,12 @@
-use std::fs;
+use std::borrow::Cow;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::scaffold::{GITIGNORE_PATH, ScaffoldWriter};
+
 const DEFAULT_FROSH_GIT: &str = "https://github.com/necessary-nu/frosh";
+const STATE_TYPE: &str = "crate::state::AppState";
+const ROUTES_MODULE_PATH: &str = "src/routes/mod.rs";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InitConfig {
@@ -28,6 +32,9 @@ pub struct InitOutput {
     pub project_dir: PathBuf,
     pub package_name: String,
     pub created_files: Vec<PathBuf>,
+    pub replaced_files: Vec<PathBuf>,
+    /// Lines an existing `.gitignore` lacked.
+    pub gitignore_additions: Vec<String>,
 }
 
 pub fn sanitize_package_name(raw: &str) -> String {
@@ -72,37 +79,32 @@ fn resolve_package_name(config: &InitConfig) -> String {
     sanitize_package_name(&dir_name)
 }
 
-fn write_project_file(
-    root: &Path,
-    rel: &str,
-    contents: &str,
-    created: &mut Vec<PathBuf>,
-) -> io::Result<()> {
-    let dest = root.join(rel);
-    if let Some(parent) = dest.parent() {
-        fs::create_dir_all(parent)?;
+fn resolve_frosh_path(path: &Path) -> io::Result<PathBuf> {
+    let absolute = std::path::absolute(path)?;
+    if !absolute.join("crates/frosh/Cargo.toml").is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("--frosh-path {} is not a frosh checkout", path.display()),
+        ));
     }
-    fs::write(&dest, contents)?;
-    created.push(dest);
-    Ok(())
+    Ok(absolute)
+}
+
+fn path_dependency(checkout: &Path, crate_dir: &str) -> String {
+    let path = checkout
+        .join(crate_dir)
+        .to_string_lossy()
+        .replace('\\', "/");
+    // Every JSON string is a TOML basic string; Rust's `{:?}` escapes are not.
+    format!("{{ path = {} }}", serde_json::Value::String(path))
 }
 
 fn render_cargo_toml(package_name: &str, lib_ident: &str, frosh_path: Option<&Path>) -> String {
     let (frosh_dep, frosh_build_dep) = match frosh_path {
-        Some(base) => {
-            let frosh_crate = base.join("crates/frosh");
-            let build_crate = base.join("crates/frosh-build");
-            (
-                format!(
-                    "{{ path = {:?} }}",
-                    frosh_crate.to_string_lossy().replace('\\', "/")
-                ),
-                format!(
-                    "{{ path = {:?} }}",
-                    build_crate.to_string_lossy().replace('\\', "/")
-                ),
-            )
-        }
+        Some(checkout) => (
+            path_dependency(checkout, "crates/frosh"),
+            path_dependency(checkout, "crates/frosh-build"),
+        ),
         None => (
             format!("{{ git = \"{DEFAULT_FROSH_GIT}\" }}"),
             format!("{{ git = \"{DEFAULT_FROSH_GIT}\" }}"),
@@ -116,7 +118,7 @@ version = "0.1.0"
 edition = "2024"
 
 [package.metadata.frosh]
-state = "crate::state::AppState"
+state = "{STATE_TYPE}"
 
 [lib]
 name = "{lib_ident}"
@@ -525,78 +527,82 @@ async fn main() -> std::io::Result<()> {{
     )
 }
 
-// [spec:frosh:req:cli.init]
+fn scaffold_files(
+    package_name: &str,
+    frosh_path: Option<&Path>,
+) -> Vec<(&'static str, Cow<'static, str>)> {
+    let lib_ident = package_name.replace('-', "_");
+    vec![
+        (
+            "Cargo.toml",
+            render_cargo_toml(package_name, &lib_ident, frosh_path).into(),
+        ),
+        ("build.rs", BUILD_RS.into()),
+        ("assets/styles.scss", STYLES_SCSS.into()),
+        ("static/favicon.svg", FAVICON_SVG.into()),
+        ("src/state.rs", STATE_RS.into()),
+        ("src/islands/mod.rs", ISLANDS_MOD_RS.into()),
+        ("src/islands/counter.rs", COUNTER_ISLAND_RS.into()),
+        ("src/routes/_app.rs", APP_WRAPPER_RS.into()),
+        ("src/routes/_layout.rs", LAYOUT_RS.into()),
+        ("src/routes/_error.rs", ERROR_RS.into()),
+        ("src/routes/index.rs", render_index_rs(package_name).into()),
+        ("src/routes/api/hello.rs", API_HELLO_RS.into()),
+        ("src/app.rs", APP_RS.into()),
+        ("src/lib.rs", LIB_RS.into()),
+        ("src/main.rs", render_main_rs(&lib_ident).into()),
+    ]
+}
+
+fn write_scaffold(
+    root: &Path,
+    files: &[(&'static str, Cow<'static, str>)],
+    writer: &mut ScaffoldWriter,
+) -> io::Result<Vec<String>> {
+    for (rel, contents) in files {
+        writer.write(rel, contents.as_bytes())?;
+    }
+    let routes = frosh_build::scan_routes(root)?;
+    let routes_module = frosh_build::generate_routes_module(&routes, STATE_TYPE)?;
+    writer.write(ROUTES_MODULE_PATH, routes_module.as_bytes())?;
+    writer.merge_gitignore(GITIGNORE)
+}
+
+// [spec:frosh:req:cli.init+1]
 pub fn run_init(config: &InitConfig) -> io::Result<InitOutput> {
     let root = &config.target_dir;
-    if !config.force && root.join("Cargo.toml").exists() {
-        return Err(io::Error::new(
-            io::ErrorKind::AlreadyExists,
-            format!(
-                "refusing to overwrite existing Cargo.toml in {} (pass --force to overwrite)",
-                root.display()
-            ),
-        ));
-    }
-
-    fs::create_dir_all(root)?;
+    let frosh_path = config
+        .frosh_path
+        .as_deref()
+        .map(resolve_frosh_path)
+        .transpose()?;
     let package_name = resolve_package_name(config);
-    let lib_ident = package_name.replace('-', "_");
-    let mut created = Vec::new();
-
-    write_project_file(root, ".gitignore", GITIGNORE, &mut created)?;
-    write_project_file(
-        root,
-        "Cargo.toml",
-        &render_cargo_toml(&package_name, &lib_ident, config.frosh_path.as_deref()),
-        &mut created,
-    )?;
-    write_project_file(root, "build.rs", BUILD_RS, &mut created)?;
-    write_project_file(root, "assets/styles.scss", STYLES_SCSS, &mut created)?;
-    write_project_file(root, "static/favicon.svg", FAVICON_SVG, &mut created)?;
-    write_project_file(root, "src/state.rs", STATE_RS, &mut created)?;
-    write_project_file(root, "src/islands/mod.rs", ISLANDS_MOD_RS, &mut created)?;
-    write_project_file(
-        root,
-        "src/islands/counter.rs",
-        COUNTER_ISLAND_RS,
-        &mut created,
-    )?;
-    write_project_file(root, "src/routes/_app.rs", APP_WRAPPER_RS, &mut created)?;
-    write_project_file(root, "src/routes/_layout.rs", LAYOUT_RS, &mut created)?;
-    write_project_file(root, "src/routes/_error.rs", ERROR_RS, &mut created)?;
-    write_project_file(
-        root,
-        "src/routes/index.rs",
-        &render_index_rs(&package_name),
-        &mut created,
-    )?;
-    write_project_file(root, "src/routes/api/hello.rs", API_HELLO_RS, &mut created)?;
-    write_project_file(root, "src/app.rs", APP_RS, &mut created)?;
-    write_project_file(root, "src/lib.rs", LIB_RS, &mut created)?;
-    write_project_file(
-        root,
-        "src/main.rs",
-        &render_main_rs(&lib_ident),
-        &mut created,
-    )?;
-
-    if let Some(routes_mod) =
-        frosh_build::write_routes_module(root, Some("crate::state::AppState"))?
-    {
-        created.push(routes_mod);
-    }
+    let files = scaffold_files(&package_name, frosh_path.as_deref());
+    let planned = files
+        .iter()
+        .map(|(rel, _)| *rel)
+        .chain([ROUTES_MODULE_PATH, GITIGNORE_PATH])
+        .collect();
+    let mut writer = ScaffoldWriter::plan(root, planned, config.force)?;
+    let gitignore_additions =
+        write_scaffold(root, &files, &mut writer).map_err(|err| writer.interrupted(err))?;
 
     Ok(InitOutput {
         project_dir: root.clone(),
         package_name,
-        created_files: created,
+        created_files: writer.created_files(),
+        replaced_files: writer.replaced_files(),
+        gitignore_additions,
     })
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
     use std::fs;
-    use std::path::PathBuf;
+    #[cfg(unix)]
+    use std::os::unix::fs::symlink;
+    use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::{InitConfig, run_init, sanitize_package_name};
@@ -623,7 +629,7 @@ mod tests {
         assert_eq!(sanitize_package_name("cool_site"), "cool-site");
     }
 
-    // [spec:frosh:req:cli.init/test]
+    // [spec:frosh:req:cli.init+1/test]
     #[test]
     fn init_scaffolds_project_and_guards_overwrite() {
         let dir = temp_dir("my-frosh-app");
@@ -683,13 +689,358 @@ mod tests {
         let mut forced = InitConfig::for_dir(&dir);
         forced.force = true;
         forced.name = Some("custom-demo".to_owned());
-        forced.frosh_path = Some(PathBuf::from("/workspace/frosh"));
+        forced.frosh_path = Some(PathBuf::from("../.."));
         let second = run_init(&forced).expect("forced init succeeds");
         assert_eq!(second.package_name, "custom-demo");
         let updated = fs::read_to_string(dir.join("Cargo.toml")).unwrap();
         assert!(updated.contains("name = \"custom-demo\""));
-        assert!(updated.contains("/workspace/frosh/crates/frosh"));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[derive(Debug, PartialEq, Eq)]
+    enum Entry {
+        Dir,
+        File(Vec<u8>),
+        Link(PathBuf),
+    }
+
+    fn snapshot(dir: &Path) -> BTreeMap<PathBuf, Entry> {
+        let mut entries = BTreeMap::new();
+        let mut pending = vec![dir.to_path_buf()];
+        while let Some(current) = pending.pop() {
+            for item in fs::read_dir(&current).unwrap() {
+                let path = item.unwrap().path();
+                let kind = fs::symlink_metadata(&path).unwrap().file_type();
+                let entry = if kind.is_symlink() {
+                    Entry::Link(fs::read_link(&path).unwrap())
+                } else if kind.is_dir() {
+                    pending.push(path.clone());
+                    Entry::Dir
+                } else {
+                    Entry::File(fs::read(&path).unwrap())
+                };
+                entries.insert(path, entry);
+            }
+        }
+        entries
+    }
+
+    // [spec:frosh:req:cli.init+1/test]
+    #[cfg(unix)]
+    #[test]
+    fn init_refusal_leaves_the_directory_untouched() -> Result<(), String> {
+        struct Report {
+            message: String,
+            untouched: bool,
+        }
+
+        fn produce() -> Report {
+            let dir = temp_dir("occupied");
+            fs::create_dir_all(dir.join("src")).unwrap();
+            fs::create_dir_all(dir.join("build.rs")).unwrap();
+            fs::create_dir_all(dir.join("static")).unwrap();
+            fs::write(dir.join("src/lib.rs"), "// mine\n").unwrap();
+            symlink(dir.join("nowhere"), dir.join("static/favicon.svg")).unwrap();
+            symlink(dir.join("static"), dir.join("assets")).unwrap();
+            let before = snapshot(&dir);
+            let message = match run_init(&InitConfig::for_dir(&dir)) {
+                Ok(_) => "init succeeded".to_owned(),
+                Err(err) => err.to_string(),
+            };
+            let untouched = snapshot(&dir) == before;
+            let _ = fs::remove_dir_all(&dir);
+            Report { message, untouched }
+        }
+
+        fn assert_report(Report { message, untouched }: Report) -> Result<(), String> {
+            if !untouched {
+                return Err(format!("a refused init changed the directory: {message}"));
+            }
+            for part in [
+                "src/lib.rs",
+                "build.rs",
+                "static/favicon.svg",
+                "assets",
+                "--force",
+            ] {
+                if !message.contains(part) {
+                    return Err(format!("the refusal does not mention {part}: {message}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:cli.init+1/test]
+    #[test]
+    fn a_cloned_repository_keeps_its_gitignore() -> Result<(), String> {
+        struct Report {
+            first_run: BTreeMap<PathBuf, Entry>,
+            added: Vec<String>,
+            forced_gitignore: String,
+            forced_added: Vec<String>,
+        }
+
+        fn produce() -> Report {
+            let dir = temp_dir("cloned");
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("README.md"), "# Mine\n").unwrap();
+            fs::write(dir.join("LICENSE"), "MIT\n").unwrap();
+            fs::write(dir.join(".gitignore"), "/target\nsecrets.env").unwrap();
+            let added = run_init(&InitConfig::for_dir(&dir))
+                .unwrap()
+                .gitignore_additions;
+            let mut first_run = snapshot(&dir);
+            first_run.retain(|path, _| path.parent() == Some(&dir));
+            let first_run = first_run
+                .into_iter()
+                .map(|(path, entry)| (path.strip_prefix(&dir).unwrap().to_path_buf(), entry))
+                .collect();
+            let mut forced = InitConfig::for_dir(&dir);
+            forced.force = true;
+            let forced_added = run_init(&forced).unwrap().gitignore_additions;
+            let forced_gitignore = fs::read_to_string(dir.join(".gitignore")).unwrap();
+            let _ = fs::remove_dir_all(&dir);
+            Report {
+                first_run,
+                added,
+                forced_gitignore,
+                forced_added,
+            }
+        }
+
+        fn assert_report(
+            Report {
+                first_run,
+                added,
+                forced_gitignore,
+                forced_added,
+            }: Report,
+        ) -> Result<(), String> {
+            let merged = "/target\nsecrets.env\n/dist\n/static/styles.css\n.DS_Store\n";
+            for (name, contents) in [
+                ("README.md", "# Mine\n"),
+                ("LICENSE", "MIT\n"),
+                (".gitignore", merged),
+            ] {
+                let expected = Entry::File(contents.as_bytes().to_vec());
+                if first_run.get(Path::new(name)) != Some(&expected) {
+                    return Err(format!(
+                        "{name} is now {:?}",
+                        first_run.get(Path::new(name))
+                    ));
+                }
+            }
+            if added != ["/dist", "/static/styles.css", ".DS_Store"] {
+                return Err(format!("reported additions: {added:?}"));
+            }
+            if forced_gitignore != merged || !forced_added.is_empty() {
+                return Err(format!("--force changed .gitignore: {forced_gitignore}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:cli.init+1/test]
+    #[cfg(unix)]
+    #[test]
+    fn forced_init_replaces_only_scaffold_files() -> Result<(), String> {
+        struct Report {
+            replaced: Vec<PathBuf>,
+            changed: Vec<PathBuf>,
+            linked_manifest: String,
+            linked_gitignore: String,
+            gitignore: Entry,
+        }
+
+        fn produce() -> Report {
+            let dir = temp_dir("forced");
+            let outside = temp_dir("forced-outside");
+            fs::create_dir_all(dir.join("src/routes")).unwrap();
+            fs::create_dir_all(&outside).unwrap();
+            fs::write(outside.join("Cargo.toml"), "# shared\n").unwrap();
+            fs::write(outside.join("ignored"), "secrets.env\n").unwrap();
+            symlink(outside.join("Cargo.toml"), dir.join("Cargo.toml")).unwrap();
+            symlink(outside.join("ignored"), dir.join(".gitignore")).unwrap();
+            symlink(dir.join("nowhere"), dir.join("build.rs")).unwrap();
+            fs::write(dir.join("src/routes/mod.rs"), "// by hand\n").unwrap();
+            fs::write(dir.join("src/notes.rs"), "// mine\n").unwrap();
+            fs::write(dir.join("README.md"), "# Mine\n").unwrap();
+            let before = snapshot(&dir);
+
+            let mut cfg = InitConfig::for_dir(&dir);
+            cfg.force = true;
+            let replaced = run_init(&cfg).unwrap().replaced_files;
+            let mut after = snapshot(&dir);
+            let within = |path: &Path| path.strip_prefix(&dir).unwrap().to_path_buf();
+            let report = Report {
+                replaced: replaced.iter().map(|path| within(path)).collect(),
+                changed: before
+                    .iter()
+                    .filter(|(path, entry)| after.get(*path) != Some(entry))
+                    .map(|(path, _)| within(path))
+                    .collect(),
+                linked_manifest: fs::read_to_string(outside.join("Cargo.toml")).unwrap(),
+                linked_gitignore: fs::read_to_string(outside.join("ignored")).unwrap(),
+                gitignore: after.remove(&dir.join(".gitignore")).unwrap(),
+            };
+            let _ = fs::remove_dir_all(&dir);
+            let _ = fs::remove_dir_all(&outside);
+            report
+        }
+
+        fn assert_report(
+            Report {
+                mut replaced,
+                changed,
+                linked_manifest,
+                linked_gitignore,
+                gitignore,
+            }: Report,
+        ) -> Result<(), String> {
+            replaced.sort();
+            let expected = [".gitignore", "Cargo.toml", "build.rs", "src/routes/mod.rs"]
+                .map(PathBuf::from)
+                .to_vec();
+            if replaced != expected || changed != expected {
+                return Err(format!("reported {replaced:?}, changed {changed:?}"));
+            }
+            if linked_manifest != "# shared\n" || linked_gitignore != "secrets.env\n" {
+                return Err(format!(
+                    "wrote through a link: {linked_manifest:?} {linked_gitignore:?}"
+                ));
+            }
+            let merged = b"secrets.env\n/target\n/dist\n/static/styles.css\n.DS_Store\n";
+            if gitignore != Entry::File(merged.to_vec()) {
+                return Err(format!("the linked ignore lines were lost: {gitignore:?}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:cli.init+1/test]
+    #[cfg(unix)]
+    #[test]
+    fn forced_init_never_replaces_directories() -> Result<(), String> {
+        struct Report {
+            message: String,
+            untouched: bool,
+        }
+
+        fn produce() -> Report {
+            let dir = temp_dir("forced-dirs");
+            let outside = temp_dir("forced-dirs-outside");
+            fs::create_dir_all(dir.join("build.rs")).unwrap();
+            fs::create_dir_all(&outside).unwrap();
+            fs::write(dir.join("build.rs/keep"), "mine").unwrap();
+            fs::write(dir.join("Cargo.toml"), "# mine\n").unwrap();
+            symlink(&outside, dir.join("src")).unwrap();
+            let before = (snapshot(&dir), snapshot(&outside));
+            let mut cfg = InitConfig::for_dir(&dir);
+            cfg.force = true;
+            let message = match run_init(&cfg) {
+                Ok(_) => "init succeeded".to_owned(),
+                Err(err) => err.to_string(),
+            };
+            let untouched = (snapshot(&dir), snapshot(&outside)) == before;
+            let _ = fs::remove_dir_all(&dir);
+            let _ = fs::remove_dir_all(&outside);
+            Report { message, untouched }
+        }
+
+        fn assert_report(Report { message, untouched }: Report) -> Result<(), String> {
+            if !untouched {
+                return Err(format!("a refused init changed something: {message}"));
+            }
+            let obstacles = "--force only replaces files:\n  build.rs (a file is needed here)\n  \
+                             src (a directory is needed here)";
+            if !message.contains(obstacles) {
+                return Err(format!("the refusal does not name both: {message}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:cli.init+1/test]
+    #[test]
+    fn an_interrupted_init_lists_what_it_wrote() -> Result<(), String> {
+        struct Report {
+            message: String,
+            written: Vec<bool>,
+        }
+
+        fn produce() -> Report {
+            let dir = temp_dir("interrupted");
+            fs::create_dir_all(dir.join("src/routes")).unwrap();
+            fs::write(dir.join("src/routes/latin1.rs"), [0xe9]).unwrap();
+            let message = match run_init(&InitConfig::for_dir(&dir)) {
+                Ok(_) => "init succeeded".to_owned(),
+                Err(err) => err.to_string(),
+            };
+            let (_, lists) = message.split_once("\nWritten:").unwrap_or_default();
+            let (written, unwritten) = lists.split_once("\nNot written:").unwrap_or_default();
+            let exists = |rel: &str| dir.join(rel.trim()).exists();
+            let written = written
+                .lines()
+                .skip(1)
+                .map(exists)
+                .chain(unwritten.lines().skip(1).map(|rel| !exists(rel)))
+                .collect();
+            let _ = fs::remove_dir_all(&dir);
+            Report { message, written }
+        }
+
+        fn assert_report(Report { message, written }: Report) -> Result<(), String> {
+            if written.len() != 17 || written.contains(&false) {
+                return Err(format!("the lists do not match the directory: {message}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:cli.init+1/test]
+    #[test]
+    fn relative_frosh_path_still_resolves() -> Result<(), String> {
+        struct Report {
+            manifest: String,
+            app: PathBuf,
+        }
+
+        fn produce() -> Report {
+            let app = temp_dir("relative-frosh");
+            let mut cfg = InitConfig::for_dir(&app);
+            cfg.frosh_path = Some(PathBuf::from("../.."));
+            run_init(&cfg).unwrap();
+            let manifest = fs::read_to_string(app.join("Cargo.toml")).unwrap();
+            let _ = fs::remove_dir_all(&app);
+            Report { manifest, app }
+        }
+
+        fn assert_report(Report { manifest, app }: Report) -> Result<(), String> {
+            for dep in ["frosh", "frosh-build"] {
+                let prefix = format!("{dep} = {{ path = \"");
+                let path = manifest
+                    .lines()
+                    .find_map(|line| line.strip_prefix(&prefix)?.strip_suffix("\" }"))
+                    .ok_or_else(|| format!("no path dependency on {dep}: {manifest}"))?;
+                if !app.join(path).join("Cargo.toml").is_file() {
+                    return Err(format!("{dep} is not at {path} as seen from the app"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 }

@@ -195,7 +195,7 @@ pub fn dispatch(command: CliCommand, runner: &dyn CommandRunner) -> io::Result<S
             "frosh — Fresh 2 islands framework CLI\n\nUsage:\n  frosh init [dir] [--name <pkg>] [--force] [--frosh-path <path>]\n  frosh gen [--project-dir <dir>] [--state <type>]\n  frosh build [--release] [--embed] [--project-dir <dir>] [--out-dir <dir>]\n  frosh dev [--project-dir <dir>] [--reload-port <port>] [--poll-ms <ms>]\n"
                 .to_owned(),
         ),
-        // [spec:frosh:req:cli.init]
+        // [spec:frosh:req:cli.init+1]
         CliCommand::Init {
             target_dir,
             name,
@@ -209,13 +209,29 @@ pub fn dispatch(command: CliCommand, runner: &dyn CommandRunner) -> io::Result<S
                 frosh_path,
             };
             let out = run_init(&cfg)?;
-            Ok(format!(
-                "Initialized Frosh project `{}` in {} ({} files)\n\nNext steps:\n  cd {}\n  frosh dev",
+            let mut summary = format!(
+                "Initialized Frosh project `{}` in {} ({} files)\n",
                 out.package_name,
                 out.project_dir.display(),
-                out.created_files.len(),
-                out.project_dir.display(),
-            ))
+                out.created_files.len() + out.replaced_files.len(),
+            );
+            if !out.replaced_files.is_empty() {
+                summary.push_str("\nReplaced:\n");
+                for file in &out.replaced_files {
+                    summary.push_str(&format!("  {}\n", file.display()));
+                }
+            }
+            if !out.gitignore_additions.is_empty() {
+                summary.push_str(&format!(
+                    "\nAdded to .gitignore: {}\n",
+                    out.gitignore_additions.join(" ")
+                ));
+            }
+            summary.push_str(&format!(
+                "\nNext steps:\n  cd {}\n  frosh dev",
+                out.project_dir.display()
+            ));
+            Ok(summary)
         }
         // [spec:frosh:req:routing.generated-module]
         CliCommand::Gen { project_dir, state } => {
@@ -383,5 +399,41 @@ mod tests {
         assert!(generated.contains("pub fn build_fs_router() -> ::frosh::FsRouter<crate::State>"));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // [spec:frosh:req:cli.init+1/test]
+    #[test]
+    fn init_prints_every_file_it_replaced() -> Result<(), String> {
+        struct Report {
+            summary: String,
+            replaced: String,
+        }
+
+        fn produce() -> Report {
+            let dir = std::env::temp_dir().join(format!("frosh-cli-force-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(dir.join("src")).unwrap();
+            std::fs::write(dir.join("src/lib.rs"), "// mine\n").unwrap();
+            std::fs::write(dir.join(".gitignore"), "/dist\n").unwrap();
+            let command =
+                parse_args(["init", &dir.to_string_lossy(), "--force"].map(str::to_owned));
+            let summary = dispatch(command.unwrap(), &NoopRunner).unwrap();
+            let replaced = dir.join("src/lib.rs").display().to_string();
+            let _ = std::fs::remove_dir_all(&dir);
+            Report { summary, replaced }
+        }
+
+        fn assert_report(Report { summary, replaced }: Report) -> Result<(), String> {
+            let expected = format!(
+                "(16 files)\n\nReplaced:\n  {replaced}\n\n\
+                 Added to .gitignore: /target /static/styles.css .DS_Store\n"
+            );
+            if !summary.contains(&expected) {
+                return Err(format!("the summary leaves out a change: {summary}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 }

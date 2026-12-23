@@ -5,6 +5,7 @@ pub mod init;
 pub mod js_bundle;
 mod precompress;
 mod runner;
+mod scaffold;
 
 pub use build::{
     BuildConfig, BuildManifest, BuildOutput, CommandRunner, CommandSpec, ManifestEntry,

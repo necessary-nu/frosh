@@ -33,14 +33,23 @@
 
 ## Project Scaffolding
 
-> [spec:frosh:req:cli.init]
+> [spec:frosh:req:cli.init+1]
 > `frosh init` MUST scaffold a ready-to-develop dual-target Frosh project
 > (`Cargo.toml`, `build.rs`, `src/lib.rs`, `src/main.rs`, `src/app.rs`,
 > `src/state.rs`, starter `src/routes/` with generated `src/routes/mod.rs`,
 > a starter `src/islands/` `#[island]`, `assets/styles.scss`, `static/`,
 > and `.gitignore`) so the user can immediately run `frosh dev`,
-> `frosh build`, or `cargo test`, refusing to overwrite an existing
-> project unless `--force` is specified.
+> `frosh build`, or `cargo test`. It MUST check every path it would write
+> before it writes any: if a file, directory, or symlink (dangling or not)
+> is already at one of them, it MUST change nothing, list them all, and
+> fail. With `--force` it MUST replace the files and symlinks at the paths
+> it writes, name each one, and touch nothing else: it MUST NOT replace a
+> directory or write through a symlink. An existing `.gitignore` MUST NOT
+> count as a conflict: with or without `--force`, it keeps its contents
+> and gains only the lines it lacks. A file that appears after the check
+> MUST NOT be overwritten, and a failure half way MUST report what was and
+> was not written. A relative `--frosh-path` MUST be resolved against the
+> directory `frosh init` was invoked from.
 
 ## Build Script Helper & Target Cfgs
 

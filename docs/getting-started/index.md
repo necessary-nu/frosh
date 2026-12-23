@@ -32,8 +32,12 @@ frosh dev
 
 - `frosh init [dir]` — Target directory (defaults to `.`)
 - `--name <pkg>` — Override the Cargo package name (defaults to sanitized directory name)
-- `--force` — Allow overwriting an existing `Cargo.toml`
+- `--force` — Replace files that are already there (see below)
 - `--frosh-path <path>` — Point `frosh` and `frosh-build` dependencies at a local Frosh checkout
+
+You can run `frosh init .` in a directory that already has files, such as a freshly cloned repository with a `README.md` and `LICENSE`. An existing `.gitignore` keeps its contents and gains only the lines it lacks. If anything else is already at a path the scaffold needs, `frosh init` lists it all and changes nothing.
+
+`--force` replaces exactly those files and prints each one it replaced. It never replaces a directory, and it replaces a symlink itself rather than the file it points to.
 
 You can immediately run `cargo test`, `frosh dev`, or `frosh build --release` in the generated directory.
 

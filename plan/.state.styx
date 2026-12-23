@@ -37,7 +37,7 @@ rule_versions (
     {id frosh:req:cli.embedded-assets-cfg, version 0}
     {id frosh:req:cli.generated-cfgs, version 0}
     {id frosh:req:cli.guard-cargo-build, version 0}
-    {id frosh:req:cli.init, version 0}
+    {id frosh:req:cli.init, version 1}
     {id frosh:req:cli.output-dir, version 0}
     {id frosh:req:cli.single-binary-output, version 0}
     {id frosh:req:cli.smart-dev-watcher, version 1}
@@ -318,6 +318,7 @@ assertions (
     {id cli.dev-island-reload, kind @complete, author "brendan@necessary.nu", at 2026-12-23T16:19:57.752834Z}
     {id cli.dev-os-watcher, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:23:11.109263Z}
     {id cli.dev-workspace-target, kind @complete, author "brendan@necessary.nu", at 2026-12-23T16:16:37.68812Z}
+    {id cli.init-overwrites, kind @complete, author "brendan@necessary.nu", at 2026-12-23T17:58:10.381433Z}
     {id cli.macos-guard-build, kind @complete, author "brendan@necessary.nu", at 2026-12-10T10:56:53.255051Z}
     {id cli.module-size-hygiene, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:15:18.242578Z}
     {id cli.parallel-build-and-bundles, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:23:11.002763Z}

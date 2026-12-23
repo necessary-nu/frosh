@@ -1,4 +1,5 @@
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use dioxus::prelude::*;
@@ -9,6 +10,7 @@ type CleanupFn = Box<dyn FnOnce()>;
 pub struct IslandLifecycle {
     cleanups: Rc<RefCell<Vec<CleanupFn>>>,
     is_hydrating: Rc<Cell<bool>>,
+    held_signals: Rc<RefCell<HashSet<String>>>,
 }
 
 impl IslandLifecycle {
@@ -27,6 +29,10 @@ impl IslandLifecycle {
 
     pub(crate) fn is_hydrating(&self) -> bool {
         self.is_hydrating.get()
+    }
+
+    pub(crate) fn starts_to_hold(&self, signal_id: &str) -> bool {
+        self.held_signals.borrow_mut().insert(signal_id.to_owned())
     }
 
     pub fn on_unmount(&self, f: impl FnOnce() + 'static) {

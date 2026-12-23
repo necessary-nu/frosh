@@ -544,11 +544,22 @@ function toWire(value) {
   return wire ?? "null";
 }
 
+const refIds = (value) => {
+  if (!value || typeof value !== "object") return [];
+  const nested = Object.values(value).flatMap(refIds);
+  return value instanceof SignalRef ? [value.$frosh_signal, ...nested] : nested;
+};
+
+// This and is_unnamed in frosh-core must match the ids that IslandSignal::new makes.
+const UNNAMED_ID_RE = /^sig_(?:[0-9a-f]{16}|c_\d+)$/;
+
 function createSignalHub(env = globalThis) {
   const values = new Map();
   const listeners = new Map();
+  const idsByIsland = new Map();
   // WASM leaves the signals it changed here while no hub exists yet.
   for (const [id, value] of env.__froshSignalValues ?? []) values.set(id, fromWire(value));
+  delete env.__froshSignalValues;
 
   const notifyLocal = (id, value) => {
     const subs = listeners.get(id);
@@ -574,6 +585,29 @@ function createSignalHub(env = globalThis) {
     }
   };
 
+  // No later response can ask for an unnamed signal of this page again, so it
+  // stays only while something on the page can still reach it.
+  // [spec:frosh:req:islands.signal-lifetime]
+  const dropUnusedSignals = (sentIds) => {
+    const used = new Set(sentIds);
+    for (const id of values.keys()) {
+      if (!UNNAMED_ID_RE.test(id) || listeners.get(id)?.size) used.add(id);
+    }
+    for (const [island, ids] of idsByIsland) {
+      if (island.isConnected === false) idsByIsland.delete(island);
+      else ids.forEach((id) => used.add(id));
+    }
+    // The loop also visits the ids that it adds.
+    for (const id of used) refIds(values.get(id)).forEach((nested) => used.add(nested));
+    // Rust islands may still need what is held for them while WASM is loading.
+    const held = env.__froshWasm ? null : env.__froshHeldSignals;
+    for (const signals of [values, listeners, held ?? new Map()]) {
+      for (const id of signals.keys()) {
+        if (UNNAMED_ID_RE.test(id) && !used.has(id)) signals.delete(id);
+      }
+    }
+  };
+
   const hub = {
     seed(signalsObj) {
       if (!signalsObj || typeof signalsObj !== "object") return;
@@ -585,12 +619,13 @@ function createSignalHub(env = globalThis) {
     },
     get: (id) => values.get(id),
     set(id, value) {
+      const wire = toWire(value);
       values.set(id, value);
       notifyLocal(id, value);
       if (typeof env.__froshWasmWriteSignal === "function") {
-        env.__froshWasmWriteSignal(id, toWire(value));
+        env.__froshWasmWriteSignal(id, wire);
       } else {
-        holdForWasm([id], `{"signals":{${JSON.stringify(id)}:${toWire(value)}}}`);
+        holdForWasm([id], `{"signals":{${JSON.stringify(id)}:${wire}}}`);
       }
     },
     // [spec:frosh:req:partials.signal-values]
@@ -601,6 +636,7 @@ function createSignalHub(env = globalThis) {
         values.set(id, fromWire(value));
         changed.push(id);
       }
+      dropUnusedSignals(Object.keys(signals));
       if (typeof env.__froshWasmReplaceSignals === "function") {
         env.__froshWasmReplaceSignals(stateText);
       } else {
@@ -633,7 +669,11 @@ function createSignalHub(env = globalThis) {
         subscribe: hub.subscribe.bind(hub, id),
       };
     },
-    readProps: fromWire,
+    readProps: (island, wire) => {
+      const props = fromWire(wire);
+      idsByIsland.set(island, refIds(props));
+      return props;
+    },
     resolveProps(value) {
       if (Array.isArray(value)) return value.map(hub.resolveProps);
       if (!value || typeof value !== "object") return value;
@@ -770,6 +810,7 @@ export async function hydrateJsIslands(root, state = null, manifest = null, opti
 
 // Answers whether the island is mounted.
 async function mountJsIsland(el, instance, modPromise, hub) {
+  const props = hub.readProps(el, instance.props || {});
   const mod = await modPromise;
   // A swap or a closing slot may have dropped the element in the meantime.
   if (el.isConnected === false) return false;
@@ -788,7 +829,7 @@ async function mountJsIsland(el, instance, modPromise, hub) {
     signal: hub.ref,
     resolveSignals: hub.resolveProps,
   };
-  const cleanup = await entryFn(el, hub.readProps(instance.props || {}), ctx);
+  const cleanup = await entryFn(el, props, ctx);
   // What dropped the element while it was mounting found no cleanup to run.
   if (el.isConnected === false) {
     if (typeof cleanup === "function") cleanup();

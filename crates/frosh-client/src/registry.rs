@@ -1,6 +1,6 @@
 #[cfg(target_arch = "wasm32")]
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 #[cfg(target_arch = "wasm32")]
 use std::rc::Rc;
 
@@ -204,11 +204,16 @@ impl IslandRegistry {
             name,
             Box::new(move |mut props_json, root_el, source| {
                 frosh_core::signal_ref::from_wire(&mut props_json);
+                let mut signal_ids = HashSet::new();
+                frosh_core::signal_ref::collect_signal_ids(&props_json, &mut signal_ids);
                 let props = decode(props_json).map_err(|e| e.to_string())?;
                 sync_ssr_form_values(&root_el);
                 retarget_slot_events(&root_el);
                 let mut vdom = VirtualDom::new_with_props(component, props);
                 let lifecycle = frosh_core::IslandLifecycle::hydrate(&mut vdom);
+                for id in &signal_ids {
+                    frosh_core::hold_signal(id, &lifecycle);
+                }
                 let slots: Rc<dyn SlotHost> = Rc::new(IslandSlots(Rc::clone(source)));
                 vdom.insert_any_root_context(Box::new(slots));
                 let head: Rc<dyn HeadHost> = Rc::new(DocumentHead);
@@ -254,10 +259,15 @@ impl IslandRegistry {
             label,
             Box::new(move |mut props_json| {
                 frosh_core::signal_ref::from_wire(&mut props_json);
+                let mut signal_ids = HashSet::new();
+                frosh_core::signal_ref::collect_signal_ids(&props_json, &mut signal_ids);
                 let props = decode(props_json).map_err(|e| e.to_string())?;
                 let mut vdom = VirtualDom::new_with_props(component, props);
-                let mount_id =
-                    store_island_lifecycle(frosh_core::IslandLifecycle::hydrate(&mut vdom));
+                let lifecycle = frosh_core::IslandLifecycle::hydrate(&mut vdom);
+                for id in &signal_ids {
+                    frosh_core::hold_signal(id, &lifecycle);
+                }
+                let mount_id = store_island_lifecycle(lifecycle);
                 vdom.rebuild_in_place();
                 unmount_island_by_id(mount_id);
                 Ok(component_name.clone())
@@ -591,6 +601,65 @@ mod tests {
             }
             if let Some(value) = left_behind {
                 return Err(format!("the thread kept a signal value: {value}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:islands.signal-lifetime/test]
+    #[test]
+    fn mounted_islands_hold_the_signals_they_got() -> Result<(), String> {
+        use std::sync::{Arc, Mutex};
+
+        struct Report {
+            after_navigation: Vec<i32>,
+        }
+
+        #[derive(Clone)]
+        struct SaverProps {
+            count: IslandSignal<i32>,
+            reads: Arc<Mutex<Vec<i32>>>,
+        }
+
+        fn saver(props: SaverProps) -> Element {
+            frosh_core::write_hub_signal(props.count.id(), &5);
+            frosh_core::replace_signals_from_state(&Default::default());
+            props.reads.lock().unwrap().push(props.count.get());
+            rsx! {}
+        }
+
+        fn produce() -> Report {
+            let reads = Arc::new(Mutex::new(Vec::new()));
+            let reads_ref = Arc::clone(&reads);
+            let mut registry = IslandRegistry::default();
+            registry.register(
+                "Saver",
+                move |props| {
+                    Ok(SaverProps {
+                        count: serde_json::from_value(props["count"].clone())?,
+                        reads: Arc::clone(&reads_ref),
+                    })
+                },
+                saver,
+            );
+            let id = IslandSignal::new(1).id().to_owned();
+            let state = json!({
+                "islands": [
+                    { "id": 0, "name": "Saver", "props": { "count": { "$frosh_signal": id } } }
+                ],
+                "signals": { id: 1 },
+            });
+            let state = parse_frosh_state(&state.to_string()).unwrap();
+            registry.hydrate_from_state(&state).unwrap();
+            let after_navigation = reads.lock().unwrap().clone();
+            Report { after_navigation }
+        }
+
+        fn assert_report(Report { after_navigation }: Report) -> Result<(), String> {
+            if after_navigation != [5] {
+                return Err(format!("the island lost its value: {after_navigation:?}"));
             }
             Ok(())
         }

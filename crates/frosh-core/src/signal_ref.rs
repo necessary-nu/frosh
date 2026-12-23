@@ -5,6 +5,7 @@
 //! an app can put signals and a visitor's data into the same `Value`, so there
 //! a signal has a mark that only this process can make.
 
+use std::collections::HashSet;
 use std::hash::{BuildHasher, RandomState};
 use std::sync::{LazyLock, OnceLock};
 
@@ -120,6 +121,35 @@ pub fn from_wire(value: &mut Value) {
             }
         }
         _ => {}
+    }
+}
+
+pub fn collect_signal_ids(value: &Value, ids: &mut HashSet<String>) {
+    match value {
+        Value::Array(items) => {
+            for item in items {
+                collect_signal_ids(item, ids);
+            }
+        }
+        Value::Object(fields) => {
+            ids.extend(genuine_id(fields).map(ToOwned::to_owned));
+            for field in fields.values() {
+                collect_signal_ids(field, ids);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// This and its copy in js/runtime.js must match the ids that
+/// `IslandSignal::new` makes on the server and in the browser.
+pub(crate) fn is_unnamed(id: &str) -> bool {
+    let Some(name) = id.strip_prefix("sig_") else {
+        return false;
+    };
+    match name.strip_prefix("c_") {
+        Some(count) => !count.is_empty() && count.bytes().all(|byte| byte.is_ascii_digit()),
+        None => name.len() == 16 && name.bytes().all(|byte| byte.is_ascii_hexdigit()),
     }
 }
 

@@ -2231,12 +2231,22 @@ children (
                 id islands.signal-hub-growth
                 title "Drop unnamed signals when their islands are gone"
                 kind @fix
+                implements {
+                    main ([spec:frosh:req:islands.signal-lifetime])
+                }
                 log (
                     {
                         at 2026-12-23T18:29:42.760596Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Low severity. Both hubs keep every unnamed signal a page ever had, so a long client-side session grows with each navigation. Unnamed ids are unique since islands.slot-signal-ids, so an entry without subscribers after a swap can go. Named signals stay."
+                    }
+
+                    {
+                        at 2026-12-23T19:07:14.934437Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
                     }
                 )
             }

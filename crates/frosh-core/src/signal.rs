@@ -1,6 +1,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use dioxus::dioxus_vdom::Runtime;
 use dioxus::prelude::*;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -8,10 +9,17 @@ use serde_json::{Map, Value};
 
 use crate::lifecycle::IslandLifecycle;
 use crate::signal_hub::{
-    has_live_signals, is_in_hub, live_value_after, read_hub_signal, read_rendered_signal,
-    subscribe_hub_signal_with_id, unsubscribe_hub_signal, write_hub_signal, write_hub_signal_value,
+    has_live_signals, hold_signal, is_in_hub, live_value_after, read_hub_signal,
+    read_rendered_signal, subscribe_hub_signal_with_id, unsubscribe_hub_signal, write_hub_signal,
+    write_hub_signal_value,
 };
 use crate::signal_ref::{INITIAL_KEY, SignalRef, genuine_id};
+
+/// There is none in a timer or another callback that runs outside Dioxus.
+fn current_island() -> Option<IslandLifecycle> {
+    Runtime::try_current()?.try_current_scope_id()?;
+    try_consume_context()
+}
 
 // [spec:frosh:def:islands.shared-signal]
 #[derive(Clone, Debug, PartialEq)]
@@ -58,6 +66,9 @@ impl<T: Clone + Serialize + DeserializeOwned + 'static> IslandSignal<T> {
     // [spec:frosh:req:islands.signal-sync+1]
     pub fn set(&self, value: T) {
         write_hub_signal(&self.id, &value);
+        if let Some(island) = current_island() {
+            hold_signal(&self.id, &island);
+        }
     }
 
     // [spec:frosh:req:islands.signal-sync+1]
@@ -69,8 +80,9 @@ impl<T: Clone + Serialize + DeserializeOwned + 'static> IslandSignal<T> {
         // Hydration takes the server's HTML as it is, so the first render has
         // to repeat the server's value. The live one follows as an update.
         let is_hydrating = use_hook(|| {
-            let lifecycle = try_consume_context::<IslandLifecycle>();
-            Rc::new(Cell::new(lifecycle.is_some_and(|l| l.is_hydrating())))
+            Rc::new(Cell::new(
+                current_island().is_some_and(|l| l.is_hydrating()),
+            ))
         });
         let mut sig = use_signal(|| {
             if is_hydrating.get() {
@@ -107,7 +119,8 @@ impl<T: Clone + Serialize + DeserializeOwned + 'static> IslandSignal<T> {
                     }
                 }
             });
-            if let Some(lifecycle) = try_consume_context::<IslandLifecycle>() {
+            if let Some(lifecycle) = current_island() {
+                hold_signal(&id, &lifecycle);
                 let teardown_id = id.clone();
                 lifecycle.on_unmount(move || unsubscribe_hub_signal(&teardown_id, sub_id));
             }
@@ -456,6 +469,79 @@ mod tests {
             }
             if still_bound != ["9", "1"] {
                 return Err(format!("expected 1, then the kept 9: {still_bound:?}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:islands.signal-lifetime/test]
+    #[test]
+    fn a_kept_island_keeps_unbound_signals() -> Result<(), String> {
+        struct Report {
+            closed: String,
+            reopened: String,
+            only_set: i32,
+            after_unmount: [Option<i32>; 2],
+        }
+
+        #[component]
+        fn Panel(shared: IslandSignal<i32>) -> Element {
+            let is_open = IslandSignal::named("is_open", true).bind_signal();
+            rsx! {
+                if is_open() {
+                    Reader { shared }
+                }
+            }
+        }
+
+        fn produce() -> Report {
+            with_live_signals(run_page)
+        }
+
+        fn run_page() -> Report {
+            let [shared, only_set] = [1, 1].map(IslandSignal::new);
+            let props = PanelProps {
+                shared: shared.clone(),
+            };
+            let mut panel = hydrate(VirtualDom::new_with_props(Panel, props));
+            panel.dom.in_scope(ScopeId::APP, || only_set.set(2));
+            write_hub_signal(shared.id(), &5);
+            write_hub_signal("is_open", &false);
+            let closed = panel.settle();
+
+            replace_signals_from_state(&FroshPageState::default());
+            write_hub_signal("is_open", &true);
+            let reopened = panel.settle();
+            let only_set_value = only_set.get();
+
+            panel.lifecycle.teardown();
+            replace_signals_from_state(&FroshPageState::default());
+            Report {
+                closed,
+                reopened,
+                only_set: only_set_value,
+                after_unmount: [&shared, &only_set].map(|signal| read_hub_signal(signal.id())),
+            }
+        }
+
+        fn assert_report(
+            Report {
+                closed,
+                reopened,
+                only_set,
+                after_unmount,
+            }: Report,
+        ) -> Result<(), String> {
+            if closed != "<!---->" && !closed.is_empty() {
+                return Err(format!("the panel did not close: {closed}"));
+            }
+            if (reopened.as_str(), only_set) != ("5", 2) {
+                return Err(format!("the island lost a value: {reopened} {only_set}"));
+            }
+            if after_unmount != [None, None] {
+                return Err(format!("the island is gone: {after_unmount:?}"));
             }
             Ok(())
         }

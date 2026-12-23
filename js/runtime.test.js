@@ -1111,6 +1111,51 @@ function navigationWithSignals(signalsJson) {
   return { doc, html, state };
 }
 
+// [spec:frosh:req:islands.signal-lifetime/test]
+test("navigations drop the unnamed signals of islands that are gone", async () => {
+  const env = {};
+  const unnamed = (number) => `sig_${String(number).padStart(16, "0")}`;
+  const ref = (id) => ({ $frosh_signal: id });
+  const mount = () => {};
+  const showIsland = async (props, signals) => {
+    const island = el("frosh-js-island", { "data-frosh-js-island": "A", "data-frosh-js-id": "0" });
+    const state = { js_islands: [{ id: 0, module: "A", props }], signals };
+    await hydrateJsIslands(el("div", {}, [island]), state, { A: "/a.js" }, {
+      env,
+      importer: async () => ({ mount }),
+    });
+    return island;
+  };
+
+  const [held, listened, nested, wasmMade] = [1, 2, 3, 4].map(unnamed);
+  await showIsland({ held: ref(held) }, { [held]: "held", [listened]: "listened" });
+  const hub = ensureSignalHub(env);
+  const stopListening = hub.subscribe(listened, () => {});
+  hub.set(held, "changed");
+  hub.seed({ [nested]: "nested", tasks: [{ done: ref(nested) }], theme: "dark" });
+  hub.notifyFromWasm("sig_c_7", wasmMade);
+
+  for (let page = 100; page < 150; page += 1) {
+    const signals = { [unnamed(page)]: page };
+    hub.replace(signals, JSON.stringify({ signals }));
+    const island = await showIsland({ page: ref(unnamed(page)) }, signals);
+    assert.equal(hub.get(unnamed(page)), page);
+    island.parentNode.removeChild(island);
+  }
+  hub.replace({}, "{}");
+  assert.equal(hub.get(unnamed(149)), undefined);
+  assert.equal(hub.get("sig_c_7"), undefined);
+  assert.deepEqual([...env.__froshHeldSignals.keys()], [held], "states held for WASM go too");
+  for (const [id, value] of [[held, "changed"], [listened, "listened"], [nested, "nested"]]) {
+    assert.equal(hub.get(id), value, `an island that stayed still has ${value}`);
+  }
+  assert.equal(hub.get("theme"), "dark");
+
+  stopListening();
+  hub.replace({ tasks: [] }, "{}");
+  assert.deepEqual([hub.get(listened), hub.get(nested)], [undefined, undefined]);
+});
+
 // [spec:frosh:req:islands.signal-references/test]
 test("data that looks like a signal stays data in a js island", async () => {
   const writes = [];
@@ -1124,7 +1169,7 @@ test("data that looks like a signal stays data in a js island", async () => {
     real: { $frosh_signal: "count" },
   };
   const state = {
-    js_islands: [{ id: 0, module: "/a.js", props: onTheWire }],
+    js_islands: [{ id: 0, module: "A", props: onTheWire }],
     signals: { count: 1, thread: onTheWire },
   };
   const data = { $frosh_signal: "count", initial: 666 };
@@ -1142,7 +1187,7 @@ test("data that looks like a signal stays data in a js island", async () => {
     }
     ctx.signal("thread").set({ ...ctx.signal("thread").get(), edited: true });
   };
-  await hydrateJsIslands(root, state, null, { env, importer: async () => ({ mount }) });
+  await hydrateJsIslands(root, state, { A: "/a.js" }, { env, importer: async () => ({ mount }) });
   assert.deepEqual(
     writes.map(([id, json]) => [id, JSON.parse(json)]),
     [["thread", { ...onTheWire, edited: true }]],

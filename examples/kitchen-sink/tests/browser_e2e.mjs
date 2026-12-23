@@ -428,6 +428,13 @@ try {
     "signal page hydration",
   );
   assert.equal(await cdp.eval(`document.querySelector('#new-named strong')`), null);
+  await cdp.eval(`window.__unnamedSignals = () => {
+    const { signals } = JSON.parse(document.querySelector("#__FROSH_STATE__").textContent);
+    return Object.keys(signals).filter((id) => id.startsWith("sig_") && __froshSignals.get(id) !== undefined);
+  }`);
+  await click("#new-unnamed button");
+  await waitForText("#new-unnamed button", "Bump (1)", "an unnamed signal of the first page");
+  assert.equal(await cdp.eval(`window.__unnamedSignals().length`), 2);
   await click("#kept-named button");
   await click("#kept-unnamed button");
   await expectTexts(
@@ -447,10 +454,12 @@ try {
   );
   await click("#new-unnamed button");
   await waitForText("#new-unnamed button", "Bump (11)", "an unnamed signal of the new page");
+  assert.equal(await cdp.eval(`window.__unnamedSignals().length`), 0, "the JS hub must not grow");
+  await click("#kept-unnamed button");
   await expectTexts(
     {
       "#kept-named button": "Bump (10)",
-      "#kept-unnamed button": "Bump (101)",
+      "#kept-unnamed button": "Bump (102)",
       "#kept-js button": "JS: 10",
       "#new-named span": "Shared: 10",
       "#new-named strong": "positive",

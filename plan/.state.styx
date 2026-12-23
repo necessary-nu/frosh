@@ -61,6 +61,7 @@ rule_versions (
     {id frosh:req:islands.outermost-nesting, version 0}
     {id frosh:req:islands.real-hydration, version 0}
     {id frosh:req:islands.signal-isolation, version 0}
+    {id frosh:req:islands.signal-lifetime, version 0}
     {id frosh:req:islands.signal-references, version 0}
     {id frosh:req:islands.signal-sync, version 1}
     {id frosh:req:islands.slot-reviver, version 1}
@@ -735,6 +736,13 @@ impl_evidence (
         {impl_name main, rule frosh:req:islands.unserializable-props}
     ), rule_versions_seen (
         {id frosh:req:islands.unserializable-props, version 0}
+    )}
+    {id islands.signal-hub-growth, covered_rules (
+        frosh:req:islands.signal-lifetime
+    ), covered_claims (
+        {impl_name main, rule frosh:req:islands.signal-lifetime}
+    ), rule_versions_seen (
+        {id frosh:req:islands.signal-lifetime, version 0}
     )}
     {id islands.signal-request-isolation, covered_rules (
         frosh:req:islands.signal-isolation

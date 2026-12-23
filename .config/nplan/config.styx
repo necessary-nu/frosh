@@ -33,7 +33,7 @@ platforms (
         files ("js/**")
         checks {
             test {
-                cmd "command -v node >/dev/null || { echo 'the tests in js/ need Node.js, and there is no node on the PATH' >&2; exit 1; }; node --test js/runtime.test.js"
+                cmd "command -v node >/dev/null || { echo 'the tests in js/ need Node.js, and there is no node on the PATH' >&2; exit 1; }; node --test js/*.test.js"
             }
         }
     }

@@ -17,6 +17,7 @@ use crate::fs_routes::{FromParams, MatchedParams};
 use crate::info::ConnectionInfo;
 use crate::layout::{LayoutChain, RouteConfig, RsxLayoutChain};
 use crate::partial_redirects::wants_partial;
+use crate::request_path::RequestedUri;
 use crate::security::{CspNonce, CsrfToken, LazyCspNonce};
 use crate::ssr::{
     ClientBootConfig, PreparedClientBoot, RenderOptions, SuspendedPage, html_response,
@@ -366,7 +367,9 @@ impl<S: Clone + Send + Sync + 'static> Context<S> {
 
     fn page_options(&self, mut options: RenderOptions) -> RenderOptions {
         if options.current_path.is_none() {
-            options.current_path = Some(self.url().path().to_owned());
+            let requested = self.req.extensions().get::<RequestedUri>();
+            let uri = requested.map_or(self.url(), |RequestedUri(uri)| uri);
+            options.current_path = Some(uri.path().to_owned());
         }
         if options.csp_nonce.is_none() {
             options.csp_nonce = self.csp_nonce().map(ToOwned::to_owned);

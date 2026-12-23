@@ -177,10 +177,12 @@ A signal that the response does not carry, such as one an island makes for itsel
 
 ## Active Link Attributes
 
-Frosh automatically marks rendered `<a href="...">` links against the current request URL:
+Frosh automatically marks rendered `<a href="...">` links against the URL the browser asked for, and again after each client navigation:
 
 - **`data-current="true"`** and **`aria-current="page"`** — Exact path match
-- **`data-ancestor="true"`** — Ancestor path match (e.g. `/blog` when viewing `/blog/hello`)
+- **`data-ancestor="true"`** and **`aria-current="true"`** — Ancestor path match (e.g. `/blog` when viewing `/blog/hello`)
+
+What counts is the path a link leads to in the browser, without its query. In an app with a [base path](routing.md#base-path) or mounted on another, that is the full path: at `/app/blog`, `/app/blog` and `?page=2` are marked and `/blog` is not. Links with a scheme or a host are left alone.
 
 This lets you style active navigation links in pure CSS without any client JavaScript:
 

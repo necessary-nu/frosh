@@ -403,12 +403,27 @@ children (
                 id app.active-links-below-prefix
                 title "Mark the current link below a base path or mount"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-23T20:54:12.062794Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Links are compared with the path that the handler sees, without the base path or mount prefix (crates/frosh-server/src/context.rs, active_links.rs), so a full link never gets aria-current there. Found by the dispatch agent."
+                    }
+
+                    {
+                        at 2026-12-23T20:54:14.682883Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan worktree)"
+                    }
+
+                    {
+                        at 2026-12-23T21:04:50.241772Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

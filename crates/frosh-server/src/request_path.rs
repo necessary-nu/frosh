@@ -15,7 +15,7 @@ fn is_unreserved(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || b"-._~".contains(&byte)
 }
 
-fn is_path_byte(byte: u8) -> bool {
+pub(crate) fn is_path_byte(byte: u8) -> bool {
     is_unreserved(byte) || b"/!$&'()*+,;=:@".contains(&byte)
 }
 
@@ -62,6 +62,23 @@ pub(crate) fn normalize_uri(uri: &mut Uri) {
         parts.path_and_query = Some(target);
         if let Ok(normalized) = Uri::from_parts(parts) {
             *uri = normalized;
+        }
+    }
+}
+
+/// What the browser asked for, before any prefix was taken off its path or a
+/// middleware chose another route.
+#[derive(Clone)]
+pub(crate) struct RequestedUri(pub(crate) Uri);
+
+impl RequestedUri {
+    /// Has to come before anything changes the URI of `req`: Poem knows the
+    /// original one of a received request, but not of one that a test made.
+    pub(crate) fn remember(req: &mut Request) {
+        if req.extensions().get::<Self>().is_none() {
+            let original = Some(req.original_uri()).filter(|uri| **uri != Uri::default());
+            let requested = Self(original.unwrap_or(req.uri()).clone());
+            req.extensions_mut().insert(requested);
         }
     }
 }

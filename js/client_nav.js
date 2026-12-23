@@ -24,7 +24,7 @@ function localUrl(raw, env) {
 
 let loadsInFlight = 0;
 
-// [spec:frosh:req:partials.indicator-and-active-links]
+// [spec:frosh:req:partials.indicator-and-active-links+1]
 function countLoad(doc, change) {
   loadsInFlight += change;
   const loading = loadsInFlight > 0;

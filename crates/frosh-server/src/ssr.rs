@@ -69,6 +69,8 @@ impl RenderOptions {
         self
     }
 
+    /// Marks links as if the browser had asked for `path`, which is what they are
+    /// compared with otherwise.
     pub fn current_path(mut self, path: impl Into<String>) -> Self {
         self.current_path = Some(path.into());
         self
@@ -387,6 +389,7 @@ pub fn render_partial_response(
 }
 
 // [spec:frosh:req:partials.layout-regions]
+// [spec:frosh:req:partials.indicator-and-active-links+1]
 pub(crate) fn render_partial_html(
     collected: CollectedRender,
     layouts: &LayoutChain,
@@ -405,8 +408,14 @@ pub(crate) fn render_partial_html(
         *html = rewrite_img_locks_owned(std::mem::take(html), assets);
     }
     let wrapped = layouts.apply(html, &options.route_config);
-    let (wrapped, mut elements) = extract_head_templates(&wrapped);
+    let (mut wrapped, mut elements) = extract_head_templates(&wrapped);
     elements.extend(head);
+    if let Some(path) = &options.current_path {
+        let slot_htmls = slots.iter_mut().map(|slot| &mut slot.html);
+        for html in std::iter::once(&mut wrapped).chain(slot_htmls) {
+            *html = mark_active_links_owned(std::mem::take(html), path);
+        }
+    }
     write_partial_body(wrapped, elements, state, slots)
 }
 

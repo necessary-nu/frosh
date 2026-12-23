@@ -90,7 +90,7 @@ fn first_tag(raw_element: &str) -> Option<Tag<'_>> {
 }
 
 /// Two spellings of one attribute value have to compare equal.
-fn decode_attr(value: &str) -> Cow<'_, str> {
+pub fn decode_attr(value: &str) -> Cow<'_, str> {
     const REFERENCES: [(&str, char); 9] = [
         ("&#34;", '"'),
         ("&#38;", '&'),

@@ -1,0 +1,49 @@
+{
+  "/app/blog/post": {
+    "/app/blog/post": "page",
+    "/app/blog/post/": "page",
+    "/app/blog/post?tab=2#top": "page",
+    "/app/blog": "true",
+    "/app/": "true",
+    "/": "true",
+    " /app/blog ": "true",
+    "/blog/post": null,
+    "/app/blog/po": null,
+    "/app/blog/post/more": null,
+    "post": "page",
+    "./post": "page",
+    "?tab=2": "page",
+    ".": "true",
+    "../blog": "true",
+    "other": null,
+    "/app/other/../blog/post": "page",
+    "/%61pp/blog/post": "page",
+    "#top": null,
+    "": null,
+    " ": null,
+    "https://app.example/app/blog/post": null,
+    "//app.example/app/blog/post": null,
+    "/\\app.example/app/blog/post": null,
+    "MAILTO:/app/blog/post": null,
+    "tel:1": null,
+    "x-app:post": null
+  },
+  "/s%C3%B8k/": {
+    "/søk": "page",
+    "/s%c3%b8k": "page",
+    ".": "page",
+    "/s%C3%B8k/a": null
+  },
+  "/q&a/'x'/[1]|%/a%2Fb": {
+    "/q&a/'x'/[1]|%/a%2fb": "page",
+    "/q&a/'x'/%5B1%5D%7C%25/a%2Fb": "page",
+    "/q&a/'x'": "true",
+    "/q&a/'x'/[1]|%/a/b": null,
+    "/q": null
+  },
+  "/": {
+    "/": "page",
+    "?page=2": "page",
+    "/about": null
+  }
+}

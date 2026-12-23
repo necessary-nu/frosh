@@ -24,7 +24,7 @@ use crate::info::{ConnectionInfo, ProxyTrust};
 use crate::layout::{LayoutChain, RsxLayoutChain};
 use crate::partial_redirects::AskedFor;
 use crate::registered::RouteTable;
-use crate::request_path::{below, normalize_uri};
+use crate::request_path::{RequestedUri, below, normalize_uri};
 use crate::security::{CspNonce, CsrfToken, IpNet, LazyCspNonce, answer_cors_error};
 use crate::ssr::{ClientBootConfig, PreparedClientBoot};
 
@@ -66,6 +66,7 @@ pub(crate) struct RenderExtensionsSnap {
     lazy_csp_nonce: Option<LazyCspNonce>,
     csrf_token: Option<CsrfToken>,
     matched_params: Option<MatchedParams>,
+    requested_uri: Option<RequestedUri>,
     trace: Option<crate::otel::TraceContext>,
 }
 
@@ -80,6 +81,7 @@ impl RenderExtensionsSnap {
             lazy_csp_nonce: ext.get::<LazyCspNonce>().cloned(),
             csrf_token: ext.get::<CsrfToken>().cloned(),
             matched_params: ext.get::<MatchedParams>().cloned(),
+            requested_uri: ext.get::<RequestedUri>().cloned(),
             trace: ext.get::<crate::otel::TraceContext>().cloned(),
         }
     }
@@ -106,6 +108,9 @@ impl RenderExtensionsSnap {
         }
         if let Some(p) = self.matched_params {
             ext.insert(p);
+        }
+        if let Some(uri) = self.requested_uri {
+            ext.insert(uri);
         }
         if let Some(tr) = self.trace {
             ext.insert(tr);
@@ -138,6 +143,7 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for AppEndpoint<S> {
     // [spec:frosh:req:app.base-path+1]
     // [spec:frosh:req:app.trust-proxy+2]
     async fn call(&self, mut req: Request) -> poem::Result<Self::Output> {
+        RequestedUri::remember(&mut req);
         normalize_uri(req.uri_mut());
         if below(req.uri().path(), self.base_path.as_str()).is_none() {
             return Err(poem::error::NotFoundError.into());

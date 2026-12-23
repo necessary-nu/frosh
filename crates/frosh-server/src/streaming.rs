@@ -422,7 +422,8 @@ pub(crate) fn render_streamed_partial_response<F>(
 where
     F: FnOnce(&SuspenseCollector) -> Element,
 {
-    let mut renders = BoundaryRenders::new(assets, options.current_path.as_deref());
+    // The links of the whole response are marked at its end.
+    let mut renders = BoundaryRenders::new(assets, None);
     let shell = with_asset_manifest(assets, || {
         collect_islands(|| render_element(build_shell(&renders.collector)))
     });

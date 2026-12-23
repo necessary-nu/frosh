@@ -22,7 +22,7 @@ function createIndicator() {
   };
 }
 
-// [spec:frosh:req:partials.indicator-and-active-links]
+// [spec:frosh:req:partials.indicator-and-active-links+1]
 export const _froshIndicator = createIndicator();
 
 function closestBoolAttr(el, attr) {
@@ -38,37 +38,41 @@ function closestBoolAttr(el, attr) {
 export const isClientNavEnabled = (el) => closestBoolAttr(el, "f-client-nav");
 export const isViewTransitionEnabled = (el) => closestBoolAttr(el, "f-view-transition");
 
-export function normalizePathname(raw) {
-  let input = String(raw || "");
-  if (input.startsWith("http://") || input.startsWith("https://")) {
-    try {
-      input = new URL(input).pathname;
-    } catch {
-      // fall through to manual parsing
-    }
-  }
-  const withoutQuery = input.split("#")[0].split("?")[0];
-  if (!withoutQuery || withoutQuery === "/") return "/";
-  const trimmed = withoutQuery.replace(/\/+$/, "");
-  return trimmed ? (trimmed.startsWith("/") ? trimmed : `/${trimmed}`) : "/";
+// Two spellings of one path compare equal. `comparable_path` in active_links.rs
+// spells them the same way.
+function comparablePath(pathname) {
+  const spelled = pathname.replace(/%[0-9a-f]{2}|[%[\]^|]/gi, (found) => {
+    const code = found.length > 1 ? parseInt(found.slice(1), 16) : found.charCodeAt(0);
+    const char = String.fromCharCode(code);
+    const escaped = `%${code.toString(16).toUpperCase().padStart(2, "0")}`;
+    return /[\w.~-]/.test(char) ? char : escaped;
+  });
+  return spelled.replace(/\/+$/, "") || "/";
 }
 
-const NON_LOCAL_HREF_RE = /^(?:#|\/\/|\/\\|\\|[a-z][a-z0-9+.-]*:)/i;
-const isLocalHref = (href) => {
-  if (typeof href !== "string") return false;
-  const trimmed = href.trim();
-  return Boolean(trimmed) && !NON_LOCAL_HREF_RE.test(trimmed);
-};
+const NAMES_SITE_OR_PLACE_RE = /^\s*(?:$|#|[/\\]{2}|[a-z][a-z0-9+.-]*:)/i;
 
-// [spec:frosh:req:partials.indicator-and-active-links]
+// The path a link on `page` leads to, or null if it names a site or a place on
+// the page. `link_path` in active_links.rs answers the same.
+function linkPath(href, page) {
+  if (NAMES_SITE_OR_PLACE_RE.test(href)) return null;
+  try {
+    const url = new URL(href, page);
+    return url.origin === page.origin ? comparablePath(url.pathname) : null;
+  } catch {
+    return null;
+  }
+}
+
+// [spec:frosh:req:partials.indicator-and-active-links+1]
 // [spec:frosh:req:partials.ancestor-aria-current]
-export function updateActiveLinks(doc, currentUrlPath) {
-  const current = normalizePathname(currentUrlPath);
+export function updateActiveLinks(doc, pageUrl) {
+  const page = new URL(pageUrl, "http://page.invalid");
+  const current = comparablePath(page.pathname);
   const links = doc.querySelectorAll("a[href]");
   for (const link of links) {
-    const href = link.getAttribute("href");
-    if (!isLocalHref(href)) continue;
-    const target = normalizePathname(href);
+    const target = linkPath(link.getAttribute("href"), page);
+    if (target === null) continue;
     link.removeAttribute("data-current");
     link.removeAttribute("data-ancestor");
     link.removeAttribute("aria-current");

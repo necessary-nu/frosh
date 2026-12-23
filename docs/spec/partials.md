@@ -184,22 +184,17 @@
 > `document.startViewTransition()` when available and fall back to a
 > direct swap otherwise.
 
-> [spec:frosh:req:partials.landing]
-> A client navigation MUST end where the browser's own would. When the
-> server redirects, the address the response came from MUST become the
-> history entry's address. A response that is an error, is not HTML, or
-> holds no `<Partial>` of the current page MUST NOT leave the old page
-> under the new address: a GET is loaded in full, and a POST's response is
-> shown as it is, never sent again. A form MUST be sent in the encoding its
-> `enctype` names, urlencoded by default, and a navigation the user has
-> already replaced with another MUST NOT swap.
-
-> [spec:frosh:req:partials.indicator-and-active-links]
+> [spec:frosh:req:partials.indicator-and-active-links+1]
 > During in-flight partial fetches, the client runtime MUST expose loading
 > state through `_froshIndicator` and `data-frosh-loading` on `<html>`.
-> Both SSR and post-navigation client updates MUST mark links matching
-> the active URL with `data-current`, `data-ancestor`, and
-> `aria-current="page"`.
+> Both SSR, in full pages and in partial responses, and post-navigation
+> client updates MUST mark links matching the active URL with
+> `data-current`, `data-ancestor`, and `aria-current="page"`. The active URL
+> is the one in the address bar, and for SSR the one the browser requested,
+> base path and mount prefixes included. Client and SSR MUST agree on which
+> links match: by the path a browser resolves the link to, however it is
+> escaped, without its query and trailing slash. A link that names a scheme
+> or a host, or only a fragment, MUST NOT be marked.
 
 > [spec:frosh:req:partials.ancestor-aria-current]
 > As in Fresh, both SSR and post-navigation client updates MUST mark a

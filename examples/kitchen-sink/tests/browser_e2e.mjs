@@ -653,6 +653,9 @@ try {
     "the first tab",
   );
   await cdp.eval(`window.__froshNoReload = document.querySelector('nav')`);
+  const currentTabs = () =>
+    cdp.eval(`[...document.querySelectorAll('nav [aria-current="page"]')].map((link) => link.id)`);
+  assert.deepEqual(await currentTabs(), ["tab-one"], "the server must mark the full path");
   for (const [tab, text, title] of [
     ["two", "Second tab", "Tabs"],
     ["one", "First tab", "Tab one"],
@@ -661,6 +664,7 @@ try {
     await waitForText("#tab", text, `tab ${tab}`);
     assert.equal(await cdp.eval(`location.pathname`), `/tabs/${tab}`);
     assert.equal(await cdp.eval(`document.title`), title);
+    assert.deepEqual(await currentTabs(), [`tab-${tab}`]);
   }
   assert.equal(
     await cdp.eval(`window.__froshNoReload === document.querySelector('nav')`),

@@ -756,7 +756,7 @@ test("a js island is not left mounted once its page is gone", async () => {
 
 // [spec:frosh:req:partials.client-nav/test]
 // [spec:frosh:req:partials.f-partial-and-transitions/test]
-// [spec:frosh:req:partials.indicator-and-active-links/test]
+// [spec:frosh:req:partials.indicator-and-active-links+1/test]
 // [spec:frosh:req:partials.ancestor-aria-current/test]
 test("client nav handles opt-out, f-partial, transitions, indicator, and active links", async () => {
   const doc = createMockDoc();
@@ -823,6 +823,23 @@ test("client nav handles opt-out, f-partial, transitions, indicator, and active 
   assert.equal(navLink.getAttribute("data-current"), null);
   assert.equal(parentLink.getAttribute("data-ancestor"), null);
   assert.equal(parentLink.getAttribute("aria-current"), null);
+});
+
+// [spec:frosh:req:partials.indicator-and-active-links+1/test]
+// [spec:frosh:req:partials.ancestor-aria-current/test]
+test("links get the marks they have from the server", () => {
+  const cases = JSON.parse(readFileSync(new URL("./active_links.json", import.meta.url), "utf8"));
+  for (const [path, links] of Object.entries(cases)) {
+    for (const [href, mark] of Object.entries(links)) {
+      const doc = createMockDoc();
+      const link = doc.body.appendChild(el("a", { href }));
+      updateActiveLinks(doc, `https://app.example${path}?q=1#top`);
+      const label = `${JSON.stringify(href)} on ${path}`;
+      assert.equal(link.getAttribute("aria-current"), mark, label);
+      assert.equal(link.getAttribute("data-current"), mark === "page" ? "true" : null, label);
+      assert.equal(link.getAttribute("data-ancestor"), mark === "true" ? "true" : null, label);
+    }
+  }
 });
 
 // A page opting into client navigation on an inner frame rather than <body>.

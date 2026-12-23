@@ -2511,12 +2511,27 @@ children (
                 id islands.one-line-attribute
                 title "Find islands whose attribute is on the fn's line"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-23T20:54:12.226322Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "From reading only: extract_island_components in crates/frosh-build/src/islands.rs misses '#[island] pub fn X' on one line, so that island never hydrates and nothing says so. rustfmt splits the line, but unformatted or macro-written code has it. Parse the file with syn, which frosh-build already uses, instead of scanning lines."
+                    }
+
+                    {
+                        at 2026-12-23T21:05:54.665878Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-23T21:09:37.354804Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

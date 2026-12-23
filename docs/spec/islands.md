@@ -18,11 +18,15 @@
 > only when it renders, so one that cannot be used MUST be logged as an error
 > and replaced by the default.
 
-> [spec:frosh:req:islands.discovery]
+> [spec:frosh:req:islands.discovery+1]
 > `frosh-build` MUST auto-discover island modules under `islands/**` and
 > co-located `routes/**/_islands/**` (supporting both `snake_case` and
 > `PascalCase` filenames and component names) and emit a compiled island
-> registry manifest.
+> registry manifest. It MUST find a function with the `#[island]` attribute
+> however the code is laid out, also in what a macro is given, and MUST NOT
+> take one from a comment, a string or an item under `#[cfg(test)]`. When a
+> file with islands cannot be read as Rust, generation MUST fail, naming the
+> file and the line.
 
 > [spec:frosh:req:islands.colocated-folders]
 > An `_islands` folder below the routes directory, whatever the folders above

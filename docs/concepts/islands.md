@@ -33,6 +33,8 @@ pub async fn page(_ctx: Context<AppState>) -> Element {
 }
 ```
 
+The build finds islands by reading these files, so the name of each must be written out. A macro may contain `#[island] pub fn Counter`, but an island that a macro names (`fn $name`) is not found and stays static HTML. Islands under `#[cfg(test)]` are left out.
+
 ### Islands Beside Their Routes (`_islands/`)
 
 An island that only one part of the site uses can live beside its routes, in a folder called `_islands`. `frosh gen`, `frosh dev` and `frosh build` declare the folder in `routes/mod.rs`, as a module named after the folder around it, and export every island from there:

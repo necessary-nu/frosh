@@ -8,7 +8,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::islands::extract_island_components;
+use crate::islands::islands_in;
 use crate::route_exports::refuse;
 use crate::route_names::{module_ident, route_mod_ident};
 use crate::routes::GENERATED_ROUTES_HEADER;
@@ -123,7 +123,7 @@ pub(crate) fn declare_island_folders(routes_root: &Path) -> io::Result<String> {
     for (folder, name) in island_folders(routes_root)? {
         let mut exports = Vec::new();
         for file in files_with_extension(&folder, "rs")? {
-            for component in extract_island_components(&fs::read_to_string(&file)?) {
+            for component in islands_in(&file)? {
                 let mut path = vec!["self".to_owned(), "_islands".to_owned()];
                 path.extend(module_path(&folder, &file)?);
                 path.push(component);

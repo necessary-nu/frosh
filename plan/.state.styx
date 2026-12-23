@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-23T21:01:02.377742Z
+last_sync_at 2026-12-23T21:09:38.403753Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -56,7 +56,7 @@ rule_versions (
     {id frosh:req:cli.stale-assets-warning, version 0}
     {id frosh:req:islands.client-boot, version 0}
     {id frosh:req:islands.client-head, version 2}
-    {id frosh:req:islands.discovery, version 0}
+    {id frosh:req:islands.discovery, version 1}
     {id frosh:req:islands.js-bridge-isolation, version 0}
     {id frosh:req:islands.js-bridge-packages, version 1}
     {id frosh:req:islands.js-bundle, version 0}
@@ -397,6 +397,7 @@ assertions (
     {id islands.js-shared-chunks, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:12:21.645301Z}
     {id islands.lazy-wasm-client-nav, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:49:47.164243Z}
     {id islands.lint-browser-code, kind @complete, author "brendan@necessary.nu", at 2026-12-23T20:23:16.41153Z}
+    {id islands.one-line-attribute, kind @complete, author "brendan@necessary.nu", at 2026-12-23T21:09:37.354804Z}
     {id islands.propless-macro, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:21:32.462372Z}
     {id islands.signal-and-slot-clones, kind @complete, author "brendan@necessary.nu", at 2026-12-21T19:56:26.795276Z}
     {id islands.signal-sync-roundtrips, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:19:24.914202Z}
@@ -904,7 +905,7 @@ impl_evidence (
     ), rule_versions_seen (
         {id frosh:req:partials.client-nav, version 0}
         {id frosh:req:partials.f-partial-and-transitions, version 0}
-        {id frosh:req:partials.indicator-and-active-links, version 0}
+        {id frosh:req:partials.indicator-and-active-links, version 1}
         {id frosh:req:partials.island-reconciliation, version 2}
         {id frosh:req:partials.swap-modes-and-head, version 3}
     )}

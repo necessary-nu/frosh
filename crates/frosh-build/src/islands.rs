@@ -2,6 +2,10 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use proc_macro2::{Delimiter, LexError, TokenStream, TokenTree};
+use syn::punctuated::Punctuated;
+use syn::{Meta, Token};
+
 use crate::island_folders::{has_generated_routes, island_folders, module_path};
 use crate::route_exports::refuse;
 use crate::routes::routes_root;
@@ -14,43 +18,87 @@ pub struct DiscoveredIsland {
     pub source_file: PathBuf,
 }
 
-pub(crate) fn extract_island_components(source: &str) -> Vec<String> {
-    let mut names = Vec::new();
-    let lines: Vec<&str> = source.lines().collect();
-    let mut i = 0;
-    while i < lines.len() {
-        let trimmed = lines[i].trim();
-        let is_island_attr = trimmed == "#[island]"
-            || trimmed.starts_with("#[island(")
-            || trimmed == "#[frosh::island]"
-            || trimmed.starts_with("#[frosh::island(");
-        if is_island_attr {
-            let mut j = i + 1;
-            while j < lines.len() {
-                let candidate = lines[j].trim();
-                if candidate.is_empty() || candidate.starts_with('#') || candidate.starts_with("//")
-                {
-                    j += 1;
-                    continue;
-                }
-                if let Some(after_fn) = candidate.split("fn ").nth(1) {
-                    let ident: String = after_fn
-                        .chars()
-                        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
-                        .collect();
-                    if !ident.is_empty() {
-                        names.push(ident);
-                    }
-                }
-                break;
-            }
+/// Whether what has this attribute is compiled for tests alone.
+fn is_test_cfg(attribute: &Meta) -> bool {
+    fn needs_test(condition: &Meta) -> bool {
+        match condition {
+            Meta::Path(path) => path.is_ident("test"),
+            Meta::List(list) if list.path.is_ident("all") => list
+                .parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
+                .is_ok_and(|conditions| conditions.iter().any(needs_test)),
+            _ => false,
         }
-        i += 1;
     }
-    names
+    match attribute {
+        Meta::List(list) if list.path.is_ident("cfg") => list
+            .parse_args()
+            .is_ok_and(|condition| needs_test(&condition)),
+        _ => false,
+    }
 }
 
-// [spec:frosh:req:islands.discovery]
+/// Goes through tokens, not items: an island may be in code that a macro takes,
+/// which `syn` does not parse.
+fn collect_islands(tokens: TokenStream, names: &mut Vec<String>) {
+    let is_punct =
+        |token: &TokenTree, char| matches!(token, TokenTree::Punct(p) if p.as_char() == char);
+    let mut is_island = false;
+    let mut is_for_tests = false;
+    let mut tokens = tokens.into_iter().peekable();
+    while let Some(token) = tokens.next() {
+        match token {
+            token if is_punct(&token, '#') => {
+                let is_inner = tokens.next_if(|token| is_punct(token, '!')).is_some();
+                let Some(TokenTree::Group(attribute)) = tokens.peek() else {
+                    continue;
+                };
+                let Ok(attribute) = syn::parse2(attribute.stream()) else {
+                    continue;
+                };
+                if is_inner && is_test_cfg(&attribute) {
+                    return;
+                }
+                is_for_tests |= is_test_cfg(&attribute);
+                let name = attribute.path().segments.last();
+                is_island |= name.is_some_and(|name| name.ident == "island");
+            }
+            TokenTree::Ident(keyword) if is_island && keyword == "fn" => {
+                is_island = false;
+                if let Some(TokenTree::Ident(name)) = tokens.peek()
+                    && !is_for_tests
+                {
+                    names.push(name.to_string());
+                }
+            }
+            TokenTree::Group(group) => {
+                if !is_for_tests {
+                    collect_islands(group.stream(), names);
+                }
+                if group.delimiter() == Delimiter::Brace {
+                    (is_island, is_for_tests) = (false, false);
+                }
+            }
+            token if is_punct(&token, ';') => (is_island, is_for_tests) = (false, false),
+            _ => {}
+        }
+    }
+}
+
+// [spec:frosh:req:islands.discovery+1]
+pub(crate) fn islands_in(file: &Path) -> io::Result<Vec<String>> {
+    let source = fs::read_to_string(file)?;
+    let mut names = Vec::new();
+    if source.contains("island") {
+        let tokens = source.parse().map_err(|err: LexError| {
+            let line = err.span().start().line;
+            refuse(file, &format!("cannot be read at line {line}: {err}"))
+        })?;
+        collect_islands(tokens, &mut names);
+    }
+    Ok(names)
+}
+
+// [spec:frosh:req:islands.discovery+1]
 // [spec:frosh:req:islands.colocated-folders]
 pub fn discover_islands(project_root: &Path) -> io::Result<Vec<DiscoveredIsland>> {
     // Each directory with the directory and the name of the module it lies in.
@@ -76,7 +124,7 @@ pub fn discover_islands(project_root: &Path) -> io::Result<Vec<DiscoveredIsland>
     let mut islands = Vec::new();
     for (dir, module_dir, module) in dirs {
         for file in files_with_extension(&dir, "rs")? {
-            for component in extract_island_components(&fs::read_to_string(&file)?) {
+            for component in islands_in(&file)? {
                 let modules = module_path(&module_dir, &file)?;
                 let modules: Vec<String> = module.iter().cloned().chain(modules).collect();
                 islands.push(DiscoveredIsland {
@@ -108,7 +156,7 @@ pub fn discover_islands(project_root: &Path) -> io::Result<Vec<DiscoveredIsland>
     Ok(islands)
 }
 
-// [spec:frosh:req:islands.discovery]
+// [spec:frosh:req:islands.discovery+1]
 pub fn generate_islands_manifest(islands: &[DiscoveredIsland]) -> String {
     let mut out = String::from(
         "#[derive(Clone, Copy, Debug, PartialEq, Eq)]\npub struct IslandManifestEntry {\n    pub name: &'static str,\n    pub module_path: &'static str,\n}\n\npub const ISLAND_MANIFEST: &[IslandManifestEntry] = &[\n",
@@ -181,7 +229,7 @@ mod tests {
 
     use super::{discover_islands, generate_island_registry, generate_islands_manifest};
 
-    // [spec:frosh:req:islands.discovery/test]
+    // [spec:frosh:req:islands.discovery+1/test]
     // [spec:frosh:req:cli.generated-cfgs/test]
     #[test]
     fn discovers_snake_and_pascal_islands_and_colocated() {
@@ -227,6 +275,119 @@ mod tests {
         assert!(!registry_src.contains("target_arch"));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    // [spec:frosh:req:islands.discovery+1/test]
+    #[test]
+    fn islands_are_found_however_they_are_written() -> Result<(), String> {
+        const SOURCES: [(&str, &[&str]); 20] = [
+            (
+                "#[island]\npub fn Plain() -> Element { rsx! {} }",
+                &["Plain"],
+            ),
+            (
+                "#[island] pub fn Inline() -> Element { rsx! {} }",
+                &["Inline"],
+            ),
+            ("#[island(wrapper = \"span\")] pub fn Tag() {}", &["Tag"]),
+            (
+                "#[frosh::island]pub fn A(){} #[island]pub fn B(){}",
+                &["A", "B"],
+            ),
+            (
+                "# [ ::frosh :: prelude :: island ( ) ]\npub fn Far() {}",
+                &["Far"],
+            ),
+            (
+                "#[island(\n    wrapper = \"li\",\n)]\npub fn Split() {}",
+                &["Split"],
+            ),
+            (
+                "#[island]\n#[allow(non_snake_case)] /* fn No */ /// fn Doc\npub(crate)\nfn\nLate() {}",
+                &["Late"],
+            ),
+            (
+                "#[doc = \"x\"] #[allow(a)] #[island] pub fn Last() {}",
+                &["Last"],
+            ),
+            ("#[island]\npub fn Tællertal() {}", &["Tællertal"]),
+            (
+                "themed! {\n    #[island] pub fn InMacro() {}\n}",
+                &["InMacro"],
+            ),
+            (
+                "#[cfg(not(test))] #[island] pub fn Shipped() {}",
+                &["Shipped"],
+            ),
+            ("// #[island] pub fn Line() {}", &[]),
+            ("/*\n#[island]\npub fn Block() {}\n*/", &[]),
+            (
+                "/// ```\n/// #[island]\n/// pub fn Doc() {}\n/// ```\nfn a() {}",
+                &[],
+            ),
+            ("const S: &str = \"\n#[island]\npub fn Text() {}\n\";", &[]),
+            (
+                "const S: &str = r#\"\n#[island]\npub fn Raw() {}\n\"#;",
+                &[],
+            ),
+            (
+                "#[cfg(test)]\nmod tests {\n    #[island]\n    fn Probe() {}\n}\n#[island] pub fn After() {}",
+                &["After"],
+            ),
+            (
+                "#[island] #[cfg(all(test, browser))] fn Probe() {}\n#[island] pub fn Next() {}",
+                &["Next"],
+            ),
+            ("#![cfg(test)]\n#[island]\npub fn Probe() {}", &[]),
+            (
+                "#[islands] pub fn Many() {}\n#[doc(island)] pub fn Other() {}",
+                &[],
+            ),
+        ];
+
+        struct Report {
+            found: Vec<Vec<String>>,
+            broken: String,
+        }
+
+        fn produce() -> Report {
+            let project = std::env::temp_dir().join(format!("frosh-forms-{}", std::process::id()));
+            fs::create_dir_all(project.join("src/islands")).unwrap();
+            let found = SOURCES.map(|(source, _)| {
+                fs::write(project.join("src/islands/x.rs"), source).unwrap();
+                let islands = discover_islands(&project).unwrap();
+                islands.into_iter().map(|island| island.component).collect()
+            });
+            fs::write(
+                project.join("src/islands/x.rs"),
+                "#[island]\npub fn A() {\n\"",
+            )
+            .unwrap();
+            let broken = discover_islands(&project).unwrap_err().to_string();
+            fs::remove_dir_all(&project).unwrap();
+            Report {
+                found: found.to_vec(),
+                broken,
+            }
+        }
+
+        fn assert_report(Report { found, broken }: Report) -> Result<(), String> {
+            if !broken.contains("x.rs") || !broken.contains("line 3") {
+                return Err(format!("the broken file is not named: {broken}"));
+            }
+            let wrong: Vec<String> = SOURCES
+                .iter()
+                .zip(found)
+                .filter(|((_, expected), found)| found != expected)
+                .map(|((source, expected), found)| format!("{source}\n  {expected:?}: {found:?}"))
+                .collect();
+            match wrong.is_empty() {
+                true => Ok(()),
+                false => Err(wrong.join("\n")),
+            }
+        }
+
+        assert_report(produce())
     }
 
     // [spec:frosh:req:islands.client-boot/test]

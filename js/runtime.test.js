@@ -101,12 +101,9 @@ class MiniNode {
   }
 
   closest(selector) {
-    if (selector === "a[href]") {
-      let cur = this;
-      while (cur) {
-        if (cur.tagName === "A" && cur.getAttribute("href") !== null) return cur;
-        cur = cur.parentElement;
-      }
+    for (let cur = this; cur; cur = cur.parentElement) {
+      if (selector === "a[href]" && cur.tagName === "A" && cur.getAttribute("href") !== null) return cur;
+      if (selector === "[data-frosh-island]" && cur.getAttribute("data-frosh-island") !== null) return cur;
     }
     return null;
   }
@@ -211,7 +208,7 @@ function createMockDoc() {
   };
 }
 
-// [spec:frosh:req:partials.swap-modes-and-head/test]
+// [spec:frosh:req:partials.swap-modes-and-head+1/test]
 // [spec:frosh:req:partials.island-reconciliation+1/test]
 test("partial swaps handle replace/append/prepend, head delta, and keyed islands", () => {
   const doc = createMockDoc();
@@ -865,6 +862,89 @@ test("hydrateJsIslands fetches unique modules concurrently and batches wasm boot
   } finally {
     if (prevHydrate === undefined) delete globalThis.__froshHydrateRoot;
     else globalThis.__froshHydrateRoot = prevHydrate;
+  }
+});
+
+// The WASM module as boot.rs starts it: once loaded it hydrates the document
+// with the state of the page load, and only then can a swap hydrate its nodes.
+function installLoadingWasm(doc, pageState) {
+  const hydrated = [];
+  const hydrate = (root, state) => {
+    for (const island of [root, ...root.querySelectorAll("[data-frosh-island]")]) {
+      const id = island.getAttribute("data-frosh-id");
+      if (id === null || island.getAttribute("data-frosh-hydrated") === "1") continue;
+      const instance = state.islands.find((item) => String(item.id) === id);
+      if (!instance) continue;
+      island.setAttribute("data-frosh-hydrated", "1");
+      hydrated.push(`${island.getAttribute("data-frosh-island")}=${instance.props.initial}`);
+    }
+  };
+  let finish;
+  const loaded = new Promise((resolve) => {
+    finish = resolve;
+  });
+  const start = async () => {
+    await loaded;
+    globalThis.__froshHydrateRoot = (root, json) => hydrate(root, JSON.parse(json));
+    hydrate(doc.body, pageState);
+  };
+  return { hydrated, start, finish };
+}
+
+function swapPage(initial, slotted = "") {
+  const state = {
+    islands: [{ id: 0, name: "Counter", props: { initial } }],
+    js_islands: slotted ? [{ id: 0, module: "/probe.js", props: {} }] : [],
+  };
+  return (
+    `<!--frosh-partial:main:replace--><frosh-island data-frosh-island="Counter" data-frosh-id="0">${slotted}</frosh-island>` +
+    `<!--/frosh-partial--><script id="__FROSH_STATE__" type="application/json">${JSON.stringify(state)}</script>`
+  );
+}
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+async function swapBeforeWasmLoads(global) {
+  const doc = createMockDoc();
+  doc.body.appendChild(el("frosh-island", { "data-frosh-island": "Layout", "data-frosh-id": "0" }));
+  doc.body.appendChild(comment("frosh-partial:main:replace"));
+  doc.body.appendChild(comment("/frosh-partial"));
+  const wasm = installLoadingWasm(doc, { islands: [{ id: 0, name: "Layout", props: { initial: 1 } }] });
+  const mounted = [];
+  const options = {
+    env: {},
+    importer: async () => ({ mount: (node) => mounted.push(node.getAttribute("data-frosh-js-id")) }),
+    parseFragment: (parent, html) => {
+      const nodes = parseMiniFragment(parent, html.replace("SLOTTED", ""));
+      if (html.includes("SLOTTED")) {
+        nodes[0].appendChild(el("frosh-js-island", { "data-frosh-js-island": "/probe.js", "data-frosh-js-id": "0" }));
+      }
+      return nodes;
+    },
+  };
+  globalThis[global] = global === "__froshWasm" ? wasm.start() : wasm.start;
+  try {
+    applyPartialResponse(doc, swapPage(42), options);
+    applyPartialResponse(doc, swapPage(77, "SLOTTED"), options);
+    await settle();
+    assert.deepEqual(wasm.hydrated, []);
+    assert.deepEqual(mounted, [], "a js island in a slot waits for the island around it");
+    wasm.finish();
+    await settle();
+    applyPartialResponse(doc, swapPage(78), options);
+  } finally {
+    delete globalThis[global];
+    delete globalThis.__froshHydrateRoot;
+  }
+  return { hydrated: wasm.hydrated, mounted };
+}
+
+// [spec:frosh:req:partials.swap-modes-and-head+1/test]
+test("islands swapped in before wasm loads keep their own state", async () => {
+  for (const global of ["__froshWasm", "__froshLoadWasm"]) {
+    const { hydrated, mounted } = await swapBeforeWasmLoads(global);
+    assert.deepEqual(hydrated, ["Layout=1", "Counter=77", "Counter=78"], global);
+    assert.deepEqual(mounted, ["0"], global);
   }
 });
 

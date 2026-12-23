@@ -381,13 +381,19 @@ impl ClientBootConfig {
         ))
     }
 
+    /// Lets the runtime start the WASM module once a swap brings in an island.
+    /// Neither script may set `__froshHydrateRoot` ahead of the document's own
+    /// hydration: while it is missing, the runtime withholds the islands it
+    /// swaps in, which that hydration would pair with the wrong state.
+    // [spec:frosh:req:partials.swap-modes-and-head+1]
     fn lazy_wasm_start(&self) -> Option<String> {
         let wasm_js = encode_js_string(self.wasm_js.as_deref()?);
         let init_arg = self.wasm_init_arg();
         Some(format!(
-            "window.__froshHydrateRoot=async(r,s)=>{{const m=await import({wasm_js});\
+            "window.__froshLoadWasm=async()=>{{const m=await import({wasm_js});\
              await(window.__froshWasm??=m.default({init_arg}).then(()=>{{\
-             m.frosh_hydrate_document();}}));return m.frosh_hydrate_root(r,s);}};"
+             window.__froshHydrateRoot=(r,s)=>m.frosh_hydrate_root(r,s);\
+             m.frosh_hydrate_document();}}));}};"
         ))
     }
 
@@ -505,6 +511,43 @@ mod tests {
                     || !script.contains("await(window.__froshWasm??=")
                 {
                     return Err(format!("the script may start a second instance: {script}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:partials.swap-modes-and-head+1/test]
+    #[test]
+    fn swaps_hydrate_only_after_the_document() -> Result<(), String> {
+        struct Report {
+            eager: String,
+            lazy: String,
+        }
+
+        fn produce() -> Report {
+            let mut manifest = AssetManifest::default();
+            manifest.insert("/_frosh/app.js", "js1");
+            let config = ClientBootConfig::from_manifest(&manifest).unwrap();
+            Report {
+                eager: config.render_boot_script(true, true, None).unwrap(),
+                lazy: config.render_boot_script(false, true, None).unwrap(),
+            }
+        }
+
+        fn assert_report(Report { eager, lazy }: Report) -> Result<(), String> {
+            if !lazy.contains("window.__froshLoadWasm=async()=>") {
+                return Err(format!("the runtime cannot start the module: {lazy}"));
+            }
+            for script in [eager, lazy] {
+                let (before, after) = script
+                    .split_once("window.__froshHydrateRoot=")
+                    .ok_or_else(|| format!("a swap cannot hydrate: {script}"))?;
+                if !before.ends_with(".then(()=>{") || !after.contains("frosh_hydrate_document();")
+                {
+                    return Err(format!("a swap may hydrate before the document: {script}"));
                 }
             }
             Ok(())

@@ -202,13 +202,15 @@ pub fn build_kitchen_sink_app(
             })
         })
         .get("/swap", |ctx| async move {
-            let page = ctx.query_param("page").unwrap_or_else(|| "1".to_owned());
+            let page = ctx.query_param("page").and_then(|n| n.parse().ok());
+            let page: i32 = page.unwrap_or(1);
             ctx.render(rsx! {
                 nav { "f-client-nav": "true",
                     a { id: "swap-2", href: "/swap?page=2", "Page 2" }
                 }
                 Partial { name: "swap",
                     p { id: "swap-page", "page {page}" }
+                    Counter { initial: page * 100, frosh_key: "page-{page}" }
                     Counter { initial: 5, frosh_key: "kept".to_owned() }
                     SlotShell {
                         heading: "Kept".to_owned(),
@@ -216,7 +218,7 @@ pub fn build_kitchen_sink_app(
                         body: Slot::from_element(rsx! { Counter { initial: 11 } }),
                     }
                     JsIsland { module: "/probe-island.js", island_key: "kept-probe".to_owned() }
-                    if page == "1" {
+                    if page == 1 {
                         Counter { initial: 1, frosh_key: "panel".to_owned() }
                     } else {
                         SignalTrigger {
@@ -323,6 +325,11 @@ mod tests {
                 let attr = format!("data-frosh-key=\"{key}\"");
                 if !first.contains(&attr) || !second.contains(&attr) {
                     return Err(format!("both pages need {key}: {first} {second}"));
+                }
+            }
+            for (html, initial) in [(&first, 100), (&second, 200)] {
+                if !html.contains(&format!(r#""props":{{"initial":{initial}}}"#)) {
+                    return Err(format!("each page needs its own counter: {html}"));
                 }
             }
             if first.contains("SignalTrigger") || !second.contains("SignalTrigger") {

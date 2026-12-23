@@ -121,7 +121,7 @@ export function computeHeadKey(el) {
   return null;
 }
 
-// [spec:frosh:req:partials.swap-modes-and-head]
+// [spec:frosh:req:partials.swap-modes-and-head+1]
 export function parsePartialResponse(html) {
   let headDelta = "";
   let stateJson = null;
@@ -362,8 +362,8 @@ function containsWasmIsland(node) {
 }
 
 function defaultBootWasmIslands(nodes, state) {
-  if (!Array.isArray(state.islands) || state.islands.length === 0) return;
-  const targets = nodes.filter(containsWasmIsland);
+  if (typeof globalThis.__froshHydrateRoot !== "function") return;
+  const targets = nodes.filter((node) => node.isConnected && containsWasmIsland(node));
   if (targets.length === 0) return;
 
   const byParent = new Map();
@@ -386,7 +386,70 @@ function defaultBootWasmIslands(nodes, state) {
   }
 }
 
-// [spec:frosh:req:partials.swap-modes-and-head]
+// Every response numbers its islands from 0, and the first hydration pairs all
+// islands in the document with the state of the page load. An island swapped
+// in before that goes without its id until then. So does a JS island in its
+// slot, which hydration replaces with a copy from the slot's template.
+function withholdIslandIds(nodes) {
+  const withheld = [];
+  for (const island of collectIslands(nodes)) {
+    const isWasm = island.getAttribute("data-frosh-island") !== null;
+    if (!isWasm && !island.parentElement?.closest("[data-frosh-island]")) continue;
+    const attr = isWasm ? "data-frosh-id" : "data-frosh-js-id";
+    const id = island.getAttribute(attr);
+    if (id === null) continue;
+    withheld.push([island, attr, id]);
+    island.removeAttribute(attr);
+  }
+  return () => {
+    for (const [island, attr, id] of withheld) island.setAttribute(attr, id);
+  };
+}
+
+function awaitsWasm() {
+  return (
+    typeof globalThis.__froshHydrateRoot !== "function" &&
+    Boolean(globalThis.__froshWasm || globalThis.__froshLoadWasm)
+  );
+}
+
+let lastDeferredBoot = Promise.resolve();
+
+function bootOnceWasmLoads(boot) {
+  const loading = globalThis.__froshWasm ?? globalThis.__froshLoadWasm();
+  lastDeferredBoot = lastDeferredBoot
+    .catch(() => {})
+    .then(() => loading)
+    .finally(boot);
+}
+
+function replaceSlotTemplates(doc, html, parseFragment) {
+  const slotMatches = html.match(/<template data-frosh-slot="\d+">[\s\S]*?<\/template>/g);
+  if (!slotMatches || !doc.body) return;
+  const existingSlots = new Map();
+  for (const existing of doc.body.children) {
+    if (existing.tagName?.toLowerCase() === "template") {
+      const id = existing.getAttribute("data-frosh-slot");
+      if (id !== null) existingSlots.set(id, existing);
+    }
+  }
+  for (const tplHtml of slotMatches) {
+    const nodes = parseFragment(doc, tplHtml);
+    for (const n of nodes) {
+      const slotId = n.nodeType === 1 ? n.getAttribute("data-frosh-slot") : null;
+      if (slotId !== null) {
+        const prev = existingSlots.get(slotId);
+        if (prev && prev.parentNode === doc.body) {
+          doc.body.removeChild(prev);
+        }
+        existingSlots.set(slotId, n);
+      }
+      doc.body.appendChild(n);
+    }
+  }
+}
+
+// [spec:frosh:req:partials.swap-modes-and-head+1]
 export function applyPartialResponse(doc, html, options = {}) {
   const parseFragment = options.parseFragment || defaultParseFragment;
   const parsed = parsePartialResponse(html);
@@ -429,44 +492,29 @@ export function applyPartialResponse(doc, html, options = {}) {
     }
   }
 
-  const slotMatches = html.match(/<template data-frosh-slot="\d+">[\s\S]*?<\/template>/g);
-  if (slotMatches && doc.body) {
-    const existingSlots = new Map();
-    for (const existing of doc.body.children) {
-      if (existing.tagName?.toLowerCase() === "template") {
-        const id = existing.getAttribute("data-frosh-slot");
-        if (id !== null) existingSlots.set(id, existing);
-      }
-    }
-    for (const tplHtml of slotMatches) {
-      const nodes = parseFragment(doc, tplHtml);
-      for (const n of nodes) {
-        const slotId = n.nodeType === 1 ? n.getAttribute("data-frosh-slot") : null;
-        if (slotId !== null) {
-          const prev = existingSlots.get(slotId);
-          if (prev && prev.parentNode === doc.body) {
-            doc.body.removeChild(prev);
-          }
-          existingSlots.set(slotId, n);
-        }
-        doc.body.appendChild(n);
-      }
-    }
-  }
+  const { state } = parsed;
+  const bootJs = () => {
+    if (!state?.js_islands?.length) return;
+    void hydrateJsIslands(bootedContainers, state, options.jsManifest || null, options);
+  };
+  const bootWasm = () => {
+    replaceSlotTemplates(doc, html, parseFragment);
+    if (!state?.islands?.length) return;
+    (options.bootIslands || defaultBootWasmIslands)(bootedContainers, state);
+    // Hydration fills slots in microtasks of its own, one per level of nesting.
+    setTimeout(bootJs, 0);
+  };
 
-  const bootIslands =
-    typeof options.bootIslands === "function"
-      ? options.bootIslands
-      : typeof globalThis.__froshHydrateRoot === "function"
-        ? defaultBootWasmIslands
-        : null;
-
-  if (bootIslands && parsed.state) {
-    bootIslands(bootedContainers, parsed.state);
+  if (state?.islands?.length && !options.bootIslands && awaitsWasm()) {
+    const restoreIds = withholdIslandIds(bootedContainers);
+    bootOnceWasmLoads(() => {
+      restoreIds();
+      bootWasm();
+    });
+  } else {
+    bootWasm();
   }
-  if (parsed.state && Array.isArray(parsed.state.js_islands) && parsed.state.js_islands.length > 0) {
-    void hydrateJsIslands(bootedContainers, parsed.state, options.jsManifest || null, options);
-  }
+  bootJs();
   return parsed;
 }
 

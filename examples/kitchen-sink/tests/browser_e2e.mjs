@@ -301,7 +301,7 @@ try {
   // 9. A swap keeps keyed islands, their slots included, and replaces the rest
   await cdp.send("Page.navigate", { url: `${BASE_URL}/swap?page=1` });
   await cdp.waitFor(
-    `document.querySelectorAll('[data-frosh-hydrated="1"]').length === 4 && window.__liveProbes === 1`,
+    `document.querySelectorAll('[data-frosh-hydrated="1"]').length === 5 && window.__liveProbes === 1`,
     "swap page hydration",
   );
   const kept = '[data-frosh-key="kept"] button';
@@ -319,6 +319,33 @@ try {
   assert.equal(await buttonText('[data-frosh-key="panel"] button'), "Bump (20)", "a key belongs to a component");
   assert.equal(await cdp.eval(`document.querySelector('[data-frosh-key="kept-probe"]').textContent`), "probe 1");
   assert.equal(await cdp.eval(`window.__liveProbes`), 1);
+
+  // 10. Islands swapped in before the WASM module loads hydrate with their own state
+  let heldRequests = [];
+  const resume = (requestId) => cdp.send("Fetch.continueRequest", { requestId });
+  cdp.on("Fetch.requestPaused", ({ requestId }) => {
+    if (heldRequests) heldRequests.push(requestId);
+    else void resume(requestId);
+  });
+  await cdp.send("Fetch.enable", { patterns: [{ urlPattern: "*_bg*.wasm*" }] });
+  await cdp.send("Page.navigate", { url: `${BASE_URL}/swap?page=1` });
+  await cdp.waitFor(`location.search === "?page=1" && window.__froshWasm !== undefined`, "a boot waiting for WASM");
+  await click("#swap-2");
+  await waitForText("#swap-page", "page 2", "swap before WASM");
+  assert.equal(await cdp.eval(`document.querySelector('[data-frosh-hydrated]')`), null);
+  const released = heldRequests;
+  heldRequests = null;
+  await Promise.all(released.map(resume));
+  await cdp.waitFor(
+    `document.querySelectorAll('[data-frosh-hydrated="1"]').length === 5`,
+    "hydration of the page swapped in before WASM",
+    15000,
+  );
+  await click('[data-frosh-key="page-2"] button');
+  await waitForText('[data-frosh-key="page-2"] button', "Count: 201", "an island swapped in before WASM");
+  await click('[data-frosh-key="panel"] button');
+  await waitForText('[data-frosh-key="panel"] button', "Bump (21)", "another component under the same id");
+  await cdp.send("Fetch.disable");
 
   assert.deepEqual(errors, [], `Browser reported errors:\n${errors.join("\n")}`);
   console.log("ALL HEADLESS CHROME E2E CHECKS PASSED!");

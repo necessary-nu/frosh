@@ -79,6 +79,8 @@ A streamed page gets the same `_app.rs`, `_layout.rs`, partials and asset handli
 - Client navigation (`f-client-nav`) to a streamed page waits for every boundary, then swaps in the finished content.
 - A boundary whose future panics keeps its fallback, so write a fallback that also makes sense as a final state.
 
+Await data in the handler or in the boundary's future, not in a component. The server does not wait for a component that suspends, such as one that calls `use_resource(...).suspend()?`, so a page or a shell with one fails with a `500` error, and a boundary with one keeps its fallback. Inside an island a component may suspend: the server sends its fallback, and the browser loads the data.
+
 Put `<Head>` tags in the shell. The document head has already been sent by the time a boundary resolves, so `<Head>` inside one has no effect.
 
 ## HTML Forms & CSRF Protection

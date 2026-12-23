@@ -69,6 +69,15 @@
 > response to a `Frosh-Partial` request. A shell island that fails to
 > hydrate MUST NOT keep the islands of a boundary from hydrating.
 
+> [spec:frosh:req:ssr.suspended-components]
+> The server does not wait for a component that suspends, so it MUST NOT
+> send a page that would show such a component's fallback for good. If a
+> component suspends in a page rendered by `Context::render` or in the
+> shell of a streamed page, the request MUST fail with a `500` error that
+> names `render_stream`, reaches the app's error handler, and is logged. If
+> it suspends in a boundary, the boundary MUST fail. Inside an island a
+> component MAY suspend: its fallback is sent and the browser resolves it.
+
 ## Context-Aware RSX Layouts & Handler-Page Pairing
 
 > [spec:frosh:req:ssr.context-layouts]

@@ -5,7 +5,10 @@ use dioxus::prelude::*;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 #[cfg(not(target_arch = "wasm32"))]
-use crate::island::{FroshPageState, collect_islands, has_active_collector, register_slot};
+use crate::island::{
+    FroshPageState, collect_islands, has_active_collector, mark_suspended, register_slot,
+    render_element,
+};
 
 #[derive(Serialize, Deserialize)]
 struct SlotWireRef {
@@ -20,6 +23,7 @@ struct ServerSlot {
     raw_html: String,
     rebased_html: OnceLock<String>,
     nested_state: FroshPageState,
+    suspended: bool,
 }
 
 // [spec:frosh:def:islands.slot-type]
@@ -54,6 +58,9 @@ impl Slot {
         if let Some((id, html)) = register_slot(&self.inner.raw_html, &self.inner.nested_state) {
             let _ = self.inner.rebased_html.set(html);
             let _ = self.inner.assigned_id.set(id);
+            if self.inner.suspended {
+                mark_suspended();
+            }
             id
         } else {
             0
@@ -90,13 +97,14 @@ impl Slot {
     // [spec:frosh:req:islands.slot-reviver]
     #[cfg(not(target_arch = "wasm32"))]
     pub fn from_element(element: Element) -> Self {
-        let collected = collect_islands(|| dioxus_ssr::render_element(element));
+        let collected = collect_islands(|| render_element(element));
         let slot = Self {
             inner: Arc::new(ServerSlot {
                 assigned_id: OnceLock::new(),
                 raw_html: collected.html,
                 rebased_html: OnceLock::new(),
                 nested_state: collected.state,
+                suspended: collected.suspended,
             }),
         };
         if has_active_collector() {
@@ -116,6 +124,7 @@ impl Slot {
                     raw_html: String::new(),
                     rebased_html: OnceLock::new(),
                     nested_state: FroshPageState::default(),
+                    suspended: false,
                 }),
             }
         }

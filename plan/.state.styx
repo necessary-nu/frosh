@@ -91,6 +91,7 @@ rule_versions (
     {id frosh:req:ssr.streaming-late-content, version 0}
     {id frosh:req:ssr.streaming-pipeline, version 0}
     {id frosh:req:ssr.streaming-suspense, version 0}
+    {id frosh:req:ssr.suspended-components, version 0}
     {id frosh:sem:app.layout-hooks, version 0}
     {id frosh:sem:routing.specificity, version 0}
     {id frosh:syn:partials.marker-format, version 0}
@@ -850,6 +851,13 @@ impl_evidence (
         {impl_name main, rule frosh:req:ssr.streaming-late-content}
     ), rule_versions_seen (
         {id frosh:req:ssr.streaming-late-content, version 0}
+    )}
+    {id ssr.suspense-outside-islands, covered_rules (
+        frosh:req:ssr.suspended-components
+    ), covered_claims (
+        {impl_name main, rule frosh:req:ssr.suspended-components}
+    ), rule_versions_seen (
+        {id frosh:req:ssr.suspended-components, version 0}
     )}
 )
 

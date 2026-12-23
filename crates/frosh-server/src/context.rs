@@ -14,7 +14,9 @@ use crate::fs_routes::{FromParams, MatchedParams};
 use crate::info::ConnectionInfo;
 use crate::layout::{LayoutChain, RouteConfig, RsxLayoutChain};
 use crate::security::{CspNonce, CsrfToken, LazyCspNonce};
-use crate::ssr::{ClientBootConfig, PreparedClientBoot, RenderOptions, render_page_with_assets};
+use crate::ssr::{
+    ClientBootConfig, PreparedClientBoot, RenderOptions, SuspendedPage, render_page_with_assets,
+};
 use crate::streaming::{
     SuspenseCollector, render_streamed_partial_response, render_streaming_response,
 };
@@ -49,13 +51,17 @@ pub trait IntoRouteResult<M> {
 
 impl<T: IntoResponse> IntoRouteResult<PlainResponse> for T {
     fn into_route_result(self) -> RouteResult {
-        Ok(self.into_response())
+        let mut response = self.into_response();
+        match response.extensions_mut().remove::<SuspendedPage>() {
+            Some(suspended) => Err(suspended.into_error().into()),
+            None => Ok(response),
+        }
     }
 }
 
 impl<T: IntoResponse> IntoRouteResult<FallibleResponse> for poem::Result<T> {
     fn into_route_result(self) -> RouteResult {
-        self.map(IntoResponse::into_response)
+        self.and_then(IntoRouteResult::<PlainResponse>::into_route_result)
     }
 }
 

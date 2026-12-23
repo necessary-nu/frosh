@@ -6,18 +6,21 @@ use frosh_core::head::{
     deduplicate_head_elements, extract_head_templates, inject_head_into_document,
     split_head_elements,
 };
+pub use frosh_core::island::render_element;
 use frosh_core::island::{
     CollectedRender, FroshPageState, IslandIds, collect_islands, collect_islands_from,
     format_state_script, inject_state_script,
 };
 use frosh_core::partial::{materialize_partial_markers_owned, parse_partial_regions};
 use frosh_core::serde_json::Value;
+use poem::error::ResponseError;
 use poem::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use poem::{Body, Response};
 
 use crate::active_links::mark_active_links_owned;
 pub use crate::boot::ClientBootConfig;
 pub(crate) use crate::boot::{PreparedClientBoot, ScriptTiming};
+use crate::error::HttpError;
 use crate::fingerprint::{AssetManifest, rewrite_img_locks_owned, with_asset_manifest};
 use crate::layout::{LayoutChain, RouteConfig};
 
@@ -68,11 +71,6 @@ impl RenderOptions {
         self.current_path = Some(path.into());
         self
     }
-}
-
-// [spec:frosh:req:ssr.render-html+1]
-pub fn render_element(element: Element) -> String {
-    dioxus_ssr::render_element(element)
 }
 
 // [spec:frosh:req:ssr.shell-and-layouts]
@@ -191,6 +189,7 @@ pub(crate) struct ComposedPage {
     pub(crate) next_ids: IslandIds,
     pub(crate) has_client_nav: bool,
     shell_title: Option<String>,
+    pub(crate) suspended: bool,
 }
 
 /// The `<title>` a page without its own would show. Injecting the page's
@@ -231,6 +230,7 @@ pub(crate) fn compose_page(
         html,
         state: collected.state,
         next_ids: collected.next_ids,
+        suspended: collected.suspended,
     }
 }
 
@@ -280,6 +280,29 @@ pub(crate) fn render_page_fragment(
     collected
 }
 
+/// Marks the response of a page that cannot settle, so that a handler which
+/// returns it reaches the app's error handler.
+#[derive(Clone)]
+pub(crate) struct SuspendedPage;
+
+impl SuspendedPage {
+    pub(crate) fn into_error(self) -> HttpError {
+        HttpError::internal(
+            "a component suspended outside an island, and the server does not wait for it: \
+             await its data in the handler, or in a boundary of `ctx.render_stream`",
+        )
+    }
+}
+
+// [spec:frosh:req:ssr.suspended-components]
+pub(crate) fn suspended_response(options: &RenderOptions) -> Response {
+    let error = SuspendedPage.into_error();
+    tracing::error!(path = options.current_path.as_deref(), "{error}");
+    let mut response = error.as_response();
+    response.extensions_mut().insert(SuspendedPage);
+    response
+}
+
 pub(crate) fn html_response(options: &RenderOptions, body: impl Into<Body>) -> Response {
     let mut headers = options.headers.clone();
     append_vary_partial(&mut headers);
@@ -300,6 +323,9 @@ pub fn render_page_with_assets(
 ) -> Response {
     let boot = resolve_client_boot(&options, assets);
     let page = compose_page(|| element, layouts, assets, &options);
+    if page.suspended {
+        return suspended_response(&options);
+    }
     let html = page.into_html(boot.as_deref(), &options, ScriptTiming::AfterDocument);
     html_response(&options, html)
 }
@@ -312,6 +338,9 @@ pub fn render_partial_response(
     options: RenderOptions,
 ) -> Response {
     let collected = with_asset_manifest(assets, || collect_islands(|| render_element(element)));
+    if collected.suspended {
+        return suspended_response(&options);
+    }
     let html = render_partial_html(collected, layouts, assets, &options);
     html_response(&options, html)
 }

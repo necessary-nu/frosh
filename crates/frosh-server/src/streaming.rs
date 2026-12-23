@@ -16,7 +16,7 @@ use crate::layout::LayoutChain;
 use crate::ssr::{
     PreparedClientBoot, RenderOptions, ScriptTiming, compose_page, filter_state_to_html,
     html_response, render_element, render_page_fragment, render_page_with_assets,
-    render_partial_html, resolve_client_boot,
+    render_partial_html, resolve_client_boot, suspended_response,
 };
 
 type BoundaryFuture = Pin<Box<dyn Future<Output = Element> + Send>>;
@@ -131,6 +131,10 @@ impl BoundaryRenders {
     async fn next(&mut self) -> Option<(usize, CollectedRender)> {
         loop {
             match self.tasks.join_next().await? {
+                Ok((_, rendered)) if rendered.suspended => tracing::error!(
+                    "a component in a streamed boundary suspended, so the boundary keeps its \
+                     fallback: await the data in the boundary's future"
+                ),
                 Ok(rendered) => return Some(rendered),
                 Err(err) => tracing::error!("a streamed boundary failed to render: {err}"),
             }
@@ -224,6 +228,9 @@ where
     let collector = SuspenseCollector::default();
     let boot = resolve_client_boot(&options, assets);
     let shell = compose_page(|| build_shell(&collector), layouts, assets, &options);
+    if shell.suspended {
+        return suspended_response(&options);
+    }
     let pending = collector.take_pending();
     if pending.is_empty() {
         let html = shell.into_html(boot.as_deref(), &options, ScriptTiming::AfterDocument);
@@ -312,6 +319,9 @@ where
     let shell = with_asset_manifest(assets, || {
         collect_islands(|| render_element(build_shell(&collector)))
     });
+    if shell.suspended {
+        return suspended_response(&options);
+    }
     let pending = collector.take_pending();
     let boundary_ids = 0..pending.len();
     let mut renders = BoundaryRenders::spawn(
@@ -351,6 +361,7 @@ mod tests {
     use std::time::Duration;
 
     use dioxus::prelude::*;
+    use frosh_core::JsIsland;
     use frosh_core::serde_json::json;
     use futures_util::StreamExt;
     use poem::http::header;
@@ -796,6 +807,140 @@ mod tests {
             }
             if !awaited.contains("frosh_hydrate_document();") {
                 return Err(format!("an awaited page lacks its boot script: {awaited}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    #[component]
+    fn SuspendsForGood() -> Element {
+        let _query = use_resource(std::future::pending::<()>).suspend()?;
+        rsx! { p { "loaded" } }
+    }
+
+    #[component]
+    fn SuspendedWidget() -> Element {
+        rsx! {
+            SuspenseBoundary {
+                fallback: |_| rsx! { i { "loading" } },
+                SuspendsForGood {}
+            }
+        }
+    }
+
+    #[component]
+    fn LoadingIsland() -> Element {
+        frosh_core::island::render_island_boundary(
+            "Loading",
+            None,
+            None,
+            json!({}),
+            (),
+            |_: ()| rsx! { SuspendedWidget {} },
+        )
+    }
+
+    // [spec:frosh:req:ssr.suspended-components/test]
+    #[tokio::test]
+    async fn suspended_server_components_fail_the_page() -> Result<(), String> {
+        struct Report {
+            failures: Vec<(&'static str, String)>,
+            island: String,
+            boundary: String,
+            boundary_partial: String,
+        }
+
+        async fn produce() -> Report {
+            let client = App::<()>::new()
+                .on_error(|_ctx, err| async move { (err.status(), format!("error page: {err}")) })
+                .get("/page", |ctx| async move {
+                    ctx.render(rsx! { main { SuspendedWidget {} } })
+                })
+                .get("/slot", |ctx| async move {
+                    let slot = frosh_core::Slot::from_element(rsx! { SuspendedWidget {} });
+                    ctx.render(rsx! { ProbeIsland { label: "outer", slot } })
+                })
+                .get("/js-island", |ctx| async move {
+                    ctx.render(rsx! {
+                        JsIsland { module: "Chart", SuspendedWidget {} }
+                    })
+                })
+                .get("/shell", |ctx| async move {
+                    ctx.render_stream(|suspense| {
+                        let part = suspense.boundary(rsx! { i { "wait" } }, async {
+                            rsx! { p { "done" } }
+                        });
+                        rsx! { SuspendedWidget {} {part} }
+                    })
+                })
+                .get("/island", |ctx| async move {
+                    ctx.render(rsx! { LoadingIsland {} })
+                })
+                .get("/boundary", |ctx| async move {
+                    ctx.render_stream(|suspense| {
+                        suspense.boundary(rsx! { i { "wait" } }, async {
+                            rsx! { SuspendedWidget {} }
+                        })
+                    })
+                })
+                .test_client();
+            let mut failures = Vec::new();
+            for (path, partial) in [
+                ("/page", false),
+                ("/page", true),
+                ("/slot", false),
+                ("/js-island", false),
+                ("/shell", false),
+                ("/shell", true),
+            ] {
+                let mut request = client.get(path);
+                if partial {
+                    request = request.header("Frosh-Partial", "true");
+                }
+                let response = request.send().await.0;
+                let status = response.status();
+                let body = response.into_body().into_string().await.unwrap();
+                failures.push((path, format!("{status} {body}")));
+            }
+            let island = client.get("/island").send().await;
+            let boundary = client.get("/boundary").send().await;
+            let boundary_partial = client
+                .get("/boundary")
+                .header("Frosh-Partial", "true")
+                .send()
+                .await;
+            Report {
+                failures,
+                island: island.0.into_body().into_string().await.unwrap(),
+                boundary: boundary.0.into_body().into_string().await.unwrap(),
+                boundary_partial: boundary_partial.0.into_body().into_string().await.unwrap(),
+            }
+        }
+
+        fn assert_report(
+            Report {
+                failures,
+                island,
+                boundary,
+                boundary_partial,
+            }: Report,
+        ) -> Result<(), String> {
+            for (path, response) in failures {
+                if !response.starts_with("500 Internal Server Error error page: ")
+                    || !response.contains("render_stream")
+                {
+                    return Err(format!("{path} hides that it never settles: {response}"));
+                }
+            }
+            if !island.contains("<i>loading</i>") {
+                return Err(format!("an island lost its loading state: {island}"));
+            }
+            for html in [boundary, boundary_partial] {
+                if !html.contains("<i>wait</i>") || html.contains("loading") {
+                    return Err(format!("the boundary lost its own fallback: {html}"));
+                }
             }
             Ok(())
         }

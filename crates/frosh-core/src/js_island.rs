@@ -16,7 +16,7 @@ pub fn JsIsland(
     {
         let (inner_html, has_ssr) = match ssr_html {
             Some(html) => (html, true),
-            None => (dioxus_ssr::render_element(children), false),
+            None => (crate::island::render_element(children), false),
         };
         crate::island::render_js_island_boundary(
             &module, export, wrapper, island_key, props, inner_html, has_ssr,

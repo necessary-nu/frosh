@@ -724,12 +724,22 @@ children (
                 id ssr.suspense-outside-islands
                 title "Settle suspending server components on ordinary pages"
                 kind @fix
+                implements {
+                    main ([spec:frosh:req:ssr.suspended-components])
+                }
                 log (
                     {
                         at 2026-12-23T16:57:59.16399Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Medium severity.\nA server component that suspends (use_resource(..).suspend()?) on a page rendered with ctx.render shows its fallback for ever, with no error or log line. Only islands and render_stream boundaries settle. Wait for it before responding, or fail with a message naming render_stream."
+                    }
+
+                    {
+                        at 2026-12-23T17:57:51.93251Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
                     }
                 )
             }

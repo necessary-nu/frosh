@@ -107,6 +107,7 @@ mod ssr_support {
         rendered: Vec<RenderedIsland>,
         rendered_js: Vec<RenderedJsIsland>,
         slot_templates: Vec<(usize, String)>,
+        suspended: bool,
     }
 
     thread_local! {
@@ -117,6 +118,33 @@ mod ssr_support {
         pub html: String,
         pub state: FroshPageState,
         pub next_ids: IslandIds,
+        /// Whether a component suspended where no island can finish it.
+        pub suspended: bool,
+    }
+
+    /// Renders server components to HTML. The server does not run what a
+    /// component suspends on, so the render that collects this one is marked.
+    // [spec:frosh:req:ssr.render-html+1]
+    // [spec:frosh:req:ssr.suspended-components]
+    pub fn render_element(element: Element) -> String {
+        let mut vdom = VirtualDom::new_with_props(|element: Element| element, element);
+        vdom.rebuild_in_place();
+        if vdom.suspended_tasks_remaining() {
+            mark_suspended();
+        }
+        dioxus_ssr::render(&vdom)
+    }
+
+    /// Marks the current render as suspended, except inside an island, which
+    /// carries on in the browser.
+    pub(crate) fn mark_suspended() {
+        COLLECTOR.with(|cell| {
+            if let Some(collector) = cell.borrow_mut().as_mut()
+                && collector.depth == 0
+            {
+                collector.suspended = true;
+            }
+        });
     }
 
     /// A browser page can hold the output of many renders, and of more than one
@@ -598,6 +626,7 @@ mod ssr_support {
             html,
             state: collector.state,
             next_ids: collector.next,
+            suspended: collector.suspended,
         }
     }
 
@@ -631,10 +660,12 @@ mod ssr_support {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+pub(crate) use ssr_support::mark_suspended;
+#[cfg(not(target_arch = "wasm32"))]
 pub use ssr_support::{
     CollectedRender, IslandIds, collect_islands, collect_islands_from, format_state_script,
     has_active_collector, inject_state_script, is_inside_island, next_signal_id, register_slot,
-    render_island_boundary, render_js_island_boundary,
+    render_element, render_island_boundary, render_js_island_boundary,
 };
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -642,9 +673,12 @@ mod tests {
     use dioxus::prelude::*;
     use serde_json::json;
 
+    use crate::js_island::{JsIsland, JsIslandProps};
+    use crate::{Slot, SlotView};
+
     use super::{
         FroshPageState, IslandIds, collect_islands, collect_islands_from, inject_state_script,
-        is_inside_island, render_island_boundary, render_js_island_boundary,
+        is_inside_island, render_element, render_island_boundary, render_js_island_boundary,
     };
 
     #[derive(Clone, PartialEq)]
@@ -758,6 +792,80 @@ mod tests {
             if props != [shared.clone(), own, shared] {
                 return Err(format!(
                     "only the second island has its own value: {props:?}"
+                ));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:ssr.suspended-components/test]
+    #[test]
+    fn suspended_renders_are_marked_outside_islands() -> Result<(), String> {
+        #[component]
+        fn SuspendedBox() -> Element {
+            let _query = use_resource(std::future::pending::<()>).suspend()?;
+            rsx! { p { "loaded" } }
+        }
+
+        struct Report {
+            page: bool,
+            early_slot: bool,
+            js_island: bool,
+            island: bool,
+            settled: bool,
+        }
+
+        fn produce() -> Report {
+            let slot = Slot::from_element(rsx! { SuspendedBox {} });
+            let suspends =
+                |element: fn() -> Element| collect_islands(|| render_element(element())).suspended;
+            Report {
+                page: suspends(|| rsx! { main { SuspendedBox {} } }),
+                early_slot: collect_islands(|| render_element(rsx! { SlotView { slot } }))
+                    .suspended,
+                island: suspends(|| {
+                    render_island_boundary("Box", None, None, json!({}), (), |_: ()| {
+                        rsx! {
+                            SuspendedBox {}
+                            JsIsland { module: "Chart", SuspendedBox {} }
+                        }
+                    })
+                }),
+                js_island: suspends(|| {
+                    JsIsland(JsIslandProps {
+                        module: "Chart".to_owned(),
+                        export: None,
+                        props: json!({}),
+                        wrapper: None,
+                        island_key: None,
+                        ssr_html: None,
+                        children: rsx! { SuspendedBox {} },
+                    })
+                }),
+                settled: !suspends(|| rsx! { SlotView { slot: Slot::placeholder(0) } }),
+            }
+        }
+
+        fn assert_report(
+            Report {
+                page,
+                early_slot,
+                js_island,
+                island,
+                settled,
+            }: Report,
+        ) -> Result<(), String> {
+            if !page || !early_slot || !js_island {
+                return Err(format!(
+                    "a suspended render went unmarked: page {page}, slot {early_slot}, \
+                     JS island {js_island}"
+                ));
+            }
+            if island || !settled {
+                return Err(format!(
+                    "a render was marked by mistake: island {island}, settled {settled}"
                 ));
             }
             Ok(())

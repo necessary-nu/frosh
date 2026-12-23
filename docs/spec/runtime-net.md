@@ -22,8 +22,12 @@
 
 ## OpenTelemetry
 
-> [spec:frosh:req:runtime-net.opentelemetry]
+> [spec:frosh:req:runtime-net.opentelemetry+1]
 > Frosh's built-in OpenTelemetry middleware MUST wrap incoming Poem
 > requests and middleware execution in tracing spans recording HTTP
 > method, route, and status code, propagate W3C trace context headers,
-> and respect standard `OTEL_*` environment configuration.
+> and respect the standard variables that name the service
+> (`OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES`), choose what is sampled
+> (`OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG`) and turn it off
+> (`OTEL_SDK_DISABLED`). It MUST hand every finished span to the
+> application's sink, which may export it; it exports none itself.

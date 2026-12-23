@@ -2892,12 +2892,27 @@ children (
                 id runtime-net.otel-env
                 title "Honour OTEL sampler ratios and the OTLP endpoint"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-23T16:57:59.305848Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Low severity.\ncrates/frosh-server/src/otel.rs:71 treats parentbased_traceidratio as always-on, so a ratio of 0.1 samples every request. OTEL_EXPORTER_OTLP_ENDPOINT is parsed into otlp_endpoint and never read, so nothing is exported. Implement the ratio; export spans or drop the setting and say so in the docs. Rule: runtime-net.opentelemetry."
+                    }
+
+                    {
+                        at 2026-12-23T17:52:37.792774Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-23T17:56:40.444345Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

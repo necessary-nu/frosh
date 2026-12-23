@@ -16,13 +16,55 @@ pub enum TraceSampler {
     ParentBasedAlwaysOn,
     ParentBasedAlwaysOff,
     TraceIdRatio(f64),
+    ParentBasedTraceIdRatio(f64),
+}
+
+impl TraceSampler {
+    fn from_env_value(name: &str, arg: Option<&str>) -> Self {
+        let ratio = arg
+            .and_then(|s| s.trim().parse::<f64>().ok())
+            .unwrap_or(1.0)
+            .clamp(0.0, 1.0);
+        match name.trim().to_ascii_lowercase().as_str() {
+            "always_on" => Self::AlwaysOn,
+            "always_off" => Self::AlwaysOff,
+            "traceidratio" => Self::TraceIdRatio(ratio),
+            "parentbased_always_off" => Self::ParentBasedAlwaysOff,
+            "parentbased_traceidratio" => Self::ParentBasedTraceIdRatio(ratio),
+            "" | "parentbased_always_on" => Self::ParentBasedAlwaysOn,
+            unknown => {
+                tracing::warn!(
+                    "unknown OTEL_TRACES_SAMPLER {unknown:?}: every new trace is sampled"
+                );
+                Self::ParentBasedAlwaysOn
+            }
+        }
+    }
+}
+
+/// Decides from the trailing half of the trace id, as most OpenTelemetry SDKs
+/// do: the leading half may hold a timestamp, and services that share a trace
+/// have to agree on it.
+fn ratio_samples(ratio: f64, trace_id: &str) -> bool {
+    if ratio <= 0.0 {
+        return false;
+    }
+    if ratio >= 1.0 {
+        return true;
+    }
+    let tail = trace_id
+        .len()
+        .checked_sub(16)
+        .and_then(|start| trace_id.get(start..))
+        .unwrap_or(trace_id);
+    let bucket = u64::from_str_radix(tail, 16).unwrap_or(0);
+    (bucket as f64 / u64::MAX as f64) < ratio
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct OtelConfig {
     pub disabled: bool,
     pub service_name: String,
-    pub otlp_endpoint: Option<String>,
     pub sampler: TraceSampler,
     pub resource_attributes: BTreeMap<String, String>,
 }
@@ -32,7 +74,6 @@ impl Default for OtelConfig {
         Self {
             disabled: false,
             service_name: "frosh-app".to_owned(),
-            otlp_endpoint: None,
             sampler: TraceSampler::ParentBasedAlwaysOn,
             resource_attributes: BTreeMap::new(),
         }
@@ -40,7 +81,7 @@ impl Default for OtelConfig {
 }
 
 impl OtelConfig {
-    // [spec:frosh:req:runtime-net.opentelemetry]
+    // [spec:frosh:req:runtime-net.opentelemetry+1]
     pub fn from_env() -> Self {
         Self::from_lookup(|key| std::env::var(key).ok())
     }
@@ -53,28 +94,9 @@ impl OtelConfig {
         if let Some(val) = lookup("OTEL_SDK_DISABLED") {
             cfg.disabled = val.trim().eq_ignore_ascii_case("true");
         }
-        if let Some(val) = lookup("OTEL_SERVICE_NAME")
-            && !val.trim().is_empty()
-        {
-            cfg.service_name = val.trim().to_owned();
-        }
-        if let Some(val) = lookup("OTEL_EXPORTER_OTLP_ENDPOINT")
-            && !val.trim().is_empty()
-        {
-            cfg.otlp_endpoint = Some(val.trim().to_owned());
-        }
         if let Some(val) = lookup("OTEL_TRACES_SAMPLER") {
-            let ratio = lookup("OTEL_TRACES_SAMPLER_ARG")
-                .and_then(|s| s.trim().parse::<f64>().ok())
-                .unwrap_or(1.0)
-                .clamp(0.0, 1.0);
-            cfg.sampler = match val.trim().to_ascii_lowercase().as_str() {
-                "always_on" => TraceSampler::AlwaysOn,
-                "always_off" => TraceSampler::AlwaysOff,
-                "parentbased_always_off" => TraceSampler::ParentBasedAlwaysOff,
-                "traceidratio" => TraceSampler::TraceIdRatio(ratio),
-                _ => TraceSampler::ParentBasedAlwaysOn,
-            };
+            let arg = lookup("OTEL_TRACES_SAMPLER_ARG");
+            cfg.sampler = TraceSampler::from_env_value(&val, arg.as_deref());
         }
         if let Some(raw) = lookup("OTEL_RESOURCE_ATTRIBUTES") {
             for pair in raw.split(',') {
@@ -88,6 +110,13 @@ impl OtelConfig {
                 }
             }
         }
+        let names = [
+            lookup("OTEL_SERVICE_NAME"),
+            cfg.resource_attributes.get("service.name").cloned(),
+        ];
+        if let Some(name) = names.iter().flatten().find(|n| !n.trim().is_empty()) {
+            cfg.service_name = name.trim().to_owned();
+        }
         cfg
     }
 
@@ -100,16 +129,9 @@ impl OtelConfig {
             TraceSampler::AlwaysOff => false,
             TraceSampler::ParentBasedAlwaysOn => parent_sampled.unwrap_or(true),
             TraceSampler::ParentBasedAlwaysOff => parent_sampled.unwrap_or(false),
-            TraceSampler::TraceIdRatio(ratio) => {
-                if ratio <= 0.0 {
-                    return false;
-                }
-                if ratio >= 1.0 {
-                    return true;
-                }
-                let prefix = trace_id.get(..16).unwrap_or(trace_id);
-                let bucket = u64::from_str_radix(prefix, 16).unwrap_or(0);
-                (bucket as f64 / u64::MAX as f64) < ratio
+            TraceSampler::TraceIdRatio(ratio) => ratio_samples(ratio, trace_id),
+            TraceSampler::ParentBasedTraceIdRatio(ratio) => {
+                parent_sampled.unwrap_or_else(|| ratio_samples(ratio, trace_id))
             }
         }
     }
@@ -125,7 +147,7 @@ pub struct TraceContext {
 }
 
 impl TraceContext {
-    // [spec:frosh:req:runtime-net.opentelemetry]
+    // [spec:frosh:req:runtime-net.opentelemetry+1]
     pub fn parse_traceparent(header_val: &str) -> Option<(String, String, bool)> {
         let mut parts = header_val.trim().split('-');
         let version = parts.next()?;
@@ -193,6 +215,7 @@ pub struct SpanRecord {
     pub parent_span_id: Option<String>,
     pub sampled: bool,
     pub duration_micros: u128,
+    pub resource_attributes: BTreeMap<String, String>,
 }
 
 type SpanSink = Arc<dyn Fn(SpanRecord) + Send + Sync>;
@@ -228,7 +251,7 @@ impl OtelMiddleware {
     }
 }
 
-// [spec:frosh:req:runtime-net.opentelemetry]
+// [spec:frosh:req:runtime-net.opentelemetry+1]
 pub fn opentelemetry() -> OtelMiddleware {
     OtelMiddleware {
         config: Arc::new(OtelConfig::from_env()),
@@ -244,7 +267,7 @@ pub fn opentelemetry_with(config: OtelConfig) -> OtelMiddleware {
 }
 
 impl<S: Clone + Send + Sync + 'static> Middleware<S> for OtelMiddleware {
-    // [spec:frosh:req:runtime-net.opentelemetry]
+    // [spec:frosh:req:runtime-net.opentelemetry+1]
     fn call(&self, mut ctx: Context<S>) -> BoxFuture<'static, RouteResult> {
         let config = Arc::clone(&self.config);
         let sink = self.sink.clone();
@@ -351,6 +374,7 @@ impl<S: Clone + Send + Sync + 'static> Middleware<S> for OtelMiddleware {
                     parent_span_id,
                     sampled,
                     duration_micros,
+                    resource_attributes: config.resource_attributes.clone(),
                 });
             }
 
@@ -403,111 +427,275 @@ fn sanitize_tracestate(raw: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
     use std::sync::{Arc, Mutex};
 
-    use poem::http::StatusCode;
+    use poem::endpoint::BoxEndpoint;
+    use poem::test::TestClient;
 
     use super::{OtelConfig, SpanRecord, TraceContext, TraceSampler, opentelemetry_with};
     use crate::App;
 
-    // [spec:frosh:req:runtime-net.opentelemetry/test]
-    #[tokio::test]
-    async fn otel_records_spans_propagates_w3c_and_honors_env() {
-        let env = HashMap::from([
-            ("OTEL_SERVICE_NAME", "frosh-billing"),
-            ("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:4318"),
-            ("OTEL_TRACES_SAMPLER", "parentbased_always_on"),
-            ("OTEL_RESOURCE_ATTRIBUTES", "env=staging,region=eu"),
-        ]);
-        let cfg = OtelConfig::from_lookup(|k| env.get(k).map(|v| (*v).to_owned()));
-        assert_eq!(cfg.service_name, "frosh-billing");
-        assert_eq!(cfg.otlp_endpoint.as_deref(), Some("http://127.0.0.1:4318"));
-        assert_eq!(cfg.sampler, TraceSampler::ParentBasedAlwaysOn);
-        assert_eq!(
-            cfg.resource_attributes.get("env").map(String::as_str),
-            Some("staging")
-        );
+    type Spans = Arc<Mutex<Vec<SpanRecord>>>;
 
-        let spans: Arc<Mutex<Vec<SpanRecord>>> = Arc::new(Mutex::new(Vec::new()));
-        let sink_ref = Arc::clone(&spans);
+    fn config_from(env: &[(&str, &str)]) -> OtelConfig {
+        OtelConfig::from_lookup(|key| {
+            let (_, value) = env.iter().find(|(name, _)| *name == key)?;
+            Some((*value).to_owned())
+        })
+    }
+
+    fn traced_app(config: OtelConfig) -> (TestClient<BoxEndpoint<'static>>, Spans) {
+        let spans = Spans::default();
+        let sink = Arc::clone(&spans);
         let client = App::<()>::new()
-            .with(opentelemetry_with(cfg).with_sink(move |rec| {
-                sink_ref.lock().unwrap().push(rec);
+            .with(opentelemetry_with(config).with_sink(move |record| {
+                sink.lock().unwrap().push(record);
             }))
             .get("/orders/42", |ctx| async move {
-                let trace = ctx.trace_context().unwrap();
-                format!("{}:{:?}", trace.trace_id, trace.parent_span_id)
+                ctx.trace_context()
+                    .map(|t| t.trace_id.clone())
+                    .unwrap_or_default()
             })
             .test_client();
+        (client, spans)
+    }
 
-        let incoming_tid = "4bf92f3577b34da6a3ce929d0e0e4736";
-        let incoming_pid = "00f067aa0ba902b7";
-        let incoming = format!("00-{incoming_tid}-{incoming_pid}-01");
+    // [spec:frosh:req:runtime-net.opentelemetry+1/test]
+    #[tokio::test]
+    async fn requests_become_spans_in_the_callers_trace() -> Result<(), String> {
+        const TRACE_ID: &str = "4bf92f3577b34da6a3ce929d0e0e4736";
+        const CALLER_SPAN: &str = "00f067aa0ba902b7";
 
-        let res = client
-            .get("/orders/42")
-            .header("traceparent", &incoming)
-            .header("tracestate", "vendor=abc")
-            .send()
-            .await;
-        res.assert_status(StatusCode::OK);
-        res.assert_header("tracestate", "vendor=abc");
-        let out_tp = res
-            .0
-            .headers()
-            .get("traceparent")
-            .unwrap()
-            .to_str()
-            .unwrap()
-            .to_owned();
-        let (out_tid, out_sid, out_sampled) = TraceContext::parse_traceparent(&out_tp).unwrap();
-        assert_eq!(out_tid, incoming_tid);
-        assert_ne!(out_sid, incoming_pid);
-        assert!(out_sampled);
-        res.assert_text(format!("{incoming_tid}:Some(\"{incoming_pid}\")"))
-            .await;
-
-        {
-            let recorded = spans.lock().unwrap();
-            assert_eq!(recorded.len(), 1);
-            assert_eq!(recorded[0].service_name, "frosh-billing");
-            assert_eq!(recorded[0].method, "GET");
-            assert_eq!(recorded[0].route, "/orders/42");
-            assert_eq!(recorded[0].status_code, 200);
-            assert_eq!(recorded[0].trace_id, incoming_tid);
-            assert_eq!(recorded[0].parent_span_id.as_deref(), Some(incoming_pid));
-            assert!(recorded[0].sampled);
+        struct Report {
+            seen_by_handler: String,
+            traceparent: Option<(String, String, bool)>,
+            tracestate: String,
+            spans: Vec<SpanRecord>,
         }
 
-        assert!(
-            TraceContext::parse_traceparent(
-                "ff-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
-            )
-            .is_none()
-        );
-        assert!(
-            TraceContext::parse_traceparent(
-                "00-00000000000000000000000000000000-00f067aa0ba902b7-01"
-            )
-            .is_none()
-        );
+        async fn produce() -> Report {
+            let (client, spans) = traced_app(config_from(&[("OTEL_SERVICE_NAME", "billing")]));
+            let request = client
+                .get("/orders/42")
+                .header("traceparent", format!("00-{TRACE_ID}-{CALLER_SPAN}-01"))
+                .header("tracestate", "vendor=abc");
+            let response = request.send().await.0;
+            let traceparent = response.header("traceparent").unwrap_or_default();
+            Report {
+                traceparent: TraceContext::parse_traceparent(traceparent),
+                tracestate: response.header("tracestate").unwrap_or_default().to_owned(),
+                seen_by_handler: response.into_body().into_string().await.unwrap(),
+                spans: std::mem::take(&mut *spans.lock().unwrap()),
+            }
+        }
 
-        let disabled =
-            OtelConfig::from_lookup(|k| (k == "OTEL_SDK_DISABLED").then(|| "true".to_owned()));
-        assert!(disabled.disabled);
-        let disabled_spans: Arc<Mutex<Vec<SpanRecord>>> = Arc::new(Mutex::new(Vec::new()));
-        let ds = Arc::clone(&disabled_spans);
-        let disabled_client = App::<()>::new()
-            .with(opentelemetry_with(disabled).with_sink(move |rec| {
-                ds.lock().unwrap().push(rec);
-            }))
-            .get("/ping", |_ctx| async { "ok" })
-            .test_client();
-        let r2 = disabled_client.get("/ping").send().await;
-        r2.assert_status_is_ok();
-        r2.assert_header_is_not_exist("traceparent");
-        assert!(disabled_spans.lock().unwrap().is_empty());
+        fn assert_report(
+            Report {
+                seen_by_handler,
+                traceparent,
+                tracestate,
+                spans,
+            }: Report,
+        ) -> Result<(), String> {
+            let ([span], Some((trace_id, span_id, sampled))) = (spans.as_slice(), traceparent)
+            else {
+                return Err(format!("expected one span and a traceparent: {spans:?}"));
+            };
+            if seen_by_handler != TRACE_ID || trace_id != TRACE_ID || span.trace_id != TRACE_ID {
+                return Err(format!("the request left its trace: {trace_id}, {span:?}"));
+            }
+            if span_id != span.span_id || span.parent_span_id.as_deref() != Some(CALLER_SPAN) {
+                return Err(format!("the span is not the caller's child: {span:?}"));
+            }
+            if !sampled || !span.sampled || tracestate != "vendor=abc" {
+                return Err(format!("the trace state was lost: {tracestate}, {span:?}"));
+            }
+            let request = (span.method.as_str(), span.route.as_str(), span.status_code);
+            if span.service_name != "billing" || request != ("GET", "/orders/42", 200) {
+                return Err(format!("the span describes another request: {span:?}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    // [spec:frosh:req:runtime-net.opentelemetry+1/test]
+    #[tokio::test]
+    async fn a_disabled_sdk_leaves_no_trace() -> Result<(), String> {
+        struct Report {
+            status: u16,
+            traceparent: Option<String>,
+            spans: Vec<SpanRecord>,
+        }
+
+        async fn produce() -> Report {
+            let (client, spans) = traced_app(config_from(&[("OTEL_SDK_DISABLED", "true")]));
+            let response = client.get("/orders/42").send().await.0;
+            Report {
+                status: response.status().as_u16(),
+                traceparent: response.header("traceparent").map(str::to_owned),
+                spans: std::mem::take(&mut *spans.lock().unwrap()),
+            }
+        }
+
+        fn assert_report(
+            Report {
+                status,
+                traceparent,
+                spans,
+            }: Report,
+        ) -> Result<(), String> {
+            if status != 200 || traceparent.is_some() || !spans.is_empty() {
+                return Err(format!("still tracing: {status} {traceparent:?} {spans:?}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    #[test]
+    fn invalid_traceparents_are_ignored() -> Result<(), String> {
+        struct Report {
+            accepted: Vec<&'static str>,
+        }
+
+        fn produce() -> Report {
+            let invalid = [
+                "ff-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+                "00-00000000000000000000000000000000-00f067aa0ba902b7-01",
+                "00-4bf92f3577b34da6a3ce929d0e0e4736-0000000000000000-01",
+                "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7",
+            ];
+            Report {
+                accepted: invalid
+                    .into_iter()
+                    .filter(|value| TraceContext::parse_traceparent(value).is_some())
+                    .collect(),
+            }
+        }
+
+        fn assert_report(Report { accepted }: Report) -> Result<(), String> {
+            if !accepted.is_empty() {
+                return Err(format!("accepted invalid traceparents: {accepted:?}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:runtime-net.opentelemetry+1/test]
+    #[tokio::test]
+    async fn parentbased_ratio_samples_only_new_traces() -> Result<(), String> {
+        struct Report {
+            low_id: bool,
+            high_id: bool,
+            timestamped_id: bool,
+            new_trace: bool,
+            sampled_parent: bool,
+            unsampled_parent: bool,
+        }
+
+        fn config(ratio: &str) -> OtelConfig {
+            config_from(&[
+                ("OTEL_TRACES_SAMPLER", "parentbased_traceidratio"),
+                ("OTEL_TRACES_SAMPLER_ARG", ratio),
+            ])
+        }
+
+        async fn samples_request(ratio: &str, traceparent: Option<&str>) -> bool {
+            let (client, _) = traced_app(config(ratio));
+            let mut request = client.get("/orders/42");
+            if let Some(parent) = traceparent {
+                request = request.header("traceparent", parent);
+            }
+            let response = request.send().await.0;
+            let answered = response.header("traceparent").unwrap();
+            TraceContext::parse_traceparent(answered).unwrap().2
+        }
+
+        async fn produce() -> Report {
+            let tenth = config("0.1");
+            Report {
+                low_id: tenth.should_sample(None, "ffffffffffffffff0000000000000001"),
+                high_id: tenth.should_sample(None, "0000000000000001ffffffffffffffff"),
+                timestamped_id: tenth.should_sample(None, "694ab1c2e5f0a1b20c33d44e55f66a77"),
+                new_trace: samples_request("0", None).await,
+                sampled_parent: samples_request(
+                    "0",
+                    Some("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"),
+                )
+                .await,
+                unsampled_parent: samples_request(
+                    "1",
+                    Some("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-00"),
+                )
+                .await,
+            }
+        }
+
+        fn assert_report(
+            Report {
+                low_id,
+                high_id,
+                timestamped_id,
+                new_trace,
+                sampled_parent,
+                unsampled_parent,
+            }: Report,
+        ) -> Result<(), String> {
+            if new_trace || high_id {
+                return Err("a new trace above the ratio must not be sampled".to_owned());
+            }
+            if !low_id || !timestamped_id {
+                return Err("the random tail of the trace id must decide".to_owned());
+            }
+            if !sampled_parent || unsampled_parent {
+                return Err("a parent's decision must win over the ratio".to_owned());
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    // [spec:frosh:req:runtime-net.opentelemetry+1/test]
+    #[tokio::test]
+    async fn span_records_carry_the_resource_attributes() -> Result<(), String> {
+        struct Report {
+            records: Vec<SpanRecord>,
+        }
+
+        async fn produce() -> Report {
+            let (client, spans) = traced_app(config_from(&[
+                ("OTEL_SERVICE_NAME", ""),
+                (
+                    "OTEL_RESOURCE_ATTRIBUTES",
+                    "service.name=billing, region=eu",
+                ),
+            ]));
+            client.get("/orders/42").send().await.assert_status_is_ok();
+            let records = std::mem::take(&mut *spans.lock().unwrap());
+            Report { records }
+        }
+
+        fn assert_report(Report { records }: Report) -> Result<(), String> {
+            let [record] = records.as_slice() else {
+                return Err(format!("expected one span, got {records:?}"));
+            };
+            let region = record.resource_attributes.get("region");
+            if region.map(String::as_str) != Some("eu") {
+                return Err(format!("the span lost its resource: {record:?}"));
+            }
+            if record.service_name != "billing" {
+                return Err(format!("service.name must name the service: {record:?}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
     }
 
     #[test]

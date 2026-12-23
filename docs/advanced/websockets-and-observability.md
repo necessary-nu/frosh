@@ -43,7 +43,7 @@ Frosh answers with the first subprotocol the client lists that your handler supp
 
 ## OpenTelemetry (`opentelemetry` / `opentelemetry_with`)
 
-Frosh includes OpenTelemetry-compatible HTTP tracing middleware with W3C `traceparent` propagation, configurable sampling, and span recording.
+Frosh includes OpenTelemetry-compatible HTTP tracing middleware with W3C `traceparent` propagation, configurable sampling, and span recording. It does not export spans: to send them to a collector, pass them to an exporter from a [span sink](#programmatic-configuration--span-sink).
 
 ### Zero-Config (Environment Variables)
 
@@ -51,14 +51,15 @@ Frosh includes OpenTelemetry-compatible HTTP tracing middleware with W3C `tracep
 let app = App::<AppState>::new().with(opentelemetry());
 ```
 
-`OtelConfig::from_env()` honors standard OpenTelemetry environment variables:
+`OtelConfig::from_env()` reads these standard OpenTelemetry environment variables:
 
 - `OTEL_SDK_DISABLED=true`
 - `OTEL_SERVICE_NAME`
-- `OTEL_EXPORTER_OTLP_ENDPOINT`
-- `OTEL_TRACES_SAMPLER` (`always_on`, `always_off`, `parentbased_always_on`, `parentbased_always_off`, `traceidratio`)
-- `OTEL_TRACES_SAMPLER_ARG` (sampling ratio `0.0..=1.0`)
-- `OTEL_RESOURCE_ATTRIBUTES` (`key=value,key2=value2`)
+- `OTEL_TRACES_SAMPLER` (`always_on`, `always_off`, `traceidratio`, `parentbased_always_on`, `parentbased_always_off`, `parentbased_traceidratio`)
+- `OTEL_TRACES_SAMPLER_ARG` (the share of traces the `traceidratio` samplers keep, `0.0..=1.0`)
+- `OTEL_RESOURCE_ATTRIBUTES` (`key=value,key2=value2`); `service.name` applies when `OTEL_SERVICE_NAME` is not set
+
+The `parentbased_` samplers follow the caller's decision when a request carries a `traceparent`, and decide by themselves otherwise. Since Frosh has no exporter, `OTEL_EXPORTER_OTLP_ENDPOINT` and the other `OTEL_EXPORTER_*` variables have no effect on it.
 
 ### Programmatic Configuration & Span Sink
 
@@ -69,16 +70,20 @@ let otel = opentelemetry_with(OtelConfig {
     ..OtelConfig::default()
 })
 .with_sink(|record: SpanRecord| {
-    tracing::info!(
-        trace_id = %record.trace_id,
-        span_id = %record.span_id,
-        status = record.status_code,
-        duration_ms = record.duration_ms,
-        "http span"
-    );
+    if record.sampled {
+        tracing::info!(
+            trace_id = %record.trace_id,
+            span_id = %record.span_id,
+            status = record.status_code,
+            duration_us = %record.duration_micros,
+            "http span"
+        );
+    }
 });
 
 let app = App::<AppState>::new().with(otel);
 ```
+
+The sink receives a `SpanRecord` as each request finishes, sampled or not: check `record.sampled` before you export one. It also carries the service name and the resource attributes.
 
 Inside any downstream handler or middleware, read the active trace context with `ctx.trace_context()`.

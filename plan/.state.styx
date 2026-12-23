@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-23T17:50:10.779678Z
+last_sync_at 2026-12-23T17:56:40.960356Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -66,7 +66,7 @@ rule_versions (
     {id frosh:req:routing.middleware-forms, version 0}
     {id frosh:req:routing.optional-segments, version 0}
     {id frosh:req:routing.typed-params, version 0}
-    {id frosh:req:runtime-net.opentelemetry, version 0}
+    {id frosh:req:runtime-net.opentelemetry, version 1}
     {id frosh:req:runtime-net.upgrade-routing, version 0}
     {id frosh:req:runtime-net.websocket-subprotocols, version 0}
     {id frosh:req:runtime-net.websocket-upgrade, version 0}
@@ -310,6 +310,7 @@ assertions (
     {id routing.fs-router-fast-path, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:02:22.542833Z}
     {id runtime-net.graphql-guide, kind @complete, author "brendan@necessary.nu", at 2026-12-23T15:41:09.020911Z}
     {id runtime-net.middleware-allocs, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:21:03.984634Z}
+    {id runtime-net.otel-env, kind @complete, author "brendan@necessary.nu", at 2026-12-23T17:56:40.444345Z}
     {id runtime-net.otel-tracestate-bounds, kind @complete, author "brendan@necessary.nu", at 2026-12-22T01:25:37.31259Z}
     {id security.csp-static-fast-path, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:09:43.967046Z}
     {id security.csrf-and-ws-origin-hardening, kind @complete, author "brendan@necessary.nu", at 2026-12-22T01:25:30.223806Z}

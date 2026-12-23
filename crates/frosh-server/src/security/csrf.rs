@@ -179,11 +179,22 @@ async fn submitted_token(req: &mut Request, config: &CsrfConfig) -> Option<Strin
     }
 }
 
+/// Whether shared caches are told to keep a response. They would keep its
+/// `Set-Cookie` too, and give one visitor's token to all.
+fn is_for_shared_caches(headers: &HeaderMap) -> bool {
+    let lines = headers.get_all(header::CACHE_CONTROL).iter();
+    lines
+        .filter_map(|line| line.to_str().ok())
+        .flat_map(|line| line.split(','))
+        .map(|directive| directive.split('=').next().unwrap_or_default().trim())
+        .any(|name| name.eq_ignore_ascii_case("public") || name.eq_ignore_ascii_case("s-maxage"))
+}
+
 pub struct CsrfMiddleware {
     config: Arc<CsrfConfig>,
 }
 
-// [spec:frosh:req:security.csrf+2]
+// [spec:frosh:req:security.csrf+3]
 impl<S: Clone + Send + Sync + 'static> Middleware<S> for CsrfMiddleware {
     fn call(&self, mut ctx: Context<S>) -> BoxFuture<'static, RouteResult> {
         let config = Arc::clone(&self.config);
@@ -244,7 +255,9 @@ impl<S: Clone + Send + Sync + 'static> Middleware<S> for CsrfMiddleware {
             ctx.req_mut().extensions_mut().insert(CsrfToken(token));
 
             let mut resp = ctx.next().await?;
-            if let Some(val) = set_cookie_header {
+            if let Some(val) = set_cookie_header
+                && !is_for_shared_caches(resp.headers())
+            {
                 resp.headers_mut().append(header::SET_COOKIE, val);
             }
             Ok(resp)
@@ -263,11 +276,11 @@ mod tests {
     use std::time::Duration;
 
     use futures_util::{StreamExt, stream};
-    use poem::http::{Request, StatusCode, header};
+    use poem::http::{HeaderValue, Request, StatusCode, header};
     use poem::{Body, Endpoint};
 
     use crate::security::received_request;
-    use crate::{App, CsrfConfig, csrf};
+    use crate::{App, CsrfConfig, content_hash, csrf, static_files};
 
     #[test]
     fn csrf_enforces_scheme_referer_secure_and_missing_origin() -> Result<(), String> {
@@ -394,7 +407,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:security.csrf+2/test]
+    // [spec:frosh:req:security.csrf+3/test]
     #[tokio::test]
     async fn csrf_accepts_the_token_from_a_form() -> Result<(), String> {
         const TOKEN: &str = "0123456789abcdef0123456789abcdef";
@@ -530,7 +543,7 @@ mod tests {
         assert_report(produce().await)
     }
 
-    // [spec:frosh:req:security.csrf+2/test]
+    // [spec:frosh:req:security.csrf+3/test]
     #[tokio::test]
     async fn csrf_exempts_only_safe_methods_and_handshakes() -> Result<(), String> {
         struct Report {
@@ -605,7 +618,7 @@ mod tests {
         assert_report(produce().await)
     }
 
-    // [spec:frosh:req:security.csrf+2/test]
+    // [spec:frosh:req:security.csrf+3/test]
     #[tokio::test]
     async fn nested_csrf_agrees_on_a_first_visitors_token() -> Result<(), String> {
         struct Report {
@@ -648,7 +661,7 @@ mod tests {
         assert_report(produce().await)
     }
 
-    // [spec:frosh:req:security.csrf+2/test]
+    // [spec:frosh:req:security.csrf+3/test]
     #[tokio::test]
     async fn csrf_judges_origin_by_the_request_authority() -> Result<(), String> {
         const TOKEN: &str = "0123456789abcdef0123456789abcdef";
@@ -815,6 +828,66 @@ mod tests {
             for (label, expected, status) in cases {
                 if status != expected {
                     return Err(format!("{label}: expected {expected}, got {status}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    // [spec:frosh:req:security.csrf+3/test]
+    #[tokio::test]
+    async fn csrf_cookie_stays_off_shared_responses() -> Result<(), String> {
+        struct Report {
+            cases: Vec<(&'static str, bool, bool)>,
+        }
+
+        async fn produce() -> Report {
+            let sets_cookie = async |app: App<()>, path: &str| {
+                let request = received_request(Request::get(path), None, ());
+                let response = app.into_endpoint().get_response(request).await;
+                assert_eq!(response.status(), StatusCode::OK, "{path}");
+                response.headers().contains_key(header::SET_COOKIE)
+            };
+            let app = || App::<()>::new().with(csrf(CsrfConfig::default()));
+            let responses: [(&str, bool, &'static [&'static str]); 8] = [
+                ("no Cache-Control", true, &[]),
+                ("private", true, &["private, max-age=60"]),
+                ("browser cache only", true, &["max-age=60"]),
+                ("no-store", true, &["no-store"]),
+                ("public", false, &["public, max-age=60"]),
+                ("upper case", false, &["max-age=60,PUBLIC"]),
+                ("second line", false, &["max-age=60", "public"]),
+                ("s-maxage", false, &["max-age=0, s-maxage=60"]),
+            ];
+            let mut cases = Vec::new();
+            for (label, expected, lines) in responses {
+                let app = app().get("/", move |_ctx| async move {
+                    let mut response = poem::Response::default();
+                    for line in lines {
+                        let value = HeaderValue::from_static(line);
+                        response.headers_mut().append(header::CACHE_CONTROL, value);
+                    }
+                    response
+                });
+                cases.push((label, expected, sets_cookie(app, "/").await));
+            }
+
+            let dir = std::env::temp_dir().join(format!("frosh-csrf-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("app.js"), "shared").unwrap();
+            let hashed = format!("/app.js?__frosh={}", content_hash(b"shared"));
+            let asset = sets_cookie(app().with(static_files(&dir)), &hashed).await;
+            std::fs::remove_dir_all(&dir).unwrap();
+            cases.push(("immutable asset", false, asset));
+            Report { cases }
+        }
+
+        fn assert_report(Report { cases }: Report) -> Result<(), String> {
+            for (label, expected, got) in cases {
+                if got != expected {
+                    return Err(format!("{label}: expected a cookie {expected}, got {got}"));
                 }
             }
             Ok(())

@@ -3030,12 +3030,27 @@ children (
                 id security.csrf-public-responses
                 title "Keep the CSRF cookie off publicly cacheable responses"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-23T16:57:57.384065Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Medium severity.\ncrates/frosh-server/src/security/csrf.rs adds Set-Cookie to every response for a client without the cookie. Registered before static_files, it sends `Cache-Control: public, max-age=31536000, immutable` together with Set-Cookie: _frosh_csrf, so a shared cache can hand one visitor's token to others. Skip responses marked public."
+                    }
+
+                    {
+                        at 2026-12-23T18:18:40.47383Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-23T18:20:04.945439Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }
@@ -3108,6 +3123,13 @@ children (
                         author "brendan@necessary.nu"
                         kind @note
                         text "Medium severity.\ncrates/frosh-server/src/security/trailing_slashes.rs:103 builds Location from the path with the mount prefix already stripped: under mount_app(\"/admin\", ..), /admin/users/ redirects to /users. Build it from the original URI. Check base_path too."
+                    }
+
+                    {
+                        at 2026-12-23T18:20:09.822709Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
                     }
                 )
             }

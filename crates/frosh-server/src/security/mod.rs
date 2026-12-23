@@ -116,7 +116,7 @@ mod tests {
         get.assert_header(header::ACCESS_CONTROL_EXPOSE_HEADERS, "x-total");
     }
 
-    // [spec:frosh:req:security.csrf+2/test]
+    // [spec:frosh:req:security.csrf+3/test]
     #[tokio::test]
     async fn csrf_rejects_cross_origin_and_validates_token() {
         let client = App::<()>::new()

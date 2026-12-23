@@ -70,6 +70,8 @@ rsx! {
 
 With `require_token(true)`, the token is read from the `x-csrf-token` header or, without that header, from the `<CsrfInput>` field of a urlencoded or multipart form. Only the first 1 MiB of the body is searched, so put `<CsrfInput>` before file inputs and long text fields. Your handler still receives the whole body.
 
+The token cookie is set on the first response that is not offered to shared caches (`Cache-Control: public` or `s-maxage`), since a cache would hand one visitor's token to everyone. For the same reason, do not mark a page that shows a token as public.
+
 ## IP CIDR Filtering (`ip_filter`) & Proxy Trust
 
 Restrict access by IPv4/IPv6 CIDR ranges with `IpFilterConfig` and `IpNet`:

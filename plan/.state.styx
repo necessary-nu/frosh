@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-23T18:18:28.866164Z
+last_sync_at 2026-12-23T18:20:04.563896Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -76,7 +76,7 @@ rule_versions (
     {id frosh:req:runtime-net.websocket-upgrade, version 0}
     {id frosh:req:security.cors, version 1}
     {id frosh:req:security.csp, version 1}
-    {id frosh:req:security.csrf, version 2}
+    {id frosh:req:security.csrf, version 3}
     {id frosh:req:security.ip-filter, version 1}
     {id frosh:req:security.trailing-slashes, version 0}
     {id frosh:req:ssr.async-pages, version 0}
@@ -345,10 +345,12 @@ assertions (
     {id security.csrf-and-ws-origin-hardening, kind @complete, author "brendan@necessary.nu", at 2026-12-22T01:25:30.223806Z}
     {id security.csrf-form-token, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:09:00.331484Z}
     {id security.csrf-http2-host, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:11:34.257139Z}
+    {id security.csrf-public-responses, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:20:04.945439Z}
     {id security.forwarded-header-lines, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:16:38.310168Z}
     {id security.ip-filter-mapped-v4, kind @complete, author "brendan@necessary.nu", at 2026-12-23T17:38:28.168206Z}
     {id security.open-redirect-hardening, kind @complete, author "brendan@necessary.nu", at 2026-12-22T01:13:46.332262Z}
     {id security.proxy-header-spoofing, kind @complete, author "brendan@necessary.nu", at 2026-12-22T01:13:46.750481Z}
+    {id security.trailing-slash-mounts, kind @doing, author "brendan@necessary.nu", at 2026-12-23T18:20:09.822709Z}
     {id ssr.markdown-highlighter-cache, kind @complete, author "brendan@necessary.nu", at 2026-12-21T16:59:48.939239Z}
     {id ssr.safe-utf8-slicing-and-locks, kind @complete, author "brendan@necessary.nu", at 2026-12-21T19:52:21.880099Z}
     {id ssr.script-escaping-and-stream-nonce, kind @complete, author "brendan@necessary.nu", at 2026-12-22T01:29:26.349232Z}
@@ -780,7 +782,7 @@ impl_evidence (
         {impl_name main, rule frosh:req:security.trailing-slashes}
     ), rule_versions_seen (
         {id frosh:req:security.cors, version 1}
-        {id frosh:req:security.csp, version 0}
+        {id frosh:req:security.csp, version 1}
         {id frosh:req:security.csrf, version 2}
         {id frosh:req:security.ip-filter, version 1}
         {id frosh:req:security.trailing-slashes, version 0}

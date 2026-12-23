@@ -70,7 +70,7 @@ impl<S: Clone + Send + Sync + 'static> Context<S> {
     /// offered subprotocols all go unanswered.
     // [spec:frosh:req:runtime-net.websocket-subprotocols]
     // [spec:frosh:req:runtime-net.websocket-limits]
-    // [spec:frosh:req:security.csrf+2]
+    // [spec:frosh:req:security.csrf+3]
     pub async fn upgrade_with_protocols<P, F, Fut>(
         &self,
         protocols: P,
@@ -750,7 +750,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:security.csrf+2/test]
+    // [spec:frosh:req:security.csrf+3/test]
     #[tokio::test]
     async fn upgrade_judges_origin_by_the_request_authority() -> Result<(), String> {
         type Headers = &'static [(&'static str, &'static [u8])];
@@ -760,7 +760,7 @@ mod tests {
         }
 
         async fn produce() -> Report {
-            let requests: [(&str, bool, &str, Headers); 7] = [
+            let requests: [(&str, bool, &str, Headers); 8] = [
                 (
                     "same origin in the URI",
                     false,
@@ -809,6 +809,16 @@ mod tests {
                     true,
                     "/ws",
                     &[("origin", b"null"), ("host", b"app.example")],
+                ),
+                (
+                    "two hosts",
+                    true,
+                    "/ws",
+                    &[
+                        ("origin", b"https://evil.example"),
+                        ("host", b"evil.example"),
+                        ("host", b"app.example"),
+                    ],
                 ),
                 ("no origin", false, "/ws", &[("host", b"app.example")]),
             ];

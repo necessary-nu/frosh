@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 use frosh_build::{FROSH_EMBEDDED_ASSETS_ENV, JsFrameworkAdapter};
 use frosh_server::{client_runtime_js, content_hash};
@@ -52,6 +52,16 @@ impl BuildConfig {
             js_bundler: JsBundler::Auto,
             js_adapter: JsFrameworkAdapter::Auto,
         }
+    }
+
+    /// Build steps run in the project directory, so a relative path handed to
+    /// one of them would name a different place than it does here.
+    pub(crate) fn absolute(&self) -> io::Result<Self> {
+        Ok(Self {
+            project_dir: std::path::absolute(&self.project_dir)?,
+            out_dir: std::path::absolute(&self.out_dir)?,
+            ..self.clone()
+        })
     }
 }
 
@@ -110,8 +120,7 @@ pub(crate) fn cargo_metadata(project_dir: &Path) -> Command {
     let mut command = Command::new("cargo");
     command
         .args(["metadata", "--no-deps", "--format-version", "1"])
-        .current_dir(project_dir)
-        .stderr(Stdio::inherit());
+        .current_dir(project_dir);
     command
 }
 
@@ -126,8 +135,8 @@ pub(crate) fn read_target_dir(metadata: &mut Command) -> io::Result<PathBuf> {
     let output = metadata.output()?;
     if !output.status.success() {
         return Err(io::Error::other(format!(
-            "`cargo metadata` exited with status {}",
-            output.status
+            "`cargo metadata` failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
         )));
     }
     let metadata: Metadata = serde_json::from_slice(&output.stdout).map_err(io::Error::other)?;
@@ -156,6 +165,8 @@ fn has_custom_wasm_release_profile(project_dir: &Path) -> bool {
 #[derive(Clone, Debug)]
 pub struct BuildPlan {
     pub compile_wasm: CommandSpec,
+    /// What `compile_wasm` makes, for `package_wasm` to work on.
+    pub wasm: PathBuf,
     pub package_wasm: Vec<CommandSpec>,
     pub compile_server: CommandSpec,
     pub server_binary: PathBuf,
@@ -272,6 +283,7 @@ pub fn plan_build_commands(
     let profile = if config.release { "release" } else { "debug" };
     Ok(BuildPlan {
         compile_wasm,
+        wasm: wasm_input,
         package_wasm,
         compile_server,
         server_binary: target_dir.join(profile).join(package_name),
@@ -378,7 +390,7 @@ fn resolve_path(path: &Path) -> io::Result<PathBuf> {
 
 /// A build replaces what is in its output directory.
 // [spec:frosh:req:cli.output-dir-guard]
-fn check_out_dir(config: &BuildConfig) -> io::Result<()> {
+pub(crate) fn check_out_dir(config: &BuildConfig) -> io::Result<()> {
     let refuse = |why: String| {
         Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -420,42 +432,21 @@ pub(crate) fn sync_generated_routes_module(project_dir: &Path) -> io::Result<()>
     }
 }
 
-// [spec:frosh:req:cli.dual-target-build]
-// [spec:frosh:req:cli.single-binary-output+1]
-// [spec:frosh:req:cli.output-dir]
+/// Expects `plan.compile_wasm` to have run.
 // [spec:frosh:req:cli.staged-output]
-pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result<BuildOutput> {
-    // Build steps run in the project directory, so a relative path handed to
-    // one of them would name a different place than it does here.
-    let config = &BuildConfig {
-        project_dir: std::path::absolute(&config.project_dir)?,
-        out_dir: std::path::absolute(&config.out_dir)?,
-        ..config.clone()
-    };
-    check_out_dir(config)?;
-    sync_generated_routes_module(&config.project_dir)?;
-
-    let package_name = match &config.package_name {
-        Some(name) => name.clone(),
-        None => detect_package_name(&config.project_dir)?,
-    };
-
+pub(crate) fn package_client(
+    config: &BuildConfig,
+    plan: &BuildPlan,
+    runner: &dyn CommandRunner,
+) -> io::Result<BuildManifest> {
     let work_dir = work_dir(&config.out_dir);
     let pkg_dir = work_dir.join("pkg");
-    let assets_dir = config.out_dir.join(ASSETS_DIR);
-    let embedded_module_path = config
-        .embed
-        .then(|| config.out_dir.join("embedded_assets.rs"));
-
-    let plan = plan_build_commands(config, &package_name, embedded_module_path.as_deref())?;
-
     // A server may be serving the previous assets, so the new ones are
     // gathered elsewhere until they are complete.
     let staged_dir = work_dir.join(ASSETS_DIR);
     remove_dir_if_present(&work_dir)?;
     fs::create_dir_all(&pkg_dir)?;
     fs::create_dir_all(&staged_dir)?;
-    runner.run(&plan.compile_wasm)?;
     for spec in &plan.package_wasm {
         runner.run(spec)?;
     }
@@ -553,12 +544,38 @@ pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result
     if config.release {
         precompress_assets(&staged_dir, &mut manifest)?;
     }
-    replace_dir(&assets_dir, &staged_dir, &work_dir.join("previous"))?;
+    replace_dir(
+        &config.out_dir.join(ASSETS_DIR),
+        &staged_dir,
+        &work_dir.join("previous"),
+    )?;
 
-    let manifest_path = config.out_dir.join(MANIFEST_FILE);
     let manifest_json = serde_json::to_string_pretty(&manifest).map_err(io::Error::other)?;
-    fs::write(&manifest_path, manifest_json)?;
+    fs::write(config.out_dir.join(MANIFEST_FILE), manifest_json)?;
+    Ok(manifest)
+}
 
+// [spec:frosh:req:cli.dual-target-build]
+// [spec:frosh:req:cli.single-binary-output+1]
+// [spec:frosh:req:cli.output-dir]
+pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result<BuildOutput> {
+    let config = &config.absolute()?;
+    check_out_dir(config)?;
+    sync_generated_routes_module(&config.project_dir)?;
+
+    let package_name = match &config.package_name {
+        Some(name) => name.clone(),
+        None => detect_package_name(&config.project_dir)?,
+    };
+    let embedded_module_path = config
+        .embed
+        .then(|| config.out_dir.join("embedded_assets.rs"));
+    let plan = plan_build_commands(config, &package_name, embedded_module_path.as_deref())?;
+
+    runner.run(&plan.compile_wasm)?;
+    let manifest = package_client(config, &plan, runner)?;
+
+    let assets_dir = config.out_dir.join(ASSETS_DIR);
     if let Some(ref module_path) = embedded_module_path {
         let module_src = generate_embedded_module(&assets_dir, &manifest)?;
         fs::write(module_path, module_src)?;
@@ -567,9 +584,9 @@ pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result
     runner.run(&plan.compile_server)?;
 
     Ok(BuildOutput {
-        pkg_dir,
+        pkg_dir: work_dir(&config.out_dir).join("pkg"),
         assets_dir,
-        manifest_path,
+        manifest_path: config.out_dir.join(MANIFEST_FILE),
         manifest,
         embedded_module_path,
         server_binary: plan.server_binary,

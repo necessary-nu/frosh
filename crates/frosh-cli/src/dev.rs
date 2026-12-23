@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Write};
 use std::net::{TcpListener, TcpStream};
@@ -8,10 +8,12 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
-use notify::{Event, RecursiveMode, Watcher};
+use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
+use walkdir::WalkDir;
 
 use crate::build::{
-    BuildConfig, BuildPlan, CommandRunner, detect_package_name, plan_build_commands,
+    BuildConfig, BuildPlan, CommandRunner, check_out_dir, detect_package_name, package_client,
+    plan_build_commands, sync_generated_routes_module,
 };
 
 pub const LIVE_RELOAD_CLIENT_JS: &str = r#"(() => {
@@ -23,16 +25,14 @@ pub const LIVE_RELOAD_CLIENT_JS: &str = r#"(() => {
 pub enum ChangeKind {
     Ignored,
     Static,
-    JsIslandOnly,
-    IslandOnly,
-    Server,
+    Rust,
+    /// Anything a bundler or the server may read without Cargo knowing.
+    Other,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReloadEvent {
     StaticAsset,
-    JsIslandBundle,
-    IslandBundle,
     FullReload,
 }
 
@@ -40,8 +40,6 @@ impl ReloadEvent {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::StaticAsset => "static",
-            Self::JsIslandBundle => "js-island",
-            Self::IslandBundle => "island",
             Self::FullReload => "full",
         }
     }
@@ -51,9 +49,8 @@ impl ReloadEvent {
 pub enum DevReaction {
     Noop,
     ReloadedStatic,
-    RebuiltJsIslands,
-    RebuiltIslands,
     RestartedServer,
+    RebuiltClient,
 }
 
 pub trait ReloadBroadcaster {
@@ -154,7 +151,6 @@ fn is_ignored_component(name: &str) -> bool {
         || name == ".DS_Store"
 }
 
-// [spec:frosh:req:cli.smart-dev-watcher+1]
 pub fn classify_path(project_dir: &Path, path: &Path) -> ChangeKind {
     let rel = path.strip_prefix(project_dir).unwrap_or(path);
     let parts: Vec<&str> = rel
@@ -166,32 +162,16 @@ pub fn classify_path(project_dir: &Path, path: &Path) -> ChangeKind {
         .collect();
 
     if parts.is_empty() || parts.iter().any(|p| is_ignored_component(p)) {
-        return ChangeKind::Ignored;
+        ChangeKind::Ignored
+    } else if matches!(parts[0], "static" | "public") {
+        ChangeKind::Static
+    } else if path.extension().is_some_and(|ext| ext == "rs") {
+        ChangeKind::Rust
+    } else {
+        ChangeKind::Other
     }
-    if parts[0] == "static" || parts[0] == "public" {
-        return ChangeKind::Static;
-    }
-    let is_js_ext = matches!(
-        path.extension().and_then(|e| e.to_str()),
-        Some("js" | "mjs" | "ts" | "tsx" | "jsx")
-    );
-    if parts[0] == "js_islands"
-        || (is_js_ext
-            && (parts[0] == "islands"
-                || (parts.len() >= 2 && parts[0] == "src" && parts[1] == "islands")))
-    {
-        return ChangeKind::JsIslandOnly;
-    }
-    if parts[0] == "islands"
-        || (parts.len() >= 2 && parts[0] == "src" && parts[1] == "islands")
-        || parts.contains(&"_islands")
-    {
-        return ChangeKind::IslandOnly;
-    }
-    ChangeKind::Server
 }
 
-// [spec:frosh:req:cli.smart-dev-watcher+1]
 pub fn classify_batch(project_dir: &Path, paths: &[PathBuf]) -> ChangeKind {
     paths
         .iter()
@@ -206,10 +186,26 @@ pub struct DirSnapshot {
 }
 
 impl DirSnapshot {
-    pub fn capture(root: &Path) -> io::Result<Self> {
-        let mut files = BTreeMap::new();
-        scan_snapshot(root, root, &mut files)?;
-        Ok(Self { files })
+    /// What cannot be read, or vanishes during the scan, is left out.
+    pub fn capture(root: &Path) -> Self {
+        let entries = WalkDir::new(root)
+            .follow_links(true)
+            .into_iter()
+            .filter_entry(|entry| {
+                let name = entry.file_name().to_str();
+                entry.depth() == 0 || !name.is_some_and(is_ignored_component)
+            });
+        let files = entries
+            .flatten()
+            .filter(|entry| entry.file_type().is_file())
+            .filter_map(|entry| {
+                let meta = entry.metadata().ok()?;
+                let modified = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+                let path = entry.path().strip_prefix(root).ok()?;
+                Some((path.to_path_buf(), (meta.len(), modified)))
+            })
+            .collect();
+        Self { files }
     }
 
     pub fn diff(&self, next: &Self) -> Vec<PathBuf> {
@@ -227,34 +223,6 @@ impl DirSnapshot {
         changed.sort();
         changed
     }
-}
-
-fn scan_snapshot(
-    root: &Path,
-    current: &Path,
-    out: &mut BTreeMap<PathBuf, (u64, SystemTime)>,
-) -> io::Result<()> {
-    if !current.is_dir() {
-        return Ok(());
-    }
-    for entry in fs::read_dir(current)?.flatten() {
-        let path = entry.path();
-        if let Some(name) = path.file_name().and_then(|n| n.to_str())
-            && is_ignored_component(name)
-        {
-            continue;
-        }
-        if path.is_dir() {
-            scan_snapshot(root, &path, out)?;
-        } else if let Ok(meta) = entry.metadata()
-            && meta.is_file()
-        {
-            let modified = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
-            let rel = path.strip_prefix(root).unwrap_or(&path).to_path_buf();
-            out.insert(rel, (meta.len(), modified));
-        }
-    }
-    Ok(())
 }
 
 #[derive(Clone, Debug)]
@@ -280,12 +248,15 @@ impl DevConfig {
 }
 
 pub struct DevSession<'a, P: ServerProcess, B: ReloadBroadcaster> {
-    config: DevConfig,
-    package_name: String,
+    build: BuildConfig,
     plan: BuildPlan,
     runner: &'a dyn CommandRunner,
     server: P,
     broadcaster: B,
+    /// When Cargo made the running binary, and the WASM the client assets were
+    /// built from. `None` is out of date whatever Cargo says.
+    running_server: Option<SystemTime>,
+    packaged_wasm: Option<SystemTime>,
 }
 
 impl<'a, P: ServerProcess, B: ReloadBroadcaster> DevSession<'a, P, B> {
@@ -295,19 +266,25 @@ impl<'a, P: ServerProcess, B: ReloadBroadcaster> DevSession<'a, P, B> {
         server: P,
         broadcaster: B,
     ) -> io::Result<Self> {
-        let package_name = match &config.package_name {
-            Some(name) => name.clone(),
+        let package_name = match config.package_name {
+            Some(name) => name,
             None => detect_package_name(&config.project_dir)?,
         };
-        let build_config = BuildConfig::for_project(&config.project_dir);
-        let plan = plan_build_commands(&build_config, &package_name, None)?;
+        let build = BuildConfig {
+            out_dir: config.out_dir,
+            ..BuildConfig::for_project(config.project_dir)
+        }
+        .absolute()?;
+        check_out_dir(&build)?;
+        let plan = plan_build_commands(&build, &package_name, None)?;
         Ok(Self {
-            config,
-            package_name,
+            build,
             plan,
             runner,
             server,
             broadcaster,
+            running_server: None,
+            packaged_wasm: None,
         })
     }
 
@@ -315,160 +292,163 @@ impl<'a, P: ServerProcess, B: ReloadBroadcaster> DevSession<'a, P, B> {
         (self.server, self.broadcaster)
     }
 
-    fn build_all(&self) -> io::Result<()> {
-        let mut build_cfg = BuildConfig::for_project(&self.config.project_dir);
-        build_cfg.out_dir = self.config.out_dir.clone();
-        build_cfg.package_name = Some(self.package_name.clone());
-        crate::build::run_build(&build_cfg, self.runner)?;
+    pub fn initial_start(&mut self) -> io::Result<()> {
+        self.rebuild()?;
+        self.server
+            .start(&self.plan.server_binary, &self.build.project_dir)?;
+        self.running_server = modified_at(&self.plan.server_binary);
         Ok(())
     }
 
-    pub fn initial_start(&mut self) -> io::Result<()> {
-        self.build_all()?;
-        self.server
-            .start(&self.plan.server_binary, &self.config.project_dir)
-    }
-
-    fn rebuild_islands(&mut self) -> io::Result<()> {
-        // First, so that an island that does not compile for the server stops
-        // here, before the assets the running server uses are replaced.
+    /// Builds what is out of date. Cargo is asked rather than the edited paths,
+    /// since an island may use any module of the app.
+    fn rebuild(&mut self) -> io::Result<DevReaction> {
+        sync_generated_routes_module(&self.build.project_dir)?;
+        // Both have to compile before the assets of the running server go.
         self.runner.run(&self.plan.compile_server)?;
-        self.build_all()?;
-        self.restart_server()
+        self.runner.run(&self.plan.compile_wasm)?;
+
+        let wasm = modified_at(&self.plan.wasm);
+        if wasm.is_none() || wasm != self.packaged_wasm {
+            package_client(&self.build, &self.plan, self.runner)?;
+            self.packaged_wasm = wasm;
+            return Ok(DevReaction::RebuiltClient);
+        }
+        let server = modified_at(&self.plan.server_binary);
+        if server.is_some() && server == self.running_server {
+            return Ok(DevReaction::Noop);
+        }
+        Ok(DevReaction::RestartedServer)
     }
 
-    fn restart_server(&mut self) -> io::Result<()> {
-        self.server
-            .restart(&self.plan.server_binary, &self.config.project_dir)
-    }
-
-    // [spec:frosh:req:cli.smart-dev-watcher+1]
+    // [spec:frosh:req:cli.smart-dev-watcher+2]
     pub fn handle_changes(&mut self, changed_paths: &[PathBuf]) -> io::Result<DevReaction> {
-        match classify_batch(&self.config.project_dir, changed_paths) {
-            ChangeKind::Ignored => Ok(DevReaction::Noop),
+        match classify_batch(&self.build.project_dir, changed_paths) {
+            ChangeKind::Ignored => return Ok(DevReaction::Noop),
             ChangeKind::Static => {
                 self.broadcaster.notify(ReloadEvent::StaticAsset);
-                Ok(DevReaction::ReloadedStatic)
+                return Ok(DevReaction::ReloadedStatic);
             }
-            ChangeKind::JsIslandOnly => {
-                self.rebuild_islands()?;
-                self.broadcaster.notify(ReloadEvent::JsIslandBundle);
-                Ok(DevReaction::RebuiltJsIslands)
+            ChangeKind::Rust => {}
+            ChangeKind::Other => self.packaged_wasm = None,
+        }
+        let reaction = self.rebuild()?;
+        if reaction != DevReaction::Noop {
+            self.server
+                .restart(&self.plan.server_binary, &self.build.project_dir)?;
+            self.running_server = modified_at(&self.plan.server_binary);
+            self.broadcaster.notify(ReloadEvent::FullReload);
+        }
+        Ok(reaction)
+    }
+}
+
+fn modified_at(file: &Path) -> Option<SystemTime> {
+    fs::metadata(file).and_then(|meta| meta.modified()).ok()
+}
+
+type WatchEvents = mpsc::Receiver<notify::Result<Event>>;
+
+/// Finds the edits made since it was created or last asked.
+struct ProjectWatch {
+    root: PathBuf,
+    interval: Duration,
+    seen: DirSnapshot,
+    /// Tells when to look, where the platform can. What changed is always
+    /// read from disk: editors create files they delete at once, and an event
+    /// does not say so.
+    events: Option<(RecommendedWatcher, WatchEvents)>,
+}
+
+impl ProjectWatch {
+    fn start(project_dir: &Path, interval: Duration) -> Self {
+        let root = fs::canonicalize(project_dir).unwrap_or_else(|_| project_dir.to_path_buf());
+        let (tx, rx) = mpsc::channel();
+        let watcher = notify::recommended_watcher(tx).and_then(|mut watcher| {
+            watcher.watch(&root, RecursiveMode::Recursive)?;
+            Ok(watcher)
+        });
+        Self {
+            seen: DirSnapshot::capture(&root),
+            events: watcher.ok().map(|watcher| (watcher, rx)),
+            root,
+            interval,
+        }
+    }
+
+    // [spec:frosh:req:cli.smart-dev-watcher+2]
+    fn next_changes(&mut self) -> Vec<PathBuf> {
+        loop {
+            match &self.events {
+                Some((_, events)) if wait_for_edits(&self.root, events, self.interval) => {}
+                _ => thread::sleep(self.interval),
             }
-            ChangeKind::IslandOnly => {
-                self.rebuild_islands()?;
-                self.broadcaster.notify(ReloadEvent::IslandBundle);
-                Ok(DevReaction::RebuiltIslands)
-            }
-            ChangeKind::Server => {
-                crate::build::sync_generated_routes_module(&self.config.project_dir)?;
-                self.runner.run(&self.plan.compile_server)?;
-                self.restart_server()?;
-                self.broadcaster.notify(ReloadEvent::FullReload);
-                Ok(DevReaction::RestartedServer)
+            let found = DirSnapshot::capture(&self.root);
+            let changed = self.seen.diff(&found);
+            self.seen = found;
+            if !changed.is_empty() {
+                return changed;
             }
         }
     }
 }
 
-fn collect_event_paths(watch_root: &Path, event: Event, out: &mut BTreeSet<PathBuf>) {
-    for path in event.paths {
-        if classify_path(watch_root, &path) != ChangeKind::Ignored {
-            let rel = path.strip_prefix(watch_root).unwrap_or(&path).to_path_buf();
-            out.insert(rel);
-        }
-    }
-}
-
-fn collect_debounced_changes(
-    watch_root: &Path,
-    rx: &mpsc::Receiver<notify::Result<Event>>,
-    debounce: Duration,
-) -> Option<Vec<PathBuf>> {
-    let mut changed = BTreeSet::new();
-    while changed.is_empty() {
-        let Ok(res) = rx.recv() else {
-            return None;
+/// Returns once a burst of edits is over, or `false` if no event can come.
+fn wait_for_edits(root: &Path, events: &WatchEvents, debounce: Duration) -> bool {
+    let mut edited = false;
+    while !edited {
+        let Ok(event) = events.recv() else {
+            return false;
         };
-        if let Ok(event) = res {
-            collect_event_paths(watch_root, event, &mut changed);
-        }
+        let paths = event.map(|event| event.paths).unwrap_or_default();
+        // An event without a path stands for some that were lost.
+        edited = paths.is_empty()
+            || paths
+                .iter()
+                .any(|path| classify_path(root, path) != ChangeKind::Ignored);
     }
-
     let deadline = Instant::now() + debounce;
     while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
-        match rx.recv_timeout(remaining) {
-            Ok(Ok(event)) => collect_event_paths(watch_root, event, &mut changed),
-            Ok(Err(_)) => {}
-            Err(mpsc::RecvTimeoutError::Timeout) => break,
-            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        if events.recv_timeout(remaining).is_err() {
+            break;
         }
     }
-
-    Some(changed.into_iter().collect())
-}
-
-fn run_polling_loop<P: ServerProcess, B: ReloadBroadcaster>(
-    session: &mut DevSession<'_, P, B>,
-    project_dir: &Path,
-    poll_interval: Duration,
-) -> io::Result<()> {
-    let mut prev = DirSnapshot::capture(project_dir)?;
-    loop {
-        thread::sleep(poll_interval);
-        let next = DirSnapshot::capture(project_dir)?;
-        let changed = prev.diff(&next);
-        if !changed.is_empty() {
-            let _ = session.handle_changes(&changed);
-            prev = DirSnapshot::capture(project_dir)?;
-        } else {
-            prev = next;
-        }
-    }
+    true
 }
 
 pub fn run_dev_loop(config: DevConfig, runner: &dyn CommandRunner) -> io::Result<()> {
     let broadcaster = SseReloadBroadcaster::bind(config.reload_port)?;
-    let poll_interval = config.poll_interval;
-    let project_dir = config.project_dir.clone();
+    // Before the build, which takes long enough to make edits in.
+    let mut watch = ProjectWatch::start(&config.project_dir, config.poll_interval);
     let mut session = DevSession::new(config, runner, ChildServerProcess::default(), broadcaster)?;
     session.initial_start()?;
-
-    let watch_root = fs::canonicalize(&project_dir).unwrap_or_else(|_| project_dir.clone());
-    let (tx, rx) = mpsc::channel::<notify::Result<Event>>();
-    let watcher_setup = notify::recommended_watcher(tx).and_then(|mut watcher| {
-        watcher.watch(&watch_root, RecursiveMode::Recursive)?;
-        Ok(watcher)
-    });
-
-    match watcher_setup {
-        Ok(_watcher) => {
-            while let Some(changed) = collect_debounced_changes(&watch_root, &rx, poll_interval) {
-                let _ = session.handle_changes(&changed);
-            }
-            Ok(())
+    loop {
+        let changed = watch.next_changes();
+        if let Err(err) = session.handle_changes(&changed) {
+            eprintln!("error: {err}");
         }
-        Err(_) => run_polling_loop(&mut session, &project_dir, poll_interval),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::fs;
     use std::io;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc;
-    use std::time::Duration;
-
-    use notify::{Event, EventKind};
+    use std::thread;
+    use std::time::{Duration, SystemTime};
 
     use super::{
-        ChangeKind, DevConfig, DevReaction, DevSession, DirSnapshot, ReloadBroadcaster,
-        ReloadEvent, ServerProcess, classify_batch, classify_path, collect_debounced_changes,
+        ChangeKind, DevConfig, DevReaction, DevSession, DirSnapshot, ProjectWatch,
+        ReloadBroadcaster, ReloadEvent, ServerProcess, classify_batch, classify_path, run_dev_loop,
     };
-    use crate::build::{CommandRunner, CommandSpec, cargo_metadata, read_target_dir};
+    use crate::build::{
+        BuildConfig, BuildManifest, CommandRunner, CommandSpec, cargo_metadata, read_target_dir,
+        run_build,
+    };
 
     static DEV_TMP_SEQ: AtomicUsize = AtomicUsize::new(0);
 
@@ -538,41 +518,31 @@ mod tests {
         }
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+1/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+2/test]
     #[test]
     fn dev_watcher_classifies_changes_and_minimizes_rebuilds() {
         let root = temp_dev_project();
-        assert_eq!(
-            classify_path(&root, &root.join("static/app.css")),
-            ChangeKind::Static
-        );
-        assert_eq!(
-            classify_path(&root, &root.join("islands/counter.rs")),
-            ChangeKind::IslandOnly
-        );
-        assert_eq!(
-            classify_path(&root, &root.join("src/routes/blog/_islands/like.rs")),
-            ChangeKind::IslandOnly
-        );
-        assert_eq!(
-            classify_path(&root, &root.join("src/routes/index.rs")),
-            ChangeKind::Server
-        );
-        assert_eq!(
-            classify_path(&root, &root.join("target/debug/app")),
-            ChangeKind::Ignored
-        );
+        for (path, kind) in [
+            ("static/app.css", ChangeKind::Static),
+            ("islands/counter.rs", ChangeKind::Rust),
+            ("src/routes/index.rs", ChangeKind::Rust),
+            ("js_islands/Chart.tsx", ChangeKind::Other),
+            ("assets/styles.scss", ChangeKind::Other),
+            ("target/debug/app", ChangeKind::Ignored),
+        ] {
+            assert_eq!(classify_path(&root, &root.join(path)), kind, "{path}");
+        }
         assert_eq!(
             classify_batch(
                 &root,
                 &[root.join("static/a.css"), root.join("islands/counter.rs")]
             ),
-            ChangeKind::IslandOnly
+            ChangeKind::Rust
         );
 
-        let snap1 = DirSnapshot::capture(&root).unwrap();
+        let snap1 = DirSnapshot::capture(&root);
         fs::write(root.join("static/new.css"), "h1{color:red}").unwrap();
-        let snap2 = DirSnapshot::capture(&root).unwrap();
+        let snap2 = DirSnapshot::capture(&root);
         assert_eq!(snap1.diff(&snap2), vec![PathBuf::from("static/new.css")]);
 
         let runner = RecordingRunner::default();
@@ -591,32 +561,25 @@ mod tests {
         assert_eq!(r_static, DevReaction::ReloadedStatic);
         assert!(runner.cmds.borrow().is_empty());
 
-        let r_island = session
-            .handle_changes(&[root.join("islands/counter.rs")])
+        let r_other = session
+            .handle_changes(&[root.join("assets/styles.scss")])
             .unwrap();
-        assert_eq!(r_island, DevReaction::RebuiltIslands);
-        assert_eq!(runner.cmds.borrow().len(), 4);
+        assert_eq!(r_other, DevReaction::RebuiltClient);
+        let commands = runner.cmds.borrow();
+        assert_eq!(commands.len(), 3);
+        assert_eq!(commands[0].args, vec!["build"]);
         assert!(
-            runner.cmds.borrow()[1]
+            commands[1]
                 .args
                 .contains(&"wasm32-unknown-unknown".to_owned())
         );
-        assert_eq!(runner.cmds.borrow()[2].program, "wasm-bindgen");
-
-        let r_server = session.handle_changes(&[root.join("src/main.rs")]).unwrap();
-        assert_eq!(r_server, DevReaction::RestartedServer);
-        assert_eq!(runner.cmds.borrow().len(), 5);
-        assert_eq!(runner.cmds.borrow()[4].args, vec!["build"]);
+        assert_eq!(commands[2].program, "wasm-bindgen");
 
         let (server, broadcaster) = session.into_parts();
-        assert_eq!(server.restarts, 2);
+        assert_eq!(server.restarts, 1);
         assert_eq!(
             *broadcaster.events.borrow(),
-            vec![
-                ReloadEvent::StaticAsset,
-                ReloadEvent::IslandBundle,
-                ReloadEvent::FullReload,
-            ]
+            vec![ReloadEvent::StaticAsset, ReloadEvent::FullReload]
         );
 
         let _ = fs::remove_dir_all(&root);
@@ -688,94 +651,172 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+1/test]
-    #[test]
-    fn island_edits_reach_the_served_assets() -> Result<(), String> {
-        struct Report {
-            served: Vec<String>,
-            restarts: usize,
-            served_after_error: Vec<String>,
-            restarts_after_error: usize,
+    /// Stands in for Cargo and wasm-bindgen. Both crates are compiled from the
+    /// shared module and the island, the server from the route as well, and an
+    /// artifact is left alone unless its sources have changed. An island that
+    /// `needs` a prop does not compile until the route has it.
+    struct FakeCargo {
+        root: PathBuf,
+        builds: Cell<u64>,
+        packaged: Cell<usize>,
+    }
+
+    impl FakeCargo {
+        fn read(&self, path: &str) -> String {
+            fs::read_to_string(self.root.join(path)).unwrap()
         }
 
-        /// Stands in for Cargo and wasm-bindgen: bundles the island's source.
-        struct SourceBundler {
-            root: PathBuf,
+        fn compile(&self, sources: &[&str], artifact: &str) -> io::Result<()> {
+            let made: Vec<String> = sources.iter().map(|path| self.read(path)).collect();
+            let made = made.join("+");
+            let artifact = self.root.join(artifact);
+            if fs::read_to_string(&artifact).is_ok_and(|previous| previous == made) {
+                return Ok(());
+            }
+            fs::create_dir_all(artifact.parent().unwrap())?;
+            fs::write(&artifact, made)?;
+            self.builds.set(self.builds.get() + 1);
+            let built_at = SystemTime::UNIX_EPOCH + Duration::from_secs(self.builds.get());
+            fs::File::options()
+                .write(true)
+                .open(artifact)?
+                .set_modified(built_at)
         }
+    }
 
-        impl CommandRunner for SourceBundler {
-            fn run(&self, spec: &CommandSpec) -> io::Result<()> {
-                let source = fs::read(self.root.join("islands/counter.rs"))?;
-                if source.starts_with(b"broken") && spec.program == "cargo" {
+    impl CommandRunner for FakeCargo {
+        fn run(&self, spec: &CommandSpec) -> io::Result<()> {
+            let wasm = ["src/shared.rs", "src/islands/counter.rs"];
+            if spec.args.contains(&"wasm32-unknown-unknown".to_owned()) {
+                return self.compile(&wasm, "target/app.wasm");
+            }
+            if spec.program == "cargo" {
+                let route = self.read("src/route.rs");
+                let island = self.read("src/islands/counter.rs");
+                let need = island.split_once("needs ").map_or("", |(_, need)| need);
+                if route.starts_with("broken") || !route.contains(need) {
                     return Err(io::Error::other("does not compile"));
                 }
-                if spec.program == "wasm-bindgen"
-                    && let Some(flag) = spec.args.iter().position(|arg| arg == "--out-dir")
-                {
-                    let pkg_dir = Path::new(&spec.args[flag + 1]);
-                    fs::write(pkg_dir.join("live_demo_bg.wasm"), source)?;
-                }
-                Ok(())
+                return self.compile(&[wasm[0], wasm[1], "src/route.rs"], "target/app");
+            }
+            self.packaged.set(self.packaged.get() + 1);
+            let flag = spec.args.iter().position(|arg| arg == "--out-dir");
+            let pkg_dir = Path::new(&spec.args[flag.unwrap() + 1]);
+            fs::copy(
+                self.root.join("target/app.wasm"),
+                pkg_dir.join("live_demo_bg.wasm"),
+            )?;
+            Ok(())
+        }
+    }
+
+    impl FakeCargo {
+        fn new() -> Self {
+            let root = temp_dev_project();
+            fs::create_dir_all(root.join("src/islands")).unwrap();
+            fs::write(root.join("src/shared.rs"), "shared").unwrap();
+            fs::write(root.join("src/islands/counter.rs"), "island").unwrap();
+            fs::write(root.join("src/route.rs"), "route").unwrap();
+            Self {
+                root,
+                builds: Cell::new(0),
+                packaged: Cell::new(0),
             }
         }
 
-        fn served_wasm(root: &Path) -> Vec<String> {
-            fs::read_dir(root.join("dist/assets/_frosh"))
-                .unwrap()
-                .map(|entry| entry.unwrap().path())
-                .filter(|path| path.extension().is_some_and(|ext| ext == "wasm"))
-                .map(|path| fs::read_to_string(path).unwrap())
-                .collect()
-        }
-
-        fn produce() -> Report {
-            let root = temp_dev_project();
-            let island = root.join("islands/counter.rs");
-            fs::write(&island, "first").unwrap();
-            let runner = SourceBundler { root: root.clone() };
+        fn start(&self) -> DevSession<'_, FakeServer, RecordingBroadcaster> {
             let mut session = DevSession::new(
-                DevConfig::for_project(&root),
-                &runner,
+                DevConfig::for_project(&self.root),
+                self,
                 FakeServer::default(),
                 RecordingBroadcaster::default(),
             )
             .unwrap();
+            session.plan.wasm = self.root.join("target/app.wasm");
+            session.plan.server_binary = self.root.join("target/app");
             session.initial_start().unwrap();
-            fs::write(&island, "second").unwrap();
             session
-                .handle_changes(std::slice::from_ref(&island))
-                .unwrap();
-            let served = served_wasm(&root);
-            let restarts = session.server.restarts;
-            fs::write(&island, "broken").unwrap();
-            let failed = session.handle_changes(std::slice::from_ref(&island));
-            assert!(failed.is_err());
-            let served_after_error = served_wasm(&root);
-            let restarts_after_error = session.server.restarts;
-            let _ = fs::remove_dir_all(&root);
-            Report {
-                served,
-                restarts,
-                served_after_error,
-                restarts_after_error,
-            }
         }
 
-        fn assert_report(
-            Report {
-                served,
-                restarts,
-                served_after_error,
-                restarts_after_error,
-            }: Report,
-        ) -> Result<(), String> {
-            if served != ["second"] || restarts != 1 {
-                return Err(format!("served {served:?} after {restarts} restarts"));
-            }
-            if served_after_error != ["second"] || restarts_after_error != 1 {
-                return Err(format!(
-                    "a compile error disturbed the running app: {served_after_error:?}"
-                ));
+        fn served_wasm(&self) -> String {
+            fs::read_dir(self.root.join("dist/assets/_frosh"))
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .find(|path| path.extension().is_some_and(|ext| ext == "wasm"))
+                .map(|path| fs::read_to_string(path).unwrap())
+                .unwrap()
+        }
+    }
+
+    // [spec:frosh:req:cli.smart-dev-watcher+2/test]
+    #[test]
+    fn edits_reach_every_crate_they_are_compiled_into() -> Result<(), String> {
+        struct Step {
+            edits: &'static [(&'static str, &'static str)],
+            served_wasm: String,
+            packaged: usize,
+            restarts: usize,
+        }
+
+        const EDITS: [&[(&str, &str)]; 9] = [
+            &[("src/islands/counter.rs", "island needs step")],
+            &[("static/app.css", "a{}")],
+            &[("src/route.rs", "route with step")],
+            &[("src/route.rs", "route with step and max")],
+            &[
+                ("src/islands/counter.rs", "island needs max"),
+                ("src/route.rs", "route with max"),
+            ],
+            &[("src/shared.rs", "shared changed")],
+            &[("src/routes/mod.rs", "nothing compiles this")],
+            &[("assets/styles.scss", "a { color: red; }")],
+            &[("src/route.rs", "broken")],
+        ];
+
+        fn produce() -> Vec<Step> {
+            let cargo = FakeCargo::new();
+            let mut session = cargo.start();
+            let steps = EDITS
+                .into_iter()
+                .map(|edits| {
+                    let mut paths = Vec::new();
+                    for (path, contents) in edits {
+                        let path = cargo.root.join(path);
+                        fs::create_dir_all(path.parent().unwrap()).unwrap();
+                        fs::write(&path, contents).unwrap();
+                        paths.push(path);
+                    }
+                    let _ = session.handle_changes(&paths);
+                    Step {
+                        edits,
+                        served_wasm: cargo.served_wasm(),
+                        packaged: cargo.packaged.get(),
+                        restarts: session.server.restarts,
+                    }
+                })
+                .collect();
+            let _ = fs::remove_dir_all(&cargo.root);
+            steps
+        }
+
+        fn assert_report(steps: Vec<Step>) -> Result<(), String> {
+            let expected = [
+                // Does not compile until the route passes the prop.
+                ("shared+island", 1, 0),
+                ("shared+island", 1, 0),
+                ("shared+island needs step", 2, 1),
+                ("shared+island needs step", 2, 2),
+                ("shared+island needs max", 3, 3),
+                ("shared changed+island needs max", 4, 4),
+                ("shared changed+island needs max", 4, 4),
+                ("shared changed+island needs max", 5, 5),
+                ("shared changed+island needs max", 5, 5),
+            ];
+            for (step, expected) in steps.iter().zip(expected) {
+                let found = (step.served_wasm.as_str(), step.packaged, step.restarts);
+                if found != expected {
+                    return Err(format!("{:?} gave {found:?}, not {expected:?}", step.edits));
+                }
             }
             Ok(())
         }
@@ -784,30 +825,152 @@ mod tests {
     }
 
     #[test]
-    fn debounced_watcher_filters_ignored_and_coalesces_bursts() {
-        let root = temp_dev_project();
-        let (tx, rx) = mpsc::channel();
+    fn dev_and_build_make_the_same_assets() -> Result<(), String> {
+        struct Report {
+            built: BuildManifest,
+            developed: BuildManifest,
+        }
 
-        let ignored = Event::new(EventKind::Any).add_path(root.join("target/debug/live-demo"));
-        let css = Event::new(EventKind::Any).add_path(root.join("static/app.css"));
-        let island_a = Event::new(EventKind::Any).add_path(root.join("islands/counter.rs"));
-        let island_dup = Event::new(EventKind::Any).add_path(root.join("islands/counter.rs"));
-        tx.send(Ok(ignored)).unwrap();
-        tx.send(Ok(css)).unwrap();
-        tx.send(Ok(island_a)).unwrap();
-        tx.send(Ok(island_dup)).unwrap();
-        drop(tx);
+        fn produce() -> Report {
+            let cargo = FakeCargo::new();
+            let config = BuildConfig {
+                out_dir: cargo.root.join("built"),
+                ..BuildConfig::for_project(&cargo.root)
+            };
+            let built = run_build(&config, &cargo).unwrap().manifest;
+            cargo.start();
+            let developed = fs::read(cargo.root.join("dist/frosh-assets.json")).unwrap();
+            let _ = fs::remove_dir_all(&cargo.root);
+            Report {
+                built,
+                developed: serde_json::from_slice(&developed).unwrap(),
+            }
+        }
 
-        let batch = collect_debounced_changes(&root, &rx, Duration::from_millis(20)).unwrap();
-        assert_eq!(
-            batch,
-            vec![
-                PathBuf::from("islands/counter.rs"),
-                PathBuf::from("static/app.css"),
-            ]
-        );
-        assert!(collect_debounced_changes(&root, &rx, Duration::from_millis(20)).is_none());
+        fn assert_report(Report { built, developed }: Report) -> Result<(), String> {
+            if !built.entries.contains_key("/_frosh/live_demo_bg.wasm") || built != developed {
+                return Err(format!("built {built:?}, but developed {developed:?}"));
+            }
+            Ok(())
+        }
 
-        let _ = fs::remove_dir_all(&root);
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:cli.smart-dev-watcher+2/test]
+    #[test]
+    fn watches_find_edits_made_before_they_are_asked() -> Result<(), String> {
+        struct Report {
+            from_events: Option<Vec<PathBuf>>,
+            from_polling: Option<Vec<PathBuf>>,
+        }
+
+        fn changes(polling: bool) -> Option<Vec<PathBuf>> {
+            let root = temp_dev_project();
+            let mut watch = ProjectWatch::start(&root, Duration::from_millis(20));
+            if polling {
+                watch.events = None;
+            }
+            fs::create_dir_all(root.join("dist")).unwrap();
+            fs::write(root.join("dist/page"), "ignored").unwrap();
+            fs::write(root.join("src/4913"), "an editor's probe").unwrap();
+            fs::remove_file(root.join("src/4913")).unwrap();
+            fs::write(root.join("static/app.css"), "a{color:red}").unwrap();
+            fs::write(root.join("src/new.rs"), "").unwrap();
+            fs::remove_file(root.join("src/lib.rs")).unwrap();
+
+            let (tx, rx) = mpsc::channel();
+            thread::spawn(move || tx.send(watch.next_changes()));
+            let changes = rx.recv_timeout(Duration::from_secs(30)).ok();
+            let _ = fs::remove_dir_all(&root);
+            changes
+        }
+
+        fn produce() -> Report {
+            Report {
+                from_events: changes(false),
+                from_polling: changes(true),
+            }
+        }
+
+        fn assert_report(
+            Report {
+                from_events,
+                from_polling,
+            }: Report,
+        ) -> Result<(), String> {
+            let expected = ["src/lib.rs", "src/new.rs", "static/app.css"];
+            for changes in [from_events, from_polling] {
+                let changes = changes.ok_or("the watch never noticed")?;
+                if changes != expected.map(PathBuf::from) {
+                    return Err(format!("noticed {changes:?}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:cli.smart-dev-watcher+2/test]
+    #[test]
+    fn invalid_routes_are_reported_until_they_are_fixed() -> Result<(), String> {
+        struct Report {
+            errors: [String; 2],
+            after_fix: Result<DevReaction, String>,
+            first_build: String,
+        }
+
+        fn produce() -> Report {
+            let cargo = FakeCargo::new();
+            let mut session = cargo.start();
+            let routes = cargo.root.join("src/routes");
+            let invalid = routes.join("[post-id].rs");
+            fs::create_dir_all(&routes).unwrap();
+            fs::write(routes.join("index.rs"), "").unwrap();
+            fs::write(&invalid, "").unwrap();
+            let mut edit = |path: &Path| {
+                let reaction = session.handle_changes(&[path.to_path_buf()]);
+                reaction.map_err(|err| err.to_string())
+            };
+            let route = cargo.root.join("src/route.rs");
+            fs::write(&route, "route changed").unwrap();
+            let errors = [edit(&invalid), edit(&route)].map(|outcome| outcome.unwrap_err());
+            let first_build = run_dev_loop(
+                DevConfig {
+                    reload_port: 0,
+                    ..DevConfig::for_project(&cargo.root)
+                },
+                &cargo,
+            );
+            fs::rename(&invalid, routes.join("[post_id].rs")).unwrap();
+            let after_fix = edit(&invalid);
+            let _ = fs::remove_dir_all(&cargo.root);
+            Report {
+                errors,
+                after_fix,
+                first_build: first_build.unwrap_err().to_string(),
+            }
+        }
+
+        fn assert_report(
+            Report {
+                errors,
+                after_fix,
+                first_build,
+            }: Report,
+        ) -> Result<(), String> {
+            for error in errors.iter().chain([&first_build]) {
+                if !error.contains("post-id") {
+                    return Err(format!("the route's error is {error:?}"));
+                }
+            }
+            if after_fix != Ok(DevReaction::RestartedServer) {
+                return Err(format!("the fixed route gave {after_fix:?}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 }

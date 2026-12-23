@@ -4613,6 +4613,7 @@ children (
                 id cli.dev-failed-island-build
                 title "Retry a failed island build on the next successful change"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-23T17:07:02.076282Z
@@ -4626,6 +4627,20 @@ children (
                         author "brendan@necessary.nu"
                         kind @note
                         text "Three more bugs in the same rebuild logic, reproduced and added to this node.\n1) classify_batch: saving an island and a route together counts as a server change, so the browser's WASM stays old. The same happens when a shared module that an island uses is edited (src/ outside islands/). Work out what is out of date instead of picking one kind per batch: anything compiled into the WASM crate makes the client stale, and asking Cargo is better than guessing from paths.\n2) Edits made during the initial build are never noticed: start watching before building.\n3) Errors from handle_changes are dropped (`let _ =`), so a route file with an invalid name, such as routes/[post-id].rs, prints nothing and blocks every later server edit. Print the error, keep watching, and recover once it is fixed."
+                    }
+
+                    {
+                        at 2026-12-23T17:50:34.606835Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-23T18:04:23.248968Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

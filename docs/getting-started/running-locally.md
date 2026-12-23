@@ -10,16 +10,15 @@ frosh dev
 # frosh dev --project-dir ./my-app --reload-port 35729 --poll-ms 200
 ```
 
-`frosh dev` classifies file changes so it only rebuilds what changed:
+`frosh dev` does only what an edit needs:
 
 | Changed Path | Action |
 | --- | --- |
-| `static/**` | Refresh assets & trigger live reload (no Rust compile) |
-| `assets/**/*.scss` | Recompile SCSS via `grass` & trigger live reload |
-| `js_islands/**` | Re-bundle JS/TS islands + restart server |
-| `src/islands/**` | Rebuild WASM + `wasm-bindgen` + server |
-| `src/routes/**` or `routes/**` | Re-sync `routes/mod.rs` + rebuild server |
-| Other Rust source | Rebuild server binary |
+| `static/**` | Trigger live reload (no Rust compile) |
+| `**/*.rs` | Re-sync `routes/mod.rs`, compile the server and the WASM, and restart the server. Cargo knows which of the two a file belongs to, so an edit to a route leaves the client assets alone. |
+| Anything else (`js_islands/**`, `assets/**/*.scss`, `Cargo.toml`, ...) | As above, and rebuild the client assets: `wasm-bindgen`, JS/TS islands and SCSS |
+
+An edit that does not build is reported, and the last version that did keeps running. Edits made during a build, including the first, are picked up when it ends.
 
 When a rebuild succeeds, `frosh dev` notifies connected browser clients over the SSE live-reload endpoint (`--reload-port`, default `35729`).
 

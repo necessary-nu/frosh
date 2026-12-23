@@ -4634,12 +4634,27 @@ children (
                 id cli.target-dir-from-cargo
                 title "Ask Cargo for the target directory"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-23T17:07:02.193109Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Low severity.\ncrates/frosh-cli/src/build.rs resolve_target_dir walks up to the first Cargo.toml containing `[workspace]`. An app listed in a parent workspace's `exclude` gets the wrong directory and frosh dev does not start; a target-dir set in .cargo/config.toml is ignored. Use `cargo metadata`. The test workspace_members_run_from_the_workspace_target (423156f) fails whenever CARGO_TARGET_DIR is set; make it independent of the environment."
+                    }
+
+                    {
+                        at 2026-12-23T17:46:23.373775Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-23T17:50:16.6555Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

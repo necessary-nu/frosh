@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 use frosh_build::{FROSH_EMBEDDED_ASSETS_ENV, JsFrameworkAdapter};
 use frosh_server::{client_runtime_js, content_hash};
@@ -105,24 +106,32 @@ pub fn detect_package_name(project_dir: &Path) -> io::Result<String> {
     ))
 }
 
-pub(crate) fn resolve_target_dir(project_dir: &Path) -> PathBuf {
-    if let Ok(explicit) = std::env::var("CARGO_TARGET_DIR")
-        && !explicit.trim().is_empty()
-    {
-        return PathBuf::from(explicit);
+pub(crate) fn cargo_metadata(project_dir: &Path) -> Command {
+    let mut command = Command::new("cargo");
+    command
+        .args(["metadata", "--no-deps", "--format-version", "1"])
+        .current_dir(project_dir)
+        .stderr(Stdio::inherit());
+    command
+}
+
+/// Where Cargo puts a project's builds. Its manifests do not settle that:
+/// `.cargo/config.toml` files and the environment have a say.
+pub(crate) fn read_target_dir(metadata: &mut Command) -> io::Result<PathBuf> {
+    #[derive(Deserialize)]
+    struct Metadata {
+        target_directory: PathBuf,
     }
-    let abs = fs::canonicalize(project_dir).unwrap_or_else(|_| project_dir.to_path_buf());
-    let mut cursor = Some(abs.as_path());
-    while let Some(dir) = cursor {
-        let manifest = dir.join("Cargo.toml");
-        if let Ok(text) = fs::read_to_string(&manifest)
-            && text.contains("[workspace]")
-        {
-            return dir.join("target");
-        }
-        cursor = dir.parent();
+
+    let output = metadata.output()?;
+    if !output.status.success() {
+        return Err(io::Error::other(format!(
+            "`cargo metadata` exited with status {}",
+            output.status
+        )));
     }
-    abs.join("target")
+    let metadata: Metadata = serde_json::from_slice(&output.stdout).map_err(io::Error::other)?;
+    Ok(metadata.target_directory)
 }
 
 fn has_custom_wasm_release_profile(project_dir: &Path) -> bool {
@@ -143,19 +152,28 @@ fn has_custom_wasm_release_profile(project_dir: &Path) -> bool {
     false
 }
 
+/// The steps of a build that run a command, in order.
+#[derive(Clone, Debug)]
+pub struct BuildPlan {
+    pub compile_wasm: CommandSpec,
+    pub package_wasm: Vec<CommandSpec>,
+    pub compile_server: CommandSpec,
+    pub server_binary: PathBuf,
+}
+
 // [spec:frosh:req:cli.dual-target-build]
 pub fn plan_build_commands(
     config: &BuildConfig,
     package_name: &str,
     embedded_module: Option<&Path>,
-) -> Vec<CommandSpec> {
+) -> io::Result<BuildPlan> {
     let wasm_profile = if config.release {
         "wasm-release"
     } else {
         "debug"
     };
     let lib_name = package_name.replace('-', "_");
-    let target_dir = resolve_target_dir(&config.project_dir);
+    let target_dir = read_target_dir(&mut cargo_metadata(&config.project_dir))?;
     let wasm_input = target_dir
         .join("wasm32-unknown-unknown")
         .join(wasm_profile)
@@ -189,31 +207,29 @@ pub fn plan_build_commands(
     let mut wasm_env = BTreeMap::new();
     wasm_env.insert("FROSH_CLI".to_owned(), "build".to_owned());
 
-    let mut steps = vec![
-        CommandSpec {
-            program: "cargo".to_owned(),
-            args: wasm_args,
-            cwd: config.project_dir.clone(),
-            env: wasm_env,
-        },
-        CommandSpec {
-            program: "wasm-bindgen".to_owned(),
-            args: vec![
-                wasm_input.to_string_lossy().into_owned(),
-                "--target".to_owned(),
-                "web".to_owned(),
-                "--out-dir".to_owned(),
-                pkg_dir.to_string_lossy().into_owned(),
-                "--no-typescript".to_owned(),
-            ],
-            cwd: config.project_dir.clone(),
-            env: BTreeMap::new(),
-        },
-    ];
+    let compile_wasm = CommandSpec {
+        program: "cargo".to_owned(),
+        args: wasm_args,
+        cwd: config.project_dir.clone(),
+        env: wasm_env,
+    };
+    let mut package_wasm = vec![CommandSpec {
+        program: "wasm-bindgen".to_owned(),
+        args: vec![
+            wasm_input.to_string_lossy().into_owned(),
+            "--target".to_owned(),
+            "web".to_owned(),
+            "--out-dir".to_owned(),
+            pkg_dir.to_string_lossy().into_owned(),
+            "--no-typescript".to_owned(),
+        ],
+        cwd: config.project_dir.clone(),
+        env: BTreeMap::new(),
+    }];
 
     if config.release {
         let bg_wasm = pkg_dir.join(format!("{lib_name}_bg.wasm"));
-        steps.push(CommandSpec {
+        package_wasm.push(CommandSpec {
             program: "wasm-opt".to_owned(),
             args: vec![
                 "-Oz".to_owned(),
@@ -246,14 +262,20 @@ pub fn plan_build_commands(
             module_path.to_string_lossy().into_owned(),
         );
     }
-    steps.push(CommandSpec {
+    let compile_server = CommandSpec {
         program: "cargo".to_owned(),
         args: native_args,
         cwd: config.project_dir.clone(),
         env: native_env,
-    });
+    };
 
-    steps
+    let profile = if config.release { "release" } else { "debug" };
+    Ok(BuildPlan {
+        compile_wasm,
+        package_wasm,
+        compile_server,
+        server_binary: target_dir.join(profile).join(package_name),
+    })
 }
 
 fn hashed_rel_path(rel_url: &str, hash: &str) -> String {
@@ -425,10 +447,7 @@ pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result
         .embed
         .then(|| config.out_dir.join("embedded_assets.rs"));
 
-    let mut commands = plan_build_commands(config, &package_name, embedded_module_path.as_deref());
-    let Some(native_cmd) = commands.pop() else {
-        return Err(io::Error::other("build plan missing native command"));
-    };
+    let plan = plan_build_commands(config, &package_name, embedded_module_path.as_deref())?;
 
     // A server may be serving the previous assets, so the new ones are
     // gathered elsewhere until they are complete.
@@ -436,7 +455,8 @@ pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result
     remove_dir_if_present(&work_dir)?;
     fs::create_dir_all(&pkg_dir)?;
     fs::create_dir_all(&staged_dir)?;
-    for spec in &commands {
+    runner.run(&plan.compile_wasm)?;
+    for spec in &plan.package_wasm {
         runner.run(spec)?;
     }
 
@@ -544,12 +564,7 @@ pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result
         fs::write(module_path, module_src)?;
     }
 
-    runner.run(&native_cmd)?;
-
-    let profile = if config.release { "release" } else { "debug" };
-    let server_binary = resolve_target_dir(&config.project_dir)
-        .join(profile)
-        .join(&package_name);
+    runner.run(&plan.compile_server)?;
 
     Ok(BuildOutput {
         pkg_dir,
@@ -557,7 +572,7 @@ pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result
         manifest_path,
         manifest,
         embedded_module_path,
-        server_binary,
+        server_binary: plan.server_binary,
     })
 }
 
@@ -570,8 +585,8 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::{
-        BuildConfig, BuildManifest, CommandRunner, CommandSpec, detect_package_name,
-        plan_build_commands, run_build,
+        BuildConfig, BuildManifest, CommandRunner, CommandSpec, cargo_metadata,
+        detect_package_name, plan_build_commands, read_target_dir, run_build,
     };
 
     static TEMP_SEQ: AtomicUsize = AtomicUsize::new(0);
@@ -585,14 +600,20 @@ mod tests {
             name
         ));
         let _ = fs::remove_dir_all(&dir);
+        write_package(&dir, name);
         fs::create_dir_all(dir.join("static")).unwrap();
+        fs::write(dir.join("static/logo.svg"), b"<svg/>").unwrap();
+        dir
+    }
+
+    fn write_package(dir: &Path, name: &str) {
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(dir.join("src/lib.rs"), "").unwrap();
         fs::write(
             dir.join("Cargo.toml"),
             format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n"),
         )
         .unwrap();
-        fs::write(dir.join("static/logo.svg"), b"<svg/>").unwrap();
-        dir
     }
 
     struct StubRunner {
@@ -753,8 +774,14 @@ mod tests {
             Some(module_path.to_string_lossy().as_ref())
         );
 
-        let dev_plan = plan_build_commands(&BuildConfig::for_project(&root), "demo-app", None);
-        assert!(!dev_plan.iter().any(|c| c.program == "wasm-opt"));
+        let dev_plan =
+            plan_build_commands(&BuildConfig::for_project(&root), "demo-app", None).unwrap();
+        assert!(
+            !dev_plan
+                .package_wasm
+                .iter()
+                .any(|c| c.program == "wasm-opt")
+        );
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -816,8 +843,7 @@ mod tests {
             // same run of `..` stops at `/` and finds the right place anyway.
             let depth = std::env::current_dir().unwrap().components().count();
             let project = root.join("nested/".repeat(depth));
-            fs::create_dir_all(&project).unwrap();
-            fs::copy(root.join("Cargo.toml"), project.join("Cargo.toml")).unwrap();
+            write_package(&project, "demo-app");
             let build = |out_dir: Option<PathBuf>| {
                 let mut cfg = BuildConfig::for_project(relative_to_cwd(&project));
                 if let Some(dir) = out_dir {
@@ -883,6 +909,51 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn cargo_decides_where_a_project_is_built() -> Result<(), String> {
+        struct Report {
+            root: PathBuf,
+            found: [PathBuf; 3],
+        }
+
+        fn produce() -> Report {
+            let root = fs::canonicalize(temp_project("workspace")).unwrap();
+            fs::write(
+                root.join("Cargo.toml"),
+                "[workspace]\nmembers = [\"member\"]\nexclude = [\"excluded\", \"configured\"]\n",
+            )
+            .unwrap();
+            fs::create_dir_all(root.join("configured/.cargo")).unwrap();
+            fs::write(
+                root.join("configured/.cargo/config.toml"),
+                "[build]\ntarget-dir = \"elsewhere\"\n",
+            )
+            .unwrap();
+            let found = ["member", "excluded", "configured"].map(|name| {
+                write_package(&root.join(name), name);
+                let mut metadata = cargo_metadata(&root.join(name));
+                metadata
+                    .env_remove("CARGO_TARGET_DIR")
+                    .env_remove("CARGO_BUILD_TARGET_DIR");
+                read_target_dir(&mut metadata).unwrap()
+            });
+            let _ = fs::remove_dir_all(&root);
+            Report { root, found }
+        }
+
+        fn assert_report(Report { root, found }: Report) -> Result<(), String> {
+            let expected = ["target", "excluded/target", "configured/elsewhere"];
+            for (found, expected) in found.iter().zip(expected) {
+                if *found != root.join(expected) {
+                    return Err(format!("looked for {expected} at {found:?}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 
     // [spec:frosh:req:cli.output-dir-guard/test]
@@ -1079,10 +1150,12 @@ mod tests {
 
         let mut cfg = BuildConfig::for_project(&root);
         cfg.release = true;
-        let cmds = plan_build_commands(&cfg, "custom-profile", None);
-        assert!(cmds[0].args.contains(&"--profile".to_owned()));
-        assert!(cmds[0].args.contains(&"wasm-release".to_owned()));
-        assert!(!cmds[0].args.contains(&"--config".to_owned()));
+        let compile_wasm = plan_build_commands(&cfg, "custom-profile", None)
+            .unwrap()
+            .compile_wasm;
+        assert!(compile_wasm.args.contains(&"--profile".to_owned()));
+        assert!(compile_wasm.args.contains(&"wasm-release".to_owned()));
+        assert!(!compile_wasm.args.contains(&"--config".to_owned()));
 
         let _ = fs::remove_dir_all(&root);
     }

@@ -10,7 +10,9 @@ use std::time::{Duration, Instant, SystemTime};
 
 use notify::{Event, RecursiveMode, Watcher};
 
-use crate::build::{BuildConfig, CommandRunner, CommandSpec, detect_package_name};
+use crate::build::{
+    BuildConfig, BuildPlan, CommandRunner, detect_package_name, plan_build_commands,
+};
 
 pub const LIVE_RELOAD_CLIENT_JS: &str = r#"(() => {
   const es = new EventSource("/__frosh_reload");
@@ -280,6 +282,7 @@ impl DevConfig {
 pub struct DevSession<'a, P: ServerProcess, B: ReloadBroadcaster> {
     config: DevConfig,
     package_name: String,
+    plan: BuildPlan,
     runner: &'a dyn CommandRunner,
     server: P,
     broadcaster: B,
@@ -296,9 +299,12 @@ impl<'a, P: ServerProcess, B: ReloadBroadcaster> DevSession<'a, P, B> {
             Some(name) => name.clone(),
             None => detect_package_name(&config.project_dir)?,
         };
+        let build_config = BuildConfig::for_project(&config.project_dir);
+        let plan = plan_build_commands(&build_config, &package_name, None)?;
         Ok(Self {
             config,
             package_name,
+            plan,
             runner,
             server,
             broadcaster,
@@ -307,25 +313,6 @@ impl<'a, P: ServerProcess, B: ReloadBroadcaster> DevSession<'a, P, B> {
 
     pub fn into_parts(self) -> (P, B) {
         (self.server, self.broadcaster)
-    }
-
-    fn server_binary(&self) -> PathBuf {
-        crate::build::resolve_target_dir(&self.config.project_dir)
-            .join("debug")
-            .join(&self.package_name)
-    }
-
-    fn native_build_command(&self) -> CommandSpec {
-        // The same value as `run_build` sets: Cargo rebuilds the app whenever
-        // it changes.
-        let mut env = BTreeMap::new();
-        env.insert("FROSH_CLI".to_owned(), "build".to_owned());
-        CommandSpec {
-            program: "cargo".to_owned(),
-            args: vec!["build".to_owned()],
-            cwd: self.config.project_dir.clone(),
-            env,
-        }
     }
 
     fn build_all(&self) -> io::Result<()> {
@@ -338,17 +325,21 @@ impl<'a, P: ServerProcess, B: ReloadBroadcaster> DevSession<'a, P, B> {
 
     pub fn initial_start(&mut self) -> io::Result<()> {
         self.build_all()?;
-        let bin = self.server_binary();
-        self.server.start(&bin, &self.config.project_dir)
+        self.server
+            .start(&self.plan.server_binary, &self.config.project_dir)
     }
 
     fn rebuild_islands(&mut self) -> io::Result<()> {
         // First, so that an island that does not compile for the server stops
         // here, before the assets the running server uses are replaced.
-        self.runner.run(&self.native_build_command())?;
+        self.runner.run(&self.plan.compile_server)?;
         self.build_all()?;
-        let bin = self.server_binary();
-        self.server.restart(&bin, &self.config.project_dir)
+        self.restart_server()
+    }
+
+    fn restart_server(&mut self) -> io::Result<()> {
+        self.server
+            .restart(&self.plan.server_binary, &self.config.project_dir)
     }
 
     // [spec:frosh:req:cli.smart-dev-watcher+1]
@@ -371,9 +362,8 @@ impl<'a, P: ServerProcess, B: ReloadBroadcaster> DevSession<'a, P, B> {
             }
             ChangeKind::Server => {
                 crate::build::sync_generated_routes_module(&self.config.project_dir)?;
-                self.runner.run(&self.native_build_command())?;
-                let bin = self.server_binary();
-                self.server.restart(&bin, &self.config.project_dir)?;
+                self.runner.run(&self.plan.compile_server)?;
+                self.restart_server()?;
                 self.broadcaster.notify(ReloadEvent::FullReload);
                 Ok(DevReaction::RestartedServer)
             }
@@ -478,7 +468,7 @@ mod tests {
         ChangeKind, DevConfig, DevReaction, DevSession, DirSnapshot, ReloadBroadcaster,
         ReloadEvent, ServerProcess, classify_batch, classify_path, collect_debounced_changes,
     };
-    use crate::build::{CommandRunner, CommandSpec};
+    use crate::build::{CommandRunner, CommandSpec, cargo_metadata, read_target_dir};
 
     static DEV_TMP_SEQ: AtomicUsize = AtomicUsize::new(0);
 
@@ -490,6 +480,7 @@ mod tests {
         fs::create_dir_all(root.join("static")).unwrap();
         fs::create_dir_all(root.join("islands")).unwrap();
         fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(root.join("src/lib.rs"), "").unwrap();
         fs::write(
             root.join("Cargo.toml"),
             "[package]\nname = \"live-demo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
@@ -648,6 +639,7 @@ mod tests {
             .unwrap();
             let member = root.join("apps/site");
             fs::create_dir_all(member.join("src")).unwrap();
+            fs::write(member.join("src/lib.rs"), "").unwrap();
             fs::write(
                 member.join("Cargo.toml"),
                 "[package]\nname = \"site\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
@@ -668,7 +660,7 @@ mod tests {
             let binary = session.into_parts().0.binary;
             let commands = runner.cmds.into_inner();
             let bindgen = commands.iter().rfind(|cmd| cmd.program == "wasm-bindgen");
-            let target = fs::canonicalize(&root).unwrap().join("target");
+            let target = read_target_dir(&mut cargo_metadata(&member)).unwrap();
             let _ = fs::remove_dir_all(&root);
             Report {
                 target,

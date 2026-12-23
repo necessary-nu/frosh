@@ -2768,16 +2768,6 @@ children (
             }
 
             {
-                id partials.landing
-                title "End a client navigation where the browser's own would: take a redirect's address, load an error or a page without this page's partials in full rather than leave the old page under the new address, send forms in the encoding they name, and drop a navigation the user replaced (found on cicada, 2026-12-23)"
-                kind @fix
-                implements {
-                    runtime ([spec:frosh:req:partials.landing])
-                }
-                deps (partials.client)
-            }
-
-            {
                 id partials.slot-templates
                 title "Send slot templates with partial responses"
                 kind @fix
@@ -2834,9 +2824,6 @@ children (
                 id partials.unswappable-responses
                 title "Fall back to a full page load when a response cannot be swapped"
                 kind @fix
-                implements {
-                    runtime ([spec:frosh:req:partials.unswappable-responses])
-                }
                 log (
                     {
                         at 2026-12-23T17:07:02.315913Z
@@ -2850,6 +2837,14 @@ children (
                         author "brendan@necessary.nu"
                         kind @status
                         text "Todo → Doing (nplan worktree)"
+                    }
+
+                    {
+                        at 2026-12-23T23:03:40.611667Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "The rule of this name is now part of partials.landing, which c147d0c on origin/main introduced for the same behaviour. That node holds the claim."
+                        after_done true
                     }
                 )
             }
@@ -3311,6 +3306,7 @@ children (
                 id partials.upstream-landing
                 title "Merge the navigation fix that origin/main got meanwhile"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-23T22:29:48.505071Z
@@ -3318,7 +3314,31 @@ children (
                         kind @note
                         text "origin/main has c147d0c (partials.landing), which fixed the same defects as partials.unswappable-responses and others here, in code that has since been rewritten. Merge it, keep one implementation, and carry over every case that only it covers."
                     }
+
+                    {
+                        at 2026-12-23T22:42:46.642857Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-23T23:03:40.800534Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
+                    }
                 )
+            }
+
+            {
+                id partials.landing
+                title "End a client navigation where the browser's own would: take a redirect's address, load an error or a page without this page's partials in full rather than leave the old page under the new address, send forms in the encoding they name, and drop a navigation the user replaced (found on cicada, 2026-12-23)"
+                kind @fix
+                implements {
+                    runtime ([spec:frosh:req:partials.landing])
+                }
+                deps (partials.client)
             }
         )
     }

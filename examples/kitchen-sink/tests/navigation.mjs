@@ -40,6 +40,21 @@ async function walk(cdp, baseUrl, askedOtherSite) {
   await arrived("/nav/refuse", "<refused>", "a POST's plain text answer");
   assert.equal(await inPlace(), true, "a POST is not sent again to show its answer");
 
+  await start();
+  await click("#receipt");
+  await arrived("/nav/receipt", "receipt", "a document that frosh did not render");
+  assert.deepEqual(
+    await cdp.eval(`[document.title, document.documentElement.lang, getComputedStyle(document.querySelector("h1")).color]`),
+    ["Receipt", "fr", "rgb(1, 2, 3)"],
+    "it is shown with its own head",
+  );
+
+  // The redirect ends on the page that is open, at a fragment of it.
+  await start("/nav/once");
+  await click("#to-once");
+  await cdp.waitFor("window.sameDocument === undefined", "a load of the page that is open");
+  await arrived("/nav/once#total", "once", "the end of a redirect to the same page");
+
   // trailing_slashes answers these two with 308, which sends the form again.
   await start();
   await click("#refuse-moved");

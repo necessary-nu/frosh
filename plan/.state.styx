@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-23T22:54:46.878298Z
+last_sync_at 2026-12-23T23:06:50.214046Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -85,11 +85,11 @@ rule_versions (
     {id frosh:req:partials.f-partial-and-transitions, version 0}
     {id frosh:req:partials.f-partial-without-address, version 0}
     {id frosh:req:partials.form-submission, version 0}
-    {id frosh:req:partials.history-entries, version 1}
+    {id frosh:req:partials.history-entries, version 2}
     {id frosh:req:partials.indicator-and-active-links, version 2}
     {id frosh:req:partials.island-reconciliation, version 2}
     {id frosh:req:partials.kept-island-props, version 0}
-    {id frosh:req:partials.landing, version 0}
+    {id frosh:req:partials.landing, version 1}
     {id frosh:req:partials.layout-regions, version 0}
     {id frosh:req:partials.navigation-order, version 0}
     {id frosh:req:partials.redirected-post-method, version 0}
@@ -98,7 +98,6 @@ rule_versions (
     {id frosh:req:partials.server-protocol, version 0}
     {id frosh:req:partials.signal-values, version 0}
     {id frosh:req:partials.swap-modes-and-head, version 3}
-    {id frosh:req:partials.unswappable-responses, version 0}
     {id frosh:req:routing.auto-get-and-methods, version 0}
     {id frosh:req:routing.auto-router-codegen, version 0}
     {id frosh:req:routing.codegen-determinism, version 0}
@@ -432,6 +431,7 @@ assertions (
     {id partials.slot-templates, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:14:39.140597Z}
     {id partials.state-precision, kind @complete, author "brendan@necessary.nu", at 2026-12-23T17:53:46.86555Z}
     {id partials.traversal-swap, kind @doing, author "brendan@necessary.nu", at 2026-12-10T06:40:21.775594618Z}
+    {id partials.upstream-landing, kind @complete, author "brendan@necessary.nu", at 2026-12-23T23:03:40.800534Z}
     {id partials.vdom-disposal, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:27:07.628316Z}
     {id partials.wasm-island-unmount, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:08:13.420436Z}
     {id routing.catch-all-suffix, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:18:37.72503Z}
@@ -970,7 +970,7 @@ impl_evidence (
     ), covered_claims (
         {impl_name runtime, rule frosh:req:partials.history-entries}
     ), rule_versions_seen (
-        {id frosh:req:partials.history-entries, version 1}
+        {id frosh:req:partials.history-entries, version 2}
     )}
     {id partials.kept-island-props, covered_rules (
         frosh:req:partials.kept-island-props
@@ -985,7 +985,7 @@ impl_evidence (
     ), covered_claims (
         {impl_name runtime, rule frosh:req:partials.landing}
     ), rule_versions_seen (
-        {id frosh:req:partials.landing, version 0}
+        {id frosh:req:partials.landing, version 1}
     )}
     {id partials.layout-regions, covered_rules (
         frosh:req:partials.layout-regions
@@ -1041,13 +1041,7 @@ impl_evidence (
     ), rule_versions_seen (
         {id frosh:req:security.user-html, version 0}
     )}
-    {id partials.unswappable-responses, covered_rules (
-        frosh:req:partials.unswappable-responses
-    ), covered_claims (
-        {impl_name runtime, rule frosh:req:partials.unswappable-responses}
-    ), rule_versions_seen (
-        {id frosh:req:partials.unswappable-responses, version 0}
-    )}
+    {id partials.unswappable-responses}
     {id routing.auto-codegen, covered_rules (
         frosh:req:routing.auto-router-codegen
     ), covered_claims (

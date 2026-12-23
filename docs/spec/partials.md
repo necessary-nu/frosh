@@ -66,17 +66,27 @@
 > traversals (via the Navigation API with click, submit, and `popstate`
 > fallback) and request partial HTML with `Frosh-Partial: true`.
 
-> [spec:frosh:req:partials.unswappable-responses]
-> The client runtime MUST swap a response, whatever its status code,
-> only when it is `text/html` from the page's own origin and holds a
-> region the page has. When it cannot swap the answer to a GET, or
-> gets no answer, it MUST let the browser load the target URL. It MUST
-> NOT send a POST a second time: it shows a text answer in place of
-> the page body, saves any other as a file, and leaves the page as it
-> is when no answer comes, or an empty one (`204`). The address MUST
-> NOT change before the answer is known to be usable; on a traversal
-> the browser has already changed it, and the runtime reloads the page
-> instead.
+> [spec:frosh:req:partials.landing+1]
+> A client navigation MUST end where the browser's own would.
+>
+> The address MUST become the one the response came from. After a
+> redirect that is where it led, with the fragment asked for. A request
+> through `f-partial` is an exception when it is a `GET`, or a form sent
+> on with `307` or `308`: the address MUST stay that of the link or
+> form. The address MUST NOT change before the response is known to be
+> usable.
+>
+> A response MUST be swapped in, whatever its status code, when it is
+> `text/html` from the page's own origin and holds a region the page
+> has. No other response may leave the old page under the new address.
+> When it answers a `GET`, or a `GET` gets no answer, the browser MUST
+> load the address in full, also when that differs from the open page's
+> by its fragment alone.
+>
+> A `POST` MUST NOT be sent again. A text response to it MUST be shown
+> as it came, in place of the page, and any other MUST be saved as a
+> file. With no answer, or an empty one (`204`), the page stays as it
+> is.
 
 > [spec:frosh:req:partials.navigation-order]
 > Starting a navigation MUST cancel the one in progress, and a response
@@ -102,15 +112,13 @@
 > clicks MUST be swapped in the order of the clicks, and dropped once the
 > page has changed.
 
-> [spec:frosh:req:partials.history-entries+1]
-> After a redirect the address MUST be the one the redirect led to, with
-> the fragment asked for. An `f-partial` request is an exception when it
-> is a `GET`, or a form sent on with `307` or `308`: the address MUST
-> stay that of the link or form. A traversal MUST show the regions as a
-> load of the entry's URL would: `append` and `prepend` regions are
-> replaced, and an entry whose URL now redirects is reloaded. An entry
-> made by following a fragment link on a page belongs to that page;
-> moving between the two MUST NOT request it again.
+> [spec:frosh:req:partials.history-entries+2]
+> A traversal MUST show the regions as a load of the entry's URL would:
+> `append` and `prepend` regions are replaced. The browser has changed
+> the address by then, so an entry whose URL now redirects, or whose
+> response cannot be swapped in, MUST be reloaded. An entry made by
+> following a fragment link on a page belongs to that page; moving
+> between the two MUST NOT request it again.
 
 > [spec:frosh:req:partials.scroll-and-focus]
 > Once a navigation's page is in place, and inside its view transition if

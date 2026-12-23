@@ -18,6 +18,41 @@ export function htmlResponse(html, { url, ...init } = {}) {
 export const partialResponse = (...parts) =>
   parts.map((part) => `${part}<!--frosh-part-0123456789abcdef-->`).join("");
 
+export function element(tagName, attrs = {}, childNodes = []) {
+  const found = {
+    nodeType: 1,
+    tagName,
+    childNodes,
+    getAttribute: (name) => attrs[name] ?? null,
+    setAttribute() {},
+    removeAttribute() {},
+    querySelectorAll: () => [],
+  };
+  found.closest = (selector) => {
+    const tags = selector.toUpperCase().split(/\W+/);
+    return tags.includes(tagName) && (!selector.includes("[href]") || attrs.href) ? found : null;
+  };
+  return found;
+}
+
+/**
+ * A browser on /cart, a page with client navigation and a region named "main".
+ * Its document has none of what a swap needs, so one that should not happen fails.
+ */
+export function openPage(navigationApi, respond) {
+  const markers = ["frosh-partial:main:replace", "/frosh-partial"];
+  const body = element("BODY", { "f-client-nav": "true" }, markers.map((data) => ({ nodeType: 8, data })));
+  const listeners = [];
+  const doc = {
+    body,
+    documentElement: element("HTML"),
+    querySelectorAll: () => [],
+    addEventListener: (type, run) => listeners.push([type, run]),
+    dispatch: (type, event) => listeners.filter(([on]) => on === type).forEach(([, run]) => run(event)),
+  };
+  return createBrowser(doc, { url: "/cart", navigationApi, respond });
+}
+
 export function createBrowser(doc, { url, respond, onScroll, navigationApi = true, ...hooks }) {
   const entries = [{ url: new URL(url, ORIGIN).href, state: null, historyState: null }];
   let index = 0;
@@ -61,6 +96,13 @@ export function createBrowser(doc, { url, respond, onScroll, navigationApi = tru
     const { signal } = (ongoing = new AbortController());
     const target = { url: init.destination.url, navigationType: init.navigationType };
     let options = null;
+    // The browser scrolls once the handler is done, unless that did it before.
+    let hasScrolled = false;
+    const scroll = () => {
+      if (hasScrolled) throw new DOMException("Already scrolled", "InvalidStateError");
+      hasScrolled = true;
+      onScroll?.("by the browser");
+    };
     for (const listener of listeners.get("navigate")) {
       listener({
         canIntercept: true,
@@ -69,7 +111,7 @@ export function createBrowser(doc, { url, respond, onScroll, navigationApi = tru
         formData: null,
         sourceElement: null,
         signal,
-        scroll: () => onScroll?.("by the browser"),
+        scroll,
         ...init,
         intercept: (given) => {
           options = given;
@@ -91,6 +133,7 @@ export function createBrowser(doc, { url, respond, onScroll, navigationApi = tru
       signal.throwIfAborted();
       onCommit(target.url, target);
       await options.handler?.();
+      if (!hasScrolled) scroll();
     } catch (err) {
       if (!signal.aborted) errors.push(err);
     }
@@ -109,7 +152,13 @@ export function createBrowser(doc, { url, respond, onScroll, navigationApi = tru
         return current().url;
       },
       assign(to) {
-        const destination = { url: absolute(to), sameDocument: false };
+        const from = current().url;
+        const url = absolute(to);
+        if (url.includes("#") && isHashChange(from, url)) {
+          commit({ url, state: current().state, historyState: null }, "push");
+          return arrive(from);
+        }
+        const destination = { url, sameDocument: false };
         void navigate({ navigationType: "push", destination }, (at) => {
           pageLoads.push(relative(at));
         });
@@ -132,9 +181,10 @@ export function createBrowser(doc, { url, respond, onScroll, navigationApi = tru
         });
       },
       replaceState(state, _title, to) {
-        const { url: from } = current();
-        current().historyState = state;
-        current().url = to === undefined ? from : absolute(to);
+        const url = to === undefined ? current().url : absolute(to);
+        void navigate({ navigationType: "replace", destination: { url, sameDocument: true } }, (at) => {
+          Object.assign(current(), { url: at, historyState: state });
+        });
       },
     },
     scrollX: 0,
@@ -199,16 +249,21 @@ export function createBrowser(doc, { url, respond, onScroll, navigationApi = tru
     errors,
     address: () => relative(current().url),
     entryCount: () => entries.length,
-    async click(link) {
-      const prevented = dispatch("click", { target: link });
+    async click(link, init = {}) {
+      const prevented = dispatch("click", { target: link, ...init }) || init.defaultPrevented;
       const href = link.getAttribute("href");
-      if (!prevented && href !== null) await follow(new URL(absolute(href)), { sourceElement: link });
+      const opensHere = !(init.button || init.metaKey || init.ctrlKey || init.shiftKey || init.altKey);
+      if (!prevented && opensHere && href !== null) {
+        const downloadRequest = link.getAttribute("download");
+        await follow(new URL(absolute(href)), { sourceElement: link, downloadRequest });
+      }
       await settle();
     },
-    async submit(form, { submitter = null, data = new FormData() } = {}) {
+    async submit(form, { submitter = null, data = new FormData(), defaultPrevented = false } = {}) {
       formData = data;
       const attr = (name) => submitter?.getAttribute(`form${name}`) ?? form.getAttribute(name);
-      if (!dispatch("submit", { target: form, submitter })) {
+      const opensHere = attr("method")?.toLowerCase() !== "dialog" && !defaultPrevented;
+      if (!dispatch("submit", { target: form, submitter, defaultPrevented }) && opensHere) {
         const url = new URL(absolute(attr("action") ?? ""));
         const isPost = attr("method")?.toLowerCase() === "post";
         if (!isPost) url.search = String(new URLSearchParams(data)).replaceAll("%0A", "%0D%0A");

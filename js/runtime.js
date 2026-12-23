@@ -88,7 +88,7 @@ export function updateActiveLinks(doc, pageUrl) {
   }
 }
 
-const PART_END_RE = /(<!--frosh-part-[0-9a-f]{16}-->)\s*$/;
+export const PART_END_RE = /(<!--frosh-part-[0-9a-f]{16}-->)\s*$/;
 
 function contentOf(part, start, end) {
   const isWhole = part.startsWith(start) && part.endsWith(end);

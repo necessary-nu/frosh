@@ -129,7 +129,7 @@ A response is swapped when it is `text/html` and holds a `<Partial>` the current
 
 Anything else becomes an ordinary page load of the link's URL: a page without a matching `<Partial>`, a text file or download, a redirect to another site, a failed connection. The address changes only once the response has arrived and can be shown.
 
-A `POST` is never sent twice. If its response has no matching region, Frosh shows it in place of the whole page body, or saves it when it is a file. Islands in such a page do not hydrate unless they are inside a `<Partial>`. If the connection fails, the page and the form stay as they were and the error goes to the console. Set `f-client-nav="false"` on a form whose response is a new kind of page; the browser then submits it itself.
+A `POST` is never sent twice. If its response has no matching region, Frosh shows it in place of the page, or saves it when it is a file. Scripts in such a page do not run, and islands do not hydrate unless they are inside a `<Partial>`. If the connection fails, the page and the form stay as they were and the error goes to the console. Set `f-client-nav="false"` on a form whose response is a new kind of page; the browser then submits it itself.
 
 ### Forms
 

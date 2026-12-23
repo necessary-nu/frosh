@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use frosh::poem::http::StatusCode;
 use frosh::poem::web::Form;
-use frosh::poem::{FromRequest, RequestBody};
+use frosh::poem::{FromRequest, IntoResponse, RequestBody, Response};
 use frosh::prelude::*;
 
 use crate::app::AppState;
@@ -18,6 +18,7 @@ fn page(title: &str, body: Element) -> Element {
             a { id: "to-notes", href: "/nav/notes.txt", "Notes" }
             a { id: "to-bare", href: "/nav/bare", "Bare" }
             a { id: "to-slow", href: "/nav/slow", "Slow" }
+            a { id: "to-once", href: "/nav/again#total", "Once again" }
             a { id: "to-partner", href: "/nav/partner", "Partner" }
             a { id: "to-fast", href: "/nav/fast", "Fast" }
             a { id: "to-total", href: "/nav/long#total", "f-view-transition": "true", "Total" }
@@ -49,6 +50,9 @@ pub fn add_navigation_routes(app: App<AppState>) -> App<AppState> {
                 h1 { "start" }
                 form { method: "post", action: "/nav/refuse",
                     button { id: "refuse", "Refuse" }
+                }
+                form { method: "post", action: "/nav/receipt",
+                    button { id: "receipt", "Receipt" }
                 }
                 form { method: "post", action: "/nav/greet",
                     input { name: "who", value: "Ada & co" }
@@ -87,6 +91,21 @@ pub fn add_navigation_routes(app: App<AppState>) -> App<AppState> {
         ctx.render(rsx! { h1 { "bare" } })
     })
     .post("/nav/refuse", |_ctx| async { "<refused>" })
+    .post("/nav/receipt", |_ctx| async {
+        // A document that frosh did not render, as a proxy may answer too.
+        Response::builder()
+            .content_type("text/html")
+            .body("<html lang=\"fr\"><head><title>Receipt</title><style>h1 { color: rgb(1, 2, 3) }</style></head><body><h1>receipt</h1></body></html>")
+    })
+    .get("/nav/again", |ctx| async move {
+        ctx.redirect("/nav/once", StatusCode::FOUND)
+    })
+    .get("/nav/once", |ctx| async move {
+        if ctx.is_partial() {
+            return "only a page load shows this".into_response();
+        }
+        ctx.render(page("Once", rsx! { h1 { "once" } }))
+    })
     .post("/nav/greet", |mut ctx| async move {
         let mut body = RequestBody::new(ctx.req_mut().take_body());
         let Form(fields) =
@@ -317,6 +336,55 @@ mod tests {
             }
             if answer != (Some("POST".to_owned()), "<refused>".to_owned()) {
                 return Err(format!("the answer does not name its method: {answer:?}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    #[tokio::test]
+    async fn some_answers_cannot_be_swapped() -> Result<(), String> {
+        struct Report {
+            receipt: String,
+            fetched: String,
+            loaded: String,
+        }
+
+        async fn produce() -> Report {
+            let client = build_kitchen_sink_app(Path::new("static"), None, None).test_client();
+            let mut bodies = Vec::new();
+            for request in [
+                client.post("/nav/receipt").header("frosh-partial", "true"),
+                client.get("/nav/once").header("frosh-partial", "true"),
+                client.get("/nav/once"),
+            ] {
+                let response = request.send().await.0;
+                bodies.push(response.into_body().into_string().await.unwrap());
+            }
+            let [receipt, fetched, loaded] = bodies.try_into().unwrap();
+            Report {
+                receipt,
+                fetched,
+                loaded,
+            }
+        }
+
+        fn assert_report(
+            Report {
+                receipt,
+                fetched,
+                loaded,
+            }: Report,
+        ) -> Result<(), String> {
+            if receipt.contains("frosh-") || !receipt.contains("<style>") {
+                return Err(format!("frosh rendered the receipt: {receipt}"));
+            }
+            if fetched != "only a page load shows this" {
+                return Err(format!("the runtime could swap this: {fetched}"));
+            }
+            if !loaded.contains("<h1>once</h1>") {
+                return Err(format!("a load shows no page: {loaded}"));
             }
             Ok(())
         }

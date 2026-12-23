@@ -2,41 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { installClientNav } from "./client_nav.js";
-import { createBrowser, partialResponse } from "./fake_browser.mjs";
-
-function element(tagName, attrs = {}, childNodes = []) {
-  const found = {
-    nodeType: 1,
-    tagName,
-    childNodes,
-    getAttribute: (name) => attrs[name] ?? null,
-    setAttribute() {},
-    removeAttribute() {},
-  };
-  found.closest = (selector) => {
-    const tags = selector.toUpperCase().split(/\W+/);
-    return tags.includes(tagName) && (!selector.includes("[href]") || attrs.href) ? found : null;
-  };
-  return found;
-}
-
-// A page with the region the answers below carry, so that only the runtime's
-// choice keeps them out of it.
-function openPage(navigationApi, respond) {
-  const markers = ["frosh-partial:main:replace", "/frosh-partial"];
-  const body = element("BODY", { "f-client-nav": "true" }, markers.map((data) => ({ nodeType: 8, data })));
-  const listeners = [];
-  const doc = {
-    body,
-    documentElement: element("HTML"),
-    querySelectorAll: () => [],
-    addEventListener: (type, run) => listeners.push([type, run]),
-    dispatch: (type, event) => listeners.filter(([on]) => on === type).forEach(([, run]) => run(event)),
-  };
-  const browser = createBrowser(doc, { url: "/cart", navigationApi, respond, parseFragment: assert.fail });
-  installClientNav(browser.env);
-  return browser;
-}
+import { element, openPage, partialResponse } from "./fake_browser.mjs";
 
 const REGION = partialResponse("<!--frosh-partial:main:replace--><p>moved</p><!--/frosh-partial-->");
 const clientNav = { "f-client-nav": "true" };
@@ -45,6 +11,7 @@ const clientNav = { "f-client-nav": "true" };
 async function otherSiteIsTheBrowsers(navigationApi, t) {
   let answer;
   const browser = openPage(navigationApi, () => answer);
+  installClientNav(browser.env);
   const reported = t.mock.method(console, "error", () => {});
   const sentTo = (target, status = 303) =>
     new Response(REGION, {
@@ -87,6 +54,7 @@ async function otherSiteIsTheBrowsers(navigationApi, t) {
 async function keptPostEndsOnItsAnswer(navigationApi) {
   let answer;
   const browser = openPage(navigationApi, () => answer);
+  installClientNav(browser.env);
   const saved = [];
   browser.env.document.createElement = () => ({
     click() {

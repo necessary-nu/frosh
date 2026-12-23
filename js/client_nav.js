@@ -1,5 +1,6 @@
 // Served joined to runtime.js as one script, without this import.
 import {
+  PART_END_RE,
   _froshIndicator,
   applyPartialResponse,
   findPartialRanges,
@@ -38,14 +39,19 @@ function hasMatchingRegion(doc, html) {
   return parsePartialResponse(html).regions.some((region) => ranges.has(region.name));
 }
 
+const isSamePage = (one, other) => one.split("#")[0] === other.split("#")[0];
+
 // Set while frosh itself hands a URL to the browser, whose `navigate` event
 // must not come back here.
 let loadingInFull = false;
 
 function loadInFull(env, url) {
   loadingInFull = true;
+  const onlyScrolls = url.includes("#") && isSamePage(url, env.location.href);
   try {
     env.location.assign(url);
+    // The address has the fragment now, but the page is still the old one.
+    if (onlyScrolls) env.location.reload();
   } finally {
     loadingInFull = false;
   }
@@ -64,7 +70,7 @@ function otherSite(resp, env) {
 // The address after a response. A redirect leads to its end, and drops the
 // fragment from the URL a script sees though the browser would keep it. A
 // redirected `f-partial` fetch says where the regions went, not the page.
-// [spec:frosh:req:partials.history-entries+1]
+// [spec:frosh:req:partials.landing+1]
 function landingUrl(resp, { targetUrl, partialUrl, method }, { elsewhere, answersForm }) {
   if (partialUrl && method !== "POST") return targetUrl;
   if (elsewhere) return elsewhere;
@@ -144,7 +150,7 @@ async function openResponse(env, request, page) {
 
 // Answers the page to show in place, or null when there is none: the browser
 // has taken over, or `request.signal` was aborted by a newer navigation.
-// [spec:frosh:req:partials.unswappable-responses]
+// [spec:frosh:req:partials.landing+1]
 // [spec:frosh:req:partials.navigation-order]
 async function requestNavigation(env, request) {
   try {
@@ -160,16 +166,24 @@ async function requestNavigation(env, request) {
 
 // For a page shown anew: `append` and `prepend` would add to what another page
 // left in the region.
+// [spec:frosh:req:partials.history-entries+2]
 function withoutModes(html) {
   return html.replace(/(<!--frosh-partial:[^>]+):(?:append|prepend)-->/g, "$1:replace-->");
 }
 
-function replaceBody(env, html) {
+// With no region to go into, an answer takes the place of the body. One that
+// frosh did not render is a document of its own, and brings its own head.
+// [spec:frosh:req:partials.landing+1]
+function replacePage(env, html) {
   const { document: doc } = env;
   const answer = new env.DOMParser().parseFromString(html, "text/html");
   unmountIslands([doc.body]);
-  if (answer.title) doc.title = answer.title;
-  doc.body.replaceWith(doc.adoptNode(answer.body));
+  if (PART_END_RE.test(html)) {
+    if (answer.title) doc.title = answer.title;
+    doc.body.replaceWith(doc.adoptNode(answer.body));
+  } else {
+    doc.replaceChild(doc.adoptNode(answer.documentElement), doc.documentElement);
+  }
 }
 
 // Runs `arrive` with the new content in place, inside any view transition, so
@@ -179,7 +193,7 @@ function replaceBody(env, html) {
 async function showPage(env, page, { viewTransition, arrive }) {
   const { document: doc } = env;
   const swap = () => {
-    if (!page.swappable) replaceBody(env, page.html);
+    if (!page.swappable) replacePage(env, page.html);
     const html = page.swappable ? page.html : withoutModes(page.html);
     // Never the window: an element's id is a property of it, and would be a hook.
     const policy = page.resp.headers.get("content-security-policy") ?? "";
@@ -440,7 +454,6 @@ export function installClientNav(env = globalThis) {
     if (state) history.replaceState(state, "");
   }
 
-  const isSamePage = (one, other) => one.split("#")[0] === other.split("#")[0];
   let shownUrl = env.location.href;
   let inFlight = null;
   const navigate = async (request) => {

@@ -157,6 +157,10 @@ let html: String = bridge
 
 `JsBridge::new` starts nothing: the worker process launches on the first call. A `JsBridge` is cheap to clone and its clones share one worker, so create it once and keep it in your `AppState`.
 
+Modules may write to stdout and stderr: the output goes to the log at debug level, under the target `frosh::js_bridge`. An exception in a module comes back as `JsBridgeError::Remote` with its message, and its stack trace goes to the log as a warning. A reply can be up to 64 MiB.
+
+If a call exceeds `call_timeout`, the worker is checked. If it still answers, the call was only slow, and its other calls carry on. If not, for example because a module is stuck in a loop, the worker is replaced; the replacement starts with fresh module state, and other calls in the old worker fail. A worker that exits is also replaced, up to `max_restarts` times in a row without a call that completes.
+
 Pass the returned `html` directly into `JsIsland { ssr_html: Some(html), ... }` for instant server-rendered HTML with seamless client-side hydration.
 
 ### Runtimes and npm Packages
@@ -172,6 +176,6 @@ Packages resolve from the project directory you pass to `for_project`: its `node
 | Restricted file and network access | Yes | No | No |
 | Child processes | No | Yes | Yes |
 
-`allow_net`, `allow_read` and `deno_config` need Deno. If you set one and Deno is not installed, calls fail instead of falling back to a runtime that would ignore it. Choose `.runtime(JsRuntime::Bun)` or `.runtime(JsRuntime::Node)` to opt out of the restrictions.
+`allow_net`, `allow_read` and `deno_config` need Deno. If you set one and Deno is not installed, calls fail instead of falling back to a runtime that would ignore it. Choose `.runtime(JsRuntime::Bun)` or `.runtime(JsRuntime::Node)` to opt out of the restrictions. Deno's permission lists cannot hold a comma, so calls also fail if an entry or the project path has one.
 
 On Deno, `npm:` specifiers work whether or not your `package.json` lists them. Next to a `node_modules` directory, `JsBridge` reads a module's imports before it first loads and installs the packages your project lacks into a temporary directory of its own, so the first call to such a module needs access to the npm registry or to Deno's cache. It cannot see a specifier your code builds at run time: list those packages in `package.json`. If the project has a `deno.json`, Deno's own rules apply instead: in a project that also has a `package.json`, list and install every npm package there.

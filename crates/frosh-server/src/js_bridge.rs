@@ -4,17 +4,20 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, ChildStdin, Command};
-use tokio::sync::{Mutex as AsyncMutex, oneshot};
+use tokio::process::Command;
+use tokio::sync::Mutex as AsyncMutex;
 use tokio::time::Instant;
+
+mod process;
+
+use process::WorkerProcess;
 
 pub const BRIDGE_WORKER_JS: &str = include_str!("../../../js/bridge_worker.mjs");
 
@@ -153,31 +156,19 @@ struct BridgeRequest<'a> {
     framework: Option<&'static str>,
 }
 
-#[derive(Deserialize)]
-struct BridgeResponse {
-    id: u64,
-    ok: bool,
-    #[serde(default)]
-    result: Value,
-    #[serde(default)]
-    error: Option<String>,
-}
-
-type PendingMap = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, JsBridgeError>>>>>;
+/// How long a worker that let a call time out has to answer a ping.
+const PING_GRACE: Duration = Duration::from_secs(2);
 
 struct ActiveWorker {
-    stdin: Arc<AsyncMutex<ChildStdin>>,
-    pending: PendingMap,
-    alive: Arc<AtomicBool>,
+    process: WorkerProcess,
+    is_suspect: AtomicBool,
     files: Arc<WorkerFiles>,
     installs_npm_imports: bool,
     prepared_modules: Mutex<HashMap<String, Arc<AsyncMutex<bool>>>>,
-    _child: AsyncMutex<Child>,
 }
 
 struct JsBridgeInner {
     config: JsBridgeConfig,
-    next_id: AtomicU64,
     restarts: AtomicUsize,
     worker: AsyncMutex<Option<Arc<ActiveWorker>>>,
     worker_files: Mutex<Option<Arc<WorkerFiles>>>,
@@ -295,14 +286,11 @@ impl WorkerFiles {
         #[cfg(windows)]
         use std::os::windows::fs::symlink_dir as symlink;
 
-        let mut rand_bytes = [0u8; 8];
-        let _ = getrandom::fill(&mut rand_bytes);
-        let mut suffix = String::with_capacity(16);
-        for b in rand_bytes {
-            let _ = std::fmt::Write::write_fmt(&mut suffix, format_args!("{b:02x}"));
-        }
-        let root =
-            std::env::temp_dir().join(format!("frosh-js-bridge-{}-{suffix}", std::process::id()));
+        let root = std::env::temp_dir().join(format!(
+            "frosh-js-bridge-{}-{}",
+            std::process::id(),
+            random_hex::<8>()
+        ));
         #[cfg(unix)]
         {
             use std::os::unix::fs::DirBuilderExt;
@@ -454,7 +442,22 @@ struct GraphResolution {
     error: Option<String>,
 }
 
-fn build_deno_command(config: &JsBridgeConfig, files: &WorkerFiles) -> Command {
+/// Builds a Deno permission flag. Deno ends an entry at a comma and cannot
+/// escape one, so an entry that holds a comma would grant something else.
+// [spec:frosh:req:islands.js-bridge-isolation]
+fn permission_flag(flag: &str, entries: &[String]) -> Result<String, JsBridgeError> {
+    match entries.iter().find(|entry| entry.contains(',')) {
+        Some(entry) => Err(JsBridgeError::RuntimeUnavailable(format!(
+            "`{entry}` holds a comma, which Deno's {flag} cannot take"
+        ))),
+        None => Ok(format!("{flag}={}", entries.join(","))),
+    }
+}
+
+fn build_deno_command(
+    config: &JsBridgeConfig,
+    files: &WorkerFiles,
+) -> Result<Command, JsBridgeError> {
     let mut cmd = match detect_deno_config(config) {
         Some(project_config) => {
             let mut cmd = Command::new("deno");
@@ -487,14 +490,14 @@ fn build_deno_command(config: &JsBridgeConfig, files: &WorkerFiles) -> Command {
             }
         }
     }
-    cmd.arg(format!("--allow-read={}", read_list.join(",")));
+    cmd.arg(permission_flag("--allow-read", &read_list)?);
     if !config.allow_net.is_empty() {
-        cmd.arg(format!("--allow-net={}", config.allow_net.join(",")));
+        cmd.arg(permission_flag("--allow-net", &config.allow_net)?);
     }
     if !config.allow_env.is_empty() {
-        cmd.arg(format!("--allow-env={}", config.allow_env.join(",")));
+        cmd.arg(permission_flag("--allow-env", &config.allow_env)?);
     }
-    cmd
+    Ok(cmd)
 }
 
 impl JsBridge {
@@ -502,7 +505,6 @@ impl JsBridge {
         Self {
             inner: Arc::new(JsBridgeInner {
                 config,
-                next_id: AtomicU64::new(1),
                 restarts: AtomicUsize::new(0),
                 worker: AsyncMutex::new(None),
                 worker_files: Mutex::new(None),
@@ -525,8 +527,9 @@ impl JsBridge {
 
     async fn ensure_worker(&self) -> Result<Arc<ActiveWorker>, JsBridgeError> {
         let mut guard = self.inner.worker.lock().await;
+        self.replace_stuck_worker(&mut guard).await;
         if let Some(ref active) = *guard
-            && active.alive.load(Ordering::Acquire)
+            && !active.process.is_gone()
         {
             return Ok(Arc::clone(active));
         }
@@ -537,7 +540,7 @@ impl JsBridge {
                 let resolved = resolve_js_runtime_async(JsRuntime::Auto).await?;
                 guard = self.inner.worker.lock().await;
                 if let Some(ref active) = *guard
-                    && active.alive.load(Ordering::Acquire)
+                    && !active.process.is_gone()
                 {
                     return Ok(Arc::clone(active));
                 }
@@ -556,97 +559,81 @@ impl JsBridge {
 
         let files = self.ensure_worker_files()?;
         let mut cmd = match runtime {
-            JsRuntime::Deno | JsRuntime::Auto => build_deno_command(&self.inner.config, &files),
+            JsRuntime::Deno | JsRuntime::Auto => build_deno_command(&self.inner.config, &files)?,
             JsRuntime::Bun => Command::new("bun"),
             JsRuntime::Node => Command::new("node"),
         };
-        cmd.arg(&files.script)
-            .current_dir(&self.inner.config.cwd)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-
-        let mut child = cmd.spawn().map_err(JsBridgeError::Spawn)?;
-        let stdin = child
-            .stdin
-            .take()
-            .ok_or_else(|| JsBridgeError::Io(io::Error::other("missing child stdin")))?;
-        let stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| JsBridgeError::Io(io::Error::other("missing child stdout")))?;
-        let stderr = child.stderr.take();
-
-        let pending: PendingMap = Arc::new(Mutex::new(HashMap::new()));
-        let alive = Arc::new(AtomicBool::new(true));
-
-        let reader_pending = Arc::clone(&pending);
-        let reader_alive = Arc::clone(&alive);
-        tokio::spawn(async move {
-            let mut lines = BufReader::new(stdout).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                if line.trim().is_empty() {
-                    continue;
-                }
-                match serde_json::from_str::<BridgeResponse>(&line) {
-                    Ok(resp) => {
-                        let tx = lock_unpoisoned(&reader_pending).remove(&resp.id);
-                        if let Some(tx) = tx {
-                            let payload = if resp.ok {
-                                Ok(resp.result)
-                            } else {
-                                Err(JsBridgeError::Remote(
-                                    resp.error.unwrap_or_else(|| "unknown JS error".to_owned()),
-                                ))
-                            };
-                            let _ = tx.send(payload);
-                        }
-                    }
-                    Err(err) => {
-                        tracing::warn!(target: "frosh::js_bridge", "non-JSON worker stdout: {err}");
-                    }
-                }
-            }
-            reader_alive.store(false, Ordering::Release);
-            let mut map = lock_unpoisoned(&reader_pending);
-            for (_, tx) in map.drain() {
-                let _ = tx.send(Err(JsBridgeError::WorkerExited));
-            }
-        });
-
-        if let Some(stderr) = stderr {
-            tokio::spawn(async move {
-                let mut lines = BufReader::new(stderr).lines();
-                while let Ok(Some(line)) = lines.next_line().await {
-                    tracing::debug!(target: "frosh::js_bridge", "{line}");
-                }
-            });
-        }
+        cmd.arg(&files.script).current_dir(&self.inner.config.cwd);
 
         let active = Arc::new(ActiveWorker {
-            stdin: Arc::new(AsyncMutex::new(stdin)),
-            pending,
-            alive,
+            process: WorkerProcess::spawn(cmd)?,
+            is_suspect: AtomicBool::new(false),
             installs_npm_imports: runtime == JsRuntime::Deno
                 && files.has_node_modules
                 && detect_deno_config(&self.inner.config).is_none(),
             files,
             prepared_modules: Mutex::default(),
-            _child: AsyncMutex::new(child),
         });
         *guard = Some(Arc::clone(&active));
         Ok(active)
     }
 
+    /// Replaces a worker that let a call time out, unless it answers a ping. A
+    /// call may be slow in a healthy worker, whose other calls carry on.
+    // [spec:frosh:req:islands.js-bridge-isolation]
+    async fn replace_stuck_worker(&self, slot: &mut Option<Arc<ActiveWorker>>) {
+        let Some(worker) = slot.clone() else { return };
+        if !worker.is_suspect.load(Ordering::Acquire) {
+            return;
+        }
+        let ping = BridgeRequest {
+            op: "ping",
+            ..BridgeRequest::default()
+        };
+        let deadline = Instant::now() + PING_GRACE;
+        let answer = worker.process.exchange(ping, deadline, PING_GRACE).await;
+        if matches!(answer, Err(JsBridgeError::Timeout(_))) {
+            tracing::warn!(target: "frosh::js_bridge", "the JS worker is stuck and is replaced");
+            worker.process.stop();
+            *slot = None;
+        } else {
+            worker.is_suspect.store(false, Ordering::Release);
+        }
+    }
+
     async fn send_request(&self, req: BridgeRequest<'_>) -> Result<Value, JsBridgeError> {
         let worker = self.ensure_worker().await?;
         let deadline = Instant::now() + self.inner.config.call_timeout;
+        let reply = self.deliver(&worker, req, deadline).await;
+        match reply {
+            Err(JsBridgeError::Timeout(_)) => {
+                worker.is_suspect.store(true, Ordering::Release);
+                // A stuck worker keeps a core busy, whether or not another
+                // call comes to replace it.
+                let bridge = self.clone();
+                tokio::spawn(async move {
+                    let mut slot = bridge.inner.worker.lock().await;
+                    bridge.replace_stuck_worker(&mut slot).await;
+                });
+            }
+            Err(JsBridgeError::WorkerExited) => {}
+            _ => self.inner.restarts.store(0, Ordering::Release),
+        }
+        reply
+    }
+
+    async fn deliver(
+        &self,
+        worker: &ActiveWorker,
+        req: BridgeRequest<'_>,
+        deadline: Instant,
+    ) -> Result<Value, JsBridgeError> {
         if worker.installs_npm_imports && !req.module.is_empty() {
-            self.install_npm_imports(&worker, req.module, deadline)
+            self.install_npm_imports(worker, req.module, deadline)
                 .await?;
         }
-        self.exchange(&worker, req, deadline).await
+        let timeout = self.inner.config.call_timeout;
+        worker.process.exchange(req, deadline, timeout).await
     }
 
     /// Installs the `npm:` specifiers a module imports that the project lacks.
@@ -677,7 +664,8 @@ impl JsBridge {
                 module,
                 ..BridgeRequest::default()
             };
-            let Ok(Value::String(url)) = self.exchange(worker, resolve, deadline).await else {
+            let resolved = worker.process.exchange(resolve, deadline, timeout).await;
+            let Ok(Value::String(url)) = resolved else {
                 return Ok(());
             };
             let missing = worker.files.missing_npm_imports(url).await;
@@ -700,45 +688,6 @@ impl JsBridge {
         tokio::time::timeout_at(deadline, install)
             .await
             .unwrap_or(Err(JsBridgeError::Timeout(timeout)))
-    }
-
-    async fn exchange(
-        &self,
-        worker: &ActiveWorker,
-        mut req: BridgeRequest<'_>,
-        deadline: Instant,
-    ) -> Result<Value, JsBridgeError> {
-        let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
-        req.id = id;
-
-        let mut frame = serde_json::to_string(&req).map_err(JsBridgeError::Deserialize)?;
-        frame.push('\n');
-
-        let (tx, rx) = oneshot::channel();
-        lock_unpoisoned(&worker.pending).insert(id, tx);
-
-        {
-            let mut stdin = worker.stdin.lock().await;
-            if let Err(err) = stdin.write_all(frame.as_bytes()).await {
-                lock_unpoisoned(&worker.pending).remove(&id);
-                worker.alive.store(false, Ordering::Release);
-                return Err(JsBridgeError::Io(err));
-            }
-            if let Err(err) = stdin.flush().await {
-                lock_unpoisoned(&worker.pending).remove(&id);
-                worker.alive.store(false, Ordering::Release);
-                return Err(JsBridgeError::Io(err));
-            }
-        }
-
-        match tokio::time::timeout_at(deadline, rx).await {
-            Ok(Ok(result)) => result,
-            Ok(Err(_)) => Err(JsBridgeError::WorkerExited),
-            Err(_) => {
-                lock_unpoisoned(&worker.pending).remove(&id);
-                Err(JsBridgeError::Timeout(self.inner.config.call_timeout))
-            }
-        }
     }
 
     // [spec:frosh:req:islands.js-server-bridge]
@@ -820,9 +769,18 @@ impl JsBridge {
     }
 }
 
+fn random_hex<const BYTES: usize>() -> String {
+    let mut bytes = [0u8; BYTES];
+    let _ = getrandom::fill(&mut bytes);
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
+
+#[cfg(test)]
+mod isolation_tests;
 
 #[cfg(test)]
 mod tests {
@@ -835,7 +793,7 @@ mod tests {
 
     use super::{JsBridge, JsBridgeConfig, JsBridgeError, JsRenderFramework, JsRuntime};
 
-    const RUNTIMES: [(JsRuntime, &str); 3] = [
+    pub(super) const RUNTIMES: [(JsRuntime, &str); 3] = [
         (JsRuntime::Deno, "deno"),
         (JsRuntime::Bun, "bun"),
         (JsRuntime::Node, "node"),
@@ -919,7 +877,7 @@ export function crash() {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    fn write_package(root: &Path, name: &str, esm: &str) {
+    pub(super) fn write_package(root: &Path, name: &str, esm: &str) {
         let dir = root.join("node_modules").join(name);
         fs::create_dir_all(&dir).unwrap();
         let manifest = json!({
@@ -932,7 +890,7 @@ export function crash() {
         fs::write(dir.join("cjs.cjs"), "throw new Error('CommonJS copy');").unwrap();
     }
 
-    fn temp_project_root(label: &str) -> PathBuf {
+    pub(super) fn temp_project_root(label: &str) -> PathBuf {
         let unique = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()

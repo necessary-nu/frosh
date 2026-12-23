@@ -184,3 +184,15 @@
 > MUST NOT widen the sandbox. Modules MUST be able to start worker threads
 > and child processes as they could outside `JsBridge`, within the limits
 > of the sandbox.
+
+> [spec:frosh:req:islands.js-bridge-isolation]
+> Only the worker's own reply MUST complete a `JsBridge` call: whatever
+> modules write to stdout or stderr MUST NOT answer, corrupt or delay one,
+> and lines of output and replies MUST be bounded in size. Every call MUST
+> end by its timeout, and with an error at once if its worker exits; a
+> dropped call MUST leave nothing behind. A worker that stops answering
+> MUST be replaced after a call times out, while one that still answers
+> MUST be kept, with its other calls. Neither spacing nor escapes in a
+> module specifier MAY get it past the checks on schemes and on leaving
+> the project, a permission entry MUST NOT grant more than one permission,
+> and a module's stack trace MUST go to the log, not to the caller.

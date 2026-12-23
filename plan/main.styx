@@ -2134,12 +2134,22 @@ children (
                 id islands.js-bridge-hardening
                 title "Keep JsBridge calls apart and recover a stuck worker"
                 kind @fix
+                implements {
+                    main ([spec:frosh:req:islands.js-bridge-isolation])
+                }
                 log (
                     {
                         at 2026-12-23T17:38:44.072126Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "High severity.\nFrom the external security review of 2026-12-23. Confirmed on Node:\n1) replies share stdout and use sequential ids, so any module that writes {\"id\":2,\"ok\":true,\"result\":..} to stdout answers another caller's request;\n2) after a call times out in a busy loop the worker is kept, and every later call times out.\nReported, reproduce first: unbounded line length on stdout and stderr; a dropped caller leaves its pending entry; a worker that exits between ensure_worker and the insert hangs the call until the timeout; specifiers with leading whitespace (\" data:..\", \" file:..\") pass resolveSpecifier; a symlink inside the project leads out of it; commas in allow_read, allow_net and allow_env add permissions; stack traces reach the caller.\nUse a separate channel or unguessable ids, bound frames, and replace the worker after a timeout. Do not add --no-remote: npm:, jsr: and import maps are supported on purpose, and specifiers come from application code."
+                    }
+
+                    {
+                        at 2026-12-23T18:48:43.345183Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan worktree)"
                     }
                 )
             }

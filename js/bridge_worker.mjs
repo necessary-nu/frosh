@@ -3,35 +3,25 @@ import * as process from "node:process";
 import * as readline from "node:readline";
 import { pathToFileURL } from "node:url";
 
-const writeFrame = (obj) => {
-  process.stdout.write(`${JSON.stringify(obj)}\n`);
+// Modules share stdout with the replies, so these are taken before any loads.
+const { stringify } = JSON;
+const write = process.stdout.write.bind(process.stdout);
+let mark;
+
+// The leading newline ends a line that a module left open.
+const reply = (id, body) => {
+  write(`\n${mark} ${id} ${stringify(body)}\n`);
 };
 
-const forwardToStderr = (...args) => {
-  process.stderr.write(`${args.map((a) => (typeof a === "string" ? a : JSON.stringify(a))).join(" ")}\n`);
-};
-
-console.log = forwardToStderr;
-console.info = forwardToStderr;
-console.debug = forwardToStderr;
+console.log = console.info = console.debug = console.error.bind(console);
 
 const moduleCache = new Map();
+
+const DISALLOWED_SCHEMES = new Set(["blob:", "data:", "file:", "http:", "https:"]);
 
 function resolveSpecifier(spec) {
   if (typeof spec !== "string" || !spec) {
     throw new Error("Empty module specifier");
-  }
-  const lower = spec.toLowerCase();
-  if (
-    lower.startsWith("data:") ||
-    lower.startsWith("file:") ||
-    lower.startsWith("http://") ||
-    lower.startsWith("https://")
-  ) {
-    throw new Error(`Disallowed module scheme in JsBridge specifier '${spec}'`);
-  }
-  if (lower.startsWith("jsr:") || lower.startsWith("npm:") || lower.startsWith("node:")) {
-    return spec;
   }
   if (spec.startsWith(".") || spec.startsWith("/") || /^[A-Za-z]:[\\/]/.test(spec)) {
     const root = path.resolve(process.cwd());
@@ -41,6 +31,14 @@ function resolveSpecifier(spec) {
       throw new Error(`Module specifier '${spec}' escapes project root`);
     }
     return pathToFileURL(resolved).href;
+  }
+  // Runtimes read the rest as URLs, which lose spaces around them and line
+  // breaks and tabs within them, and in which `%2e` is a dot.
+  if (URL.canParse(spec) && DISALLOWED_SCHEMES.has(new URL(spec).protocol)) {
+    throw new Error(`Disallowed module scheme in JsBridge specifier '${spec}'`);
+  }
+  if (/(?:^|[\\/])(?:\.|%2e){2}(?:[\\/]|$)/i.test(spec.replace(/[\t\n\r]/g, ""))) {
+    throw new Error(`Module specifier '${spec}' escapes its package`);
   }
   return spec;
 }
@@ -83,13 +81,26 @@ async function renderComponent(mod, exportName, props, framework) {
   return renderToString(h(Comp, props || {}));
 }
 
+function describeError(err, op) {
+  let error = "unknown error";
+  let stack;
+  try {
+    error = String(err);
+    stack = err?.stack;
+  } catch {
+    // A module can throw a value that has no string form.
+  }
+  // The call that follows a failed `resolve` reports the same error.
+  return { error, stack: typeof stack === "string" && op !== "resolve" ? stack : undefined };
+}
+
 async function handleRequest(req) {
   const { id, op } = req;
   try {
     if (op === "ping") {
-      writeFrame({ id, ok: true, result: true });
+      reply(id, { result: true });
     } else if (op === "resolve") {
-      writeFrame({ id, ok: true, result: import.meta.resolve(resolveSpecifier(req.module)) });
+      reply(id, { result: import.meta.resolve(resolveSpecifier(req.module)) });
     } else if (op === "call") {
       const mod = await loadModule(req.module);
       const fn = getOwnExport(mod, req.export);
@@ -98,24 +109,23 @@ async function handleRequest(req) {
       }
       const args = Array.isArray(req.args) ? req.args : [req.args];
       const result = await fn(...args);
-      writeFrame({ id, ok: true, result: result === undefined ? null : result });
+      reply(id, { result });
     } else if (op === "get") {
       const mod = await loadModule(req.module);
       if (!mod || typeof req.export !== "string" || !Object.hasOwn(mod, req.export)) {
         throw new Error(`Export '${req.export}' not found in '${req.module}'`);
       }
       const result = mod[req.export];
-      writeFrame({ id, ok: true, result: result === undefined ? null : result });
+      reply(id, { result });
     } else if (op === "render") {
       const mod = await loadModule(req.module);
       const html = await renderComponent(mod, req.export, req.props, req.framework || "preact");
-      writeFrame({ id, ok: true, result: html });
+      reply(id, { result: html });
     } else {
       throw new Error(`Unknown JsBridge op '${op}'`);
     }
   } catch (err) {
-    const message = err && err.stack ? String(err.stack) : String(err);
-    writeFrame({ id, ok: false, error: message });
+    reply(id, describeError(err, op));
   }
 }
 
@@ -123,11 +133,15 @@ const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity 
 rl.on("line", (line) => {
   const trimmed = line.trim();
   if (!trimmed) return;
+  if (mark === undefined) {
+    mark = trimmed;
+    return;
+  }
   let req;
   try {
     req = JSON.parse(trimmed);
   } catch (err) {
-    forwardToStderr(`invalid bridge frame: ${err}`);
+    console.error(`invalid bridge frame: ${err}`);
     return;
   }
   void handleRequest(req);

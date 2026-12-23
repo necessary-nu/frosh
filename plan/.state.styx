@@ -52,6 +52,7 @@ rule_versions (
     {id frosh:req:islands.client-boot, version 0}
     {id frosh:req:islands.client-head, version 1}
     {id frosh:req:islands.discovery, version 0}
+    {id frosh:req:islands.js-bridge-isolation, version 0}
     {id frosh:req:islands.js-bridge-packages, version 1}
     {id frosh:req:islands.js-bundle, version 0}
     {id frosh:req:islands.js-fallback, version 0}
@@ -658,6 +659,13 @@ impl_evidence (
     ), rule_versions_seen (
         {id frosh:req:islands.client-head, version 1}
         {id frosh:req:islands.real-hydration, version 0}
+    )}
+    {id islands.js-bridge-hardening, covered_rules (
+        frosh:req:islands.js-bridge-isolation
+    ), covered_claims (
+        {impl_name main, rule frosh:req:islands.js-bridge-isolation}
+    ), rule_versions_seen (
+        {id frosh:req:islands.js-bridge-isolation, version 0}
     )}
     {id islands.js-bridge-packages, covered_rules (
         frosh:req:islands.js-bridge-packages

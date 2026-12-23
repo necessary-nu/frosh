@@ -1888,12 +1888,27 @@ children (
                 id islands.slot-revival
                 title "Keep slots correct when toggled, nested, or interacted with"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-23T17:07:03.836514Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "High severity.\n1) crates/frosh-core/src/slot.rs SlotView: an island that shows its slot conditionally gets it empty after closing and reopening, or when it was closed at first render;\n2) crates/frosh-core/src/island.rs:192: with two shells holding nested slots, the second shows the first's content, because slot ids are not rebased;\n3) crates/frosh-client/src/slot_reviver.rs:65: a key typed into an island inside a slot runs an unrelated handler of the outer island (element ids of the two Dioxus roots overlap), and clicks on slot content never reach the outer island's onclick."
+                    }
+
+                    {
+                        at 2026-12-23T17:10:56.201153Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan worktree)"
+                    }
+
+                    {
+                        at 2026-12-23T17:52:58.4704Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

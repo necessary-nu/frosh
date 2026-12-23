@@ -1,14 +1,17 @@
+#[cfg(target_arch = "wasm32")]
+use std::cell::{Cell, RefCell};
+#[cfg(target_arch = "wasm32")]
+use std::rc::Rc;
 #[cfg(not(target_arch = "wasm32"))]
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use dioxus::prelude::*;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 #[cfg(not(target_arch = "wasm32"))]
-use crate::island::{
-    FroshPageState, collect_islands, has_active_collector, mark_suspended, register_slot,
-    render_element,
-};
+use crate::island::{CollectedRender, collect_islands, register_slot, render_element};
 
 #[derive(Serialize, Deserialize)]
 struct SlotWireRef {
@@ -17,13 +20,13 @@ struct SlotWireRef {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-#[derive(Debug, Default)]
-struct ServerSlot {
-    assigned_id: OnceLock<usize>,
-    raw_html: String,
-    rebased_html: OnceLock<String>,
-    nested_state: FroshPageState,
-    suspended: bool,
+#[derive(Debug)]
+enum ServerSlot {
+    /// Rendered content. It has no id of its own, because the same slot can be
+    /// used in several renders: a page, another slot, or a streamed boundary.
+    Content { key: u64, content: CollectedRender },
+    /// A slot read back from its wire form.
+    Reference(usize),
 }
 
 // [spec:frosh:def:islands.slot-type]
@@ -35,42 +38,47 @@ pub struct Slot {
     id: usize,
 }
 
+/// An empty slot, which is what a slot prop left out by the page becomes. It
+/// must not share an id with a slot that has content.
 impl Default for Slot {
     fn default() -> Self {
-        Self::placeholder(0)
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            Self::from_content(CollectedRender::default())
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            Self::placeholder(usize::MAX)
+        }
     }
 }
 
 impl PartialEq for Slot {
     fn eq(&self, other: &Self) -> bool {
-        self.id() == other.id() && self.html() == other.html()
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            match (&*self.inner, &*other.inner) {
+                (ServerSlot::Content { key, .. }, ServerSlot::Content { key: other, .. }) => {
+                    key == other
+                }
+                (ServerSlot::Reference(id), ServerSlot::Reference(other)) => id == other,
+                _ => false,
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.id == other.id
+        }
     }
 }
 
 impl Eq for Slot {}
 
 impl Slot {
-    #[cfg(not(target_arch = "wasm32"))]
-    fn ensure_registered(&self) -> usize {
-        if let Some(&id) = self.inner.assigned_id.get() {
-            return id;
-        }
-        if let Some((id, html)) = register_slot(&self.inner.raw_html, &self.inner.nested_state) {
-            let _ = self.inner.rebased_html.set(html);
-            let _ = self.inner.assigned_id.set(id);
-            if self.inner.suspended {
-                mark_suspended();
-            }
-            id
-        } else {
-            0
-        }
-    }
-
     pub fn id(&self) -> usize {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            self.ensure_registered()
+            self.register().0
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -78,54 +86,51 @@ impl Slot {
         }
     }
 
-    pub fn html(&self) -> &str {
+    pub fn html(&self) -> String {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let _ = self.ensure_registered();
-            self.inner
-                .rebased_html
-                .get()
-                .map(String::as_str)
-                .unwrap_or(self.inner.raw_html.as_str())
+            self.register().1
         }
         #[cfg(target_arch = "wasm32")]
         {
-            ""
+            String::new()
         }
     }
 
-    // [spec:frosh:req:islands.slot-reviver]
+    /// The slot's id in the render that is running, and its HTML with ids that
+    /// are unique there.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn register(&self) -> (usize, String) {
+        match &*self.inner {
+            ServerSlot::Content { key, content } => {
+                register_slot(*key, content).unwrap_or_else(|| (0, content.html.clone()))
+            }
+            ServerSlot::Reference(id) => (*id, String::new()),
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn from_content(content: CollectedRender) -> Self {
+        static NEXT_KEY: AtomicU64 = AtomicU64::new(0);
+        Self {
+            inner: Arc::new(ServerSlot::Content {
+                key: NEXT_KEY.fetch_add(1, Ordering::Relaxed),
+                content,
+            }),
+        }
+    }
+
+    // [spec:frosh:req:islands.slot-reviver+1]
     #[cfg(not(target_arch = "wasm32"))]
     pub fn from_element(element: Element) -> Self {
-        let collected = collect_islands(|| render_element(element));
-        let slot = Self {
-            inner: Arc::new(ServerSlot {
-                assigned_id: OnceLock::new(),
-                raw_html: collected.html,
-                rebased_html: OnceLock::new(),
-                nested_state: collected.state,
-                suspended: collected.suspended,
-            }),
-        };
-        if has_active_collector() {
-            let _ = slot.ensure_registered();
-        }
-        slot
+        Self::from_content(collect_islands(|| render_element(element)))
     }
 
     pub fn placeholder(id: usize) -> Self {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let assigned_id = OnceLock::new();
-            let _ = assigned_id.set(id);
             Self {
-                inner: Arc::new(ServerSlot {
-                    assigned_id,
-                    raw_html: String::new(),
-                    rebased_html: OnceLock::new(),
-                    nested_state: FroshPageState::default(),
-                    suspended: false,
-                }),
+                inner: Arc::new(ServerSlot::Reference(id)),
             }
         }
         #[cfg(target_arch = "wasm32")]
@@ -148,13 +153,51 @@ impl<'de> Deserialize<'de> for Slot {
     }
 }
 
-// [spec:frosh:req:islands.slot-reviver]
+/// Fills the slots of one hydrated island. `frosh-client` puts it in the
+/// island's root context.
+#[cfg(target_arch = "wasm32")]
+pub trait SlotHost {
+    fn fill(&self, slot_id: usize, target: &MountedData);
+    fn clear(&self, target: &MountedData);
+}
+
+#[cfg(target_arch = "wasm32")]
+struct SlotMount {
+    host: Option<Rc<dyn SlotHost>>,
+    target: RefCell<Option<Rc<MountedData>>>,
+    shown: Cell<Option<usize>>,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl SlotMount {
+    fn show(&self, slot_id: usize) {
+        let target = self.target.borrow();
+        let (Some(host), Some(target)) = (&self.host, &*target) else {
+            return;
+        };
+        let before = self.shown.replace(Some(slot_id));
+        if before == Some(slot_id) {
+            return;
+        }
+        if before.is_some() {
+            host.clear(target);
+        }
+        host.fill(slot_id, target);
+    }
+
+    fn close(&self) {
+        if let (Some(host), Some(target)) = (&self.host, self.target.take()) {
+            host.clear(&target);
+        }
+    }
+}
+
+// [spec:frosh:req:islands.slot-reviver+1]
 #[component]
 pub fn SlotView(slot: Slot) -> Element {
-    let slot_id = slot.id();
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let html = slot.html().to_owned();
+        let (slot_id, html) = slot.register();
         rsx! {
             div {
                 "data-frosh-slot-target": "{slot_id}",
@@ -166,46 +209,129 @@ pub fn SlotView(slot: Slot) -> Element {
 
     #[cfg(target_arch = "wasm32")]
     {
+        let slot_id = slot.id();
+        let mount = use_hook(|| {
+            Rc::new(SlotMount {
+                host: try_consume_context(),
+                target: RefCell::new(None),
+                shown: Cell::new(None),
+            })
+        });
+        let changed = Rc::clone(&mount);
+        use_effect(use_reactive!(|(slot_id,)| changed.show(slot_id)));
+        let dropped = Rc::clone(&mount);
+        use_drop(move || dropped.close());
         rsx! {
             div {
                 "data-frosh-slot-target": "{slot_id}",
                 style: "display:contents",
-                dangerous_inner_html: "",
+                onmounted: move |event| {
+                    mount.target.replace(Some(event.data()));
+                    mount.show(slot_id);
+                },
             }
         }
     }
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
 mod tests {
     use std::collections::HashSet;
 
     use dioxus::prelude::*;
+    use serde_json::{Value, json};
 
-    use super::{Slot, SlotView};
-    use crate::island::{collect_islands, render_island_boundary};
+    use super::{Slot, SlotView, SlotViewProps};
+    use crate::island::{
+        IslandInstance, SlotTemplate, append_slot_templates, collect_islands,
+        render_island_boundary,
+    };
     use crate::signal::IslandSignal;
+
+    #[derive(Clone, PartialEq)]
+    struct ShellProps {
+        body: Slot,
+        footer: Slot,
+    }
+
+    fn shell(props: ShellProps) -> Element {
+        rsx! {
+            SlotView { slot: props.body }
+            footer { SlotView { slot: props.footer } }
+        }
+    }
+
+    #[component]
+    fn ShellIsland(body: Slot) -> Element {
+        let footer = Slot::default();
+        let wire = json!({ "body": body, "footer": footer });
+        render_island_boundary(
+            "Shell",
+            None,
+            None,
+            wire,
+            ShellProps { body, footer },
+            shell,
+        )
+    }
 
     // [spec:frosh:def:islands.slot-type/test]
     #[test]
-    fn slot_serializes_wire_ref_and_emits_template_snapshot() {
-        let collected = collect_islands(|| {
-            let slot = Slot::from_element(rsx! { p { "server-only" } });
-            let wire = serde_json::to_value(&slot).unwrap();
-            assert_eq!(wire["$frosh_slot"], slot.id());
-            let decoded: Slot = serde_json::from_value(wire).unwrap();
-            assert_eq!(decoded.id(), slot.id());
-            assert_eq!(decoded.html(), "");
-            dioxus_ssr::render_element(rsx! { SlotView { slot } })
-        });
+    fn slot_serializes_wire_ref_and_emits_template_snapshot() -> Result<(), String> {
+        struct Report {
+            wire: Value,
+            decoded_as_sent: bool,
+            slot_html: String,
+            html: String,
+        }
 
-        assert!(collected.html.contains("data-frosh-slot-target=\"0\""));
-        assert!(collected.html.contains("<p>server-only</p>"));
-        assert!(
-            collected
-                .html
-                .contains("<template data-frosh-slot=\"0\"><p>server-only</p></template>")
-        );
+        fn produce() -> Report {
+            let mut wire = Value::Null;
+            let mut slot_html = String::new();
+            let collected = collect_islands(|| {
+                let slot = Slot::from_element(rsx! { p { "server-only" } });
+                wire = json!(slot);
+                slot_html = slot.html();
+                let mut view = VirtualDom::new_with_props(SlotView, SlotViewProps { slot });
+                view.rebuild_in_place();
+                dioxus_ssr::render(&view)
+            });
+            let decoded: Slot = serde_json::from_value(wire.clone()).unwrap();
+            Report {
+                wire,
+                decoded_as_sent: decoded.eq(&Slot::placeholder(0)),
+                slot_html,
+                html: append_slot_templates(collected.html, &collected.slots),
+            }
+        }
+
+        fn assert_report(
+            Report {
+                wire,
+                decoded_as_sent,
+                slot_html,
+                html,
+            }: Report,
+        ) -> Result<(), String> {
+            if wire != json!({ "$frosh_slot": 0 }) || !decoded_as_sent {
+                return Err(format!("wire reference {wire} decodes to another slot"));
+            }
+            if slot_html != "<p>server-only</p>" {
+                return Err(format!("the slot lost its HTML: {slot_html}"));
+            }
+            let expected = concat!(
+                "<div style=\"display:contents\" data-frosh-slot-target=\"0\">",
+                "<p>server-only</p></div>",
+                "<template data-frosh-slot=\"0\"><p>server-only</p></template>",
+            );
+            if html != expected {
+                return Err(format!("unexpected slot HTML: {html}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 
     // [spec:frosh:req:islands.unnamed-signals/test]
@@ -267,6 +393,181 @@ mod tests {
                 return Err(format!("two signals share an id: {ids:?}"));
             }
             Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:islands.slot-reviver+1/test]
+    #[test]
+    fn nested_slots_keep_ids_unique_to_the_page() -> Result<(), String> {
+        struct Report {
+            shells: Vec<(usize, String)>,
+            charts: Vec<usize>,
+            slots: Vec<SlotTemplate>,
+        }
+
+        fn nested_shell(name: &str) -> Element {
+            let inner = Slot::from_element(rsx! { p { "inner {name}" } });
+            let body = Slot::from_element(rsx! {
+                ShellIsland { body: inner }
+                crate::JsIsland { module: "Chart", props: json!({}) }
+            });
+            rsx! { ShellIsland { body } }
+        }
+
+        fn produce() -> Report {
+            let page = collect_islands(|| {
+                dioxus_ssr::render_element(rsx! {
+                    {nested_shell("one")}
+                    {nested_shell("two")}
+                })
+            });
+            let text_of = |slot: &Value| {
+                let id = slot["$frosh_slot"].as_u64().unwrap() as usize;
+                let slot = page.slots.iter().find(|slot| slot.id == id).unwrap();
+                slot.html.clone()
+            };
+            let mut shells: Vec<_> = page
+                .state
+                .islands
+                .iter()
+                .map(|island| {
+                    let boundary = format!("data-frosh-id=\"{}\"", island.id);
+                    let body = text_of(&island.props["body"]);
+                    let footer = text_of(&island.props["footer"]);
+                    let count = page.html.matches(&boundary).count();
+                    (count, format!("{body}|{footer}"))
+                })
+                .collect();
+            shells.sort();
+            let charts = page.state.js_islands.iter().map(|chart| {
+                let boundary = format!("data-frosh-js-id=\"{}\"", chart.id);
+                page.html.matches(&boundary).count()
+            });
+            Report {
+                shells,
+                charts: charts.collect(),
+                slots: page.slots,
+            }
+        }
+
+        fn assert_report(
+            Report {
+                shells,
+                charts,
+                slots,
+            }: Report,
+        ) -> Result<(), String> {
+            let mut ids: Vec<_> = slots.iter().map(|slot| slot.id).collect();
+            ids.sort();
+            if ids != (0..8).collect::<Vec<_>>() {
+                return Err(format!("slot ids repeat or skip: {ids:?}"));
+            }
+            if shells.iter().any(|(boundaries, _)| *boundaries != 1) || charts != [1, 1] {
+                return Err(format!("island ids repeat: {shells:?} {charts:?}"));
+            }
+            for name in ["one", "two"] {
+                let inner = format!("<p>inner {name}</p>");
+                let owners = shells
+                    .iter()
+                    .filter(|(_, slots)| *slots == format!("{inner}|"));
+                if owners.count() != 1 {
+                    return Err(format!("no shell owns {inner} alone: {shells:?}"));
+                }
+                let outer = slots.iter().find(|slot| {
+                    slot.html.contains(&inner) && slot.html.contains("data-frosh-island=\"Shell\"")
+                });
+                let Some(outer) = outer else {
+                    return Err(format!("no outer slot holds {inner}: {slots:?}"));
+                };
+                if outer.html.contains("<template") {
+                    return Err(format!("a slot holds another's template: {}", outer.html));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    #[test]
+    fn one_slot_brings_its_islands_to_every_render() -> Result<(), String> {
+        struct Report {
+            renders: Vec<(usize, usize, usize)>,
+        }
+
+        fn produce() -> Report {
+            let slot = Slot::from_element(rsx! { ShellIsland { body: Slot::default() } });
+            let render = || {
+                let page = collect_islands(|| {
+                    dioxus_ssr::render_element(rsx! {
+                        ShellIsland { body: slot.clone() }
+                        SlotView { slot: slot.clone() }
+                    })
+                });
+                let same = format!(
+                    "data-frosh-slot-target=\"{}\"",
+                    slot_of(&page.state.islands)
+                );
+                (
+                    page.state.islands.len(),
+                    page.slots.len(),
+                    page.html.matches(&same).count(),
+                )
+            };
+            Report {
+                renders: vec![render(), render()],
+            }
+        }
+
+        fn slot_of(islands: &[IslandInstance]) -> u64 {
+            let outer = islands.last().map(|island| &island.props["body"]);
+            outer.and_then(|body| body["$frosh_slot"].as_u64()).unwrap()
+        }
+
+        fn assert_report(Report { renders }: Report) -> Result<(), String> {
+            if renders != [(2, 4, 2), (2, 4, 2)] {
+                return Err(format!("(islands, slots, uses) per render: {renders:?}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+}
+
+#[cfg(test)]
+#[cfg(target_arch = "wasm32")]
+mod wasm_tests {
+    use std::cell::{Cell, RefCell};
+
+    use super::SlotMount;
+
+    #[test]
+    fn slot_mount_waits_for_its_element() -> Result<(), String> {
+        struct Report {
+            shown: Option<usize>,
+        }
+
+        fn produce() -> Report {
+            let mount = SlotMount {
+                host: None,
+                target: RefCell::new(None),
+                shown: Cell::new(None),
+            };
+            mount.show(1);
+            mount.close();
+            Report {
+                shown: mount.shown.get(),
+            }
+        }
+
+        fn assert_report(Report { shown }: Report) -> Result<(), String> {
+            match shown {
+                None => Ok(()),
+                Some(id) => Err(format!("slot {id} counts as shown without an element")),
+            }
         }
 
         assert_report(produce())

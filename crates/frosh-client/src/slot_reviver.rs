@@ -1,263 +1,269 @@
+//! Fills the slots of hydrated islands.
+//!
+//! The server renders an open slot inside its island, and that DOM stays where
+//! it is. A slot that opens later, or again, is copied from the page's
+//! `<template data-frosh-slot>`.
+
 use std::collections::HashMap;
-#[cfg(target_arch = "wasm32")]
 use std::rc::Rc;
 
-pub fn is_valid_slot_id(slot_id: &str) -> bool {
-    !slot_id.is_empty() && slot_id.bytes().all(|b| b.is_ascii_digit())
-}
+use dioxus::prelude::MountedData;
+use frosh_core::island::FroshPageState;
+use frosh_core::slot::SlotHost;
+use wasm_bindgen::JsCast;
+use web_sys::{Document, Element, HtmlTemplateElement};
 
-// [spec:frosh:req:islands.slot-reviver]
-pub fn extract_slot_templates(html: &str) -> HashMap<usize, String> {
-    let mut map = HashMap::new();
-    let prefix = "<template data-frosh-slot=\"";
-    let close = "</template>";
-    let mut pos = 0;
-
-    while let Some(rel) = html[pos..].find(prefix) {
-        let start = pos + rel + prefix.len();
-        let Some(quote_rel) = html[start..].find("\">") else {
-            break;
-        };
-        let id_str = &html[start..start + quote_rel];
-        let inner_start = start + quote_rel + 2;
-        let Some(end_rel) = html[inner_start..].find(close) else {
-            break;
-        };
-        if is_valid_slot_id(id_str)
-            && let Ok(id) = id_str.parse::<usize>()
-        {
-            map.insert(id, html[inner_start..inner_start + end_rel].to_owned());
-        }
-        pos = inner_start + end_rel + close.len();
-    }
-    map
-}
-
-#[cfg(target_arch = "wasm32")]
-pub fn detach_slot_targets(root: &web_sys::Element) -> bool {
-    use wasm_bindgen::JsCast;
-
-    let Ok(targets) = root.query_selector_all("[data-frosh-slot-target]") else {
-        return false;
-    };
-    let mut found = false;
-    for idx in 0..targets.length() {
-        if let Some(node) = targets.item(idx)
-            && let Ok(target) = node.dyn_into::<web_sys::Element>()
-            && target.get_attribute("data-frosh-slot-revived").as_deref() != Some("1")
-        {
-            target.set_inner_html("");
-            found = true;
-        }
-    }
-    found
-}
-
-#[cfg(target_arch = "wasm32")]
+// [spec:frosh:req:islands.slot-events]
 #[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
-function stop_slot_event(ev) {
-    ev.stopPropagation();
+// Every Dioxus root numbers its elements from zero, and finds the handler for
+// an event by the first number above the event's target. An event that comes
+// from another island in a slot has to look as if it came from the slot, or it
+// runs whichever handler of the outer island happens to have that number.
+function slot_around_other_island(event, root) {
+    let numbered = false;
+    let slot = null;
+    for (const node of event.composedPath()) {
+        if (node === root) break;
+        if (node.nodeType !== 1) continue;
+        if (node.hasAttribute("data-frosh-slot-target")) {
+            if (numbered) slot = node;
+        } else if (node.hasAttribute("data-dioxus-id")) {
+            numbered = true;
+        }
+    }
+    return slot;
 }
 
-export function isolate_slot_events(target) {
-    if (!target || target.__froshSlotIsolated) return;
-    target.__froshSlotIsolated = true;
-    for (const event_name of ["click", "input", "change", "submit"]) {
-        target.addEventListener(event_name, stop_slot_event);
+export function retarget_slot_events(root) {
+    const wrappers = new WeakMap();
+    const wrap = (handler) => {
+        if (typeof handler !== "function") return handler;
+        let wrapper = wrappers.get(handler);
+        if (!wrapper) {
+            wrapper = (event) => {
+                const slot = slot_around_other_island(event, root);
+                if (!slot) return handler.call(root, event);
+                Object.defineProperty(event, "target", { value: slot, configurable: true });
+                try {
+                    return handler.call(root, event);
+                } finally {
+                    delete event.target;
+                }
+            };
+            wrappers.set(handler, wrapper);
+        }
+        return wrapper;
+    };
+    for (const method of ["addEventListener", "removeEventListener"]) {
+        const native = root[method];
+        root[method] = (type, handler, options) => native.call(root, type, wrap(handler), options);
+    }
+}
+
+export function unmount_islands(root) {
+    for (const el of root.querySelectorAll("[data-frosh-island], [data-frosh-js-island]")) {
+        const cleanup = el.__froshCleanup;
+        el.__froshCleanup = null;
+        if (typeof cleanup !== "function") continue;
+        try {
+            cleanup();
+        } catch (err) {
+            console.error(err);
+        }
+    }
+}
+
+export function hydrate_js_islands(root, state_json) {
+    if (typeof window.__froshHydrateJsRoot === "function") {
+        window.__froshHydrateJsRoot(root, state_json);
     }
 }
 "#)]
 extern "C" {
-    fn isolate_slot_events(target: &web_sys::Element);
+    pub(crate) fn retarget_slot_events(root: &Element);
+    fn unmount_islands(root: &Element);
+    fn hydrate_js_islands(root: &Element, state_json: &str);
 }
 
-#[cfg(target_arch = "wasm32")]
-pub fn revive_slots_in_element(
-    root: &web_sys::Element,
-    registry: &crate::registry::IslandRegistry,
-    state: &frosh_core::island::FroshPageState,
-) -> Result<usize, String> {
-    revive_slots_in_element_rc(root, registry, &Rc::new(state.clone()))
+/// What one server response sent for the islands in it. An island holds on to
+/// it, because a client navigation replaces the page's state and templates with
+/// others that use the same ids.
+pub(crate) struct IslandSource {
+    pub(crate) state: FroshPageState,
+    slots: HashMap<usize, HtmlTemplateElement>,
 }
 
-#[cfg(target_arch = "wasm32")]
-pub(crate) fn revive_slots_in_element_rc(
-    root: &web_sys::Element,
-    registry: &crate::registry::IslandRegistry,
-    state: &Rc<frosh_core::island::FroshPageState>,
-) -> Result<usize, String> {
-    use wasm_bindgen::JsCast;
-
-    let Some(window) = web_sys::window() else {
-        return Ok(0);
-    };
-    let Some(document) = window.document() else {
-        return Ok(0);
-    };
-    let Ok(targets) = root.query_selector_all("[data-frosh-slot-target]") else {
-        return Ok(0);
-    };
-
-    let mut hydrated_nested = 0usize;
-    for idx in 0..targets.length() {
-        let Some(node) = targets.item(idx) else {
-            continue;
-        };
-        let Ok(target) = node.dyn_into::<web_sys::Element>() else {
-            continue;
-        };
-        if target.get_attribute("data-frosh-slot-revived").as_deref() == Some("1") {
-            continue;
+impl IslandSource {
+    pub(crate) fn read(document: &Document, state: FroshPageState) -> Rc<Self> {
+        let mut slots = HashMap::new();
+        if let Ok(templates) = document.query_selector_all("template[data-frosh-slot]") {
+            for idx in 0..templates.length() {
+                if let Some(node) = templates.item(idx)
+                    && let Ok(template) = node.dyn_into::<HtmlTemplateElement>()
+                    && let Some(id) = template.get_attribute("data-frosh-slot")
+                    && let Ok(id) = id.parse()
+                {
+                    slots.insert(id, template);
+                }
+            }
         }
-        let Some(slot_id) = target.get_attribute("data-frosh-slot-target") else {
-            continue;
+        Rc::new(Self { state, slots })
+    }
+}
+
+pub(crate) struct IslandSlots(pub(crate) Rc<IslandSource>);
+
+// [spec:frosh:req:islands.slot-reviver+1]
+impl SlotHost for IslandSlots {
+    fn fill(&self, slot_id: usize, target: &MountedData) {
+        let Some(target) = target.downcast::<Element>() else {
+            return;
         };
-        if !is_valid_slot_id(&slot_id) {
-            continue;
+        if target.has_child_nodes() {
+            return;
         }
-        let selector = format!("template[data-frosh-slot=\"{slot_id}\"]");
-        if target.child_element_count() == 0
-            && let Ok(Some(tpl_el)) = document.query_selector(&selector)
-            && let Ok(tpl) = tpl_el.dyn_into::<web_sys::HtmlTemplateElement>()
-            && let Ok(cloned) = tpl.content().clone_node_with_deep(true)
+        let Some(template) = self.0.slots.get(&slot_id) else {
+            return;
+        };
+        let Ok(content) = template.content().clone_node_with_deep(true) else {
+            return;
+        };
+        if target.append_child(&content).is_err() {
+            return;
+        }
+        crate::registry::hydrate_slot(target, &self.0);
+        if let Ok(Some(_)) = target.query_selector("[data-frosh-js-island]")
+            && let Ok(state) = frosh_core::serde_json::to_string(&self.0.state)
         {
-            let _ = target.append_child(&cloned);
+            hydrate_js_islands(target, &state);
         }
-        let _ = target.set_attribute("data-frosh-slot-revived", "1");
-        isolate_slot_events(&target);
-        let target_node: web_sys::Node = target.into();
-        hydrated_nested += registry.hydrate_in_root_rc(&target_node, state)?;
     }
 
-    Ok(hydrated_nested)
+    fn clear(&self, target: &MountedData) {
+        if let Some(target) = target.downcast::<Element>() {
+            unmount_islands(target);
+            target.set_inner_html("");
+        }
+    }
 }
 
 #[cfg(test)]
-#[cfg(not(target_arch = "wasm32"))]
-mod tests {
-    use super::extract_slot_templates;
+mod wasm_tests {
+    use std::any::Any;
+    use std::cell::RefCell;
+    use std::rc::Rc;
 
-    // [spec:frosh:req:islands.slot-reviver/test]
-    #[test]
-    fn slot_reviver_extracts_templates_with_nested_islands() {
-        let html = concat!(
-            "<frosh-island data-frosh-island=\"Shell\" data-frosh-id=\"1\">",
-            "<div data-frosh-slot-target=\"0\">",
-            "<frosh-island data-frosh-island=\"Inner\" data-frosh-id=\"0\"></frosh-island>",
-            "</div></frosh-island>",
-            "<template data-frosh-slot=\"0\">",
-            "<frosh-island data-frosh-island=\"Inner\" data-frosh-id=\"0\"></frosh-island>",
-            "</template>"
-        );
-        let templates = extract_slot_templates(html);
-        assert_eq!(templates.len(), 1);
-        assert!(templates[&0].contains("data-frosh-island=\"Inner\""));
+    use dioxus::html::RenderedElementBacking;
+    use dioxus::prelude::MountedData;
+    use frosh_core::island::FroshPageState;
+    use frosh_core::slot::SlotHost;
+    use wasm_bindgen::JsCast;
+    use wasm_bindgen::closure::Closure;
+    use web_sys::{Document, Element, Event, EventInit};
+
+    use super::{IslandSlots, IslandSource, retarget_slot_events};
+
+    struct Target(Element);
+
+    impl RenderedElementBacking for Target {
+        fn as_any(&self) -> &dyn Any {
+            &self.0
+        }
     }
 
-    #[test]
-    fn slot_reviver_handles_multiple_and_malformed_templates() {
-        let html = concat!(
-            "<template data-frosh-slot=\"0\"><p>a</p></template>",
-            "<template data-frosh-slot=\"bad\">skip</template>",
-            "<template data-frosh-slot=\"2\"><span>b</span></template>"
-        );
-        let templates = extract_slot_templates(html);
-        assert_eq!(templates.len(), 2);
-        assert_eq!(templates[&0], "<p>a</p>");
-        assert_eq!(templates[&2], "<span>b</span>");
-        assert!(extract_slot_templates("<template data-frosh-slot=\"1\">unclosed").is_empty());
+    fn page() -> (Document, Element) {
+        let document = web_sys::window().unwrap().document().unwrap();
+        let holder = document.create_element("div").unwrap();
+        document.body().unwrap().append_child(&holder).unwrap();
+        (document, holder)
     }
 
+    // [spec:frosh:req:islands.slot-reviver+1/test]
     #[test]
-    fn slot_reviver_rejects_non_numeric_slot_ids() -> Result<(), String> {
+    fn slots_fill_from_their_own_page() -> Result<(), String> {
         struct Report {
-            numeric_valid: bool,
-            empty_valid: bool,
-            injected_valid: bool,
-            extracted_len: usize,
+            filled: String,
+            refilled: String,
+            cleared: String,
         }
 
         fn produce() -> Report {
-            let extracted = super::extract_slot_templates(
-                "<template data-frosh-slot=\"0\"><p>ok</p></template>\
-                 <template data-frosh-slot=\"+1\"><p>bad</p></template>",
-            );
+            let (document, holder) = page();
+            holder.set_inner_html("<template data-frosh-slot=\"3\"><p>mine</p></template>");
+            let slots = IslandSlots(IslandSource::read(&document, FroshPageState::default()));
+            holder.set_inner_html("<template data-frosh-slot=\"3\"><p>other</p></template>");
+
+            let element = document.create_element("div").unwrap();
+            let target = MountedData::new(Target(element.clone()));
+            slots.fill(3, &target);
+            let filled = element.inner_html();
+            slots.clear(&target);
+            let cleared = element.inner_html();
+            slots.fill(3, &target);
             Report {
-                numeric_valid: super::is_valid_slot_id("42"),
-                empty_valid: super::is_valid_slot_id(""),
-                injected_valid: super::is_valid_slot_id("0\"],script[src"),
-                extracted_len: extracted.len(),
+                filled,
+                refilled: element.inner_html(),
+                cleared,
             }
         }
 
         fn assert_report(
             Report {
-                numeric_valid,
-                empty_valid,
-                injected_valid,
-                extracted_len,
+                filled,
+                refilled,
+                cleared,
             }: Report,
         ) -> Result<(), String> {
-            if !numeric_valid {
-                return Err("numeric slot id should be valid".to_owned());
+            if filled != "<p>mine</p>" || refilled != filled {
+                return Err(format!("slot 3 got {filled:?}, then {refilled:?}"));
             }
-            if empty_valid || injected_valid {
-                return Err("non-numeric or selector-injecting slot id must be rejected".to_owned());
-            }
-            if extracted_len != 1 {
-                return Err(format!(
-                    "expected 1 valid extracted slot, got {extracted_len}"
-                ));
+            if !cleared.is_empty() {
+                return Err(format!("a cleared slot still holds {cleared:?}"));
             }
             Ok(())
         }
 
         assert_report(produce())
     }
-}
 
-#[cfg(all(test, target_arch = "wasm32"))]
-mod wasm_tests {
-    use std::rc::Rc;
-
-    use super::{is_valid_slot_id, revive_slots_in_element_rc};
-
+    // [spec:frosh:req:islands.slot-events/test]
     #[test]
-    fn revive_slots_ignores_invalid_slot_ids() -> Result<(), String> {
+    fn events_from_a_nested_island_target_its_slot() -> Result<(), String> {
         struct Report {
-            invalid_rejected: bool,
-            revived_count: usize,
+            targets: Vec<String>,
         }
 
         fn produce() -> Report {
-            let invalid_rejected = !is_valid_slot_id("0\"],script");
-            let revived_count = web_sys::window()
-                .and_then(|w| w.document())
-                .and_then(|d| d.create_element("div").ok())
-                .and_then(|el| {
-                    let _ = el.set_attribute("data-frosh-slot-target", "0\"],script");
-                    let reg = crate::registry::IslandRegistry::default();
-                    let state = Rc::new(frosh_core::island::FroshPageState::default());
-                    revive_slots_in_element_rc(&el, &reg, &state).ok()
-                })
-                .unwrap_or(0);
+            let (_, root) = page();
+            root.set_inner_html(
+                "<b id=\"own\"></b><div id=\"slot\" data-frosh-slot-target=\"0\">\
+                 <p id=\"text\"></p><div data-dioxus-id=\"0\"><i id=\"nested\" data-dioxus-id=\"1\">\
+                 </i></div></div>",
+            );
+            retarget_slot_events(&root);
+            let targets = Rc::new(RefCell::new(Vec::new()));
+            let seen = Rc::clone(&targets);
+            let listener = Closure::<dyn Fn(Event)>::new(move |event: Event| {
+                let target = event.target().unwrap().unchecked_into::<Element>();
+                seen.borrow_mut().push(target.id());
+            });
+            root.add_event_listener_with_callback("click", listener.as_ref().unchecked_ref())
+                .unwrap();
+            let bubbling = EventInit::new();
+            bubbling.set_bubbles(true);
+            for id in ["#own", "#text", "#nested"] {
+                let event = Event::new_with_event_init_dict("click", &bubbling).unwrap();
+                let origin = root.query_selector(id).unwrap().unwrap();
+                origin.dispatch_event(&event).unwrap();
+            }
             Report {
-                invalid_rejected,
-                revived_count,
+                targets: targets.take(),
             }
         }
 
-        fn assert_report(
-            Report {
-                invalid_rejected,
-                revived_count,
-            }: Report,
-        ) -> Result<(), String> {
-            if !invalid_rejected {
-                return Err("malformed slot id must be rejected".to_owned());
-            }
-            if revived_count != 0 {
-                return Err(format!("expected 0 revived slots, got {revived_count}"));
+        fn assert_report(Report { targets }: Report) -> Result<(), String> {
+            if targets != ["own", "text", "slot"] {
+                return Err(format!("the outer island saw events from {targets:?}"));
             }
             Ok(())
         }

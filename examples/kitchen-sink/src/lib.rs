@@ -7,6 +7,9 @@ pub mod routes;
 pub mod app;
 
 #[cfg(server)]
+pub mod lab;
+
+#[cfg(server)]
 pub mod navigation;
 
 frosh::include_islands!();

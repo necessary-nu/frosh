@@ -1249,6 +1249,19 @@ test("hydrateJsIslands fetches unique modules concurrently and batches wasm boot
   }
 });
 
+test("a Rust island hydrates the JS islands of a slot it opens", async () => {
+  const env = {};
+  const state = { js_islands: [{ id: 4, module: "Chart", props: { label: "late" } }] };
+  const mounted = [];
+  const importer = async () => ({ mount: (el, props) => void mounted.push([el, props.label]) });
+  await hydrateJsIslands(el("div"), state, { Chart: "/_frosh/js/Chart.js" }, { env, importer });
+  assert.equal(mounted.length, 0);
+
+  const chart = el("frosh-js-island", { "data-frosh-js-island": "Chart", "data-frosh-js-id": "4" });
+  await env.__froshHydrateJsRoot(el("div", {}, [chart]), JSON.stringify(state));
+  assert.deepEqual(mounted, [[chart, "late"]]);
+});
+
 // [spec:frosh:req:partials.swap-modes-and-head+3/test]
 test("wasm receives the island state exactly as the server wrote it", () => {
   const doc = createMockDoc();

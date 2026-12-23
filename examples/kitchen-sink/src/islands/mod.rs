@@ -1,5 +1,7 @@
 use frosh::prelude::*;
 
+pub mod slots;
+
 #[island]
 pub fn Counter(initial: i32) -> Element {
     let mut count = use_signal(|| initial);

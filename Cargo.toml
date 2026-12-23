@@ -36,7 +36,7 @@ opt-level = 2
 brotli = "8"
 dioxus = { git = "https://github.com/necessary-nu/dioxus", rev = "aa9ade73f28e038a0c1d2b768aaf3224f3235e6c", default-features = false, features = ["macro", "html", "signals", "hooks"] }
 dioxus-ssr = { git = "https://github.com/necessary-nu/dioxus", rev = "aa9ade73f28e038a0c1d2b768aaf3224f3235e6c" }
-dioxus-web = { git = "https://github.com/necessary-nu/dioxus", rev = "aa9ade73f28e038a0c1d2b768aaf3224f3235e6c", default-features = false, features = ["hydrate"] }
+dioxus-web = { git = "https://github.com/necessary-nu/dioxus", rev = "aa9ade73f28e038a0c1d2b768aaf3224f3235e6c", default-features = false, features = ["hydrate", "mounted"] }
 flate2 = "1"
 form_urlencoded = "1"
 futures-util = "0.3"
@@ -58,7 +58,7 @@ tokio-stream = "0.1"
 tracing = "0.1"
 unicode-normalization = "0.1"
 wasm-bindgen = "0.2.130"
-web-sys = { version = "0.3", features = ["Document", "DocumentFragment", "Element", "HtmlCollection", "HtmlElement", "HtmlHeadElement", "HtmlTemplateElement", "Node", "NodeList", "Window"] }
+web-sys = { version = "0.3", features = ["Document", "DocumentFragment", "Element", "Event", "EventInit", "EventTarget", "HtmlCollection", "HtmlElement", "HtmlHeadElement", "HtmlTemplateElement", "Node", "NodeList", "Window"] }
 frosh-core = { path = "crates/frosh-core" }
 frosh-macros = { path = "crates/frosh-macros" }
 frosh-build = { path = "crates/frosh-build" }

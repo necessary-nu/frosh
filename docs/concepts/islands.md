@@ -94,7 +94,24 @@ Card {
 }
 ```
 
-Frosh emits the slotted markup into a `<template data-frosh-slot="...">` and revives it into the island DOM during hydration (including hydrating any nested islands inside the slot).
+An open slot is part of the island's server HTML. Hydration leaves those nodes in place and hydrates the islands among them. Frosh also sends each slot as a `<template data-frosh-slot="...">`, so an island can show a slot later, hide it and show it again, or switch one `SlotView` between slots:
+
+```rust
+#[island]
+pub fn Disclosure(body: Slot) -> Element {
+    let mut open = use_signal(|| false);
+    rsx! {
+        button { onclick: move |_| open.toggle(), "Details" }
+        if open() {
+            SlotView { slot: body }
+        }
+    }
+}
+```
+
+A slot starts from the server's HTML each time it is shown. Islands inside it unmount when it goes away and mount afresh when it comes back, so their local state is lost. Values in an `IslandSignal` are kept. To keep local state as well, hide the slot with CSS instead.
+
+Events bubble out of a slot as they do in the DOM: a click on slotted markup, or in an island inside the slot, also runs an `onclick` around the `SlotView`. For an event from an island inside the slot, the outer island sees the slot's element as the event's target. `stop_propagation()` on a Dioxus event only affects the island that handles it.
 
 ## Cross-Island Shared State (`IslandSignal<T>`)
 

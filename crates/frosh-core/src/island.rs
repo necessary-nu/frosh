@@ -59,8 +59,8 @@ pub fn escape_json_for_script(json: &str) -> String {
 #[cfg(not(target_arch = "wasm32"))]
 mod ssr_support {
     use std::cell::RefCell;
-    use std::collections::BTreeMap;
     use std::collections::btree_map::Entry;
+    use std::collections::{BTreeMap, HashMap};
     use std::hash::{BuildHasher, RandomState};
     use std::sync::LazyLock;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -108,7 +108,8 @@ mod ssr_support {
         state: FroshPageState,
         rendered: Vec<RenderedIsland>,
         rendered_js: Vec<RenderedJsIsland>,
-        slot_templates: Vec<(usize, String)>,
+        slots: Vec<SlotTemplate>,
+        slot_ids: HashMap<u64, usize>,
         suspended: bool,
     }
 
@@ -116,9 +117,19 @@ mod ssr_support {
         static COLLECTOR: RefCell<Option<IslandCollector>> = const { RefCell::new(None) };
     }
 
+    /// The HTML the browser copies when an island shows a slot that is not
+    /// in the page already.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct SlotTemplate {
+        pub id: usize,
+        pub html: String,
+    }
+
+    #[derive(Debug, Default)]
     pub struct CollectedRender {
         pub html: String,
         pub state: FroshPageState,
+        pub slots: Vec<SlotTemplate>,
         pub next_ids: IslandIds,
         /// Whether a component suspended where no island can finish it.
         pub suspended: bool,
@@ -139,7 +150,7 @@ mod ssr_support {
 
     /// Marks the current render as suspended, except inside an island, which
     /// carries on in the browser.
-    pub(crate) fn mark_suspended() {
+    fn mark_suspended() {
         COLLECTOR.with(|cell| {
             if let Some(collector) = cell.borrow_mut().as_mut()
                 && collector.depth == 0
@@ -208,87 +219,109 @@ mod ssr_support {
         }
     }
 
-    // [spec:frosh:req:islands.slot-reviver]
-    pub fn has_active_collector() -> bool {
-        COLLECTOR.with(|cell| cell.borrow().is_some())
+    impl IslandIds {
+        /// Moves ids that were counted from zero in a separate render behind
+        /// the ones already handed out.
+        // [spec:frosh:req:ssr.html-scanning]
+        fn rebase_html(&self, html: &str) -> String {
+            use std::fmt::Write;
+            let mut edits = Edits::new(html);
+            for token in Tokens::new(html) {
+                let Token::Open(tag) = token else {
+                    continue;
+                };
+                for attr in tag.attrs() {
+                    let offset = match attr.name {
+                        "data-frosh-id" => self.islands,
+                        "data-frosh-js-id" => self.js_islands,
+                        "data-frosh-slot-target" => self.slots,
+                        _ => continue,
+                    };
+                    if let Ok(id) = attr.value.parse::<usize>() {
+                        let value = attr.value_start..attr.value_start + attr.value.len();
+                        let _ = write!(edits.replace(value), "{}", id + offset);
+                    }
+                }
+            }
+            edits.finish().unwrap_or_else(|| html.to_owned())
+        }
+
+        fn rebase_slot_refs(&self, value: &mut Value) {
+            match value {
+                Value::Object(map) => {
+                    for (key, value) in map {
+                        if key == "$frosh_slot"
+                            && let Some(id) = value.as_u64()
+                        {
+                            *value = (id + self.slots as u64).into();
+                        } else {
+                            self.rebase_slot_refs(value);
+                        }
+                    }
+                }
+                Value::Array(items) => {
+                    for item in items {
+                        self.rebase_slot_refs(item);
+                    }
+                }
+                _ => {}
+            }
+        }
     }
 
-    // [spec:frosh:req:islands.slot-reviver]
-    pub fn register_slot(raw_html: &str, nested_state: &FroshPageState) -> Option<(usize, String)> {
+    /// Adds a slot to the running render the first time the slot is used in
+    /// it. `key` identifies the slot, not its content.
+    // [spec:frosh:req:islands.slot-reviver+1]
+    pub fn register_slot(key: u64, content: &CollectedRender) -> Option<(usize, String)> {
         COLLECTOR.with(|cell| {
             let mut borrow = cell.borrow_mut();
             let collector = borrow.as_mut()?;
+            if let Some(&id) = collector.slot_ids.get(&key) {
+                let slot = collector.slots.iter().find(|slot| slot.id == id)?;
+                return Some((id, slot.html.clone()));
+            }
+            let base = collector.next;
 
-            let offset = collector.next.islands;
-            let mut html = raw_html.to_owned();
-            if offset > 0 && !nested_state.islands.is_empty() {
-                html = rebase_slot_islands(&html, &nested_state.islands, offset);
+            for island in &content.state.islands {
+                let mut island = island.clone();
+                island.id += base.islands;
+                base.rebase_slot_refs(&mut island.props);
+                collector.state.islands.push(island);
             }
-            for island in &nested_state.islands {
-                let mut rebased = island.clone();
-                rebased.id += offset;
-                collector.state.islands.push(rebased);
+            for js_island in &content.state.js_islands {
+                let mut js_island = js_island.clone();
+                js_island.id += base.js_islands;
+                base.rebase_slot_refs(&mut js_island.props);
+                collector.state.js_islands.push(js_island);
             }
-            collector.next.islands += nested_state.islands.len();
-            let js_offset = collector.next.js_islands;
-            if js_offset > 0 && !nested_state.js_islands.is_empty() {
-                html = rebase_slot_js_islands(&html, &nested_state.js_islands, js_offset);
-            }
-            for js_island in &nested_state.js_islands {
-                let mut rebased = js_island.clone();
-                rebased.id += js_offset;
-                collector.state.js_islands.push(rebased);
-            }
-            collector.next.js_islands += nested_state.js_islands.len();
-            for (k, v) in &nested_state.signals {
+            for (k, v) in &content.state.signals {
                 collector
                     .state
                     .signals
                     .entry(k.clone())
                     .or_insert_with(|| v.clone());
             }
+            for slot in &content.slots {
+                collector.slots.push(SlotTemplate {
+                    id: slot.id + base.slots,
+                    html: base.rebase_html(&slot.html),
+                });
+            }
+            collector.suspended |= content.suspended;
+            collector.next.islands += content.next_ids.islands;
+            collector.next.js_islands += content.next_ids.js_islands;
+            collector.next.slots += content.next_ids.slots;
 
             let id = collector.next.slots;
             collector.next.slots += 1;
-            collector.slot_templates.push((id, html.clone()));
+            collector.slot_ids.insert(key, id);
+            let html = base.rebase_html(&content.html);
+            collector.slots.push(SlotTemplate {
+                id,
+                html: html.clone(),
+            });
             Some((id, html))
         })
-    }
-
-    fn rebase_attr_ids(html: &str, attr_prefix: &str, offset: usize) -> String {
-        use std::fmt::Write;
-        if !html.contains(attr_prefix) {
-            return html.to_owned();
-        }
-        let mut out = String::with_capacity(html.len() + 16);
-        let mut pos = 0;
-        while let Some(rel) = html[pos..].find(attr_prefix) {
-            let start = pos + rel;
-            let val_start = start + attr_prefix.len();
-            out.push_str(&html[pos..val_start]);
-            if let Some(rel_end) = html[val_start..].find('"')
-                && let Ok(id) = html[val_start..val_start + rel_end].parse::<usize>()
-            {
-                let _ = write!(&mut out, "{}", id + offset);
-                pos = val_start + rel_end;
-            } else {
-                pos = val_start;
-            }
-        }
-        out.push_str(&html[pos..]);
-        out
-    }
-
-    fn rebase_slot_islands(html: &str, _islands: &[IslandInstance], offset: usize) -> String {
-        rebase_attr_ids(html, "data-frosh-id=\"", offset)
-    }
-
-    fn rebase_slot_js_islands(
-        html: &str,
-        _js_islands: &[JsIslandInstance],
-        offset: usize,
-    ) -> String {
-        rebase_attr_ids(html, "data-frosh-js-id=\"", offset)
     }
 
     // [spec:frosh:req:islands.js-island]
@@ -607,44 +640,37 @@ mod ssr_support {
         first_ids: IslandIds,
         render_fn: F,
     ) -> CollectedRender {
-        use std::fmt::Write;
         let guard = CollectorGuard::enter(first_ids);
         let html = render_fn();
         let collector = guard.finish();
-
-        let mut html =
-            expand_island_placeholders(html, &collector.rendered, &collector.rendered_js);
-
-        if !collector.slot_templates.is_empty() {
-            let templates_len: usize = collector
-                .slot_templates
-                .iter()
-                .map(|(_, s)| s.len() + 44)
-                .sum();
-            let mut templates = String::with_capacity(templates_len);
-            for (id, slot_html) in &collector.slot_templates {
-                let _ = write!(
-                    &mut templates,
-                    "<template data-frosh-slot=\"{id}\">{slot_html}</template>"
-                );
-            }
-            if let Some(pos) = shell_ends(&html).body {
-                let mut out = String::with_capacity(html.len() + templates.len());
-                out.push_str(&html[..pos]);
-                out.push_str(&templates);
-                out.push_str(&html[pos..]);
-                html = out;
-            } else {
-                html.push_str(&templates);
-            }
-        }
-
         CollectedRender {
-            html,
+            html: expand_island_placeholders(html, &collector.rendered, &collector.rendered_js),
             state: collector.state,
+            slots: collector.slots,
             next_ids: collector.next,
             suspended: collector.suspended,
         }
+    }
+
+    fn insert_at_body_end(mut html: String, piece: &str) -> String {
+        html.insert_str(shell_ends(&html).body.unwrap_or(html.len()), piece);
+        html
+    }
+
+    // [spec:frosh:req:islands.slot-reviver+1]
+    pub fn append_slot_templates(html: String, slots: &[SlotTemplate]) -> String {
+        use std::fmt::Write;
+        if slots.is_empty() {
+            return html;
+        }
+        let mut templates = String::new();
+        for SlotTemplate { id, html } in slots {
+            let _ = write!(
+                &mut templates,
+                "<template data-frosh-slot=\"{id}\">{html}</template>"
+            );
+        }
+        insert_at_body_end(html, &templates)
     }
 
     pub fn format_state_script(state: &FroshPageState) -> Option<String> {
@@ -659,30 +685,19 @@ mod ssr_support {
     }
 
     pub fn inject_state_script(html: String, state: &FroshPageState) -> String {
-        let Some(script) = format_state_script(state) else {
-            return html;
-        };
-        if let Some(pos) = shell_ends(&html).body {
-            let mut out = String::with_capacity(html.len() + script.len());
-            out.push_str(&html[..pos]);
-            out.push_str(&script);
-            out.push_str(&html[pos..]);
-            out
-        } else {
-            let mut out = html;
-            out.push_str(&script);
-            out
+        match format_state_script(state) {
+            Some(script) => insert_at_body_end(html, &script),
+            None => html,
         }
     }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use ssr_support::mark_suspended;
-#[cfg(not(target_arch = "wasm32"))]
 pub use ssr_support::{
-    CollectedRender, IslandIds, collect_islands, collect_islands_from, format_state_script,
-    has_active_collector, inject_state_script, is_inside_island, next_signal_id, register_slot,
-    render_element, render_island_boundary, render_js_island_boundary, serialize_island_props,
+    CollectedRender, IslandIds, SlotTemplate, append_slot_templates, collect_islands,
+    collect_islands_from, format_state_script, inject_state_script, is_inside_island,
+    next_signal_id, register_slot, render_element, render_island_boundary,
+    render_js_island_boundary, serialize_island_props,
 };
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -697,9 +712,9 @@ mod tests {
     use crate::{Slot, SlotView};
 
     use super::{
-        FroshPageState, IslandIds, collect_islands, collect_islands_from, inject_state_script,
-        is_inside_island, render_element, render_island_boundary, render_js_island_boundary,
-        serialize_island_props,
+        CollectedRender, FroshPageState, IslandIds, collect_islands, collect_islands_from,
+        inject_state_script, is_inside_island, register_slot, render_element,
+        render_island_boundary, render_js_island_boundary, serialize_island_props,
     };
     use crate::signal::IslandSignal;
 
@@ -988,7 +1003,8 @@ mod tests {
             let _ = std::panic::catch_unwind(|| {
                 let _ = collect_islands(|| panic!("boom in collect_islands"));
             });
-            let collector_after_panic = super::has_active_collector();
+            let empty_slot = CollectedRender::default();
+            let collector_after_panic = register_slot(0, &empty_slot).is_some();
 
             let mut inside_after_boundary_panic = true;
             let mut outer_collector_intact = false;
@@ -1006,7 +1022,7 @@ mod tests {
                     );
                 });
                 inside_after_boundary_panic = is_inside_island();
-                outer_collector_intact = super::has_active_collector();
+                outer_collector_intact = register_slot(0, &empty_slot).is_some();
                 String::new()
             });
 

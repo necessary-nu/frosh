@@ -1,0 +1,92 @@
+import assert from "node:assert/strict";
+
+const all = (selector) => `[...document.querySelectorAll(${JSON.stringify(selector)})]`;
+
+async function open(cdp, url) {
+  await cdp.send("Page.navigate", { url });
+  await cdp.waitFor(
+    `document.readyState === "complete" && ${all("[data-frosh-island]")}.every((e) => e.dataset.froshHydrated === "1")`,
+    `hydration of ${url}`,
+    15000,
+  );
+}
+
+const click = (cdp, selector) =>
+  cdp.eval(`document.querySelector(${JSON.stringify(selector)}).click()`);
+
+const textOf = (cdp, selector) =>
+  cdp.eval(`document.querySelector(${JSON.stringify(selector)})?.textContent ?? null`);
+
+const waitForText = (cdp, selector, text, label) =>
+  cdp.waitFor(
+    `(document.querySelector(${JSON.stringify(selector)})?.textContent ?? "") === ${JSON.stringify(text)}`,
+    `${label} (wanted ${JSON.stringify(text)})`,
+  );
+
+async function press(cdp, selector) {
+  await cdp.eval(`document.querySelector(${JSON.stringify(selector)}).focus()`);
+  await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "x", code: "KeyX", text: "x" });
+  await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "x", code: "KeyX" });
+}
+
+export async function checkSlotToggling(cdp, base) {
+  await open(cdp, `${base}/lab/slots`);
+  const toggle = "#opened .disclosure > button";
+  await click(cdp, "#opened [data-frosh-island=Counter] button");
+  await waitForText(cdp, "#opened [data-frosh-island=Counter]", "Count: 2", "island in an open slot");
+  const widget = "#opened [data-frosh-js-island] button";
+  await waitForText(cdp, widget, "widget: 0", "JS island in an open slot");
+  await click(cdp, toggle);
+  await waitForText(cdp, toggle, "Show", "closed disclosure");
+  assert.equal(await textOf(cdp, "#opened p"), null);
+  await cdp.waitFor(`window.__labUnmounted?.length === 1`, "cleanup of a JS island in a closed slot");
+  await click(cdp, "#opened > [data-frosh-island=SignalTrigger] button");
+  await waitForText(cdp, "#opened > [data-frosh-island=SignalTrigger]", "Bump (2)", "signal while closed");
+  await click(cdp, toggle);
+  await waitForText(cdp, "#opened p", "opened text", "reopened slot");
+  await click(cdp, "#opened [data-frosh-island=Counter] button");
+  await waitForText(cdp, "#opened [data-frosh-island=Counter]", "Count: 2", "island in a reopened slot");
+  const inner = "#opened .disclosure [data-frosh-island=SignalTrigger]";
+  await waitForText(cdp, inner, "Bump (2)", "live signal in a reopened slot");
+  await click(cdp, `${inner} button`);
+  await waitForText(cdp, "#opened > [data-frosh-island=SignalTrigger]", "Bump (3)", "signal out of a slot");
+
+  await waitForText(cdp, widget, "widget: 0", "JS island in a reopened slot");
+  await click(cdp, widget);
+  await waitForText(cdp, widget, "widget: 1", "click on a JS island in a reopened slot");
+
+  await click(cdp, "#closed button");
+  await waitForText(cdp, "#closed p", "closed text", "slot closed at first render");
+  await click(cdp, "#closed [data-frosh-island=Counter] button");
+  await waitForText(cdp, "#closed [data-frosh-island=Counter]", "Count: 21", "island in a late slot");
+
+  await click(cdp, "#tabs button");
+  await waitForText(cdp, "#tabs p", "second tab", "the other slot in one view");
+  await click(cdp, "#tabs [data-frosh-island=Counter] button");
+  await waitForText(cdp, "#tabs [data-frosh-island=Counter]", "Count: 41", "island in the other slot");
+  assert.equal(await cdp.eval(`${all("#tabs p")}.length`), 1);
+  assert.equal(await textOf(cdp, "#tabs footer"), "", "an omitted slot must stay empty");
+}
+
+export async function checkNestedSlots(cdp, base) {
+  await open(cdp, `${base}/lab/slots`);
+  for (const name of ["one", "two"]) {
+    assert.equal(await textOf(cdp, `#nested-${name} .inner`), `inner body ${name}`);
+    await click(cdp, `#nested-${name} .disclosure button`);
+    await waitForText(cdp, `#nested-${name} .deep`, `deep body ${name}`, "nested slot");
+  }
+  assert.equal(await cdp.eval(`${all("#nested-one p")}.length`), 3);
+}
+
+export async function checkSlotEvents(cdp, base) {
+  await open(cdp, `${base}/lab/slots`);
+  await press(cdp, "#events input");
+  await waitForText(cdp, "#events [data-frosh-island=SearchBox] output", "keys=1", "key in a nested island");
+  assert.equal(await textOf(cdp, "#events output"), "clicks=0 removals=0");
+  await press(cdp, "#events button");
+  await waitForText(cdp, "#events output", "clicks=0 removals=1", "key in the outer island");
+  await click(cdp, "#events p");
+  await waitForText(cdp, "#events output", "clicks=1 removals=1", "click on slot content");
+  await click(cdp, "#events input");
+  await waitForText(cdp, "#events output", "clicks=2 removals=1", "click in an island in a slot");
+}

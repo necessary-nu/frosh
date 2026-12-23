@@ -7,10 +7,15 @@ use dioxus::prelude::*;
 use frosh_core::island::FroshPageState;
 #[cfg(target_arch = "wasm32")]
 use frosh_core::island::IslandInstance;
+#[cfg(target_arch = "wasm32")]
+use frosh_core::slot::SlotHost;
 use serde_json::Value;
 
 #[cfg(target_arch = "wasm32")]
-type IslandMounter = Box<dyn Fn(Value, web_sys::Element) -> Result<(), String>>;
+use crate::slot_reviver::{IslandSlots, IslandSource, retarget_slot_events};
+
+#[cfg(target_arch = "wasm32")]
+type IslandMounter = Box<dyn Fn(Value, web_sys::Element, &Rc<IslandSource>) -> Result<(), String>>;
 
 #[cfg(not(target_arch = "wasm32"))]
 type IslandMounter = Box<dyn Fn(Value) -> Result<String, String>>;
@@ -130,11 +135,14 @@ impl IslandRegistry {
     {
         self.mounters.insert(
             name.into(),
-            Box::new(move |props_json, root_el| {
+            Box::new(move |props_json, root_el, source| {
                 sync_ssr_form_values(&root_el);
+                retarget_slot_events(&root_el);
                 let props = decode(props_json).map_err(|e| e.to_string())?;
                 let mut vdom = VirtualDom::new_with_props(component, props);
                 let lifecycle = frosh_core::IslandLifecycle::hydrate(&mut vdom);
+                let slots: Rc<dyn SlotHost> = Rc::new(IslandSlots(Rc::clone(source)));
+                vdom.insert_any_root_context(Box::new(slots));
                 let cfg = dioxus_web::Config::new()
                     .rootelement(root_el.clone())
                     .hydrate(true);
@@ -196,8 +204,9 @@ impl IslandRegistry {
     pub fn hydrate_document(&self) -> Result<usize, String> {
         let window = web_sys::window().ok_or("missing window")?;
         let document = window.document().ok_or("missing document")?;
-        let state = Rc::new(read_document_state(&document)?);
-        self.hydrate_in_root_rc(&document.into(), &state)
+        let source = IslandSource::read(&document, read_document_state(&document)?);
+        frosh_core::signal::seed_signals_from_state(&source.state);
+        self.mount_islands(&document.into(), &source)
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -206,21 +215,23 @@ impl IslandRegistry {
         root: &web_sys::Node,
         state: &FroshPageState,
     ) -> Result<usize, String> {
-        self.hydrate_in_root_rc(root, &Rc::new(state.clone()))
+        let window = web_sys::window().ok_or("missing window")?;
+        let document = window.document().ok_or("missing document")?;
+        let source = IslandSource::read(&document, state.clone());
+        frosh_core::signal::seed_signals_from_state(&source.state);
+        self.mount_islands(root, &source)
     }
 
     #[cfg(target_arch = "wasm32")]
-    pub(crate) fn hydrate_in_root_rc(
+    fn mount_islands(
         &self,
         root: &web_sys::Node,
-        state: &Rc<FroshPageState>,
+        source: &Rc<IslandSource>,
     ) -> Result<usize, String> {
         use wasm_bindgen::JsCast;
 
-        frosh_core::signal::seed_signals_from_state(state);
-
         let by_id: HashMap<usize, &IslandInstance> =
-            state.islands.iter().map(|i| (i.id, i)).collect();
+            source.state.islands.iter().map(|i| (i.id, i)).collect();
 
         let mut candidates: Vec<web_sys::Element> = Vec::new();
         if let Some(el) = root.dyn_ref::<web_sys::Element>()
@@ -253,9 +264,6 @@ impl IslandRegistry {
             if el.get_attribute("data-frosh-hydrated").as_deref() == Some("1") {
                 continue;
             }
-            if is_inside_unrevived_slot(&el) {
-                continue;
-            }
             let Some(name) = el.get_attribute("data-frosh-island") else {
                 continue;
             };
@@ -271,40 +279,12 @@ impl IslandRegistry {
             let Some(mounter) = self.mounters.get(&name) else {
                 return Err(format!("unregistered island `{name}`"));
             };
-            let has_slots = crate::slot_reviver::detach_slot_targets(&el);
             let _ = el.set_attribute("data-frosh-hydrated", "1");
-            let slot_root = el.clone();
-            mounter(instance.props.clone(), el)?;
+            mounter(instance.props.clone(), el, source)?;
             count += 1;
-            if has_slots {
-                let state_rc = Rc::clone(state);
-                wasm_bindgen_futures::spawn_local(async move {
-                    GLOBAL_REGISTRY.with(|cell| {
-                        if let Some(reg) = cell.borrow().as_ref() {
-                            let _ = crate::slot_reviver::revive_slots_in_element_rc(
-                                &slot_root, reg, &state_rc,
-                            );
-                        }
-                    });
-                });
-            }
         }
         Ok(count)
     }
-}
-
-#[cfg(target_arch = "wasm32")]
-fn is_inside_unrevived_slot(el: &web_sys::Element) -> bool {
-    let mut cur = el.parent_element();
-    while let Some(parent) = cur {
-        if parent.has_attribute("data-frosh-slot-target")
-            && parent.get_attribute("data-frosh-slot-revived").as_deref() != Some("1")
-        {
-            return true;
-        }
-        cur = parent.parent_element();
-    }
-    false
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -338,7 +318,7 @@ pub fn install_global_registry(registry: IslandRegistry) {
     install_wasm_signal_bridge(writer.as_ref(), replacer.as_ref());
     writer.forget();
     replacer.forget();
-    let unmounter = Closure::<dyn FnMut(u32)>::new(unmount_island_by_id);
+    let unmounter = Closure::<dyn Fn(u32)>::new(unmount_island_by_id);
     install_wasm_island_unmounter(unmounter.as_ref());
     unmounter.forget();
     GLOBAL_REGISTRY.with(|cell| {
@@ -361,15 +341,27 @@ pub fn hydrate_document_global() -> Result<usize, String> {
 // [spec:frosh:req:islands.client-boot]
 #[cfg(target_arch = "wasm32")]
 pub fn hydrate_root_with_json(root: &web_sys::Node, state_json: &str) -> Result<usize, String> {
-    let state =
-        Rc::new(parse_frosh_state(state_json).map_err(|e| format!("invalid state JSON: {e}"))?);
+    let state = parse_frosh_state(state_json).map_err(|e| format!("invalid state JSON: {e}"))?;
     GLOBAL_REGISTRY.with(|cell| {
         let borrow = cell.borrow();
         let reg = borrow
             .as_ref()
             .ok_or_else(|| "global IslandRegistry not installed".to_owned())?;
-        reg.hydrate_in_root_rc(root, &state)
+        reg.hydrate_in_root(root, &state)
     })
+}
+
+/// Mounts the islands in a slot's content that an open island just put on the
+/// page.
+// [spec:frosh:req:islands.slot-reviver+1]
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn hydrate_slot(target: &web_sys::Element, source: &Rc<IslandSource>) {
+    frosh_core::signal::seed_signals_from_state(&source.state);
+    GLOBAL_REGISTRY.with(|cell| {
+        if let Some(reg) = cell.borrow().as_ref() {
+            let _ = reg.mount_islands(target, source);
+        }
+    });
 }
 
 pub fn parse_frosh_state(json: &str) -> Result<FroshPageState, serde_json::Error> {
@@ -660,8 +652,8 @@ mod wasm_tests {
     use dioxus::prelude::*;
 
     use super::{
-        IslandRegistry, install_global_registry, register_island_lifecycle, store_island_lifecycle,
-        unmount_island_by_id,
+        IslandRegistry, hydrate_document_global, hydrate_root_with_json, install_global_registry,
+        register_island_lifecycle, store_island_lifecycle, unmount_island_by_id,
     };
 
     #[derive(Clone, PartialEq)]
@@ -753,6 +745,55 @@ export function replace_signals(state) {
             }
             if !disposed {
                 return Err("expected mount teardown callback to run on unmount".to_owned());
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:islands.real-hydration/test]
+    #[test]
+    fn page_and_partial_islands_mount_once() -> Result<(), String> {
+        struct Report {
+            on_page: usize,
+            on_page_again: usize,
+            in_partial: usize,
+        }
+
+        fn produce() -> Report {
+            let mut reg = IslandRegistry::default();
+            reg.register("Dummy", |_| Ok(DummyProps), dummy_island);
+            install_global_registry(reg);
+
+            let document = web_sys::window().unwrap().document().unwrap();
+            let island = "<div data-frosh-island=\"Dummy\" data-frosh-id=\"0\"></div>";
+            let state = "{\"islands\":[{\"id\":0,\"name\":\"Dummy\",\"props\":{}}]}";
+            document.body().unwrap().set_inner_html(&format!(
+                "{island}<script id=\"__FROSH_STATE__\" type=\"application/json\">{state}</script>"
+            ));
+            let on_page = hydrate_document_global().unwrap();
+            let on_page_again = hydrate_document_global().unwrap();
+            let region = document.create_element("div").unwrap();
+            region.set_inner_html(island);
+            Report {
+                on_page,
+                on_page_again,
+                in_partial: hydrate_root_with_json(&region, state).unwrap(),
+            }
+        }
+
+        fn assert_report(
+            Report {
+                on_page,
+                on_page_again,
+                in_partial,
+            }: Report,
+        ) -> Result<(), String> {
+            if (on_page, on_page_again, in_partial) != (1, 0, 1) {
+                return Err(format!(
+                    "mounted {on_page}, then {on_page_again}, and {in_partial} in a partial"
+                ));
             }
             Ok(())
         }

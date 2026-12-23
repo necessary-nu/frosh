@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import * as labChecks from "./lab_e2e.mjs";
 import { checkNavigation } from "./navigation.mjs";
 
 const BASE_URL = process.argv[2];
@@ -493,6 +494,8 @@ try {
   );
 
   await checkNavigation(cdp, BASE_URL);
+
+  for (const check of Object.values(labChecks)) await check(cdp, BASE_URL);
 
   // 12. A shell island that cannot hydrate leaves the boundaries' islands alone
   assert.deepEqual(errors, [], `Browser reported errors:\n${errors.join("\n")}`);

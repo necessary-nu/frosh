@@ -9,8 +9,8 @@ use frosh_core::head::{
 use frosh_core::html_scan::{ShellEnds, Token, Tokens, shell_ends};
 pub use frosh_core::island::render_element;
 use frosh_core::island::{
-    CollectedRender, FroshPageState, IslandIds, collect_islands, collect_islands_from,
-    format_state_script, inject_state_script,
+    CollectedRender, FroshPageState, IslandIds, append_slot_templates, collect_islands,
+    collect_islands_from, format_state_script, inject_state_script,
 };
 use frosh_core::partial::{materialize_partial_markers_owned, parse_partial_regions};
 use frosh_core::serde_json::Value;
@@ -222,7 +222,8 @@ pub(crate) fn compose_page(
     options: &RenderOptions,
 ) -> ComposedPage {
     let collected = with_asset_manifest(assets, || collect_islands(|| render_element(build())));
-    let locked = rewrite_img_locks_owned(collected.html, assets);
+    let with_slots = append_slot_templates(collected.html, &collected.slots);
+    let locked = rewrite_img_locks_owned(with_slots, assets);
     let with_doc = frosh_core::unwrap_document_element(locked);
     let with_partials = materialize_partial_markers_owned(with_doc);
     let wrapped = layouts.apply(with_partials, &options.route_config);
@@ -279,7 +280,8 @@ pub(crate) fn render_page_fragment(
     let mut collected = with_asset_manifest(assets, || {
         collect_islands_from(first_ids, || render_element(element))
     });
-    let locked = rewrite_img_locks_owned(collected.html, assets);
+    let with_slots = append_slot_templates(collected.html, &collected.slots);
+    let locked = rewrite_img_locks_owned(with_slots, assets);
     let with_partials = materialize_partial_markers_owned(locked);
     collected.html = match current_path {
         Some(path) => mark_active_links_owned(with_partials, path),
@@ -359,7 +361,8 @@ pub(crate) fn render_partial_html(
     assets: &AssetManifest,
     options: &RenderOptions,
 ) -> String {
-    let locked = rewrite_img_locks_owned(collected.html, assets);
+    let with_slots = append_slot_templates(collected.html, &collected.slots);
+    let locked = rewrite_img_locks_owned(with_slots, assets);
     let materialized = materialize_partial_markers_owned(locked);
     let (stripped, head_elements) = extract_head_templates(&materialized);
     let deduped_head = deduplicate_head_elements(head_elements);

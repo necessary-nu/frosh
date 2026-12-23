@@ -550,6 +550,22 @@ try {
     assert.match(await cdp.eval(`document.body.textContent`), /Frosh/, "the handler must get the form");
   }
 
+  // 15. Every page gets a token of its own, and one from an earlier page still works
+  const pageToken = () =>
+    cdp.eval(`fetch("/admin/settings")
+      .then((response) => response.text())
+      .then((html) => new DOMParser().parseFromString(html, "text/html").forms[0]._frosh_csrf.value)`);
+  const earlier = await pageToken();
+  assert.notEqual(await pageToken(), earlier);
+  const post = (token) =>
+    cdp.eval(`fetch("/admin/settings", {
+      method: "POST",
+      headers: { "x-csrf-token": ${JSON.stringify(token)} },
+      body: "from a script",
+    }).then((response) => response.status)`);
+  assert.equal(await post(earlier), 200);
+  assert.equal(await post(earlier.replace(/^./, (c) => (c === "0" ? "1" : "0"))), 403);
+
   console.log("ALL HEADLESS CHROME E2E CHECKS PASSED!");
   cdp.ws.close();
 } finally {

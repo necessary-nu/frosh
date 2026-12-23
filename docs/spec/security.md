@@ -15,7 +15,7 @@
 > for `*`, for `null` or without a listed origin, and when an origin or a
 > header name is one no browser can send.
 
-> [spec:frosh:req:security.csrf+3]
+> [spec:frosh:req:security.csrf+4]
 > `csrf(CsrfConfig)` MUST reject cross-origin state-changing requests
 > (any method but `GET`, `HEAD`, `OPTIONS` and `TRACE`) failing `Origin`,
 > `Sec-Fetch-Site`, or CSRF token validation, and MUST provide form
@@ -23,14 +23,19 @@
 > submissions. A required token MUST be accepted from the configured
 > header, and without that header from the `<CsrfInput />` field of a
 > urlencoded or multipart form, whose body the handler MUST still be able
-> to read in full. A token cookie that frosh did not issue counts as
-> absent. A request's own site is the authority of its URI, which HTTP/2
-> sends in place of `Host`, or else its `Host`. An `Origin`, `Referer` or
-> `Sec-Fetch-Site` header that is repeated or is not ASCII MUST be
-> refused, not taken for absent. `Context::upgrade` MUST judge the
-> `Origin` of a WebSocket handshake in the same way. The token cookie MUST
+> to read in full. A request's own site is the authority of its URI, which
+> HTTP/2 sends in place of `Host`, or else its `Host`. An `Origin`,
+> `Referer` or `Sec-Fetch-Site` header that is repeated or is not ASCII
+> MUST be refused, not taken for absent. `Context::upgrade` MUST judge the
+> `Origin` of a WebSocket handshake in the same way. The token cookie
+> holds a secret; one that frosh did not issue counts as absent.
+> `ctx.csrf_token()` MUST return the secret masked, with a text
+> that differs in every response, and every such token MUST be accepted
+> for as long as the cookie holds that secret, without state on the
+> server. The unmasked secret MUST be accepted as well. The cookie MUST
 > NOT be set on a response whose `Cache-Control` offers it to shared
-> caches (`public` or `s-maxage`).
+> caches (`public` or `s-maxage`), and MUST be `Secure` when its name has
+> a `__Host-` or `__Secure-` prefix.
 
 > [spec:frosh:req:security.csp+2]
 > `csp(CspConfig)` MUST emit configured `Content-Security-Policy` (or

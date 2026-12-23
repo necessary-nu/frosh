@@ -4,11 +4,11 @@ use poem::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use poem::{Request, Response};
 
 use crate::context::{BoxFuture, Context, Middleware, RouteResult};
+use crate::security::csrf_secret::CsrfSecret;
 use crate::security::form_field::form_field;
-use crate::security::{constant_time_eq, random_hex};
 
-const TOKEN_BYTES: usize = 16;
-
+/// The token for this response's forms and scripts. Its text differs in every
+/// response, and is not that of the cookie it is checked against.
 #[derive(Clone, Debug)]
 pub struct CsrfToken(pub String);
 
@@ -114,24 +114,24 @@ fn is_websocket_upgrade(req: &Request) -> bool {
             .is_some_and(|v| v.eq_ignore_ascii_case("websocket"))
 }
 
-fn is_issued(value: &str) -> bool {
-    let is_digit = |b| matches!(b, b'0'..=b'9' | b'a'..=b'f');
-    value.len() == TOKEN_BYTES * 2 && value.bytes().all(is_digit)
-}
-
-/// The token cookie. Every `Cookie` line is read, because an HTTP/2 client may
-/// send one per cookie. A value of another form was not issued here and is
-/// passed over.
-fn issued_token(headers: &HeaderMap, cookie_name: &str) -> Option<String> {
+/// The secret in the token cookie. Every `Cookie` line is read, because an
+/// HTTP/2 client may send one per cookie. A value of another form was not issued
+/// here and is passed over.
+fn issued_secret(headers: &HeaderMap, cookie_name: &str) -> Option<CsrfSecret> {
     headers.get_all(header::COOKIE).iter().find_map(|line| {
-        let line = String::from_utf8_lossy(line.as_bytes());
-        let mut values = line
+        String::from_utf8_lossy(line.as_bytes())
             .split(';')
             .filter_map(|pair| pair.split_once('='))
             .filter(|(name, _)| name.trim() == cookie_name)
-            .map(|(_, value)| value.trim());
-        values.find(|value| is_issued(value)).map(ToOwned::to_owned)
+            .find_map(|(_, value)| CsrfSecret::from_cookie(value.trim()))
     })
+}
+
+/// Browsers refuse a cookie with one of these prefixes unless it is `Secure`,
+/// also where a proxy hides from us that the site is on HTTPS.
+fn needs_secure(cookie_name: &str) -> bool {
+    let name = cookie_name.to_ascii_lowercase();
+    name.starts_with("__host-") || name.starts_with("__secure-")
 }
 
 /// Whether a request names a trusted `Origin`, or why it may come from another
@@ -194,20 +194,20 @@ pub struct CsrfMiddleware {
     config: Arc<CsrfConfig>,
 }
 
-// [spec:frosh:req:security.csrf+3]
+// [spec:frosh:req:security.csrf+4]
 impl<S: Clone + Send + Sync + 'static> Middleware<S> for CsrfMiddleware {
     fn call(&self, mut ctx: Context<S>) -> BoxFuture<'static, RouteResult> {
         let config = Arc::clone(&self.config);
         Box::pin(async move {
-            let (token, created) = match issued_token(ctx.req().headers(), &config.cookie_name) {
-                Some(token) => (token, false),
-                // An outer app's `csrf` sets its cookie last, so its token is the
-                // one a first visitor keeps.
-                None => match ctx.req().extensions().get::<CsrfToken>() {
-                    Some(outer) => (outer.0.clone(), true),
-                    None => (random_hex(TOKEN_BYTES), true),
-                },
-            };
+            let issued = issued_secret(ctx.req().headers(), &config.cookie_name);
+            let secret = issued
+                .or_else(|| {
+                    // An outer app's `csrf` sets its cookie last, so its secret is
+                    // the one a first visitor keeps.
+                    let outer = ctx.req().extensions().get::<CsrfToken>()?;
+                    CsrfSecret::from_token(&outer.0)
+                })
+                .unwrap_or_else(CsrfSecret::random);
 
             let ws_upgrade = is_websocket_upgrade(ctx.req());
             if is_state_changing(ctx.req().method()) || ws_upgrade {
@@ -226,11 +226,12 @@ impl<S: Clone + Send + Sync + 'static> Middleware<S> for CsrfMiddleware {
                 }
 
                 if !ws_upgrade && config.require_token {
-                    let valid = !created
-                        && submitted_token(ctx.req_mut(), &config)
-                            .await
-                            .is_some_and(|s| constant_time_eq(token.as_bytes(), s.as_bytes()));
-                    if !valid {
+                    let sent = match issued {
+                        Some(_) => submitted_token(ctx.req_mut(), &config).await,
+                        None => None,
+                    };
+                    let sent = sent.as_deref().and_then(CsrfSecret::from_token);
+                    if !sent.is_some_and(|sent| secret.matches(sent)) {
                         return Ok(Response::builder()
                             .status(StatusCode::FORBIDDEN)
                             .body("CSRF token invalid"));
@@ -238,21 +239,24 @@ impl<S: Clone + Send + Sync + 'static> Middleware<S> for CsrfMiddleware {
                 }
             }
 
-            let set_cookie_header = if created {
-                let secure_attr = if ctx.info().scheme.eq_ignore_ascii_case("https") {
+            let set_cookie_header = if issued.is_none() {
+                let https = ctx.info().scheme.eq_ignore_ascii_case("https");
+                let secure_attr = if https || needs_secure(&config.cookie_name) {
                     "; Secure"
                 } else {
                     ""
                 };
                 let cookie = format!(
-                    "{name}={token}; Path=/; HttpOnly; SameSite=Lax{secure_attr}",
-                    name = config.cookie_name
+                    "{name}={value}; Path=/; HttpOnly; SameSite=Lax{secure_attr}",
+                    name = config.cookie_name,
+                    value = secret.cookie_value()
                 );
                 HeaderValue::from_str(&cookie).ok()
             } else {
                 None
             };
-            ctx.req_mut().extensions_mut().insert(CsrfToken(token));
+            let token = CsrfToken(secret.masked_token());
+            ctx.req_mut().extensions_mut().insert(token);
 
             let mut resp = ctx.next().await?;
             if let Some(val) = set_cookie_header
@@ -277,10 +281,17 @@ mod tests {
 
     use futures_util::{StreamExt, stream};
     use poem::http::{HeaderValue, Request, StatusCode, header};
-    use poem::{Body, Endpoint};
+    use poem::{Body, Endpoint, Response};
 
     use crate::security::received_request;
     use crate::{App, CsrfConfig, content_hash, csrf, static_files};
+
+    fn set_cookies(response: &Response) -> Vec<String> {
+        let lines = response.headers().get_all(header::SET_COOKIE).iter();
+        lines
+            .map(|line| line.to_str().unwrap().to_owned())
+            .collect()
+    }
 
     #[test]
     fn csrf_enforces_scheme_referer_secure_and_missing_origin() -> Result<(), String> {
@@ -407,7 +418,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:security.csrf+3/test]
+    // [spec:frosh:req:security.csrf+4/test]
     #[tokio::test]
     async fn csrf_accepts_the_token_from_a_form() -> Result<(), String> {
         const TOKEN: &str = "0123456789abcdef0123456789abcdef";
@@ -543,7 +554,7 @@ mod tests {
         assert_report(produce().await)
     }
 
-    // [spec:frosh:req:security.csrf+3/test]
+    // [spec:frosh:req:security.csrf+4/test]
     #[tokio::test]
     async fn csrf_exempts_only_safe_methods_and_handshakes() -> Result<(), String> {
         struct Report {
@@ -618,12 +629,12 @@ mod tests {
         assert_report(produce().await)
     }
 
-    // [spec:frosh:req:security.csrf+3/test]
+    // [spec:frosh:req:security.csrf+4/test]
     #[tokio::test]
     async fn nested_csrf_agrees_on_a_first_visitors_token() -> Result<(), String> {
         struct Report {
-            shown: String,
             cookies: Vec<String>,
+            submission: u16,
         }
 
         async fn produce() -> Report {
@@ -631,29 +642,39 @@ mod tests {
                 .with(csrf(CsrfConfig::default().require_token(true)))
                 .get("/form", |ctx| async move {
                     ctx.csrf_token().unwrap_or_default().to_owned()
-                });
+                })
+                .post("/form", |_ctx| async { "saved" });
             let app = App::<()>::new()
                 .with(csrf(CsrfConfig::default()))
                 .mount_app("/admin", guarded)
                 .into_endpoint();
             let visit = received_request(Request::get("/admin/form"), None, ());
-            let mut response = app.get_response(visit).await;
-            let shown = response.take_body().into_string().await.unwrap();
-            let cookies = response.headers().get_all(header::SET_COOKIE).iter();
+            let mut page = app.get_response(visit).await;
+            let shown = page.take_body().into_string().await.unwrap();
+            let cookies: Vec<String> = set_cookies(&page);
+            // A browser keeps the last of several cookies with one name.
+            let submission = Request::post("/admin/form")
+                .header(header::HOST, "app.example")
+                .header(header::ORIGIN, "https://app.example")
+                .header(header::COOKIE, cookies.last().unwrap())
+                .header("x-csrf-token", shown);
+            let response = app
+                .get_response(received_request(submission, None, ()))
+                .await;
             Report {
-                shown,
-                cookies: cookies
-                    .map(|cookie| cookie.to_str().unwrap().to_owned())
-                    .collect(),
+                cookies,
+                submission: response.status().as_u16(),
             }
         }
 
-        fn assert_report(Report { shown, cookies }: Report) -> Result<(), String> {
-            let expected = format!("_frosh_csrf={shown};");
-            if cookies.is_empty() || !cookies.iter().all(|cookie| cookie.starts_with(&expected)) {
-                return Err(format!(
-                    "the page shows {shown}, the cookies are {cookies:?}"
-                ));
+        fn assert_report(
+            Report {
+                cookies,
+                submission,
+            }: Report,
+        ) -> Result<(), String> {
+            if submission != 200 {
+                return Err(format!("the first form got {submission} with {cookies:?}"));
             }
             Ok(())
         }
@@ -661,7 +682,7 @@ mod tests {
         assert_report(produce().await)
     }
 
-    // [spec:frosh:req:security.csrf+3/test]
+    // [spec:frosh:req:security.csrf+4/test]
     #[tokio::test]
     async fn csrf_judges_origin_by_the_request_authority() -> Result<(), String> {
         const TOKEN: &str = "0123456789abcdef0123456789abcdef";
@@ -836,7 +857,7 @@ mod tests {
         assert_report(produce().await)
     }
 
-    // [spec:frosh:req:security.csrf+3/test]
+    // [spec:frosh:req:security.csrf+4/test]
     #[tokio::test]
     async fn csrf_cookie_stays_off_shared_responses() -> Result<(), String> {
         struct Report {
@@ -888,6 +909,167 @@ mod tests {
             for (label, expected, got) in cases {
                 if got != expected {
                     return Err(format!("{label}: expected a cookie {expected}, got {got}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    // [spec:frosh:req:security.csrf+4/test]
+    #[tokio::test]
+    async fn csrf_tokens_change_per_page_and_stay_valid() -> Result<(), String> {
+        const SECRET: &str = "0123456789abcdef0123456789abcdef";
+
+        struct Report {
+            secret_in_page: bool,
+            repeated_token: bool,
+            cookies_on_return: Vec<String>,
+            submissions: Vec<(&'static str, u16, u16)>,
+        }
+
+        // Each call builds a server of its own; they share nothing.
+        fn server() -> impl Endpoint<Output = Response> {
+            App::<()>::new()
+                .with(csrf(CsrfConfig::default().require_token(true)))
+                .get("/form", |ctx| async move {
+                    ctx.csrf_token().unwrap_or_default().to_owned()
+                })
+                .post("/form", |_ctx| async { "saved" })
+                .into_endpoint()
+        }
+
+        async fn visit(secret: &str) -> (String, Vec<String>) {
+            let cookie = format!("_frosh_csrf={secret}");
+            let head = Request::get("/form").header(header::COOKIE, cookie);
+            let mut page = server()
+                .get_response(received_request(head, None, ()))
+                .await;
+            let token = page.take_body().into_string().await.unwrap();
+            (token, set_cookies(&page))
+        }
+
+        async fn submit(secret: &str, token: &str, in_header: bool) -> u16 {
+            let mut head = Request::post("/form")
+                .header(header::HOST, "app.example")
+                .header(header::ORIGIN, "https://app.example")
+                .header(header::COOKIE, format!("_frosh_csrf={secret}"))
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+            let mut body = String::new();
+            if in_header {
+                head = head.header("x-csrf-token", token);
+            } else {
+                body = format!("_frosh_csrf={token}");
+            }
+            let response = server()
+                .get_response(received_request(head, None, body))
+                .await;
+            response.status().as_u16()
+        }
+
+        async fn produce() -> Report {
+            let (first_tab, cookies_on_return) = visit(SECRET).await;
+            let (second_tab, _) = visit(SECRET).await;
+            let (strangers, _) = visit(&SECRET.replace('0', "7")).await;
+            let last = if first_tab.ends_with('0') { "1" } else { "0" };
+            let altered = format!("{}{last}", &first_tab[..first_tab.len() - 1]);
+            let mut submissions = Vec::new();
+            for (label, expected, secret, token, in_header) in [
+                ("first tab, header", 200, SECRET, first_tab.as_str(), true),
+                ("first tab, form", 200, SECRET, &first_tab, false),
+                ("second tab, form", 200, SECRET, &second_tab, false),
+                ("a page from before masking", 200, SECRET, SECRET, false),
+                ("another visitor's token", 403, SECRET, &strangers, false),
+                ("an altered token", 403, SECRET, &altered, true),
+                ("half a token", 403, SECRET, &first_tab[..32], true),
+                (
+                    "a token and more",
+                    403,
+                    SECRET,
+                    &format!("{first_tab}00"),
+                    true,
+                ),
+                (
+                    "64 bytes of another script",
+                    403,
+                    SECRET,
+                    &("\u{20ac}".repeat(20) + "\u{e9}\u{e9}"),
+                    false,
+                ),
+                ("a masked cookie", 403, &first_tab, &first_tab, true),
+            ] {
+                submissions.push((label, expected, submit(secret, token, in_header).await));
+            }
+            Report {
+                secret_in_page: [&first_tab, &second_tab].iter().any(|t| t.contains(SECRET)),
+                repeated_token: first_tab == second_tab,
+                cookies_on_return,
+                submissions,
+            }
+        }
+
+        fn assert_report(
+            Report {
+                secret_in_page,
+                repeated_token,
+                cookies_on_return,
+                submissions,
+            }: Report,
+        ) -> Result<(), String> {
+            if secret_in_page {
+                return Err("a page shows the cookie's secret".to_owned());
+            }
+            if repeated_token {
+                return Err("two pages show the same token".to_owned());
+            }
+            if !cookies_on_return.is_empty() {
+                return Err(format!("the cookie was replaced: {cookies_on_return:?}"));
+            }
+            for (label, expected, status) in submissions {
+                if status != expected {
+                    return Err(format!("{label}: expected {expected}, got {status}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    // [spec:frosh:req:security.csrf+4/test]
+    #[tokio::test]
+    async fn prefixed_csrf_cookies_are_always_secure() -> Result<(), String> {
+        struct Report {
+            cookies: Vec<(&'static str, bool, String)>,
+        }
+
+        async fn produce() -> Report {
+            let mut cookies = Vec::new();
+            for (name, secure) in [
+                ("_frosh_csrf", false),
+                ("__Host-csrf", true),
+                ("__secure-csrf", true),
+            ] {
+                let config = CsrfConfig {
+                    cookie_name: name.to_owned(),
+                    ..CsrfConfig::default()
+                };
+                let app = App::<()>::new()
+                    .with(csrf(config))
+                    .get("/", |_ctx| async { "ok" });
+                let visit = received_request(Request::get("/"), None, ());
+                let response = app.into_endpoint().get_response(visit).await;
+                cookies.push((name, secure, set_cookies(&response).concat()));
+            }
+            Report { cookies }
+        }
+
+        fn assert_report(Report { cookies }: Report) -> Result<(), String> {
+            for (name, secure, cookie) in cookies {
+                if !cookie.starts_with(&format!("{name}=")) || cookie.contains("; Secure") != secure
+                {
+                    return Err(format!("{name}: expected Secure {secure}, got {cookie:?}"));
                 }
             }
             Ok(())

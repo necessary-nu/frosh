@@ -3321,12 +3321,27 @@ children (
                 id security.csrf-token-masking
                 title "Mask the CSRF token in rendered pages"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-23T17:38:44.405816Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Medium severity.\nFrom the external security review of 2026-12-23. The token is the same in every response and responses are compressed by default, so a page that also reflects request input can leak it through its compressed length (BREACH). Send a freshly masked token each time and unmask it when checking. Consider the __Host- cookie prefix on HTTPS."
+                    }
+
+                    {
+                        at 2026-12-23T19:01:58.632999Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-23T19:05:34.999635Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

@@ -1,6 +1,7 @@
 mod cors;
 mod csp;
 mod csrf;
+mod csrf_secret;
 mod form_field;
 mod ip_filter;
 mod trailing_slashes;
@@ -25,17 +26,10 @@ fn encode_hex(bytes: &[u8]) -> String {
     out
 }
 
-pub(crate) fn random_hex(bytes: usize) -> String {
-    if bytes <= 64 {
-        let mut buf = [0u8; 64];
-        let slice = &mut buf[..bytes];
-        getrandom::fill(slice).expect("OS CSPRNG unavailable");
-        encode_hex(slice)
-    } else {
-        let mut buf = vec![0u8; bytes];
-        getrandom::fill(&mut buf).expect("OS CSPRNG unavailable");
-        encode_hex(&buf)
-    }
+pub(crate) fn random_bytes<const N: usize>() -> [u8; N] {
+    let mut bytes = [0; N];
+    getrandom::fill(&mut bytes).expect("OS CSPRNG unavailable");
+    bytes
 }
 
 pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
@@ -116,7 +110,7 @@ mod tests {
         get.assert_header(header::ACCESS_CONTROL_EXPOSE_HEADERS, "x-total");
     }
 
-    // [spec:frosh:req:security.csrf+3/test]
+    // [spec:frosh:req:security.csrf+4/test]
     #[tokio::test]
     async fn csrf_rejects_cross_origin_and_validates_token() {
         let client = App::<()>::new()
@@ -129,8 +123,11 @@ mod tests {
 
         let get = client.get("/form").send().await;
         get.assert_status_is_ok();
+        let set_cookie = get.0.headers().get(header::SET_COOKIE).unwrap();
+        let set_cookie = set_cookie.to_str().unwrap().to_owned();
+        let cookie = set_cookie.split(';').next().unwrap();
         let token = get.0.into_body().into_string().await.unwrap();
-        assert_eq!(token.len(), 32);
+        assert_eq!(token.len(), 64);
 
         let cross = client
             .post("/submit")
@@ -144,7 +141,7 @@ mod tests {
         let missing_tok = client
             .post("/submit")
             .header("sec-fetch-site", "same-origin")
-            .header(header::COOKIE, format!("_frosh_csrf={token}"))
+            .header(header::COOKIE, cookie)
             .send()
             .await;
         missing_tok.assert_status(StatusCode::FORBIDDEN);
@@ -154,7 +151,7 @@ mod tests {
             .header("sec-fetch-site", "same-origin")
             .header(header::ORIGIN, "https://good.example")
             .header(header::HOST, "good.example")
-            .header(header::COOKIE, format!("_frosh_csrf={token}"))
+            .header(header::COOKIE, cookie)
             .header("x-csrf-token", &token)
             .send()
             .await;

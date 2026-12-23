@@ -73,6 +73,19 @@ With `require_token(true)`, the token is read from the `x-csrf-token` header or,
 
 The token cookie is set on the first response that is not offered to shared caches (`Cache-Control: public` or `s-maxage`), since a cache would hand one visitor's token to everyone. For the same reason, do not mark a page that shows a token as public.
 
+`ctx.csrf_token()` is a masked copy of what the cookie holds. Its text differs in every response, so the size of a compressed page that also echoes user input cannot reveal it. All of a visitor's tokens stay valid for as long as their cookie does, in every tab and on every server behind a load balancer. In your own tests, send back the cookie from `Set-Cookie`, not the token from the page.
+
+On a site that is only served over HTTPS, you can give the cookie a `__Host-` prefix. Browsers then refuse to let another subdomain set it, which matters if you `allow_origin` one:
+
+```rust
+let config = CsrfConfig {
+    cookie_name: "__Host-csrf".to_owned(),
+    ..CsrfConfig::default()
+};
+```
+
+Browsers drop such a cookie on plain HTTP; Chrome makes an exception for `localhost`. After a change of name, every visitor gets a new cookie, and forms they already have open fail once.
+
 ## IP CIDR Filtering (`ip_filter`) & Proxy Trust
 
 Restrict access by IPv4/IPv6 CIDR ranges with `IpFilterConfig` and `IpNet`:

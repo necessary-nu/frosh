@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-23T19:04:04.869642Z
+last_sync_at 2026-12-23T19:05:34.772915Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -91,7 +91,7 @@ rule_versions (
     {id frosh:req:runtime-net.websocket-upgrade, version 0}
     {id frosh:req:security.cors, version 1}
     {id frosh:req:security.csp, version 2}
-    {id frosh:req:security.csrf, version 3}
+    {id frosh:req:security.csrf, version 4}
     {id frosh:req:security.ip-filter, version 1}
     {id frosh:req:security.trailing-slashes, version 0}
     {id frosh:req:ssr.async-pages, version 0}
@@ -371,6 +371,7 @@ assertions (
     {id security.csrf-form-token, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:09:00.331484Z}
     {id security.csrf-http2-host, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:11:34.257139Z}
     {id security.csrf-public-responses, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:20:04.945439Z}
+    {id security.csrf-token-masking, kind @complete, author "brendan@necessary.nu", at 2026-12-23T19:05:34.999635Z}
     {id security.forwarded-header-lines, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:16:38.310168Z}
     {id security.ip-filter-mapped-v4, kind @complete, author "brendan@necessary.nu", at 2026-12-23T17:38:28.168206Z}
     {id security.nested-csp-nonces, kind @complete, author "brendan@necessary.nu", at 2026-12-23T19:01:50.268543Z}
@@ -897,7 +898,7 @@ impl_evidence (
         {impl_name main, rule frosh:req:security.trailing-slashes}
     ), rule_versions_seen (
         {id frosh:req:security.cors, version 1}
-        {id frosh:req:security.csp, version 1}
+        {id frosh:req:security.csp, version 2}
         {id frosh:req:security.csrf, version 3}
         {id frosh:req:security.ip-filter, version 1}
         {id frosh:req:security.trailing-slashes, version 0}

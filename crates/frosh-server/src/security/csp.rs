@@ -3,17 +3,21 @@ use std::sync::{Arc, OnceLock};
 use poem::http::header::{HeaderName, HeaderValue};
 
 use crate::context::{BoxFuture, Context, Middleware, RouteResult};
-use crate::security::random_hex;
+use crate::security::{encode_hex, random_bytes};
 
 #[derive(Clone, Debug)]
 pub struct CspNonce(pub String);
+
+fn new_nonce() -> String {
+    encode_hex(&random_bytes::<16>())
+}
 
 #[derive(Clone, Default)]
 pub(crate) struct LazyCspNonce(Arc<OnceLock<String>>);
 
 impl LazyCspNonce {
     pub(crate) fn get(&self) -> &str {
-        self.0.get_or_init(|| random_hex(16)).as_str()
+        self.0.get_or_init(new_nonce).as_str()
     }
 }
 
@@ -67,7 +71,7 @@ impl<S: Clone + Send + Sync + 'static> Middleware<S> for CspMiddleware {
                     // A page's scripts carry one nonce, so a policy outside
                     // this one may have settled it already.
                     let nonce = ctx.csp_nonce().map(ToOwned::to_owned);
-                    let nonce = nonce.unwrap_or_else(|| random_hex(16));
+                    let nonce = nonce.unwrap_or_else(new_nonce);
                     let policy = header_value(&template.replace("{nonce}", &nonce));
                     ctx.req_mut().extensions_mut().insert(CspNonce(nonce));
                     policy

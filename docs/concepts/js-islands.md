@@ -113,17 +113,15 @@ use std::time::Duration;
 use frosh::prelude::*;
 use serde_json::json;
 
-let bridge = JsBridge::start(
+let bridge = JsBridge::new(
     JsBridgeConfig::for_project(".")
-        .deno_config("deno.json")
         .allow_net(["api.example.com"])
         .call_timeout(Duration::from_secs(10)),
-)
-.await?;
+);
 
-// 1. Call an exported JS/TS function
+// 1. Call an exported JS/TS function with an array of arguments
 let result: serde_json::Value = bridge
-    .call("@my-org/pkg", "computeLayout", vec![json!("se")])
+    .call("@my-org/pkg", "computeLayout", json!(["se"]))
     .await?;
 
 // 2. Read a module export value (e.g. CSS string)
@@ -133,11 +131,26 @@ let css: String = bridge.get("@my-org/pkg", "componentCss").await?;
 let html: String = bridge
     .render_island(
         "./js_islands/KeyboardPicker.tsx",
-        "default",
-        json!({ "layout": "se" }),
+        Some("default"),
+        &json!({ "layout": "se" }),
         JsRenderFramework::Preact,
     )
     .await?;
 ```
 
+`JsBridge::new` starts nothing: the worker process launches on the first call. A `JsBridge` is cheap to clone and its clones share one worker, so create it once and keep it in your `AppState`.
+
 Pass the returned `html` directly into `JsIsland { ssr_html: Some(html), ... }` for instant server-rendered HTML with seamless client-side hydration.
+
+### Runtimes and npm Packages
+
+Packages resolve from the project directory you pass to `for_project`: its `package.json` and the nearest `node_modules`, which may belong to a parent workspace. Rendering needs the framework's server renderer installed there: `preact` and `preact-render-to-string`, or `react` and `react-dom`.
+
+| | Deno | Bun | Node |
+| --- | --- | --- | --- |
+| npm packages from `node_modules` | Yes | Yes | Yes |
+| Import map in `deno.json` | Yes | No | No |
+| `.tsx` / `.jsx` modules | Yes | Yes | No |
+| Restricted file and network access | Yes | No | No |
+
+`allow_net`, `allow_read` and `deno_config` need Deno. If you set one and Deno is not installed, calls fail instead of falling back to a runtime that would ignore it. Choose `.runtime(JsRuntime::Bun)` or `.runtime(JsRuntime::Node)` to opt out of the restrictions.

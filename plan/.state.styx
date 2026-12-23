@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-23T20:20:31.746652Z
+last_sync_at 2026-12-23T20:25:20.040712Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -872,7 +872,7 @@ impl_evidence (
     ), covered_claims (
         {impl_name runtime, rule frosh:req:partials.history-entries}
     ), rule_versions_seen (
-        {id frosh:req:partials.history-entries, version 0}
+        {id frosh:req:partials.history-entries, version 1}
     )}
     {id partials.landing, covered_rules (
         frosh:req:partials.landing

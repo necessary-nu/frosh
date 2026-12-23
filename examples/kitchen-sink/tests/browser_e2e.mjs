@@ -484,7 +484,7 @@ try {
 
   assert.deepEqual(errors, [], `Browser reported errors:\n${errors.join("\n")}`);
 
-  // 9. A form with <CsrfInput> passes a required token, whatever its encoding.
+  // 13. A form with <CsrfInput> passes a required token, whatever its encoding.
   // It comes last because Chrome logs a missing favicon.ico for the plain-text answer.
   for (const enctype of ["application/x-www-form-urlencoded", "multipart/form-data"]) {
     await cdp.send("Page.navigate", { url: `${BASE_URL}/admin/settings` });

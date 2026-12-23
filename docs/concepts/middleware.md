@@ -101,3 +101,9 @@ let app = App::<AppState>::new()
     })
     .fs_routes(crate::routes::build_fs_router());
 ```
+
+### Middleware of a mounted app
+
+The middleware of an app mounted with `.mount_app("/admin", admin)` runs, after the outer app's own, for every path under `/admin`. That includes the outer app's file routes, such as `routes/admin/report.rs`.
+
+The one exception is a route registered on the outer app itself, such as `.get("/admin/report", ...)`. It answers before the mounted app is asked and skips the mounted app's middleware, so its access checks belong on the outer app. See [Which route answers](routing.md#which-route-answers).

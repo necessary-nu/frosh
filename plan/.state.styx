@@ -16,8 +16,10 @@ rule_versions (
     {id frosh:req:app.method-routing, version 0}
     {id frosh:req:app.middleware-chain, version 0}
     {id frosh:req:app.mount-app, version 0}
+    {id frosh:req:app.mount-fallthrough, version 0}
     {id frosh:req:app.redirect-safety, version 0}
     {id frosh:req:app.response-compression, version 0}
+    {id frosh:req:app.route-ownership, version 0}
     {id frosh:req:app.test-client, version 0}
     {id frosh:req:app.trailing-slashes, version 1}
     {id frosh:req:app.trust-proxy, version 1}
@@ -89,7 +91,7 @@ rule_versions (
     {id frosh:req:routing.optional-segments, version 0}
     {id frosh:req:routing.typed-params, version 0}
     {id frosh:req:runtime-net.opentelemetry, version 2}
-    {id frosh:req:runtime-net.upgrade-routing, version 0}
+    {id frosh:req:runtime-net.upgrade-routing, version 1}
     {id frosh:req:runtime-net.websocket-limits, version 0}
     {id frosh:req:runtime-net.websocket-subprotocols, version 0}
     {id frosh:req:runtime-net.websocket-upgrade, version 0}
@@ -443,6 +445,16 @@ impl_evidence (
         {id frosh:req:app.mount-app, version 0}
         {id frosh:req:app.trust-proxy, version 1}
         {id frosh:sem:app.layout-hooks, version 0}
+    )}
+    {id app.fallback-dispatch, covered_rules (
+        frosh:req:app.mount-fallthrough
+        frosh:req:app.route-ownership
+    ), covered_claims (
+        {impl_name main, rule frosh:req:app.mount-fallthrough}
+        {impl_name main, rule frosh:req:app.route-ownership}
+    ), rule_versions_seen (
+        {id frosh:req:app.mount-fallthrough, version 0}
+        {id frosh:req:app.route-ownership, version 0}
     )}
     {id app.response-compression, covered_rules (
         frosh:req:app.response-compression
@@ -908,7 +920,7 @@ impl_evidence (
     ), covered_claims (
         {impl_name main, rule frosh:req:runtime-net.upgrade-routing}
     ), rule_versions_seen (
-        {id frosh:req:runtime-net.upgrade-routing, version 0}
+        {id frosh:req:runtime-net.upgrade-routing, version 1}
     )}
     {id runtime-net.ws, covered_rules (
         frosh:req:runtime-net.websocket-upgrade

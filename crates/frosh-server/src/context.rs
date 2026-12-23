@@ -1,13 +1,14 @@
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use dioxus::prelude::Element;
-use poem::endpoint::BoxEndpoint;
 use poem::http::{StatusCode, Uri, header};
-use poem::{Endpoint, IntoResponse, Request, Response};
+use poem::{IntoResponse, Request, Response};
 
 use crate::app::{RenderExtensionsSnap, RequestHeadSnap};
+use crate::chain::ErrorStateSlot;
+pub use crate::chain::Next;
 use crate::error::HttpError;
 use crate::fingerprint::AssetManifest;
 use crate::fs_routes::{FromParams, MatchedParams};
@@ -26,21 +27,6 @@ pub type RouteResult = poem::Result<Response>;
 
 // [spec:frosh:req:ssr.context-layouts]
 pub type PageRenderer<S> = Arc<dyn Fn(Context<S>) -> BoxFuture<'static, Element> + Send + Sync>;
-
-#[derive(Clone)]
-pub(crate) struct ErrorStateSlot<S>(pub(crate) Arc<Mutex<Option<S>>>);
-
-impl<S: Clone> ErrorStateSlot<S> {
-    pub(crate) fn update(&self, state: S) {
-        if let Ok(mut guard) = self.0.lock() {
-            *guard = Some(state);
-        }
-    }
-
-    pub(crate) fn latest(&self) -> Option<S> {
-        self.0.lock().ok().and_then(|g| g.clone())
-    }
-}
 
 pub struct PlainResponse;
 pub struct FallibleResponse;
@@ -158,62 +144,6 @@ where
     fn call(&self, ctx: Context<S>) -> BoxFuture<'static, RouteResult> {
         let fut = (self.f)(ctx);
         Box::pin(async move { fut.await.into_route_result() })
-    }
-}
-
-#[derive(Clone)]
-pub(crate) struct RequestEnvelope<S> {
-    pub(crate) state: S,
-    pub(crate) info: ConnectionInfo,
-    pub(crate) layouts: LayoutChain,
-    pub(crate) rsx_layouts: RsxLayoutChain<S>,
-}
-
-pub struct Next<S> {
-    middlewares: Arc<[Arc<dyn Middleware<S>>]>,
-    index: usize,
-    terminal: Arc<BoxEndpoint<'static>>,
-}
-
-impl<S: Clone + Send + Sync + 'static> Next<S> {
-    pub(crate) fn new(
-        middlewares: Arc<[Arc<dyn Middleware<S>>]>,
-        terminal: Arc<BoxEndpoint<'static>>,
-    ) -> Self {
-        Self {
-            middlewares,
-            index: 0,
-            terminal,
-        }
-    }
-
-    // [spec:frosh:req:app.middleware-chain]
-    // [spec:frosh:req:ssr.context-layouts]
-    pub(crate) async fn run(
-        self,
-        mut req: Request,
-        state: S,
-        info: ConnectionInfo,
-        layouts: LayoutChain,
-        rsx_layouts: RsxLayoutChain<S>,
-    ) -> RouteResult {
-        if let Some(mw) = self.middlewares.get(self.index).cloned() {
-            let next = Next {
-                middlewares: Arc::clone(&self.middlewares),
-                index: self.index + 1,
-                terminal: Arc::clone(&self.terminal),
-            };
-            let ctx = Context::with_next_rsx(req, state, info, layouts, rsx_layouts, next);
-            mw.call(ctx).await
-        } else {
-            req.extensions_mut().insert(RequestEnvelope {
-                state,
-                info,
-                layouts,
-                rsx_layouts,
-            });
-            self.terminal.call(req).await
-        }
     }
 }
 

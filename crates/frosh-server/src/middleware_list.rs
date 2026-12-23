@@ -72,14 +72,14 @@ impl<S: Clone + Send + Sync + 'static> Middleware<S> for MiddlewareGroup<S> {
             let tail = GroupOuterTail {
                 outer_next: std::sync::Mutex::new(outer_next),
             };
-            let next = crate::context::Next::new(layers, Arc::new(poem::EndpointExt::boxed(tail)));
+            let next = crate::chain::Next::new(layers, Arc::new(poem::EndpointExt::boxed(tail)));
             next.run(req, state, info, layouts, rsx_layouts).await
         })
     }
 }
 
 struct GroupOuterTail<S> {
-    outer_next: std::sync::Mutex<Option<crate::context::Next<S>>>,
+    outer_next: std::sync::Mutex<Option<crate::chain::Next<S>>>,
 }
 
 impl<S: Clone + Send + Sync + 'static> poem::Endpoint for GroupOuterTail<S> {
@@ -88,7 +88,7 @@ impl<S: Clone + Send + Sync + 'static> poem::Endpoint for GroupOuterTail<S> {
     async fn call(&self, mut req: poem::Request) -> poem::Result<Self::Output> {
         let env = req
             .extensions_mut()
-            .remove::<crate::context::RequestEnvelope<S>>()
+            .remove::<crate::chain::RequestEnvelope<S>>()
             .ok_or_else(|| {
                 poem::Error::from_status(poem::http::StatusCode::INTERNAL_SERVER_ERROR)
             })?;

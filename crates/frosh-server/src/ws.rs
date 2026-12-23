@@ -191,7 +191,7 @@ mod tests {
         FsRouter::default().route(FsRoute::new("/live").get(accept_socket))
     }
 
-    // [spec:frosh:req:runtime-net.upgrade-routing/test]
+    // [spec:frosh:req:runtime-net.upgrade-routing+1/test]
     #[tokio::test]
     async fn upgrades_reach_file_routes_beside_other_routes() -> Result<(), String> {
         struct Report {
@@ -252,7 +252,7 @@ mod tests {
         assert_report(produce().await)
     }
 
-    // [spec:frosh:req:runtime-net.upgrade-routing/test]
+    // [spec:frosh:req:runtime-net.upgrade-routing+1/test]
     #[tokio::test]
     async fn upgrades_prefer_registered_and_mounted_routes() -> Result<(), String> {
         struct Report {

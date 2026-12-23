@@ -213,12 +213,22 @@ children (
                 id app.fallback-dispatch
                 title "Dispatch by route ownership instead of retrying the request on file routes"
                 kind @fix
+                implements {
+                    main ([spec:frosh:req:app.route-ownership] [spec:frosh:req:app.mount-fallthrough])
+                }
                 log (
                     {
                         at 2026-12-23T16:57:56.794582Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "High severity: an ip_filter deny list can be bypassed.\ncrates/frosh-server/src/app.rs FallbackEndpoint::call rebuilds the request when a registered route or mount and a file route could both match, then retries on NotFoundError. Consequences, all reproduced:\n1) The rebuilt request has no peer address, so a mounted sub-app sees remote_addr None. `ip_filter` deny 127.0.0.1/32 on /admin answered 200 once the app also had a `/*rest` file route; an allow list blocks everyone instead.\n2) A registered handler that returns NotFoundError shows the visitor the matching file route instead of a 404.\n3) A registered regex route such as `/d/<\\\\d+>` is absent from PrimaryMatcher and answers 404 once any file route exists.\n4) The whole request body is buffered in memory with no limit.\nRouteProbe (added for Upgrade requests) already answers which side owns a path: use it for every request, pass the original request on, and remove PrimaryMatcher and the retry."
+                    }
+
+                    {
+                        at 2026-12-23T17:10:56.80966Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan worktree)"
                     }
                 )
             }

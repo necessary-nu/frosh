@@ -1,0 +1,572 @@
+use std::sync::Arc;
+
+use poem::endpoint::BoxEndpoint;
+use poem::http::{Extensions, Uri};
+use poem::{Endpoint, EndpointExt, PathPattern, Request, Response};
+
+use crate::chain::{ErrorStateSlot, RequestEnvelope};
+use crate::fingerprint::AssetManifest;
+use crate::fs_routes::{FsRouterEndpoint, RouteMatch};
+use crate::ssr::PreparedClientBoot;
+
+/// Asks an endpoint tree what a path belongs to, because calling the tree would
+/// consume the request. It runs no middleware, so it must not be read as leave to
+/// skip any: a path of a mounted app still has to go through that app.
+#[derive(Clone, Copy)]
+pub(crate) struct RouteProbe;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PathOwner {
+    Route,
+    Mount,
+}
+
+impl PathOwner {
+    pub(crate) fn answer(self) -> Response {
+        let mut response = Response::default();
+        response.set_data(self);
+        response
+    }
+
+    async fn find(endpoint: &BoxEndpoint<'static>, uri: Uri) -> Option<Self> {
+        let probe = Request::builder().uri(uri).extension(RouteProbe).finish();
+        endpoint.call(probe).await.ok()?.data::<Self>().copied()
+    }
+}
+
+pub(crate) struct Dispatcher<S> {
+    pub(crate) registered: BoxEndpoint<'static>,
+    pub(crate) fs_routers: Vec<Arc<FsRouterEndpoint<S>>>,
+}
+
+impl<S: Clone + Send + Sync + 'static> Endpoint for Dispatcher<S> {
+    type Output = Response;
+
+    // [spec:frosh:req:app.route-ownership]
+    // [spec:frosh:req:runtime-net.upgrade-routing+1]
+    async fn call(&self, mut req: Request) -> poem::Result<Self::Output> {
+        let path = req.uri().path();
+        let file_route = self
+            .fs_routers
+            .iter()
+            .find_map(|router| Some((router, router.match_route(path)?)));
+        let Some((router, matched)) = file_route else {
+            return self.registered.call(req).await;
+        };
+        if req.extensions().get::<RouteProbe>().is_some() {
+            return Ok(PathOwner::Route.answer());
+        }
+        match PathOwner::find(&self.registered, req.uri().clone()).await {
+            None => router.serve(req, matched).await,
+            Some(PathOwner::Route) => self.registered.call(req).await,
+            Some(PathOwner::Mount) => {
+                let fallthrough = Fallthrough::new(&mut req, Arc::clone(router), matched)?;
+                req.extensions_mut().insert(fallthrough);
+                self.registered.call(req).await
+            }
+        }
+    }
+}
+
+fn segment_count(path: &str) -> usize {
+    path.split('/').filter(|part| !part.is_empty()).count()
+}
+
+/// An outer app's file route for a path under a mount prefix. The mounted app
+/// calls it from inside its own middleware, once it knows that none of its own
+/// routes match.
+#[derive(Clone)]
+pub(crate) struct Fallthrough {
+    route: Arc<BoxEndpoint<'static>>,
+    path_segments: usize,
+    static_segments: usize,
+}
+
+impl Fallthrough {
+    fn new<S: Clone + Send + Sync + 'static>(
+        req: &mut Request,
+        router: Arc<FsRouterEndpoint<S>>,
+        matched: RouteMatch,
+    ) -> poem::Result<Self> {
+        Ok(Self {
+            path_segments: segment_count(req.uri().path()),
+            static_segments: router.static_prefix_len(&matched),
+            route: Arc::new(OuterFileRoute::detach(req, router, matched)?.boxed()),
+        })
+    }
+
+    /// For a mounted app that answers unmatched paths itself: drops the outer
+    /// route unless its pattern spells out the prefix the app is mounted at.
+    // [spec:frosh:req:app.mount-fallthrough]
+    pub(crate) fn yield_to_not_found(req: &mut Request) {
+        let Some(outer) = req.extensions().get::<Self>() else {
+            return;
+        };
+        let below_mount = segment_count(req.uri().path());
+        if outer.static_segments + below_mount < outer.path_segments {
+            req.extensions_mut().remove::<Self>();
+        }
+    }
+}
+
+/// A matched file route together with what a mounted app replaces on the request.
+struct OuterFileRoute<S> {
+    router: Arc<FsRouterEndpoint<S>>,
+    matched: RouteMatch,
+    uri: Uri,
+    mounted_at: Option<PathPattern>,
+    envelope: RequestEnvelope<S>,
+    state_slot: Option<ErrorStateSlot<S>>,
+    assets: Option<AssetManifest>,
+    client_boot: Option<Arc<PreparedClientBoot>>,
+}
+
+impl<S: Clone + Send + Sync + 'static> OuterFileRoute<S> {
+    fn detach(
+        req: &mut Request,
+        router: Arc<FsRouterEndpoint<S>>,
+        matched: RouteMatch,
+    ) -> poem::Result<Self> {
+        Ok(Self {
+            router,
+            matched,
+            uri: req.uri().clone(),
+            mounted_at: req.extensions().get().cloned(),
+            envelope: RequestEnvelope::take(req)?,
+            state_slot: req.extensions().get().cloned(),
+            assets: req.extensions().get().cloned(),
+            client_boot: req.extensions().get().cloned(),
+        })
+    }
+}
+
+fn restore<T: Clone + Send + Sync + 'static>(extensions: &mut Extensions, value: &Option<T>) {
+    match value {
+        Some(value) => extensions.insert(value.clone()),
+        None => extensions.remove::<T>(),
+    };
+}
+
+impl<S: Clone + Send + Sync + 'static> Endpoint for OuterFileRoute<S> {
+    type Output = Response;
+
+    async fn call(&self, mut req: Request) -> poem::Result<Self::Output> {
+        *req.uri_mut() = self.uri.clone();
+        let extensions = req.extensions_mut();
+        extensions.insert(self.envelope.clone());
+        restore(extensions, &self.mounted_at);
+        restore(extensions, &self.state_slot);
+        restore(extensions, &self.assets);
+        restore(extensions, &self.client_boot);
+        self.router.serve(req, self.matched.clone()).await
+    }
+}
+
+/// The innermost handler of an app: its own routes, then the file route an outer
+/// app has for a path that none of them match.
+pub(crate) struct OwnRoutes(pub(crate) BoxEndpoint<'static>);
+
+impl Endpoint for OwnRoutes {
+    type Output = Response;
+
+    // [spec:frosh:req:app.mount-fallthrough]
+    async fn call(&self, req: Request) -> poem::Result<Self::Output> {
+        let outer = req.extensions().get::<Fallthrough>().cloned();
+        if let Some(outer) = outer
+            && PathOwner::find(&self.0, req.uri().clone()).await.is_none()
+        {
+            return outer.route.call(req).await;
+        }
+        self.0.call(req).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use futures_util::StreamExt;
+    use poem::http::{Method, StatusCode, header};
+    use poem::web::{LocalAddr, RemoteAddr};
+    use poem::{Addr, Body, Endpoint, Request, RequestParts};
+    use tokio::io::AsyncReadExt;
+
+    use crate::{App, FsRoute, FsRouter, IpFilterConfig, ip_filter, static_files};
+
+    const PEER: &str = "203.0.113.7";
+
+    fn request(method: Method, path: &str, body: Body) -> Request {
+        let (parts, ()) = poem::http::Request::builder()
+            .method(method)
+            .uri(path)
+            .body(())
+            .unwrap()
+            .into_parts();
+        let peer = RemoteAddr(Addr::SocketAddr(format!("{PEER}:4321").parse().unwrap()));
+        let scheme = poem::http::uri::Scheme::HTTP;
+        Request::from_parts(
+            RequestParts::from((parts, LocalAddr::default(), peer, scheme)),
+            body,
+        )
+    }
+
+    async fn answer<S: Clone + Send + Sync + 'static>(app: App<S>, request: Request) -> String {
+        let response = app.into_endpoint().get_response(request).await;
+        let status = response.status().as_u16();
+        let body = response.into_body().into_string().await.unwrap();
+        format!("{status} {body}")
+    }
+
+    async fn get<S: Clone + Send + Sync + 'static>(app: App<S>, path: &str) -> String {
+        answer(app, request(Method::GET, path, Body::empty())).await
+    }
+
+    fn file_page(pattern: &str, page: &'static str) -> FsRoute<()> {
+        FsRoute::new(pattern).get(move |_ctx| async move { page })
+    }
+
+    fn catch_all() -> FsRouter<()> {
+        FsRouter::default().route(file_page("/*rest", "catch-all"))
+    }
+
+    // [spec:frosh:req:app.route-ownership/test]
+    #[tokio::test]
+    async fn route_owner_receives_the_original_request() -> Result<(), String> {
+        struct Report {
+            raised_not_found: String,
+            regex_route: String,
+            first_body_bytes: String,
+            wrong_method: String,
+            file_page: String,
+        }
+
+        async fn produce() -> Report {
+            let app = || {
+                App::<()>::new()
+                    .get("/items/:id", |_ctx| async {
+                        Err::<String, poem::Error>(poem::error::NotFoundError.into())
+                    })
+                    .post("/upload", |mut ctx| async move {
+                        let mut first = [0u8; 5];
+                        let mut reader = ctx.req_mut().take_body().into_async_read();
+                        reader.read_exact(&mut first).await.unwrap();
+                        String::from_utf8_lossy(&first).into_owned()
+                    })
+                    .fs_routes(catch_all())
+            };
+            let regex_app = App::<()>::new()
+                .get("/d/<\\d+>", |_ctx| async { "digits" })
+                .fs_routes(catch_all());
+            let endless = futures_util::stream::iter([Ok::<_, std::io::Error>("hello")])
+                .chain(futures_util::stream::pending());
+            let upload = answer(
+                app(),
+                request(Method::POST, "/upload", Body::from_bytes_stream(endless)),
+            );
+            Report {
+                raised_not_found: get(app(), "/items/7").await,
+                regex_route: get(regex_app, "/d/42").await,
+                first_body_bytes: tokio::time::timeout(Duration::from_secs(3), upload)
+                    .await
+                    .unwrap_or_else(|_| "buffered the body".to_owned()),
+                wrong_method: get(app(), "/upload").await,
+                file_page: get(app(), "/about").await,
+            }
+        }
+
+        fn assert_report(
+            Report {
+                raised_not_found,
+                regex_route,
+                first_body_bytes,
+                wrong_method,
+                file_page,
+            }: Report,
+        ) -> Result<(), String> {
+            for (label, got, expected) in [
+                ("raised not found", raised_not_found, "404 not found"),
+                ("regex route", regex_route, "200 digits"),
+                ("streamed upload", first_body_bytes, "200 hello"),
+                ("wrong method", wrong_method, "405 "),
+                ("file page", file_page, "200 catch-all"),
+            ] {
+                if got != expected {
+                    return Err(format!("{label}: expected {expected:?}, got {got:?}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    // [spec:frosh:req:app.mount-fallthrough/test]
+    // [spec:frosh:req:runtime-net.upgrade-routing+1/test]
+    #[tokio::test]
+    async fn mounted_middleware_guards_its_whole_prefix() -> Result<(), String> {
+        struct Report {
+            denied: Vec<(String, u16)>,
+            admitted: Vec<(String, String)>,
+        }
+
+        async fn visit(app: App<()>, method: Method, path: &str, upgrade: bool) -> (String, u16) {
+            let mut request = request(method.clone(), path, Body::empty());
+            if upgrade {
+                request
+                    .headers_mut()
+                    .insert(header::UPGRADE, "x".parse().unwrap());
+            }
+            let status = app.into_endpoint().get_response(request).await.status();
+            (
+                format!("{method} {path} upgrade={upgrade}"),
+                status.as_u16(),
+            )
+        }
+
+        async fn produce() -> Report {
+            let static_dir =
+                std::env::temp_dir().join(format!("frosh-mounted-files-{}", std::process::id()));
+            std::fs::create_dir_all(&static_dir).unwrap();
+            std::fs::write(static_dir.join("logo.svg"), "logo").unwrap();
+            let app = |filter: IpFilterConfig, inner: App<()>| {
+                let admin = App::<()>::new()
+                    .with(ip_filter(filter))
+                    .with(static_files(&static_dir))
+                    .get("/", |_ctx| async { "admin" })
+                    .mount_app("/nested", inner);
+                App::<()>::new().mount_app("/admin", admin).fs_routes(
+                    catch_all()
+                        .route(file_page("/admin/report", "report"))
+                        .route(file_page("/admin/nested/deep", "deep")),
+                )
+            };
+            let deny = || IpFilterConfig::default().deny(format!("{PEER}/32").parse().unwrap());
+            let allow = || IpFilterConfig::default().allow(format!("{PEER}/32").parse().unwrap());
+
+            let mut denied = Vec::new();
+            let mut admitted = Vec::new();
+            for upgrade in [false, true] {
+                for method in [Method::GET, Method::HEAD, Method::POST] {
+                    for path in [
+                        "/admin",
+                        "/admin/report",
+                        "/admin/unknown",
+                        "/admin/logo.svg",
+                        "/admin/nested/deep",
+                    ] {
+                        let outer = app(deny(), App::new());
+                        denied.push(visit(outer, method.clone(), path, upgrade).await);
+                    }
+                    let inner = app(allow(), App::new().with(ip_filter(deny())));
+                    denied.push(visit(inner, method, "/admin/nested/deep", upgrade).await);
+                }
+                for path in [
+                    "/admin",
+                    "/admin/report",
+                    "/admin/logo.svg",
+                    "/admin/nested/deep",
+                ] {
+                    let mut request = request(Method::GET, path, Body::empty());
+                    if upgrade {
+                        request
+                            .headers_mut()
+                            .insert(header::UPGRADE, "x".parse().unwrap());
+                    }
+                    let page = answer(app(allow(), App::new()), request).await;
+                    admitted.push((path.to_owned(), page));
+                }
+            }
+            std::fs::remove_dir_all(&static_dir).unwrap();
+            Report { denied, admitted }
+        }
+
+        fn assert_report(Report { denied, admitted }: Report) -> Result<(), String> {
+            for (visit, status) in denied {
+                if status != StatusCode::FORBIDDEN.as_u16() {
+                    return Err(format!("{visit} got past the filter with {status}"));
+                }
+            }
+            for (path, page) in admitted {
+                let expected = match path.as_str() {
+                    "/admin" => "200 admin",
+                    "/admin/report" => "200 report",
+                    "/admin/logo.svg" => "200 logo",
+                    _ => "200 deep",
+                };
+                if page != expected {
+                    return Err(format!("{path}: expected {expected:?}, got {page:?}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    // [spec:frosh:req:app.route-ownership/test]
+    // [spec:frosh:req:app.mount-fallthrough/test]
+    #[tokio::test]
+    async fn mounted_app_answers_in_documented_order() -> Result<(), String> {
+        struct Report {
+            registered_beats_mount: String,
+            parameter_yields_to_mount: String,
+            own_route: String,
+            own_wrong_method: String,
+            spelled_out_file_route: String,
+            head_of_file_route: String,
+            own_not_found: String,
+            catch_all_without_not_found: String,
+            nested_mount: String,
+            beside_root_mount: String,
+            under_base_path: String,
+        }
+
+        async fn produce() -> Report {
+            let docs = || {
+                App::<()>::new()
+                    .get("/intro", |_ctx| async { "docs intro" })
+                    .post("/faq", |_ctx| async { "asked" })
+            };
+            let docs_404 = || docs().not_found(|_ctx| async { "docs 404" });
+            let app = |docs: App<()>| {
+                App::<()>::new()
+                    .mount_app("/docs", docs)
+                    .get("/docs/health", |_ctx| async { "healthy" })
+                    .get("/:section/:page", |_ctx| async { "section page" })
+                    .fs_routes(
+                        catch_all()
+                            .route(file_page("/docs/intro", "file intro"))
+                            .route(file_page("/docs/faq", "file faq"))
+                            .route(file_page("/docs/guide", "file guide")),
+                    )
+            };
+            let outer = App::<()>::new()
+                .mount_app("/site", App::<()>::new().mount_app("/docs", docs_404()))
+                .fs_routes(catch_all().route(file_page("/site/docs/guide", "outer guide")));
+            let root_mount = App::<()>::new()
+                .mount_app("/", docs_404())
+                .fs_routes(catch_all());
+            let head = request(Method::HEAD, "/docs/guide", Body::empty());
+            Report {
+                registered_beats_mount: get(app(docs_404()), "/docs/health").await,
+                parameter_yields_to_mount: get(app(docs_404()), "/docs/other").await,
+                own_route: get(app(docs_404()), "/docs/intro").await,
+                own_wrong_method: get(app(docs_404()), "/docs/faq").await,
+                spelled_out_file_route: get(app(docs_404()), "/docs/guide").await,
+                head_of_file_route: answer(app(docs_404()), head).await,
+                own_not_found: get(app(docs_404()), "/docs/a/b").await,
+                catch_all_without_not_found: get(app(docs()), "/docs/a/b").await,
+                nested_mount: get(outer, "/site/docs/guide").await,
+                beside_root_mount: get(root_mount, "/elsewhere").await,
+                under_base_path: get(app(docs_404()).base_path("/v1"), "/v1/docs/guide").await,
+            }
+        }
+
+        fn assert_report(
+            Report {
+                registered_beats_mount,
+                parameter_yields_to_mount,
+                own_route,
+                own_wrong_method,
+                spelled_out_file_route,
+                head_of_file_route,
+                own_not_found,
+                catch_all_without_not_found,
+                nested_mount,
+                beside_root_mount,
+                under_base_path,
+            }: Report,
+        ) -> Result<(), String> {
+            for (label, got, expected) in [
+                ("registered route", registered_beats_mount, "200 healthy"),
+                ("parameter", parameter_yields_to_mount, "200 docs 404"),
+                ("own route", own_route, "200 docs intro"),
+                ("own wrong method", own_wrong_method, "405 "),
+                ("file route", spelled_out_file_route, "200 file guide"),
+                ("HEAD of a file route", head_of_file_route, "200 "),
+                ("own not_found", own_not_found, "200 docs 404"),
+                ("catch-all", catch_all_without_not_found, "200 catch-all"),
+                ("nested mount", nested_mount, "200 outer guide"),
+                ("beside a root mount", beside_root_mount, "200 catch-all"),
+                ("under a base path", under_base_path, "200 file guide"),
+            ] {
+                if got != expected {
+                    return Err(format!("{label}: expected {expected:?}, got {got:?}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    // [spec:frosh:req:app.mount-fallthrough/test]
+    #[tokio::test]
+    async fn file_route_keeps_its_app_behind_a_mount() -> Result<(), String> {
+        struct Report {
+            page: String,
+            sub_app_header: bool,
+        }
+
+        async fn produce() -> Report {
+            let sub_app = App::<String>::with_state("sub-app state".to_owned())
+                .layout(|inner| format!("<sub>{inner}</sub>"))
+                .use_middleware(|mut ctx| async move {
+                    ctx.state_mut().push_str(" touched");
+                    let mut response = ctx.next().await?;
+                    response
+                        .headers_mut()
+                        .insert("x-sub-app", "ran".parse().unwrap());
+                    Ok(response)
+                });
+            let route = FsRoute::<String>::new("/docs/:page").post(|mut ctx| async move {
+                let body = ctx.req_mut().take_body().into_string().await.unwrap();
+                ctx.render_html(format!(
+                    "{} {} {} {} {body}",
+                    ctx.url(),
+                    ctx.param("page").unwrap_or("none"),
+                    ctx.state(),
+                    ctx.info().remote_addr.as_deref().unwrap_or("nobody"),
+                ))
+            });
+            let app = App::<String>::with_state("outer".to_owned())
+                .layout(|inner| format!("<outer>{inner}</outer>"))
+                .use_middleware(|mut ctx| async move {
+                    ctx.state_mut().push_str(" state");
+                    ctx.next().await
+                })
+                .mount_app("/docs", sub_app)
+                .fs_routes(FsRouter::default().route(route));
+            let response = app
+                .into_endpoint()
+                .get_response(request(
+                    Method::POST,
+                    "/docs/guide?q=1",
+                    Body::from_string("body".to_owned()),
+                ))
+                .await;
+            Report {
+                sub_app_header: response.headers().contains_key("x-sub-app"),
+                page: response.into_body().into_string().await.unwrap(),
+            }
+        }
+
+        fn assert_report(
+            Report {
+                page,
+                sub_app_header,
+            }: Report,
+        ) -> Result<(), String> {
+            let expected = format!("<outer>/docs/guide?q=1 guide outer state {PEER} body</outer>");
+            if page != expected {
+                return Err(format!("expected {expected:?}, got {page:?}"));
+            }
+            if !sub_app_header {
+                return Err("the sub-app's middleware did not wrap the file route".to_owned());
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+}

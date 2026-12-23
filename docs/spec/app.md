@@ -59,6 +59,23 @@
 > isolating the sub-app's layouts, routes, and error handlers under that
 > prefix.
 
+> [spec:frosh:req:app.route-ownership]
+> `App` MUST choose who answers a request from its path alone and hand on
+> the original request, with its unread body, peer address and connection
+> upgrade. A registered route comes before a matching file route, and
+> before a mounted sub-app if its pattern spells out the mount prefix in
+> static segments (a sub-app mounted at `/` keeps `/` itself). An error from the chosen side, `404` and `405`
+> included, MUST NOT send the request to another side.
+
+> [spec:frosh:req:app.mount-fallthrough]
+> Every other request under a mount prefix MUST pass the sub-app's
+> middleware, whatever its headers. Inside it, the first of these that
+> applies MUST answer: a matching route of the sub-app; the outer app's
+> matching file route, if its pattern spells out the mount prefix in
+> static segments; the sub-app's `not_found` handler; any other matching
+> file route of the outer app. The outer app's file route MUST see the
+> outer app's path, state, layouts and asset manifest.
+
 > [spec:frosh:req:app.error-and-not-found]
 > `App::on_error` MUST intercept errors raised by handlers and middleware
 > and `App::not_found` MUST intercept unmatched paths, invoking the

@@ -5,14 +5,16 @@ use std::sync::Arc;
 
 use dioxus::prelude::Element;
 use poem::endpoint::BoxEndpoint;
-use poem::http::{Method, StatusCode};
+use poem::http::Method;
 use poem::{Body, Endpoint, EndpointExt, Request, Response};
 
-use crate::app::{RenderExtensionsSnap, RequestHeadSnap, RouteProbe};
+use crate::app::{RenderExtensionsSnap, RequestHeadSnap};
+use crate::chain::{ErrorStateSlot, Next, RequestEnvelope};
 use crate::context::{
-    Context, ErrorHandler, ErrorStateSlot, FnErrorHandler, FnHandler, Handler, IntoRouteResult,
-    Next, PageRenderer, RequestEnvelope,
+    Context, ErrorHandler, FnErrorHandler, FnHandler, Handler, IntoRouteResult, PageRenderer,
+    RouteResult,
 };
+use crate::dispatch::{PathOwner, RouteProbe};
 use crate::error::{HttpError, MethodNotAllowedError};
 use crate::info::ConnectionInfo;
 use crate::layout::{LayoutChain, RouteConfig, RsxLayoutChain};
@@ -580,10 +582,7 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for FsRouteLeaf<S> {
     // [spec:frosh:req:routing.auto-get-and-methods]
     // [spec:frosh:req:ssr.context-layouts]
     async fn call(&self, mut req: Request) -> poem::Result<Self::Output> {
-        let mut env = req
-            .extensions_mut()
-            .remove::<RequestEnvelope<S>>()
-            .ok_or_else(|| poem::Error::from_status(StatusCode::INTERNAL_SERVER_ERROR))?;
+        let mut env = RequestEnvelope::<S>::take(&mut req)?;
         env.layouts = env.layouts.opting_out(&self.route.config);
         env.rsx_layouts = env.rsx_layouts.opting_out(&self.route.config);
 
@@ -631,9 +630,12 @@ pub(crate) struct FsRouterEndpoint<S> {
     app_rsx_layouts: RsxLayoutChain<S>,
 }
 
+/// The index of a matched route and the parameters its pattern captured.
+pub(crate) type RouteMatch = (usize, HashMap<String, String>);
+
 impl<S> FsRouterEndpoint<S> {
     // [spec:frosh:req:routing.path-matching]
-    fn match_route(&self, path: &str) -> Option<(usize, HashMap<String, String>)> {
+    pub(crate) fn match_route(&self, path: &str) -> Option<RouteMatch> {
         let req_parts = request_path::segments(path)?;
         if let Some(&idx) = self.static_routes.get(path.trim_matches('/')) {
             return Some((idx, HashMap::new()));
@@ -671,29 +673,32 @@ impl<S> FsRouterEndpoint<S> {
         })
     }
 
-    pub(crate) fn matches_path(&self, path: &str) -> bool {
-        self.match_route(path).is_some()
+    pub(crate) fn static_prefix_len(&self, (route_idx, _): &RouteMatch) -> usize {
+        self.routes[*route_idx]
+            .route
+            .segments
+            .iter()
+            .take_while(|seg| matches!(seg, PatternSegment::Static(_)))
+            .count()
     }
 }
 
-impl<S: Clone + Send + Sync + 'static> Endpoint for FsRouterEndpoint<S> {
-    type Output = Response;
-
-    // [spec:frosh:sem:routing.specificity]
+impl<S: Clone + Send + Sync + 'static> FsRouterEndpoint<S> {
     // [spec:frosh:req:ssr.context-layouts]
-    async fn call(&self, mut req: Request) -> poem::Result<Self::Output> {
-        let Some((route_idx, params)) = self.match_route(req.uri().path()) else {
-            return Err(poem::error::NotFoundError.into());
-        };
+    pub(crate) async fn serve(
+        &self,
+        mut req: Request,
+        (route_idx, params): RouteMatch,
+    ) -> RouteResult {
         if req.extensions().get::<RouteProbe>().is_some() {
-            return Ok(Response::default());
+            return Ok(PathOwner::Route.answer());
         }
         let compiled = &self.routes[route_idx];
         let route = &compiled.route;
         RouteName::record(&req, route.pattern());
 
         let (state, info, inherited_layouts, inherited_rsx_layouts) =
-            if let Some(env) = req.extensions_mut().remove::<RequestEnvelope<S>>() {
+            if let Ok(env) = RequestEnvelope::<S>::take(&mut req) {
                 (env.state, env.info, env.layouts, env.rsx_layouts)
             } else {
                 let info = ConnectionInfo::from_request(&req, self.trust_proxy);
@@ -770,6 +775,18 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for FsRouterEndpoint<S> {
                     Err(err)
                 }
             }
+        }
+    }
+}
+
+impl<S: Clone + Send + Sync + 'static> Endpoint for FsRouterEndpoint<S> {
+    type Output = Response;
+
+    // [spec:frosh:sem:routing.specificity]
+    async fn call(&self, req: Request) -> poem::Result<Self::Output> {
+        match self.match_route(req.uri().path()) {
+            Some(matched) => self.serve(req, matched).await,
+            None => Err(poem::error::NotFoundError.into()),
         }
     }
 }

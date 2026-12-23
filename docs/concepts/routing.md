@@ -186,3 +186,24 @@ let app = App::<AppState>::new()
     .mount_app("/admin", admin)
     .fs_routes(crate::routes::build_fs_router());
 ```
+
+### Which route answers
+
+The path alone decides who answers a request. The first that applies wins:
+
+1. A route registered on the app with `.get(...)`, `.post(...)` and so on.
+2. A mounted app, for every path under its prefix.
+3. A file route.
+
+A handler that returns a 404 answers with a 404, and a route without the requested method answers with a 405. Neither sends the request on to another route.
+
+Every path under a mount prefix goes through the mounted app's middleware. Inside it, these are tried in order:
+
+1. The mounted app's own routes.
+2. A file route of the outer app that spells the prefix out. With an app mounted at `/admin`, that is `routes/admin/help.rs`, but not `routes/[section]/help.rs` or `routes/[...rest].rs`.
+3. The mounted app's `.not_found(...)` handler, if it has one.
+4. Any other file route of the outer app that matches.
+
+With an app mounted at `/`, that covers every file route: the mounted app's middleware runs for all of them, and its routes come first. Such an app also answers `/` itself, even if the outer app registers a route for it.
+
+> **A route registered on the outer app does not pass the mounted app's middleware.** `.get("/admin/report", ...)` on an app that mounts another at `/admin` answers before the mounted app is asked, so an `ip_filter` or a login check in the mounted app does not protect it. Put its access checks on the outer app. This holds only for a pattern that spells the prefix out: `.get("/:section/report", ...)` never answers under `/admin`.

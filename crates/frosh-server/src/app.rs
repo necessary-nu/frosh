@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::future::Future;
 use std::sync::Arc;
 
@@ -9,11 +9,13 @@ use poem::listener::TcpListener;
 use poem::test::TestClient;
 use poem::{Body, Endpoint, EndpointExt, Request, Response, Route, Server};
 
+use crate::chain::{ErrorStateSlot, Next, RequestEnvelope};
 use crate::compression::CompressionEndpoint;
 use crate::context::{
-    Context, ErrorHandler, ErrorStateSlot, FnErrorHandler, FnHandler, FnMiddleware, Handler,
-    IntoRouteResult, Middleware, Next, RequestEnvelope,
+    Context, ErrorHandler, FnErrorHandler, FnHandler, FnMiddleware, Handler, IntoRouteResult,
+    Middleware,
 };
+use crate::dispatch::{Dispatcher, Fallthrough, OwnRoutes, PathOwner, RouteProbe};
 use crate::fingerprint::AssetManifest;
 use crate::fs_routes::{FsRouter, FsRouterEndpoint, MatchedParams};
 use crate::info::ConnectionInfo;
@@ -106,18 +108,6 @@ impl RenderExtensionsSnap {
     }
 }
 
-/// Asks an endpoint tree whether one of its routes matches a path. Middleware,
-/// handlers and not-found hooks do not run.
-#[derive(Clone, Copy)]
-pub(crate) struct RouteProbe;
-
-impl RouteProbe {
-    async fn matches(endpoint: &BoxEndpoint<'static>, uri: Uri) -> bool {
-        let probe = Request::builder().uri(uri).extension(RouteProbe).finish();
-        endpoint.call(probe).await.is_ok()
-    }
-}
-
 struct MethodMap<S> {
     methods: HashMap<Method, Arc<dyn Handler<S>>>,
     all: Option<Arc<dyn Handler<S>>>,
@@ -174,11 +164,11 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for PathEndpoint<S> {
     // [spec:frosh:req:app.method-routing]
     async fn call(&self, mut req: Request) -> poem::Result<Self::Output> {
         if req.extensions().get::<RouteProbe>().is_some() {
-            return Ok(Response::default());
+            return Ok(PathOwner::Route.answer());
         }
         RouteName::record(&req, "");
         let (state, info, layouts, rsx_layouts) =
-            if let Some(env) = req.extensions_mut().remove::<RequestEnvelope<S>>() {
+            if let Ok(env) = RequestEnvelope::<S>::take(&mut req) {
                 (env.state, env.info, env.layouts, env.rsx_layouts)
             } else {
                 let info = ConnectionInfo::from_request(&req, self.trust_proxy);
@@ -230,28 +220,8 @@ struct AppEndpoint<S> {
     not_found: Option<Arc<dyn Handler<S>>>,
 }
 
-struct PrimaryMatcher {
-    static_paths: HashSet<String>,
-    mount_prefixes: Vec<String>,
-    has_dynamic_routes: bool,
-}
-
-impl PrimaryMatcher {
-    fn could_match(&self, path: &str) -> bool {
-        self.has_dynamic_routes
-            || self.static_paths.contains(path)
-            || self.mount_prefixes.iter().any(|prefix| {
-                prefix == "/"
-                    || path == prefix
-                    || path
-                        .strip_prefix(prefix.as_str())
-                        .is_some_and(|rest| rest.starts_with('/'))
-            })
-    }
-}
-
 struct MultiFsRouterEndpoint<S> {
-    routers: Vec<FsRouterEndpoint<S>>,
+    routers: Vec<Arc<FsRouterEndpoint<S>>>,
 }
 
 impl<S: Clone + Send + Sync + 'static> Endpoint for MultiFsRouterEndpoint<S> {
@@ -260,70 +230,11 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for MultiFsRouterEndpoint<S> {
     async fn call(&self, req: Request) -> poem::Result<Self::Output> {
         let path = req.uri().path();
         for router in &self.routers {
-            if router.matches_path(path) {
-                return router.call(req).await;
+            if let Some(matched) = router.match_route(path) {
+                return router.serve(req, matched).await;
             }
         }
         Err(poem::error::NotFoundError.into())
-    }
-}
-
-struct FallbackEndpoint<S> {
-    primary: BoxEndpoint<'static>,
-    primary_matcher: PrimaryMatcher,
-    fs_routers: Vec<FsRouterEndpoint<S>>,
-}
-
-impl<S: Clone + Send + Sync + 'static> Endpoint for FallbackEndpoint<S> {
-    type Output = Response;
-
-    // [spec:frosh:req:runtime-net.upgrade-routing]
-    async fn call(&self, mut req: Request) -> poem::Result<Self::Output> {
-        let path = req.uri().path();
-        let matching_fs = self.fs_routers.iter().position(|r| r.matches_path(path));
-        if !self.primary_matcher.could_match(path) {
-            return match matching_fs {
-                Some(idx) => self.fs_routers[idx].call(req).await,
-                None => Err(poem::error::NotFoundError.into()),
-            };
-        }
-        let Some(fs_idx) = matching_fs else {
-            return self.primary.call(req).await;
-        };
-
-        // A connection upgrade cannot be cloned, so the retry below would lose
-        // it: the owning side has to be known before either one is called.
-        if req.headers().contains_key(header::UPGRADE) {
-            return if RouteProbe::matches(&self.primary, req.uri().clone()).await {
-                self.primary.call(req).await
-            } else {
-                self.fs_routers[fs_idx].call(req).await
-            };
-        }
-
-        let head = RequestHeadSnap::capture(&req);
-        let body_bytes = req.take_body().into_bytes().await?;
-        let extensions = req.extensions().clone();
-
-        let mut primary_req = Request::builder()
-            .method(req.method().clone())
-            .uri(req.uri().clone())
-            .version(req.version())
-            .finish();
-        *primary_req.headers_mut() = req.headers().clone();
-        primary_req.set_body(body_bytes.clone());
-        *primary_req.extensions_mut() = extensions.clone();
-
-        match self.primary.call(primary_req).await {
-            Ok(resp) => Ok(resp),
-            Err(err) if err.is::<poem::error::NotFoundError>() => {
-                let mut fb_req = head.into_request();
-                fb_req.set_body(body_bytes);
-                *fb_req.extensions_mut() = extensions;
-                self.fs_routers[fs_idx].call(fb_req).await
-            }
-            Err(err) => Err(err),
-        }
     }
 }
 
@@ -346,9 +257,12 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for AppEndpoint<S> {
     // [spec:frosh:req:app.error-and-not-found]
     async fn call(&self, mut req: Request) -> poem::Result<Self::Output> {
         if req.extensions().get::<RouteProbe>().is_some() {
-            return self.terminal.call(req).await;
+            return Ok(PathOwner::Mount.answer());
         }
         normalize_uri(req.uri_mut());
+        if self.not_found.is_some() {
+            Fallthrough::yield_to_not_found(&mut req);
+        }
         if !self.assets.is_empty() {
             req.extensions_mut().insert(self.assets.clone());
         }
@@ -754,18 +668,10 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
     // A mounted sub-app is never compressed on its own: the outer app's
     // middlewares may still read or rewrite its response bodies.
     fn into_uncompressed_endpoint(self) -> BoxEndpoint<'static> {
-        let has_primary = !self.routes.is_empty() || !self.mounts.is_empty();
-        let mut static_paths = HashSet::new();
-        let mut has_dynamic_routes = false;
-        let mut mount_prefixes = Vec::with_capacity(self.mounts.len());
+        let has_registered = !self.routes.is_empty() || !self.mounts.is_empty();
 
         let mut inner = Route::new();
         for (path, map) in self.routes {
-            if path.contains(':') || path.contains('*') {
-                has_dynamic_routes = true;
-            } else {
-                static_paths.insert(path.clone());
-            }
             let ep = PathEndpoint {
                 map: Arc::new(map),
                 initial_state: self.state.clone(),
@@ -776,11 +682,10 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
             inner = inner.at(path, ep);
         }
         for (prefix, sub_ep) in self.mounts {
-            mount_prefixes.push(prefix.clone());
             inner = inner.nest(prefix, sub_ep);
         }
 
-        let fs_endpoints: Vec<FsRouterEndpoint<S>> = self
+        let fs_routers: Vec<Arc<FsRouterEndpoint<S>>> = self
             .fs_routers
             .into_iter()
             .map(|fs_router| {
@@ -791,24 +696,20 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
                     self.rsx_layouts.clone(),
                 )
             })
+            .map(Arc::new)
             .collect();
 
-        let terminal = if fs_endpoints.is_empty() {
+        let terminal = if fs_routers.is_empty() {
             inner.boxed()
-        } else if !has_primary {
-            match <[FsRouterEndpoint<S>; 1]>::try_from(fs_endpoints) {
-                Ok([single]) => single.boxed(),
-                Err(routers) => MultiFsRouterEndpoint { routers }.boxed(),
+        } else if has_registered {
+            Dispatcher {
+                registered: inner.boxed(),
+                fs_routers,
             }
+            .boxed()
         } else {
-            FallbackEndpoint {
-                primary: inner.boxed(),
-                primary_matcher: PrimaryMatcher {
-                    static_paths,
-                    mount_prefixes,
-                    has_dynamic_routes,
-                },
-                fs_routers: fs_endpoints,
+            MultiFsRouterEndpoint {
+                routers: fs_routers,
             }
             .boxed()
         };
@@ -827,7 +728,7 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
 
         AppEndpoint {
             middlewares: Arc::from(self.middlewares),
-            terminal: Arc::new(terminal),
+            terminal: Arc::new(OwnRoutes(terminal).boxed()),
             initial_state: self.state,
             trust_proxy: self.trust_proxy,
             layouts: self.layouts,

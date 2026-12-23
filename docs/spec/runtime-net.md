@@ -21,11 +21,11 @@
 > for `Context::upgrade` and `Context::upgrade_with_protocols` alike, whether
 > the handler or a middleware calls it.
 
-> [spec:frosh:req:runtime-net.upgrade-routing]
-> A request carrying an `Upgrade` header MUST reach the file route
-> matching its path with its connection upgrade intact, whether or not
-> the `App` also registers routes or mounts sub-apps, unless a registered
-> route or a route of a mounted sub-app matches the same path.
+> [spec:frosh:req:runtime-net.upgrade-routing+1]
+> A request carrying an `Upgrade` header MUST reach the route that owns
+> its path (see `app.route-ownership`) with its connection upgrade intact,
+> whether that is a registered route, a file route, or a route of a
+> mounted sub-app.
 
 ## OpenTelemetry
 

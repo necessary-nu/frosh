@@ -287,6 +287,8 @@ pub fn build_kitchen_sink_app(
                 let early = suspense.boundary(rsx! { em { id: "early-fallback", "Loading..." } }, async {
                     rsx! { Counter { initial: 20, frosh_key: "early-counter".to_owned() } }
                 });
+                let early_slot = Slot::from_element(early);
+                let early_again = early_slot.clone();
                 let shell_slot = Slot::from_element(rsx! {
                     Counter { initial: 90, frosh_key: "shell-slot-counter".to_owned() }
                 });
@@ -302,10 +304,11 @@ pub fn build_kitchen_sink_app(
                             a { id: "late-nav", href: "/partials", "f-partial": "/partials", "Partials" }
                         }
                         SlotShell { heading: "Late".to_owned(), body: shell_slot }
+                        section { id: "early-again", SlotView { slot: early_again } }
                     }
                 });
                 rsx! {
-                    SlotShell { heading: "Early".to_owned(), body: Slot::from_element(early) }
+                    SlotShell { heading: "Early".to_owned(), body: early_slot }
                     {late}
                 }
             })
@@ -693,6 +696,7 @@ mod tests {
                 .split_once("<template id=\"__frosh_r_2\">")
                 .ok_or("the nested boundary never arrived")?;
             if !early.contains("Count: 20")
+                || !late.contains("Count: 20")
                 || !late.contains("Count: 90")
                 || !nested.contains("Count: 60")
             {

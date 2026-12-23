@@ -168,7 +168,7 @@ impl IslandRefs {
 /// Keeps the state and the slots that islands in `html` can reach, also through
 /// a slot that is still closed.
 // [spec:frosh:req:partials.slot-snapshots]
-fn scope_to_html(
+pub(crate) fn scope_to_html(
     html: &str,
     state: FroshPageState,
     slots: Vec<SlotTemplate>,

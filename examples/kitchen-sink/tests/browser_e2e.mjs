@@ -483,6 +483,11 @@ try {
   );
   await click(shellSlotCounter);
   await waitForText(shellSlotCounter, "Count: 91", "island in a shell slot increment");
+  // The slot that held the first boundary, shown again outside an island
+  const earlyAgain = "#early-again [data-frosh-hydrated] button";
+  await waitForText(earlyAgain, "Count: 20", "a boundary shown again after it arrived");
+  await click(earlyAgain);
+  await waitForText(earlyAgain, "Count: 21", "island in a boundary shown again increment");
   const nestedCounter = '[data-frosh-key="nested-counter"] button';
   await cdp.waitFor(
     `document.querySelector('[data-frosh-key="nested-counter"][data-frosh-hydrated="1"]') !== null`,

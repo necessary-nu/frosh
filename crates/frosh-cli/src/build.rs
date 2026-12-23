@@ -324,7 +324,15 @@ pub(crate) fn sync_generated_routes_module(project_dir: &Path) -> io::Result<()>
 
 // [spec:frosh:req:cli.dual-target-build]
 // [spec:frosh:req:cli.single-binary-output]
+// [spec:frosh:req:cli.output-dir]
 pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result<BuildOutput> {
+    // Build steps run in the project directory, so a relative path handed to
+    // one of them would name a different place than it does here.
+    let config = &BuildConfig {
+        project_dir: std::path::absolute(&config.project_dir)?,
+        out_dir: std::path::absolute(&config.out_dir)?,
+        ..config.clone()
+    };
     sync_generated_routes_module(&config.project_dir)?;
 
     let package_name = match &config.package_name {
@@ -343,12 +351,9 @@ pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result
     fs::create_dir_all(&pkg_dir)?;
     fs::create_dir_all(&assets_dir)?;
 
-    // `include!` resolves a relative path against the including source file,
-    // so the module path handed to the app's build must be absolute.
     let embedded_module_path = config
         .embed
-        .then(|| std::path::absolute(config.out_dir.join("embedded_assets.rs")))
-        .transpose()?;
+        .then(|| config.out_dir.join("embedded_assets.rs"));
 
     let mut commands = plan_build_commands(config, &package_name, embedded_module_path.as_deref());
     let Some(native_cmd) = commands.pop() else {
@@ -491,7 +496,7 @@ mod tests {
     use std::cell::RefCell;
     use std::fs;
     use std::io;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::{
@@ -538,7 +543,7 @@ mod tests {
             if spec.program == "wasm-bindgen"
                 && let Some(pos) = spec.args.iter().position(|a| a == "--out-dir")
             {
-                let out_dir = PathBuf::from(&spec.args[pos + 1]);
+                let out_dir = spec.cwd.join(&spec.args[pos + 1]);
                 fs::create_dir_all(&out_dir)?;
                 fs::write(out_dir.join("demo_app.js"), b"export default function() {}")?;
                 fs::write(out_dir.join("demo_app_bg.wasm"), b"\0asm\x01\0\0\0")?;
@@ -717,6 +722,63 @@ mod tests {
         assert!(written.contains("a{color:#0969da}"));
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    // [spec:frosh:req:cli.output-dir/test]
+    #[cfg(unix)]
+    #[test]
+    fn relative_paths_keep_the_wasm_bundle() -> Result<(), String> {
+        struct Report {
+            default_out_dir: Vec<String>,
+            explicit_out_dir: Vec<String>,
+        }
+
+        fn relative_to_cwd(path: &Path) -> PathBuf {
+            let cwd = std::env::current_dir().unwrap();
+            let mut relative: PathBuf = cwd.components().skip(1).map(|_| "..").collect();
+            relative.push(path.strip_prefix("/").unwrap());
+            relative
+        }
+
+        fn produce() -> Report {
+            let root = temp_project("demo-app");
+            // Deeper than the working directory: from a shallower one, the
+            // same run of `..` stops at `/` and finds the right place anyway.
+            let depth = std::env::current_dir().unwrap().components().count();
+            let project = root.join("nested/".repeat(depth));
+            fs::create_dir_all(&project).unwrap();
+            fs::copy(root.join("Cargo.toml"), project.join("Cargo.toml")).unwrap();
+            let build = |out_dir: Option<PathBuf>| {
+                let mut cfg = BuildConfig::for_project(relative_to_cwd(&project));
+                if let Some(dir) = out_dir {
+                    cfg.out_dir = dir;
+                }
+                let output = run_build(&cfg, &StubRunner::new()).unwrap();
+                output.manifest.entries.into_keys().collect()
+            };
+            let report = Report {
+                default_out_dir: build(None),
+                explicit_out_dir: build(Some(relative_to_cwd(&root.join("out")))),
+            };
+            let _ = fs::remove_dir_all(&root);
+            report
+        }
+
+        fn assert_report(
+            Report {
+                default_out_dir,
+                explicit_out_dir,
+            }: Report,
+        ) -> Result<(), String> {
+            for assets in [default_out_dir, explicit_out_dir] {
+                if !assets.iter().any(|url| url == "/_frosh/demo_app_bg.wasm") {
+                    return Err(format!("the build lost its WASM bundle: {assets:?}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 
     // [spec:frosh:req:islands.js-bundle/test]

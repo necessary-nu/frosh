@@ -47,6 +47,18 @@
 > flush the initial shell immediately and stream resolved boundary
 > replacements in completion order.
 
+> [spec:frosh:req:ssr.streaming-pipeline]
+> A streamed page's shell MUST pass through the same rendering steps as
+> `Context::render`: `_app` and `_layout` wrappers, `Partial` markers,
+> asset rewriting, active links, and the client boot loader. A
+> `Frosh-Partial` request for it MUST receive the requested regions with
+> every boundary resolved in place.
+
+> [spec:frosh:req:ssr.streaming-islands]
+> Islands in a streamed page's shell MUST hydrate without waiting for its
+> boundaries. Islands in a boundary MUST carry ids unique to the page and
+> their own props, and MUST hydrate once the boundary is in place.
+
 ## Context-Aware RSX Layouts & Handler-Page Pairing
 
 > [spec:frosh:req:ssr.context-layouts]

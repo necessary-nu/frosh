@@ -292,6 +292,13 @@ impl<'a, P: ServerProcess, B: ReloadBroadcaster> DevSession<'a, P, B> {
         server: P,
         broadcaster: B,
     ) -> io::Result<Self> {
+        // Rebuild commands and the server run in the project directory, where
+        // a path relative to this process would name a different place.
+        let config = DevConfig {
+            project_dir: std::path::absolute(&config.project_dir)?,
+            out_dir: std::path::absolute(&config.out_dir)?,
+            ..config
+        };
         let package_name = match &config.package_name {
             Some(name) => name.clone(),
             None => detect_package_name(&config.project_dir)?,
@@ -663,6 +670,47 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn island_rebuilds_use_absolute_paths() -> Result<(), String> {
+        struct Report {
+            bindgen_args: Vec<String>,
+        }
+
+        fn produce() -> Report {
+            let runner = RecordingRunner::default();
+            let mut session = DevSession::new(
+                DevConfig::for_project("."),
+                &runner,
+                FakeServer::default(),
+                RecordingBroadcaster::default(),
+            )
+            .unwrap();
+            session
+                .handle_changes(&[PathBuf::from("islands/counter.rs")])
+                .unwrap();
+            let mut commands = runner.cmds.into_inner();
+            Report {
+                bindgen_args: commands.pop().unwrap().args,
+            }
+        }
+
+        fn assert_report(Report { bindgen_args }: Report) -> Result<(), String> {
+            let input = bindgen_args.first();
+            let out_dir = bindgen_args
+                .iter()
+                .skip_while(|arg| *arg != "--out-dir")
+                .nth(1);
+            for path in [input, out_dir] {
+                if !path.is_some_and(|path| Path::new(path).is_absolute()) {
+                    return Err(format!("expected absolute paths, got {bindgen_args:?}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 
     #[test]

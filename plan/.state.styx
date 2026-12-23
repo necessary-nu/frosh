@@ -33,11 +33,13 @@ rule_versions (
     {id frosh:req:cli.generated-cfgs, version 0}
     {id frosh:req:cli.guard-cargo-build, version 0}
     {id frosh:req:cli.init, version 0}
+    {id frosh:req:cli.output-dir, version 0}
     {id frosh:req:cli.single-binary-output, version 0}
     {id frosh:req:cli.smart-dev-watcher, version 0}
     {id frosh:req:islands.client-boot, version 0}
     {id frosh:req:islands.client-head, version 0}
     {id frosh:req:islands.discovery, version 0}
+    {id frosh:req:islands.js-bridge-packages, version 0}
     {id frosh:req:islands.js-bundle, version 0}
     {id frosh:req:islands.js-island, version 0}
     {id frosh:req:islands.js-server-bridge, version 0}
@@ -79,6 +81,8 @@ rule_versions (
     {id frosh:req:ssr.markdown.optional, version 0}
     {id frosh:req:ssr.render-html, version 1}
     {id frosh:req:ssr.shell-and-layouts, version 0}
+    {id frosh:req:ssr.streaming-islands, version 0}
+    {id frosh:req:ssr.streaming-pipeline, version 0}
     {id frosh:req:ssr.streaming-suspense, version 0}
     {id frosh:sem:app.layout-hooks, version 0}
     {id frosh:sem:routing.specificity, version 0}
@@ -116,6 +120,7 @@ derived_priorities (
     {id cli.macos-guard-build, priority 0, derived_at 2026-12-10T10:59:16.223633Z}
     {id cli.module-size-hygiene, priority 9, derived_at 2026-12-21T18:04:17.039519Z}
     {id cli.parallel-build-and-bundles, priority 8, derived_at 2026-12-21T16:05:56.056638Z}
+    {id cli.relative-out-dir, priority 6, derived_at 2026-12-23T15:53:32.182942Z}
     {id deps-alignment, priority 0, derived_at 2026-12-08T11:30:32.723058161Z}
     {id dioxus-fork, priority 1, derived_at 2026-12-12T02:33:55.74686Z}
     {id islands.boot-manifest-and-preload, priority 9, derived_at 2026-12-21T18:48:03.993628Z}
@@ -123,6 +128,8 @@ derived_priorities (
     {id islands.client-boot, priority 5, derived_at 2026-12-06T18:40:22.968512Z}
     {id islands.empty-registry, priority 0, derived_at 2026-12-10T11:39:55.557996Z}
     {id islands.hydrate, priority 3, derived_at 2026-12-06T16:43:30.950911Z}
+    {id islands.js-bridge-docs, priority 9, derived_at 2026-12-23T15:53:32.182942Z}
+    {id islands.js-bridge-packages, priority 8, derived_at 2026-12-23T15:53:32.182942Z}
     {id islands.js-bridge-perf, priority 8, derived_at 2026-12-21T16:05:56.056638Z}
     {id islands.js-bridge-sandbox-hardening, priority 0, derived_at 2026-12-22T01:05:24.773192Z}
     {id islands.js-bundle, priority 7, derived_at 2026-12-06T20:41:49.683163Z}
@@ -179,6 +186,7 @@ derived_priorities (
     {id ssr.single-pass-html, priority 4, derived_at 2026-12-21T16:05:56.056638Z}
     {id ssr.streaming, priority 2, derived_at 2026-12-06T16:43:30.950911Z}
     {id ssr.streaming-fast-path-and-cancel, priority 3, derived_at 2026-12-21T18:04:17.039519Z}
+    {id ssr.streaming-hydration, priority 7, derived_at 2026-12-23T15:53:32.182942Z}
     {id ssr.unwind-safe-tls-and-expects, priority 0, derived_at 2026-12-21T20:04:31.656152Z}
     {id ssr.zero-alloc-active-links, priority 5, derived_at 2026-12-21T18:48:03.993628Z}
     {id ssr.zero-copy-noop-passes, priority 6, derived_at 2026-12-21T19:52:36.487104Z}
@@ -378,6 +386,13 @@ impl_evidence (
         {impl_name main, rule frosh:req:cli.init}
     ), rule_versions_seen (
         {id frosh:req:cli.init, version 0}
+    )}
+    {id cli.relative-out-dir, covered_rules (
+        frosh:req:cli.output-dir
+    ), covered_claims (
+        {impl_name main, rule frosh:req:cli.output-dir}
+    ), rule_versions_seen (
+        {id frosh:req:cli.output-dir, version 0}
     )}
     {id islands.client-boot, covered_rules (
         frosh:req:islands.client-boot

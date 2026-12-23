@@ -596,6 +596,22 @@ children (
                     }
                 )
             }
+
+            {
+                id ssr.streaming-hydration
+                title "Render streamed pages through the page pipeline and hydrate their islands with their own props"
+                kind @fix
+                implements {
+                    main ([spec:frosh:req:ssr.streaming-pipeline] [spec:frosh:req:ssr.streaming-islands])
+                }
+                deps (
+                    ssr.streaming
+                    ssr.context-layouts
+                    ssr.streaming-fast-path-and-cancel
+                    islands.client-boot
+                    islands.js-island
+                )
+            }
         )
     }
 
@@ -1217,6 +1233,23 @@ children (
                         text "Doing → Done (nplan complete)"
                     }
                 )
+            }
+
+            {
+                id islands.js-bridge-packages
+                title "Resolve JsBridge npm packages from the project directory on deno, bun and node"
+                kind @fix
+                implements {
+                    main ([spec:frosh:req:islands.js-bridge-packages])
+                }
+                deps (islands.js-server-bridge islands.js-bridge-sandbox-hardening)
+            }
+
+            {
+                id islands.js-bridge-docs
+                title "Correct the JsBridge example to the real API and state what each runtime can load"
+                kind @docs
+                deps (islands.js-bridge-packages)
             }
         )
     }
@@ -2185,6 +2218,24 @@ children (
                         author "brendan@necessary.nu"
                         kind @status
                         text "Doing → Done (nplan complete)"
+                    }
+                )
+            }
+
+            {
+                id cli.relative-out-dir
+                title "Keep the WASM bundle when frosh build gets a relative --out-dir with a --project-dir"
+                kind @fix
+                implements {
+                    main ([spec:frosh:req:cli.output-dir])
+                }
+                deps (cli.build)
+                log (
+                    {
+                        at 2026-12-23T15:50:30.274043Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
                     }
                 )
             }

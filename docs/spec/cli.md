@@ -8,6 +8,11 @@
 > and, under `--release`, `wasm-opt`) and the native server binary,
 > outputting content-hashed client artifacts and an asset manifest.
 
+> [spec:frosh:req:cli.output-dir]
+> `frosh build` MUST resolve a relative output directory against the
+> directory it was invoked from, for every build step, whatever
+> `--project-dir` names.
+
 > [spec:frosh:req:cli.single-binary-output]
 > `frosh build --release --embed` MUST package compiled client WASM/JS
 > bundles and `static/` files inside the native server executable so the

@@ -115,3 +115,10 @@
 > handlers to invoke exported JS/TS functions (`call`), read module
 > constants, and optionally pre-render JS/Preact island HTML on the
 > server with per-call timeouts and automatic worker restart on exit.
+
+> [spec:frosh:req:islands.js-bridge-packages]
+> `JsBridge` MUST resolve npm packages, including the renderer packages it
+> loads itself, from the project directory's `package.json` and nearest
+> `node_modules` on `deno`, `bun`, and `node`, so that a component and its
+> renderer share one copy of a package. A Deno import map MUST keep
+> applying, and resolution MUST NOT widen the Deno sandbox.

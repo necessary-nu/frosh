@@ -24,13 +24,14 @@
 > traversals (via the Navigation API with click, submit, and `popstate`
 > fallback) and request partial HTML with `Frosh-Partial: true`.
 
-> [spec:frosh:req:partials.swap-modes-and-head+2]
+> [spec:frosh:req:partials.swap-modes-and-head+3]
 > Upon receiving a partial response, `js/runtime.js` MUST update every
 > matching `<Partial>` region according to its `replace`, `append`, or
 > `prepend` mode, apply `<Head>` delta updates to `document.head`, and
 > boot newly inserted Rust and JavaScript islands, those in slots
 > included. Each MUST boot with the state of the response it came in, also
-> when it was swapped in before the WASM module had loaded.
+> when it was swapped in before the WASM module had loaded, and a Rust
+> island MUST receive its props exactly as the server serialized them.
 >
 > A delta element MUST replace the one with the same key: those of
 > `ssr.head-dedup`, and `http-equiv` for a `<meta>` other than a content

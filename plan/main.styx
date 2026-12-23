@@ -2141,12 +2141,27 @@ children (
                 id partials.state-precision
                 title "Keep 64-bit integers exact in island state after navigation"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-23T17:07:03.332974Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Medium severity: identifiers change silently.\njs/runtime.js parses the partial response's state with JSON.parse and stringifies it again for WASM, so a u64 prop of 9007199254740993 becomes 9007199254740992. A full load is right. Pass the original text to __froshHydrateRoot. Streamed boundaries already do."
+                    }
+
+                    {
+                        at 2026-12-23T17:53:14.467913Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-23T17:53:46.86555Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

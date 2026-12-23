@@ -124,9 +124,10 @@ export function computeHeadKey(el) {
   return null;
 }
 
-// [spec:frosh:req:partials.swap-modes-and-head+2]
+// [spec:frosh:req:partials.swap-modes-and-head+3]
 export function parsePartialResponse(html) {
   let headDelta = "";
+  let state = null;
   let stateJson = null;
 
   const headMatch = html.match(
@@ -139,9 +140,10 @@ export function parsePartialResponse(html) {
   );
   if (stateMatch) {
     try {
-      stateJson = JSON.parse(stateMatch[1]);
+      state = JSON.parse(stateMatch[1]);
+      stateJson = stateMatch[1];
     } catch {
-      stateJson = null;
+      // a response whose state is unreadable has no islands to boot
     }
   }
 
@@ -179,7 +181,8 @@ export function parsePartialResponse(html) {
     }
   }
 
-  return { headDelta, regions, state: stateJson };
+  // Parsing rounds integers beyond 2^53, so WASM needs the text itself.
+  return { headDelta, regions, state, stateJson };
 }
 
 // A nonce belongs to one response, and the browser hides it once it is in the page.
@@ -373,7 +376,7 @@ function containsWasmIsland(node) {
   return false;
 }
 
-function defaultBootWasmIslands(nodes, state) {
+function defaultBootWasmIslands(nodes, _state, stateJson) {
   if (typeof globalThis.__froshHydrateRoot !== "function") return;
   const targets = nodes.filter((node) => node.isConnected && containsWasmIsland(node));
   if (targets.length === 0) return;
@@ -386,13 +389,12 @@ function defaultBootWasmIslands(nodes, state) {
     else byParent.set(parent, [node]);
   }
 
-  const json = JSON.stringify(state);
   for (const [parent, group] of byParent) {
     if (parent && group.length > 1) {
-      globalThis.__froshHydrateRoot(parent, json);
+      globalThis.__froshHydrateRoot(parent, stateJson);
     } else {
       for (const node of group) {
-        globalThis.__froshHydrateRoot(node, json);
+        globalThis.__froshHydrateRoot(node, stateJson);
       }
     }
   }
@@ -461,7 +463,7 @@ function replaceSlotTemplates(doc, html, parseFragment) {
   }
 }
 
-// [spec:frosh:req:partials.swap-modes-and-head+2]
+// [spec:frosh:req:partials.swap-modes-and-head+3]
 export function applyPartialResponse(doc, html, options = {}, { isFragment = false } = {}) {
   const parseFragment = options.parseFragment || defaultParseFragment;
   const parsed = parsePartialResponse(html);
@@ -504,7 +506,7 @@ export function applyPartialResponse(doc, html, options = {}, { isFragment = fal
     }
   }
 
-  const { state } = parsed;
+  const { state, stateJson } = parsed;
   const bootJs = () => {
     if (!state?.js_islands?.length) return;
     void hydrateJsIslands(bootedContainers, state, options.jsManifest || null, options);
@@ -512,7 +514,7 @@ export function applyPartialResponse(doc, html, options = {}, { isFragment = fal
   const bootWasm = () => {
     replaceSlotTemplates(doc, html, parseFragment);
     if (!state?.islands?.length) return;
-    (options.bootIslands || defaultBootWasmIslands)(bootedContainers, state);
+    (options.bootIslands || defaultBootWasmIslands)(bootedContainers, state, stateJson);
     // Hydration fills slots in microtasks of its own, one per level of nesting.
     setTimeout(bootJs, 0);
   };

@@ -10,6 +10,16 @@ pub fn Counter(initial: i32) -> Element {
     }
 }
 
+#[island]
+pub fn RecordId(id: u64) -> Element {
+    let mut shown = use_signal(|| false);
+    rsx! {
+        button { onclick: move |_| shown.set(true),
+            if shown() { "Record {id}" } else { "Show id" }
+        }
+    }
+}
+
 #[island(wrapper = "tbody")]
 pub fn TableRows(label: String) -> Element {
     rsx! {
@@ -62,5 +72,44 @@ pub fn SignalTrigger(shared: IslandSignal<i32>) -> Element {
     let mut val = shared.bind_signal();
     rsx! {
         button { onclick: move |_| val += 1, "Bump ({val})" }
+    }
+}
+
+#[cfg(all(test, server))]
+mod tests {
+    use frosh::prelude::*;
+
+    use super::{RecordId, RecordIdProps};
+
+    #[test]
+    fn record_id_serializes_beyond_double_precision() -> Result<(), String> {
+        struct Report {
+            html: String,
+            props: String,
+        }
+
+        fn produce() -> Report {
+            let props = RecordIdProps {
+                id: (1 << 53) + 1,
+                frosh_key: None,
+            };
+            let page = frosh::island::collect_islands(|| render_element(RecordId(props)));
+            Report {
+                html: page.html,
+                props: page.state.islands[0].props.to_string(),
+            }
+        }
+
+        fn assert_report(Report { html, props }: Report) -> Result<(), String> {
+            if props != r#"{"id":9007199254740993}"# {
+                return Err(format!("the id lost its precision: {props}"));
+            }
+            if !html.contains("Show id") {
+                return Err(format!("the id shows before its button is pressed: {html}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 }

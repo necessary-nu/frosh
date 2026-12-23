@@ -391,7 +391,7 @@ impl ClientBootConfig {
     /// Neither script may set `__froshHydrateRoot` ahead of the document's own
     /// hydration: while it is missing, the runtime withholds the islands it
     /// swaps in, which that hydration would pair with the wrong state.
-    // [spec:frosh:req:partials.swap-modes-and-head+2]
+    // [spec:frosh:req:partials.swap-modes-and-head+3]
     fn lazy_wasm_start(&self) -> Option<String> {
         let wasm_js = encode_js_string(self.wasm_js.as_deref()?);
         let init_arg = self.wasm_init_arg();
@@ -525,7 +525,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:partials.swap-modes-and-head+2/test]
+    // [spec:frosh:req:partials.swap-modes-and-head+3/test]
     #[test]
     fn swaps_hydrate_only_after_the_document() -> Result<(), String> {
         struct Report {

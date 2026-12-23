@@ -7,7 +7,9 @@ use frosh::poem::http::{HeaderValue, StatusCode};
 use frosh::prelude::*;
 use futures_util::{SinkExt, StreamExt};
 
-use crate::islands::{Counter, OuterCard, SignalDisplay, SignalTrigger, SlotShell, TableRows};
+use crate::islands::{
+    Counter, OuterCard, RecordId, SignalDisplay, SignalTrigger, SlotShell, TableRows,
+};
 
 #[derive(Clone, Default)]
 pub struct AppState {
@@ -220,6 +222,7 @@ pub fn build_kitchen_sink_app(
                 Partial { name: "swap",
                     p { id: "swap-page", "page {page}" }
                     Counter { initial: page * 100, frosh_key: "page-{page}" }
+                    RecordId { id: 9_007_199_254_740_993u64 }
                     Counter { initial: 5, frosh_key: "kept".to_owned() }
                     SlotShell {
                         heading: "Kept".to_owned(),
@@ -355,6 +358,9 @@ mod tests {
                 return Err(format!(
                     "only the third page goes untitled: {first} {third}"
                 ));
+            }
+            if !second.contains(r#""props":{"id":9007199254740993}"#) {
+                return Err(format!("the id must be beyond 2^53: {second}"));
             }
             if first.contains("SignalTrigger") || !second.contains("SignalTrigger") {
                 return Err("the panel key must change its component".to_owned());

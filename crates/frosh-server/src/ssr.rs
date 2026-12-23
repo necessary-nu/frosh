@@ -190,7 +190,7 @@ pub(crate) struct ComposedPage {
 
 /// The `<title>` a page without its own would show. Injecting the page's
 /// `<Head>` replaces it, so nothing in the finished document still tells.
-// [spec:frosh:req:partials.swap-modes-and-head+2]
+// [spec:frosh:req:partials.swap-modes-and-head+3]
 fn find_shell_title(document: &str) -> Option<String> {
     let head = document
         .find("<head")
@@ -570,7 +570,7 @@ mod tests {
         assert!(html.contains("<body><article>Post Body</article></body>"));
     }
 
-    // [spec:frosh:req:partials.swap-modes-and-head+2/test]
+    // [spec:frosh:req:partials.swap-modes-and-head+3/test]
     #[tokio::test]
     async fn boot_names_the_title_a_page_replaced() -> Result<(), String> {
         struct Report {

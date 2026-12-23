@@ -301,7 +301,7 @@ try {
   // 9. A swap keeps keyed islands, their slots included, and replaces the rest
   await cdp.send("Page.navigate", { url: `${BASE_URL}/swap?page=1` });
   await cdp.waitFor(
-    `document.querySelectorAll('[data-frosh-hydrated="1"]').length === 5 && window.__liveProbes === 1`,
+    `document.querySelectorAll('[data-frosh-hydrated="1"]').length === 6 && window.__liveProbes === 1`,
     "swap page hydration",
   );
   const kept = '[data-frosh-key="kept"] button';
@@ -319,6 +319,8 @@ try {
   assert.equal(await buttonText('[data-frosh-key="panel"] button'), "Bump (20)", "a key belongs to a component");
   assert.equal(await cdp.eval(`document.querySelector('[data-frosh-key="kept-probe"]').textContent`), "probe 1");
   assert.equal(await cdp.eval(`window.__liveProbes`), 1);
+  await click('[data-frosh-island="RecordId"] button');
+  await waitForText('[data-frosh-island="RecordId"] button', "Record 9007199254740993", "an id beyond 2^53");
 
   // 10. A navigation replaces the page's head elements and restores the shell's title
   const headOf = () =>
@@ -349,7 +351,7 @@ try {
   heldRequests = null;
   await Promise.all(released.map(resume));
   await cdp.waitFor(
-    `document.querySelectorAll('[data-frosh-hydrated="1"]').length === 5`,
+    `document.querySelectorAll('[data-frosh-hydrated="1"]').length === 6`,
     "hydration of the page swapped in before WASM",
     15000,
   );

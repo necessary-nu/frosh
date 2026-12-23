@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-23T17:56:40.960356Z
+last_sync_at 2026-12-23T17:57:12.334677Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -682,7 +682,7 @@ impl_evidence (
     ), covered_claims (
         {impl_name main, rule frosh:req:runtime-net.opentelemetry}
     ), rule_versions_seen (
-        {id frosh:req:runtime-net.opentelemetry, version 0}
+        {id frosh:req:runtime-net.opentelemetry, version 1}
     )}
     {id runtime-net.upgrade-routing, covered_rules (
         frosh:req:runtime-net.upgrade-routing

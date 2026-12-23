@@ -135,6 +135,77 @@ export async function checkSignalsOfClosedSlots(cdp, base) {
   await waitForText(cdp, trigger, "Bump (3)", "a JS write in the reopened slot");
 }
 
+export async function checkKeptIslands(cdp, base) {
+  await open(cdp, `${base}/lab/kept/1`);
+  const cart = "[data-frosh-key=open-cart]";
+  const closed = "[data-frosh-key=closed-cart]";
+  const counters = `${cart} [data-frosh-slot-target] [data-frosh-island=Counter]`;
+  const slotted = () => cdp.eval(`${all(`${counters} button`)}.map((button) => button.textContent)`);
+  await waitForText(cdp, "[data-frosh-key=js]", "NOK, mounted as NOK", "a JS island beside kept ones");
+  await click(cdp, `${cart} .add`);
+  await click(cdp, `${cart} .pay`);
+  await click(cdp, `${counters}[data-frosh-key] button`);
+  await click(cdp, `${counters}:not([data-frosh-key]) button`);
+  await waitForText(cdp, `${closed} .pay`, "101 NOK", "a signal of the first page");
+  await cdp.waitFor(`${all(`${counters} button`)}[1].textContent === "Count: 1001"`, "a click in the slot");
+  await cdp.eval(`(() => {
+    window.__cart = document.querySelector("${cart}");
+    const note = window.__cart.querySelector("input");
+    note.value = "gift";
+    note.focus();
+    note.setSelectionRange(1, 3);
+  })()`);
+
+  await click(cdp, "#kept-2");
+  await waitForText(cdp, "#kept h1", "page 2", "navigation to a page with the same islands");
+  await waitForText(cdp, `${cart} .pay`, "200 SEK", "new props and signal of a kept island");
+  assert.equal(await textOf(cdp, `${cart} .add`), "2 items", "the state of a kept island");
+  assert.deepEqual(
+    await cdp.eval(`(() => {
+      const note = document.activeElement;
+      return [document.querySelector("${cart}") === window.__cart, note.value, note.selectionStart, note.selectionEnd];
+    })()`),
+    [true, "gift", 1, 3],
+    "the element, focus and text of a kept island",
+  );
+  await waitForText(cdp, `${cart} p`, "details 2", "the new content of an open slot");
+  await cdp.waitFor(`document.querySelectorAll("#kept [data-frosh-hydrated='1']").length === 7`, "islands of the new page");
+  assert.deepEqual(await slotted(), ["Count: 11", "Count: 2000"], "islands in a slot are kept by key");
+  await waitForText(cdp, "[data-frosh-key=js]", "SEK, mounted as NOK", "new props of a kept JS island");
+  await waitForText(cdp, `${cart} [data-frosh-key=js-in-slot]`, "slot 2, mounted as slot 1", "a kept JS island in a slot");
+  await click(cdp, `${counters}[data-frosh-key] button`);
+  await click(cdp, `${counters}:not([data-frosh-key]) button`);
+  await cdp.waitFor(`${all(`${counters} button`)}[1].textContent === "Count: 2001"`, "a new island in the slot");
+  assert.deepEqual(await slotted(), ["Count: 12", "Count: 2001"]);
+
+  await click(cdp, `${closed} .toggle`);
+  await waitForText(cdp, `${closed} p`, "details 2", "a slot that was closed during the navigation");
+  await click(cdp, "#kept > [data-frosh-island=SignalTrigger] button");
+  await waitForText(cdp, `${cart} .pay`, "201 SEK", "a kept island follows the new page's signal");
+  await click(cdp, `${cart} .pay`);
+  await waitForText(cdp, "#kept > [data-frosh-island=SignalTrigger] button", "Bump (202)", "and writes to it");
+  await waitForText(cdp, "[data-frosh-key=progress] button", "2% 0", "another kept island");
+
+  await click(cdp, "#kept-3");
+  await waitForText(cdp, `${cart} .pay`, "300 EUR", "props of the third page");
+  await waitForText(cdp, `${cart} p`, "details 3", "a slot of the third page");
+  await cdp.waitFor(`document.querySelector("[data-frosh-hydrated=failed]") !== null`, "an island that breaks");
+  const reported = cdp.errors.splice(0).filter((error) => error.includes("frosh:"));
+  assert.equal(reported.length, 2, reported.join("\n"));
+  assert.ok(reported.some((error) => /`Progress` .*keeps its old props: 101 is no percentage/.test(error)));
+  assert.ok(reported.some((error) => /`Fragile` failed to take its new props: .*level 3/s.test(error)));
+  await click(cdp, "[data-frosh-key=progress] button");
+  await waitForText(cdp, "[data-frosh-key=progress] button", "2% 1", "an island whose new props do not decode");
+  assert.equal(await textOf(cdp, "[data-frosh-key=fragile]"), "level 2");
+  await click(cdp, `${closed} .add`);
+  await waitForText(cdp, `${closed} .add`, "2 items", "an island beside one that broke");
+
+  await click(cdp, "#kept-1");
+  await waitForText(cdp, `${cart} .pay`, "100 NOK", "the first page again");
+  await waitForText(cdp, "[data-frosh-key=fragile]", "level 1", "a new island in place of the broken one");
+  await waitForText(cdp, "[data-frosh-key=progress] button", "1% 1", "props that decode again");
+}
+
 export async function checkFailingIslands(cdp, base) {
   await cdp.send("Page.navigate", { url: `${base}/lab/failures` });
   const gauge = "#sound [data-frosh-island=Gauge]";

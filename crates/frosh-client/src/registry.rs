@@ -1,5 +1,5 @@
 #[cfg(target_arch = "wasm32")]
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 #[cfg(target_arch = "wasm32")]
 use std::rc::Rc;
@@ -12,16 +12,22 @@ use frosh_core::island::FroshPageState;
 #[cfg(target_arch = "wasm32")]
 use frosh_core::island::IslandInstance;
 #[cfg(target_arch = "wasm32")]
-use frosh_core::slot::SlotHost;
+use frosh_core::slot::{SlotHost, read_slots_of};
 use serde_json::Value;
 
 #[cfg(target_arch = "wasm32")]
 use crate::client_head::DocumentHead;
 #[cfg(target_arch = "wasm32")]
+use crate::live_props::LiveProps;
+#[cfg(target_arch = "wasm32")]
 use crate::slot_reviver::{IslandSlots, IslandSource, retarget_slot_events};
 
 #[cfg(target_arch = "wasm32")]
 type IslandMounter = Box<dyn Fn(Value, web_sys::Element, &Rc<IslandSource>) -> Result<(), String>>;
+
+/// Gives a mounted island the props and slots of a later response.
+#[cfg(target_arch = "wasm32")]
+type IslandUpdater = Rc<dyn Fn(Value, &Rc<IslandSource>) -> Result<(), String>>;
 
 #[cfg(not(target_arch = "wasm32"))]
 type IslandMounter = Box<dyn Fn(Value) -> Result<String, String>>;
@@ -50,8 +56,13 @@ export function install_wasm_island_unmounter(fn_val) {
     }
 }
 
+export function mount_id_of(el) {
+    return el.__froshMountId;
+}
+
 export function attach_wasm_island_cleanup(el, mount_id) {
     if (!el) return;
+    el.__froshMountId = mount_id;
     el.__froshCleanup = () => {
         if (typeof window !== "undefined" && typeof window.__froshUnmountWasmIsland === "function") {
             window.__froshUnmountWasmIsland(mount_id);
@@ -79,12 +90,14 @@ export function report_panic(message) {
 export function abandon_island(el) {
     el.__froshCleanup = null;
     el.__froshAbandoned = true;
-    el.removeAttribute("data-frosh-hydrated");
+    // Not to be tried again when a later part of the page arrives.
+    el.setAttribute("data-frosh-hydrated", "failed");
 }
 "#)]
 extern "C" {
     fn sync_ssr_form_values(root: &web_sys::Element);
     fn install_wasm_island_unmounter(fn_val: &wasm_bindgen::JsValue);
+    fn mount_id_of(el: &web_sys::Element) -> Option<u32>;
     fn attach_wasm_island_cleanup(el: &web_sys::Element, mount_id: u32);
     fn install_task_resumer(fn_val: &wasm_bindgen::JsValue);
     fn report_error(message: &str);
@@ -92,11 +105,13 @@ extern "C" {
     fn abandon_island(el: &web_sys::Element);
 }
 
-/// An island whose first render is running. A panic in it cannot be caught, so
-/// what it leaves behind is cleaned up afterwards.
+/// An island that renders what a response sent for it. A panic in that cannot
+/// be caught, so what it leaves behind is cleaned up afterwards.
 #[cfg(target_arch = "wasm32")]
-struct Mounting {
-    label: String,
+#[derive(Clone)]
+struct Rendering {
+    /// The end of "frosh: ..." if it panics.
+    failure: String,
     element: web_sys::Element,
     mount_id: u32,
     abandoned: Rc<Cell<bool>>,
@@ -104,30 +119,29 @@ struct Mounting {
 
 #[cfg(target_arch = "wasm32")]
 thread_local! {
-    static MOUNTING: std::cell::RefCell<Option<Mounting>> = const { std::cell::RefCell::new(None) };
+    static RENDERING: RefCell<Option<Rendering>> = const { RefCell::new(None) };
+    /// Those that panicked and are still to be cleaned up.
+    static PANICKED: RefCell<Vec<Rendering>> = const { RefCell::new(Vec::new()) };
+    static UPDATERS: RefCell<HashMap<u32, IslandUpdater>> = RefCell::new(HashMap::new());
 }
 
-/// Launches an island. All island work runs from one queue, in order, so the
-/// tasks before and after the launch enclose the island's first render.
+/// Queues an island's render with `queue`. All island work runs from one queue,
+/// in order, so the tasks before and after enclose the render.
 #[cfg(target_arch = "wasm32")]
-fn launch_island(
-    mounting: Mounting,
-    vdom: VirtualDom,
-    config: dioxus_web::Config,
-) -> dioxus_web::WebMountHandle {
-    let _ = mounting
+fn queue_render<R>(rendering: Rendering, queue: impl FnOnce() -> R) -> R {
+    let _ = rendering
         .element
         .set_attribute("data-frosh-hydrated", "pending");
     wasm_bindgen_futures::spawn_local(async move {
-        MOUNTING.with(|cell| cell.replace(Some(mounting)));
+        RENDERING.with(|cell| cell.replace(Some(rendering)));
     });
-    let mount_handle = dioxus_web::launch::launch_virtual_dom_mounted(vdom, config);
+    let queued = queue();
     wasm_bindgen_futures::spawn_local(async {
-        if let Some(mounted) = MOUNTING.with(|cell| cell.take()) {
-            let _ = mounted.element.set_attribute("data-frosh-hydrated", "1");
+        if let Some(rendered) = RENDERING.with(|cell| cell.take()) {
+            let _ = rendered.element.set_attribute("data-frosh-hydrated", "1");
         }
     });
-    mount_handle
+    queued
 }
 
 // [spec:frosh:req:islands.hydration-isolation]
@@ -135,10 +149,15 @@ fn launch_island(
 fn report_panics() {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        let label = MOUNTING.with(|cell| Some(cell.try_borrow().ok()?.as_ref()?.label.clone()));
-        report_panic(&match label {
-            Some(label) => format!("frosh: {label} failed to hydrate: {info}"),
+        let rendering = RENDERING.with(|cell| cell.try_borrow_mut().ok()?.take());
+        report_panic(&match &rendering {
+            Some(Rendering { failure, .. }) => format!("frosh: {failure}: {info}"),
             None => format!("frosh: {info}"),
+        });
+        PANICKED.with(|cell| {
+            if let Ok(mut panicked) = cell.try_borrow_mut() {
+                panicked.extend(rendering);
+            }
         });
         previous(info);
     }));
@@ -146,10 +165,10 @@ fn report_panics() {
 
 #[cfg(target_arch = "wasm32")]
 fn resume_after_panic() {
-    if let Some(mounting) = MOUNTING.with(|cell| cell.take()) {
-        mounting.abandoned.set(true);
-        unmount_island_by_id(mounting.mount_id);
-        abandon_island(&mounting.element);
+    for rendering in PANICKED.take() {
+        rendering.abandoned.set(true);
+        unmount_island_by_id(rendering.mount_id);
+        abandon_island(&rendering.element);
     }
     wasm_bindgen_futures::spawn_local(async {});
 }
@@ -199,20 +218,25 @@ impl IslandRegistry {
         C: ComponentFunction<P, M> + Copy + 'static,
     {
         let name: String = name.into();
-        let label = format!("island `{name}`");
+        let failure = format!("island `{name}` failed to hydrate");
+        let update_failure = format!("island `{name}` failed to take its new props");
+        let decode = Rc::new(move |mut wire: Value, source: &Rc<IslandSource>| {
+            frosh_core::signal_ref::from_wire(&mut wire);
+            let source = Rc::clone(source);
+            read_slots_of(source, || decode(wire)).map_err(|e| e.to_string())
+        });
         self.mounters.insert(
             name,
-            Box::new(move |mut props_json, root_el, source| {
-                frosh_core::signal_ref::from_wire(&mut props_json);
-                let props = decode(props_json).map_err(|e| e.to_string())?;
+            Box::new(move |wire, root_el, source| {
+                let props = decode(wire.clone(), source)?;
                 sync_ssr_form_values(&root_el);
                 retarget_slot_events(&root_el);
-                let mut vdom = VirtualDom::new_with_props(component, props);
+                let (live_props, mut vdom) = LiveProps::mount(component, props);
                 let lifecycle = frosh_core::IslandLifecycle::hydrate(&mut vdom);
-                let slots = Rc::new(IslandSlots::new(Rc::clone(source)));
+                let slots = Rc::new(IslandSlots::new(source));
                 let unmounted = Rc::clone(&slots);
                 lifecycle.on_unmount(move || unmounted.release_signals());
-                vdom.insert_any_root_context(Box::new(slots as Rc<dyn SlotHost>));
+                vdom.insert_any_root_context(Box::new(Rc::clone(&slots) as Rc<dyn SlotHost>));
                 let head: Rc<dyn HeadHost> = Rc::new(DocumentHead);
                 vdom.insert_any_root_context(Box::new(head));
                 let cfg = dioxus_web::Config::new()
@@ -220,14 +244,17 @@ impl IslandRegistry {
                     .hydrate(true);
                 let abandoned = Rc::new(Cell::new(false));
                 let mount_id = store_island_lifecycle(lifecycle.clone());
-                let mounting = Mounting {
-                    label: label.clone(),
+                let rendering = Rendering {
+                    failure: failure.clone(),
                     element: root_el.clone(),
                     mount_id,
                     abandoned: Rc::clone(&abandoned),
                 };
-                let mount_handle = launch_island(mounting, vdom, cfg);
+                let mount_handle = queue_render(rendering.clone(), || {
+                    dioxus_web::launch::launch_virtual_dom_mounted(vdom, cfg)
+                });
                 lifecycle.on_unmount(move || {
+                    UPDATERS.with(|cell| cell.borrow_mut().remove(&mount_id));
                     if abandoned.get() {
                         // Its task panicked, and waking it would panic again.
                         std::mem::forget(mount_handle);
@@ -236,6 +263,25 @@ impl IslandRegistry {
                     }
                 });
                 attach_wasm_island_cleanup(&root_el, mount_id);
+
+                let decode = Rc::clone(&decode);
+                let update = Rendering {
+                    failure: update_failure.clone(),
+                    ..rendering
+                };
+                let shown = RefCell::new(wire);
+                let updater: IslandUpdater = Rc::new(move |wire, source| {
+                    let props = decode(wire.clone(), source)?;
+                    let before = slots.move_to(source);
+                    lifecycle.let_go_of(before.state().signals.keys());
+                    let has_changed = *shown.borrow() != wire || names_slots(&wire);
+                    shown.replace(wire);
+                    if has_changed {
+                        queue_render(update.clone(), || live_props.set(props));
+                    }
+                    Ok(())
+                });
+                UPDATERS.with(|cell| cell.borrow_mut().insert(mount_id, updater));
                 Ok(())
             }),
         );
@@ -321,9 +367,10 @@ impl IslandRegistry {
         Ok(self.mount_islands(root, &source))
     }
 
-    /// Mounts the islands of `source` under `root`. One that fails is reported
-    /// and left as the server rendered it.
+    /// Mounts the islands of `source` under `root`, and gives those that a swap
+    /// kept their new props. One that fails is reported and left as it is.
     // [spec:frosh:req:islands.hydration-isolation]
+    // [spec:frosh:req:partials.kept-island-props]
     #[cfg(target_arch = "wasm32")]
     fn mount_islands(&self, root: &web_sys::Node, source: &Rc<IslandSource>) -> usize {
         use wasm_bindgen::JsCast;
@@ -362,7 +409,12 @@ impl IslandRegistry {
 
         let mut count = 0usize;
         for el in candidates {
-            if el.has_attribute("data-frosh-hydrated") {
+            let mark = el.get_attribute("data-frosh-hydrated");
+            let is_kept = mark.as_deref() == Some("kept");
+            if is_kept {
+                // A later response must not take the id for one of its own.
+                let _ = el.set_attribute("data-frosh-hydrated", "1");
+            } else if mark.is_some() {
                 continue;
             }
             let Some(name) = el.get_attribute("data-frosh-island") else {
@@ -379,6 +431,16 @@ impl IslandRegistry {
             let Some(instance) = by_id.get(&id).filter(|instance| instance.name == name) else {
                 continue;
             };
+            if is_kept {
+                let updater = mount_id_of(&el)
+                    .and_then(|id| UPDATERS.with(|cell| cell.borrow().get(&id).cloned()));
+                if let Some(Err(err)) = updater.map(|give| give(instance.props.clone(), source)) {
+                    report_error(&format!(
+                        "frosh: island `{name}` ({id}) keeps its old props: {err}"
+                    ));
+                }
+                continue;
+            }
             let mounted = match self.mounters.get(&name) {
                 Some(mounter) => mounter(instance.props.clone(), el.clone(), source),
                 None => Err("it is not registered".to_owned()),
@@ -450,7 +512,7 @@ pub fn hydrate_root_with_json(root: &web_sys::Node, state_json: &str) -> Result<
 
 /// Mounts the islands in a slot's content that an open island just put on the
 /// page.
-// [spec:frosh:req:islands.slot-reviver+1]
+// [spec:frosh:req:islands.slot-reviver+2]
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn hydrate_slot(target: &web_sys::Element, source: &Rc<IslandSource>) {
     frosh_core::seed_signals_from_state(&source.state());
@@ -459,6 +521,18 @@ pub(crate) fn hydrate_slot(target: &web_sys::Element, source: &Rc<IslandSource>)
             reg.mount_islands(target, source);
         }
     });
+}
+
+/// Slots differ in every response, also where they have the same id.
+#[cfg(target_arch = "wasm32")]
+fn names_slots(wire: &Value) -> bool {
+    match wire {
+        Value::Array(items) => items.iter().any(names_slots),
+        Value::Object(fields) => {
+            fields.contains_key("$frosh_slot") || fields.values().any(names_slots)
+        }
+        _ => false,
+    }
 }
 
 pub fn parse_frosh_state(json: &str) -> Result<FroshPageState, serde_json::Error> {
@@ -1036,6 +1110,63 @@ mod wasm_tests {
                 return Err(format!(
                     "one sound island each, got {on_page} on the page, {in_partial} in a partial, {in_slot} in a slot"
                 ));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:partials.kept-island-props/test]
+    #[test]
+    fn kept_islands_render_again_for_other_props() -> Result<(), String> {
+        struct Report {
+            marks: Vec<(&'static str, Option<String>)>,
+        }
+
+        fn produce() -> Report {
+            let mut reg = IslandRegistry::default();
+            let decode = |props| match props {
+                serde_json::Value::Object(_) => Ok(DummyProps),
+                _ => Err(serde_json::Error::io(std::io::Error::other("no object"))),
+            };
+            reg.register("Dummy", decode, dummy_island);
+            install_global_registry(reg);
+            let document = web_sys::window().unwrap().document().unwrap();
+            let region = document.create_element("div").unwrap();
+            region.set_inner_html("<i data-frosh-island=\"Dummy\" data-frosh-id=\"0\"></i>");
+            let island = region.first_element_child().unwrap();
+            let hydrate = |props| {
+                let state = json!({ "islands": [{ "id": 0, "name": "Dummy", "props": props }] });
+                hydrate_root_with_json(&region, &state.to_string()).unwrap();
+                island.get_attribute("data-frosh-hydrated")
+            };
+            hydrate(json!({ "level": 1 }));
+            let responses = [
+                ("same", json!({ "level": 1 })),
+                ("other", json!({ "level": 2 })),
+                ("undecodable", json!(3)),
+                ("still the last", json!({ "level": 2 })),
+                ("slot", json!({ "body": { "$frosh_slot": 0 } })),
+                ("same slot id", json!({ "body": { "$frosh_slot": 0 } })),
+            ];
+            let marks = responses.map(|(name, props)| {
+                island.set_attribute("data-frosh-hydrated", "kept").unwrap();
+                (name, hydrate(props))
+            });
+            Report {
+                marks: marks.to_vec(),
+            }
+        }
+
+        fn assert_report(Report { marks }: Report) -> Result<(), String> {
+            let rendering: Vec<_> = marks
+                .iter()
+                .filter(|(_, mark)| mark.as_deref() == Some("pending"))
+                .map(|(name, _)| *name)
+                .collect();
+            if rendering != ["other", "slot", "same slot id"] {
+                return Err(format!("unexpected renders: {marks:?}"));
             }
             Ok(())
         }

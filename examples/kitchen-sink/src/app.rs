@@ -44,7 +44,7 @@ fn user_html(page: i32) -> String {
     let ids = "parseFragment bootIslands importer env jsManifest __froshWasm __froshLoadWasm \
                __froshHydrateRoot __froshHydrateJsRoot __froshSignals __froshSignalValues \
                __froshHeldSignals __froshWasmWriteSignal __froshWasmReplaceSignals \
-               __froshUnmountWasmIsland __froshJsManifest __froshShellTitle"
+               __froshUnmountWasmIsland __froshJsManifest __froshReplaceNodes __froshShellHead"
         .split_whitespace()
         .map(|id| format!("<a id=\"{id}\" href=\"mailto:<img class=forged src=x>\">{id}</a>"))
         .collect::<String>();
@@ -410,7 +410,7 @@ pub fn build_kitchen_sink_app(
                     SlotShell {
                         heading: "Kept".to_owned(),
                         frosh_key: "kept-shell".to_owned(),
-                        body: Slot::from_element(rsx! { Counter { initial: 11 } }),
+                        body: Slot::from_element(rsx! { Counter { initial: 11, frosh_key: "kept-nested" } }),
                     }
                     JsIsland { module: "/probe-island.js", island_key: "kept-probe".to_owned() }
                     if page == 1 {
@@ -747,7 +747,7 @@ mod tests {
                 third,
             }: Report,
         ) -> Result<(), String> {
-            for key in ["kept", "kept-shell", "kept-probe", "panel"] {
+            for key in ["kept", "kept-shell", "kept-nested", "kept-probe", "panel"] {
                 let attr = format!("data-frosh-key=\"{key}\"");
                 if !first.contains(&attr) || !second.contains(&attr) {
                     return Err(format!("both pages need {key}: {first} {second}"));

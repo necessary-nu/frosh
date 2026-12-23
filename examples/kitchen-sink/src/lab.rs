@@ -6,6 +6,7 @@ use frosh::serde_json::json;
 use crate::app::AppState;
 use crate::islands::failures::{BrowserOnly, Gauge, HostsWidget};
 use crate::islands::head::{PanelTitle, ThemeSheet, UnreadTitle};
+use crate::islands::kept::{CartPanel, Fragile, Percent, Progress};
 use crate::islands::slots::{Disclosure, SearchBox, SelectableCard, Tabs, ThemeToggle};
 use crate::islands::{Counter, SignalDisplay, SignalTrigger, SlotShell};
 
@@ -21,6 +22,10 @@ pub fn add_lab_routes(app: App<AppState>) -> App<AppState> {
             "/lab/failures",
             |ctx| async move { ctx.render(failures_page()) },
         )
+        .get("/lab/kept/:page", |ctx| async move {
+            let page = ctx.param("page").and_then(|page| page.parse().ok());
+            ctx.render(kept_page(page.unwrap_or(1).clamp(1, 3)))
+        })
         .get("/lab/head", |ctx| async move { ctx.render(head_page()) })
         .get("/lab/theme", |ctx| async move {
             ctx.render(rsx! {
@@ -111,6 +116,61 @@ fn head_navigation_page(name: &str) -> Element {
             h1 { "{name}" }
             if name == "one" || name == "also" { UnreadTitle { name } }
             if name == "one" { ThemeSheet {} }
+        }
+    }
+}
+
+fn kept_page(page: u8) -> Element {
+    let (currency, done) = match page {
+        1 => ("NOK", 1),
+        2 => ("SEK", 2),
+        _ => ("EUR", 101),
+    };
+    let number = i32::from(page);
+    let total = IslandSignal::new(number * 100);
+    let body = || {
+        Slot::from_element(rsx! {
+            p { "details {page}" }
+            Counter { initial: number * 10, frosh_key: "in-slot" }
+            Counter { initial: number * 1000 }
+            JsIsland {
+                module: "/lab/kept.js",
+                island_key: "js-in-slot".to_owned(),
+                props: json!({ "label": format!("slot {page}") }),
+            }
+        })
+    };
+    rsx! {
+        nav { "f-client-nav": "true",
+            for page in 1..=3 {
+                a { id: "kept-{page}", href: "/lab/kept/{page}", "{page}" }
+            }
+        }
+        section { id: "kept",
+            Partial { name: "kept",
+                h1 { "page {page}" }
+                if page == 2 {
+                    p { "Something above the islands" }
+                }
+                for (key, is_open) in [("open-cart", true), ("closed-cart", false)] {
+                    CartPanel {
+                        currency,
+                        start: number,
+                        is_open,
+                        total: total.clone(),
+                        body: body(),
+                        frosh_key: key,
+                    }
+                }
+                SignalTrigger { shared: total }
+                JsIsland {
+                    module: "/lab/kept.js",
+                    island_key: "js".to_owned(),
+                    props: json!({ "label": currency }),
+                }
+                Progress { done: Percent(done), frosh_key: "progress" }
+                Fragile { level: number, frosh_key: "fragile" }
+            }
         }
     }
 }
@@ -302,6 +362,41 @@ mod tests {
             // template of the slot around it. A closed one is only in its own.
             if nested_texts != [3, 3, 1, 1] {
                 return Err(format!("nested slots appear {nested_texts:?} times"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    // [spec:frosh:req:partials.kept-island-props/test]
+    #[tokio::test]
+    async fn kept_pages_share_keys_but_not_props() -> Result<(), String> {
+        struct Report {
+            pages: [String; 2],
+        }
+
+        async fn produce() -> Report {
+            let client = build_kitchen_sink_app(Path::new("static"), None, None).test_client();
+            let mut pages = [String::new(), String::new()];
+            for (html, url) in pages.iter_mut().zip(["/lab/kept/1", "/lab/kept/2"]) {
+                let request = client.get(url).header("Frosh-Partial", "true");
+                let body = request.send().await.0.into_body();
+                *html = body.into_string().await.unwrap();
+            }
+            Report { pages }
+        }
+
+        fn assert_report(Report { pages }: Report) -> Result<(), String> {
+            let keys = ["open-cart", "closed-cart", "in-slot", "js", "fragile"];
+            for (html, currency) in pages.iter().zip(["NOK", "SEK"]) {
+                let is_missing = |key: &str| !html.contains(&format!("data-frosh-key=\"{key}\""));
+                if let Some(key) = keys.into_iter().find(|key| is_missing(key)) {
+                    return Err(format!("{key} is not on both pages: {html}"));
+                }
+                if !html.contains(&format!(r#""currency":"{currency}""#)) {
+                    return Err(format!("the carts should get {currency}: {html}"));
+                }
             }
             Ok(())
         }

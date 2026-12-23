@@ -10,7 +10,7 @@ Place modules in `js_islands/` at the root of your project (`.js`, `.mjs`, `.ts`
 
 Frosh automatically detects how to mount each module in `js_islands/`:
 
-1. **Vanilla JS / Web Components:** Export `mount(el, props, ctx)` (optionally returning a cleanup function) or a default function `(el, props, ctx) => cleanup?`.
+1. **Vanilla JS / Web Components:** Export `mount(el, props, ctx)` or a default function with the same parameters. It can return a cleanup function, or an object with [`update` and `unmount`](#new-props-after-a-navigation).
 2. **Preact:** Modules using `preact` / `/** @jsxImportSource preact */` or exporting a default Preact component are automatically wrapped in a Preact hydrate/render shim.
 3. **React:** Modules using `react` / `react-dom` are automatically wrapped in a React hydrate/render shim.
 
@@ -36,6 +36,29 @@ export default function KeyboardPicker({ layout }: { layout: string }) {
   return <button onClick={() => setActive("alt")}>Layout: {active}</button>;
 }
 ```
+
+### New Props After a Navigation
+
+An island with an `island_key` stays on the page when a [`<Partial>` swap](partials.md#keyed-island-state-preservation) brings the same island again. Return an object with both `update` and `unmount` to take the props of the new page:
+
+```ts
+export function mount(el: HTMLElement, props: { values: number[] }) {
+  const show = ({ values }: { values: number[] }) => {
+    el.textContent = `Chart with ${values.length} points`;
+  };
+  show(props);
+  return {
+    update: show,
+    unmount: () => {
+      el.textContent = "";
+    },
+  };
+}
+```
+
+Frosh calls `update` with all the props, and only if they differ from the last ones. The props can hold other signals than before, so subscribe again to those you use. An island that returns a cleanup function, or nothing, keeps the props it was mounted with.
+
+Preact and React components need none of this: they render again with the new props and keep their state.
 
 ### Rendering `<JsIsland>` from Rust
 
@@ -71,7 +94,7 @@ pub async fn page(_ctx: Context<AppState>) -> Element {
 
 ### JS Islands Inside Rust Islands
 
-A Rust `#[island]` cannot render a `<JsIsland>` itself: the render panics with a message naming the module. Pass the JS island in a [`Slot`](islands.md#passing-server-rendered-children-slot--slotview) instead. It mounts when the Rust island shows the slot, and its cleanup function runs when the island hides it:
+A Rust `#[island]` cannot render a `<JsIsland>` itself: the render panics with a message naming the module. Pass the JS island in a [`Slot`](islands.md#passing-server-rendered-children-slot--slotview) instead. It mounts when the Rust island shows the slot, and unmounts when the island hides it:
 
 ```rust
 Card {

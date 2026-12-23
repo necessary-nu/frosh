@@ -146,15 +146,28 @@
 > replacing it, the earlier page's elements without a key MUST stay as well.
 > A response fetched through `f-partial` MUST only add and replace elements.
 
-> [spec:frosh:req:partials.island-reconciliation+1]
+> [spec:frosh:req:partials.island-reconciliation+2]
 > When a partial swap replaces a region containing a live island, Rust or
 > JavaScript, whose component and `data-frosh-key` match an island in the
 > incoming region, the client runtime MUST preserve the existing DOM node
-> and its mounted instance across the swap, together with the islands in
-> its slot. The same key on another component is no match, and one live
-> island MUST NOT stand in for two incoming ones. The runtime MUST cleanly
-> unmount islands removed by the swap, and MUST NOT leave a JavaScript
-> island mounted whose element a swap removed while it was loading.
+> and its mounted instance across the swap. The islands in a slot it shows
+> are matched in the same way when the slot's content is replaced. The same
+> key on another component is no match, and one live island MUST NOT stand
+> in for two incoming ones. The runtime MUST cleanly unmount islands removed
+> by the swap, and MUST NOT leave a JavaScript island mounted whose element
+> a swap removed while it was loading.
+
+> [spec:frosh:req:partials.kept-island-props]
+> An island that a swap preserves MUST take its props and slots from the
+> response, as a component does whose parent renders again: it keeps its
+> state, DOM nodes and focus. A slot it shows MUST show the new content, and
+> one it shows later MUST have it. A JavaScript island MUST get its new
+> props through the `update` function of the object its module returned, and
+> keeps the old ones if there is none. An island whose props are the same
+> MUST NOT be told of them again. An island whose new props do not decode
+> MUST keep the old ones, and one that fails while it takes them MUST NOT
+> keep others from working; the client MUST log either with the island's
+> name.
 
 > [spec:frosh:req:partials.signal-values]
 > After a client navigation, every signal in the response MUST take the

@@ -3,6 +3,7 @@ use frosh::serde_json::Value;
 
 pub mod failures;
 pub mod head;
+pub mod kept;
 pub mod slots;
 
 #[island]

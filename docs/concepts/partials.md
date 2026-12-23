@@ -141,11 +141,33 @@ Frosh automatically sets `Vary: Frosh-Partial` on rendered HTML responses so CDN
 
 When a `<Partial>` swap updates a region containing islands with a matching `frosh_key` (Rust `#[island]`) or `island_key` (`<JsIsland>`), Frosh preserves the existing hydrated island instance and its client state instead of remounting it from scratch. Newly inserted islands are hydrated automatically via `window.__froshHydrateRoot` / `hydrateJsIslands`, and removed islands are unmounted, which runs a JS island's cleanup function.
 
-An island matches when both its key and its component (for a JS island, its module and export) are the same. A preserved island keeps the props and slot content it was mounted with, whatever the new response holds. When new props should give a new island, make them part of the key:
+An island matches when both its key and its component (for a JS island, its module and export) are the same.
+
+### New Props for a Preserved Island
+
+A preserved island gets the props of the new page. It renders again with them, as a component does when its parent renders, and keeps its signals, its DOM nodes and the focus:
+
+```rust
+#[island]
+pub fn CartButton(currency: String, start: i32) -> Element {
+    let mut items = use_signal(|| start);
+    rsx! {
+        button { onclick: move |_| items += 1, "{items} items in {currency}" }
+    }
+}
+```
+
+If the next page sends another `currency`, the button shows it. If it sends another `start`, nothing changes, because `use_signal` reads its starting value only once. When new props should give a new island, make them part of the key:
 
 ```rust
 UserCard { user: user.clone(), frosh_key: format!("user-{}", user.id) }
 ```
+
+A slot also gets the content of the new page. If it is open, its content is replaced like a region, so islands in it need a key of their own to keep their state. If it is closed, it opens with the new content.
+
+A JS island gets new props if its module can take them. Preact and React components do. A module with its own `mount` function has to [return an `update` function](js-islands.md#new-props-after-a-navigation), and otherwise keeps the props it was mounted with.
+
+If the new props do not decode in the browser, the island keeps its old ones. If it panics while it renders with them, it stops working and the rest of the page carries on. Frosh logs an error naming the island in both cases.
 
 ## Signals After Navigation
 

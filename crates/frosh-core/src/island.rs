@@ -259,7 +259,7 @@ mod ssr_support {
 
     /// Adds a slot to the running render the first time the slot is used in
     /// it. `key` identifies the slot, not its content.
-    // [spec:frosh:req:islands.slot-reviver+1]
+    // [spec:frosh:req:islands.slot-reviver+2]
     pub fn register_slot(key: u64, content: &CollectedRender) -> Option<usize> {
         COLLECTOR.with(|cell| {
             let mut borrow = cell.borrow_mut();
@@ -776,7 +776,7 @@ mod ssr_support {
         html
     }
 
-    // [spec:frosh:req:islands.slot-reviver+1]
+    // [spec:frosh:req:islands.slot-reviver+2]
     pub fn append_slot_templates(html: String, slots: &[SlotTemplate]) -> String {
         use std::fmt::Write;
         if slots.is_empty() {

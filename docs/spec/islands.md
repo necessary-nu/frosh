@@ -92,7 +92,7 @@
 > `Slot` is an island prop type carrying server-rendered RSX children
 > whose Rust component code is excluded from the `wasm32` client bundle.
 
-> [spec:frosh:req:islands.slot-reviver+1]
+> [spec:frosh:req:islands.slot-reviver+2]
 > On the server, `Slot` props MUST render their child `Element` tree
 > inline within the island HTML and emit a `<template data-frosh-slot="<id>">`
 > snapshot while recursively discovering nested islands and slots inside
@@ -100,8 +100,8 @@
 > the island MUST leave the server-rendered slot DOM nodes in place and
 > hydrate any nested `<frosh-island>` elements contained within them. An
 > island that shows a slot later, or shows it again, MUST get the content
-> its own page sent for that slot, with the islands in it hydrated. Hiding
-> a slot MUST unmount the islands in it.
+> that came in the same response as its props, with the islands in it
+> hydrated. Hiding a slot MUST unmount the islands in it.
 
 > [spec:frosh:req:islands.slot-events]
 > An event inside a slot MUST run the handlers of the islands around the

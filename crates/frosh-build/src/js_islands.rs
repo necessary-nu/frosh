@@ -158,6 +158,7 @@ pub fn format_js_island_rerun_directives(
 /// `import` is how the shim's bundler finds the island's source file.
 // [spec:frosh:req:islands.js-bundle]
 // [spec:frosh:req:islands.js-fallback]
+// [spec:frosh:req:partials.kept-island-props]
 pub fn generate_js_island_entry_shim(
     island: &DiscoveredJsIsland,
     adapter_override: JsFrameworkAdapter,
@@ -186,7 +187,10 @@ pub fn generate_js_island_entry_shim(
                  el.replaceChildren();\n\
                  render(vnode, el);\n\
                }}\n\
-               return () => render(null, el);\n\
+               return {{\n\
+                 update: (next) => render(h(Comp, next || {{}}), el),\n\
+                 unmount: () => render(null, el),\n\
+               }};\n\
              }}\n"
         )),
         JsFrameworkAdapter::React => Some(format!(
@@ -203,7 +207,10 @@ pub fn generate_js_island_entry_shim(
                const element = React.createElement(Comp, props || {{}});\n\
                const root = ctx && ctx.hasSsr ? hydrateRoot(el, element) : createRoot(el);\n\
                if (!(ctx && ctx.hasSsr)) root.render(element);\n\
-               return () => root.unmount();\n\
+               return {{\n\
+                 update: (next) => root.render(React.createElement(Comp, next || {{}})),\n\
+                 unmount: () => root.unmount(),\n\
+               }};\n\
              }}\n"
         )),
     }
@@ -351,6 +358,101 @@ mod tests {
             let expected = "Picker; from the server, hydrated Picker";
             if outcome.trim() != expected {
                 return Err(format!("expected {expected:?}, got {outcome:?}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:partials.kept-island-props/test]
+    #[test]
+    fn component_shims_take_new_props_and_unmount() -> Result<(), String> {
+        struct Report {
+            outcomes: [String; 2],
+        }
+
+        fn produce() -> Report {
+            let dir =
+                std::env::temp_dir().join(format!("frosh_js_new_props_{}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            for (file, source) in [
+                (
+                    "node_modules/preact/index.mjs",
+                    "export const h = (component, props) => component(props);\n\
+                     export const render = (node, el) => el.log.push(`render ${node}`);\n\
+                     export const hydrate = (node, el) => el.log.push(`hydrate ${node}`);\n",
+                ),
+                (
+                    "node_modules/preact/package.json",
+                    r#"{ "exports": "./index.mjs" }"#,
+                ),
+                (
+                    "node_modules/react/index.mjs",
+                    "export default { createElement: (component, props) => component(props) };\n",
+                ),
+                (
+                    "node_modules/react/package.json",
+                    r#"{ "exports": "./index.mjs" }"#,
+                ),
+                (
+                    "node_modules/react-dom/client.mjs",
+                    "export const createRoot = (el) => ({\n\
+                       render: (node) => el.log.push(`render ${node}`),\n\
+                       unmount: () => el.log.push('render null'),\n\
+                     });\n\
+                     export const hydrateRoot = (el, node) => {\n\
+                       el.log.push(`hydrate ${node}`);\n\
+                       return createRoot(el);\n\
+                     };\n",
+                ),
+                (
+                    "node_modules/react-dom/package.json",
+                    r#"{ "exports": { "./client": "./client.mjs" } }"#,
+                ),
+                (
+                    "js_islands/Price.mjs",
+                    "export default ({ currency }) => currency;\n",
+                ),
+                (
+                    "main.mjs",
+                    "const { mount } = await import(process.argv[2]);\n\
+                     const el = { log: [] };\n\
+                     const mounted = mount(el, { currency: 'NOK' }, { hasSsr: true });\n\
+                     mounted.update({ currency: 'SEK' });\n\
+                     mounted.unmount();\n\
+                     console.log(el.log.join(', '));\n",
+                ),
+            ] {
+                let path = dir.join(file);
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, source).unwrap();
+            }
+            let islands = discover_js_islands(&dir).unwrap();
+            let adapters = [
+                (JsFrameworkAdapter::Preact, "./preact.mjs"),
+                (JsFrameworkAdapter::React, "./react.mjs"),
+            ];
+            let outcomes = adapters.map(|(adapter, file)| {
+                let import = "./js_islands/Price.mjs";
+                let shim = generate_js_island_entry_shim(&islands[0], adapter, import).unwrap();
+                fs::write(dir.join(file), shim).unwrap();
+                let output = std::process::Command::new("node")
+                    .args(["main.mjs", file])
+                    .current_dir(&dir)
+                    .output()
+                    .unwrap();
+                String::from_utf8([output.stdout, output.stderr].concat()).unwrap()
+            });
+            let _ = fs::remove_dir_all(&dir);
+            Report { outcomes }
+        }
+
+        fn assert_report(Report { outcomes }: Report) -> Result<(), String> {
+            for outcome in outcomes {
+                if outcome.trim() != "hydrate NOK, render SEK, render null" {
+                    return Err(format!("the component should render again: {outcome:?}"));
+                }
             }
             Ok(())
         }

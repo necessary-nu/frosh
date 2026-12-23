@@ -3094,12 +3094,23 @@ children (
                 id partials.kept-island-props
                 title "Give kept islands the new page's props"
                 kind @feat
+                implements {
+                    main ([spec:frosh:req:partials.kept-island-props])
+                    runtime ([spec:frosh:req:partials.kept-island-props])
+                }
                 log (
                     {
                         at 2026-12-23T18:09:52.441086Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Medium severity. A keyed island that survives a navigation keeps its state and also its old props and slot content, so a kept Cart does not notice that the server now sends another currency. documented as it is in docs/concepts/partials.md. Proposed, and put to the user on 2026-12-23 without an objection so far: keep the state and pass the new props in, as a parent re-rendering a component would; a prop used only to initialise a signal changes nothing. Covers Rust islands, JS islands (a second call with the new props, or an update hook) and slot content."
+                    }
+
+                    {
+                        at 2026-12-23T20:09:50.728833Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan worktree)"
                     }
                 )
             }

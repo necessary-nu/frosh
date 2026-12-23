@@ -79,7 +79,7 @@ The wrapper must be the lowercase name of an element that holds markup, or of a 
 
 ### Keyed Preservation (`frosh_key`)
 
-Every `#[island]` automatically accepts an optional `frosh_key: String` prop. When used inside a `<Partial>`, islands with matching keys keep their client state across partial swaps:
+Every `#[island]` automatically accepts an optional `frosh_key: String` prop. When used inside a `<Partial>`, islands with matching keys keep their client state across partial swaps, and [take the props of the new page](partials.md#new-props-for-a-preserved-island):
 
 ```rust
 Counter { initial: 3, frosh_key: "hero-counter".to_owned() }

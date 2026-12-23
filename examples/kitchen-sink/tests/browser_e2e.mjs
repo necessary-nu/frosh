@@ -375,7 +375,7 @@ try {
   await click('#late [data-frosh-island="SignalTrigger"] button');
   await waitForText('[data-frosh-island="SignalTrigger"] button', "Bump (3)", "late island updates the shell's");
 
-  // 9. A swap keeps keyed islands, their slots included, and replaces the rest
+  // 9. A swap keeps keyed islands, those in their slots too, and replaces the rest
   await cdp.send("Page.navigate", { url: `${BASE_URL}/swap?page=1` });
   await cdp.waitFor(
     `document.querySelectorAll('[data-frosh-hydrated="1"]').length === 6 && window.__liveProbes === 1`,

@@ -228,9 +228,10 @@ impl Drop for SignalHold {
 }
 
 pub(crate) fn hold_signal(id: &String, island: &IslandLifecycle) {
-    if is_in_hub(id) && island.starts_to_hold(id) {
-        let hold = SignalHold::new([id]);
-        island.on_unmount(move || drop(hold));
+    if is_in_hub(id) {
+        let mut held = island.held_signals.borrow_mut();
+        held.entry(id.clone())
+            .or_insert_with(|| SignalHold::new([id]));
     }
 }
 
@@ -584,6 +585,69 @@ mod tests {
             let tasks = serde_json::json!([{ "$frosh_signal": nested }]);
             if for_js[0] != serde_json::json!({ "tasks": tasks, nested: 30, "not_live": 7 }) {
                 return Err(format!("JS must get the live values: {for_js}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:islands.signal-lifetime+2/test]
+    #[test]
+    fn islands_let_go_of_former_signals() -> Result<(), String> {
+        struct Report {
+            before: Vec<Option<i32>>,
+            after: Vec<Option<i32>>,
+            unmounted: Vec<Option<i32>>,
+        }
+
+        fn produce() -> Report {
+            with_live_signals(run_page)
+        }
+
+        fn run_page() -> Report {
+            let signals = [1, 2, 3].map(IslandSignal::new);
+            let ids = signals.each_ref().map(|signal| signal.id().to_owned());
+            let island = IslandLifecycle::default();
+            for (id, value) in ids.iter().zip(1..) {
+                write_hub_signal(id, &value);
+                hold_signal(id, &island);
+            }
+            let binding = subscribe_hub_signal_with_id(&ids[1], 0.into(), |_| {});
+            let visit = || {
+                replace_signals_from_state(&FroshPageState::default());
+                signals
+                    .each_ref()
+                    .map(|signal| read_hub_signal(signal.id()))
+                    .to_vec()
+            };
+            let before = visit();
+            island.let_go_of(&ids[..2]);
+            let after = visit();
+            unsubscribe_hub_signal(&ids[1], binding);
+            island.teardown();
+            Report {
+                before,
+                after,
+                unmounted: visit(),
+            }
+        }
+
+        fn assert_report(
+            Report {
+                before,
+                after,
+                unmounted,
+            }: Report,
+        ) -> Result<(), String> {
+            if before != [Some(1), Some(2), Some(3)] {
+                return Err(format!("the island lost a signal: {before:?}"));
+            }
+            if after != [None, Some(2), Some(3)] {
+                return Err(format!("only the first has no use left: {after:?}"));
+            }
+            if unmounted != [None; 3] {
+                return Err(format!("the island is gone: {unmounted:?}"));
             }
             Ok(())
         }

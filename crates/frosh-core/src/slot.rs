@@ -1,5 +1,7 @@
 #[cfg(target_arch = "wasm32")]
-use std::cell::{Cell, RefCell};
+use std::any::Any;
+#[cfg(target_arch = "wasm32")]
+use std::cell::RefCell;
 #[cfg(target_arch = "wasm32")]
 use std::rc::Rc;
 #[cfg(not(target_arch = "wasm32"))]
@@ -32,6 +34,23 @@ pub struct Slot {
     inner: Arc<ServerSlot>,
     #[cfg(target_arch = "wasm32")]
     id: usize,
+    /// The response the id belongs to, since each counts its slots from zero.
+    #[cfg(target_arch = "wasm32")]
+    source: Option<Rc<dyn Any>>,
+}
+
+#[cfg(target_arch = "wasm32")]
+thread_local! {
+    static SOURCE_BEING_READ: RefCell<Option<Rc<dyn Any>>> = const { RefCell::new(None) };
+}
+
+/// Ties the slots that `read` makes from the wire to the response they came in.
+#[cfg(target_arch = "wasm32")]
+pub fn read_slots_of<R>(source: Rc<dyn Any>, read: impl FnOnce() -> R) -> R {
+    let outer = SOURCE_BEING_READ.replace(Some(source));
+    let result = read();
+    SOURCE_BEING_READ.replace(outer);
+    result
 }
 
 /// An empty slot, which is what a slot prop left out by the page becomes. It
@@ -63,7 +82,12 @@ impl PartialEq for Slot {
         }
         #[cfg(target_arch = "wasm32")]
         {
-            self.id == other.id
+            let is_same_source = match (&self.source, &other.source) {
+                (Some(source), Some(other)) => Rc::ptr_eq(source, other),
+                (None, None) => true,
+                _ => false,
+            };
+            self.id == other.id && is_same_source
         }
     }
 }
@@ -102,7 +126,7 @@ impl Slot {
         }
     }
 
-    // [spec:frosh:req:islands.slot-reviver+1]
+    // [spec:frosh:req:islands.slot-reviver+2]
     #[cfg(not(target_arch = "wasm32"))]
     pub fn from_element(element: Element) -> Self {
         Self::from_content(collect_islands(|| render_element(element)))
@@ -117,8 +141,14 @@ impl Slot {
         }
         #[cfg(target_arch = "wasm32")]
         {
-            Self { id }
+            let source = SOURCE_BEING_READ.with_borrow(Option::clone);
+            Self { id, source }
         }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn source(&self) -> Option<Rc<dyn Any>> {
+        self.source.clone()
     }
 }
 
@@ -144,7 +174,9 @@ impl<'de> Deserialize<'de> for Slot {
 /// island's root context.
 #[cfg(target_arch = "wasm32")]
 pub trait SlotHost {
-    fn fill(&self, slot_id: usize, target: &MountedData);
+    fn fill(&self, slot: &Slot, target: &MountedData);
+    /// Shows `slot` where another one is open.
+    fn replace(&self, slot: &Slot, target: &MountedData);
     fn clear(&self, target: &MountedData);
 }
 
@@ -152,24 +184,21 @@ pub trait SlotHost {
 struct SlotMount {
     host: Option<Rc<dyn SlotHost>>,
     target: RefCell<Option<Rc<MountedData>>>,
-    shown: Cell<Option<usize>>,
+    shown: RefCell<Option<Slot>>,
 }
 
 #[cfg(target_arch = "wasm32")]
 impl SlotMount {
-    fn show(&self, slot_id: usize) {
+    fn show(&self, slot: &Slot) {
         let target = self.target.borrow();
         let (Some(host), Some(target)) = (&self.host, &*target) else {
             return;
         };
-        let before = self.shown.replace(Some(slot_id));
-        if before == Some(slot_id) {
-            return;
+        match self.shown.replace(Some(slot.clone())) {
+            None => host.fill(slot, target),
+            Some(before) if before != *slot => host.replace(slot, target),
+            Some(_) => {}
         }
-        if before.is_some() {
-            host.clear(target);
-        }
-        host.fill(slot_id, target);
     }
 
     fn close(&self) {
@@ -179,7 +208,7 @@ impl SlotMount {
     }
 }
 
-// [spec:frosh:req:islands.slot-reviver+1]
+// [spec:frosh:req:islands.slot-reviver+2]
 #[component]
 pub fn SlotView(slot: Slot) -> Element {
     #[cfg(not(target_arch = "wasm32"))]
@@ -208,11 +237,12 @@ pub fn SlotView(slot: Slot) -> Element {
             Rc::new(SlotMount {
                 host: try_consume_context(),
                 target: RefCell::new(None),
-                shown: Cell::new(None),
+                shown: RefCell::new(None),
             })
         });
         let changed = Rc::clone(&mount);
-        use_effect(use_reactive!(|(slot_id,)| changed.show(slot_id)));
+        let latest = slot.clone();
+        use_effect(use_reactive!(|(latest,)| changed.show(&latest)));
         let dropped = Rc::clone(&mount);
         use_drop(move || dropped.close());
         rsx! {
@@ -221,7 +251,7 @@ pub fn SlotView(slot: Slot) -> Element {
                 style: "display:contents",
                 onmounted: move |event| {
                     mount.target.replace(Some(event.data()));
-                    mount.show(slot_id);
+                    mount.show(&slot);
                 },
             }
         }
@@ -392,7 +422,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:islands.slot-reviver+1/test]
+    // [spec:frosh:req:islands.slot-reviver+2/test]
     #[test]
     fn nested_slots_keep_ids_unique_to_the_page() -> Result<(), String> {
         struct Report {
@@ -651,11 +681,13 @@ mod tests {
 #[cfg(test)]
 #[cfg(target_arch = "wasm32")]
 mod wasm_tests {
-    use std::cell::{Cell, RefCell};
+    use std::cell::RefCell;
+    use std::rc::Rc;
 
+    use dioxus::prelude::MountedData;
     use wasm_bindgen_test::wasm_bindgen_test as test;
 
-    use super::SlotMount;
+    use super::{Slot, SlotHost, SlotMount, read_slots_of};
 
     #[test]
     fn slot_mount_waits_for_its_element() -> Result<(), String> {
@@ -667,12 +699,12 @@ mod wasm_tests {
             let mount = SlotMount {
                 host: None,
                 target: RefCell::new(None),
-                shown: Cell::new(None),
+                shown: RefCell::new(None),
             };
-            mount.show(1);
+            mount.show(&Slot::placeholder(1));
             mount.close();
             Report {
-                shown: mount.shown.get(),
+                shown: mount.shown.take().map(|slot| slot.id()),
             }
         }
 
@@ -681,6 +713,61 @@ mod wasm_tests {
                 None => Ok(()),
                 Some(id) => Err(format!("slot {id} counts as shown without an element")),
             }
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:partials.kept-island-props/test]
+    #[test]
+    fn open_slots_change_with_their_response() -> Result<(), String> {
+        #[derive(Default)]
+        struct Report {
+            calls: Vec<String>,
+        }
+
+        #[derive(Default)]
+        struct Host(RefCell<Report>);
+
+        impl SlotHost for Host {
+            fn fill(&self, slot: &Slot, _: &MountedData) {
+                self.0
+                    .borrow_mut()
+                    .calls
+                    .push(format!("fill {}", slot.id()));
+            }
+
+            fn replace(&self, slot: &Slot, _: &MountedData) {
+                let call = format!("replace {}", slot.id());
+                self.0.borrow_mut().calls.push(call);
+            }
+
+            fn clear(&self, _: &MountedData) {
+                self.0.borrow_mut().calls.push("clear".to_owned());
+            }
+        }
+
+        fn produce() -> Report {
+            let host = Rc::new(Host::default());
+            let mount = SlotMount {
+                host: Some(Rc::clone(&host) as Rc<dyn SlotHost>),
+                target: RefCell::new(Some(Rc::new(MountedData::new(())))),
+                shown: RefCell::new(None),
+            };
+            let [first, second] = ["first", "second"]
+                .map(|response| read_slots_of(Rc::new(response), || Slot::placeholder(1)));
+            for slot in [&first, &first.clone(), &second] {
+                mount.show(slot);
+            }
+            mount.close();
+            host.0.take()
+        }
+
+        fn assert_report(Report { calls }: Report) -> Result<(), String> {
+            if calls != ["fill 1", "replace 1", "clear"] {
+                return Err(format!("the slot went through {calls:?}"));
+            }
+            Ok(())
         }
 
         assert_report(produce())

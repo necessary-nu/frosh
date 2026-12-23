@@ -331,7 +331,7 @@ async fn shared_signal_serializes_once_across_two_islands() {
     }
 }
 
-// [spec:frosh:req:islands.slot-reviver+1/test]
+// [spec:frosh:req:islands.slot-reviver+2/test]
 #[tokio::test]
 async fn island_slot_preserves_server_children_and_nested_island() {
     let client = App::<()>::new()

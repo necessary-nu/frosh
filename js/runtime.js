@@ -141,11 +141,13 @@ function collectIslands(nodes) {
   return islands;
 }
 
+const HYDRATION = [
+  ["data-frosh-id", "data-frosh-hydrated"],
+  ["data-frosh-js-id", "data-frosh-js-hydrated"],
+];
+
 function isMounted(island) {
-  return (
-    island.getAttribute("data-frosh-hydrated") === "1" ||
-    island.getAttribute("data-frosh-js-hydrated") === "1"
-  );
+  return HYDRATION.some(([, mark]) => ["1", "kept"].includes(island.getAttribute(mark)));
 }
 
 // The elements of islands that have yet to hydrate. The delta leaves them out,
@@ -175,45 +177,73 @@ function isWithin(node, containers) {
   return false;
 }
 
-// [spec:frosh:req:partials.island-reconciliation+1]
-export function reconcileIslands(oldNodes, incomingNodes, hooks = {}) {
-  const oldIslands = collectIslands(oldNodes);
-  const liveByIdentity = new Map();
-  for (const island of oldIslands) {
-    const identity = isMounted(island) ? islandIdentity(island) : null;
-    if (identity && !liveByIdentity.has(identity)) liveByIdentity.set(identity, island);
-  }
-
-  const replacements = new Map();
-  for (const island of collectIslands(incomingNodes)) {
-    const identity = islandIdentity(island);
-    const live = liveByIdentity.get(identity);
-    if (!live || isWithin(island, replacements)) continue;
-    liveByIdentity.delete(identity);
-    replacements.set(island, live);
-    island.parentNode?.replaceChild(live, island);
-  }
-
-  const preserved = new Set(replacements.values());
-  for (const oldIsland of oldIslands) {
-    if (isWithin(oldIsland, preserved)) continue;
-    if (typeof oldIsland.__froshCleanup === "function") {
+export function unmountIslands(nodes, kept = new Set()) {
+  for (const island of collectIslands(nodes)) {
+    if (isWithin(island, kept)) continue;
+    if (typeof island.__froshCleanup === "function") {
       try {
-        oldIsland.__froshCleanup();
+        island.__froshCleanup();
       } catch {
         // isolate cleanup errors during swap
       }
-      oldIsland.__froshCleanup = null;
-    }
-    if (typeof hooks.unmountIsland === "function") {
-      hooks.unmountIsland(oldIsland);
+      island.__froshCleanup = null;
     }
   }
+}
 
-  return {
-    incomingNodes: incomingNodes.map((node) => replacements.get(node) ?? node),
-    preserved,
-  };
+// The live island for each incoming one that it stands in for.
+function matchIslands(oldNodes, incomingNodes) {
+  const liveByIdentity = new Map();
+  for (const island of collectIslands(oldNodes)) {
+    const identity = isMounted(island) ? islandIdentity(island) : null;
+    if (identity && !liveByIdentity.has(identity)) liveByIdentity.set(identity, island);
+  }
+  const matches = new Map();
+  for (const island of collectIslands(incomingNodes)) {
+    const identity = islandIdentity(island);
+    const live = liveByIdentity.get(identity);
+    if (!live || isWithin(island, matches)) continue;
+    liveByIdentity.delete(identity);
+    matches.set(island, live);
+  }
+  return matches;
+}
+
+// Leaving the page would cost an island its focus, scroll positions and frames.
+function takePlaceOf(incoming, live) {
+  const parent = incoming.parentNode;
+  if (typeof parent.moveBefore === "function" && live.isConnected && parent.isConnected) {
+    parent.moveBefore(live, incoming);
+  } else {
+    const focused = live.ownerDocument?.activeElement;
+    parent.insertBefore(live, incoming);
+    if (focused && live.contains(focused)) focused.focus({ preventScroll: true });
+  }
+  parent.removeChild(incoming);
+}
+
+// Puts `incomingNodes` before `end` in place of `oldNodes`, and answers what
+// stands there now. An island that stays gets the id of its new props, which
+// hydration gives it.
+// [spec:frosh:req:partials.island-reconciliation+2]
+// [spec:frosh:req:partials.kept-island-props]
+export function replaceNodes(parent, oldNodes, incomingNodes, end) {
+  const matches = matchIslands(oldNodes, incomingNodes);
+  for (const node of incomingNodes) parent.insertBefore(node, end);
+  for (const [incoming, live] of matches) {
+    takePlaceOf(incoming, live);
+    for (const [id, mark] of HYDRATION) {
+      if (incoming.getAttribute(id) === null) continue;
+      live.setAttribute(id, incoming.getAttribute(id));
+      live.setAttribute(mark, "kept");
+    }
+  }
+  const kept = new Set(matches.values());
+  unmountIslands(oldNodes, kept);
+  for (const node of oldNodes) {
+    if (node.parentNode === parent && !kept.has(node)) parent.removeChild(node);
+  }
+  return incomingNodes.map((node) => matches.get(node) ?? node);
 }
 
 // [spec:frosh:syn:partials.marker-format+1]
@@ -382,18 +412,7 @@ export function applyPartialResponse(doc, html, options = {}, { isFragment = fal
 
     if (region.mode === "replace") {
       const existingNodes = nodesBetween(range.start, range.end);
-      const { incomingNodes: reconciled } = reconcileIslands(
-        existingNodes,
-        incomingNodes,
-        options,
-      );
-      for (const oldNode of existingNodes) {
-        if (oldNode.parentNode === parent) parent.removeChild(oldNode);
-      }
-      for (const node of reconciled) {
-        parent.insertBefore(node, range.end);
-      }
-      bootedContainers.push(...reconciled);
+      bootedContainers.push(...replaceNodes(parent, existingNodes, incomingNodes, range.end));
     } else if (region.mode === "append") {
       for (const node of incomingNodes) {
         parent.insertBefore(node, range.end);
@@ -412,6 +431,9 @@ export function applyPartialResponse(doc, html, options = {}, { isFragment = fal
   const awaited = readAwaitedHeads(doc);
   applyHeadDelta(doc, parsed, { awaited, parseFragment, isFragment });
 
+  // A Rust island that shows a slot of this response in place of an old one
+  // calls this.
+  (options.env || globalThis).__froshReplaceNodes = replaceNodes;
   const { state, stateJson } = parsed;
   ensureSignalHub(options.env).replace(state?.signals || {}, stateJson ?? "{}");
   const bootWasm = () => {
@@ -628,6 +650,8 @@ export function ensureSignalHub(env = globalThis) {
 }
 
 const jsModuleCache = new Map();
+// What each mounted JS island shows, and how it takes other props.
+const jsMounts = new WeakMap();
 
 // [spec:frosh:req:security.user-html]
 function readDocumentFroshState(root) {
@@ -724,10 +748,20 @@ export async function hydrateJsIslands(root, state = null, manifest = null, opti
   const inflight = new Map();
 
   for (const el of collectJsIslandElements(root)) {
-    const hydrateState = el.getAttribute("data-frosh-js-hydrated");
-    if (hydrateState === "1" || hydrateState === "pending") continue;
+    const mark = el.getAttribute("data-frosh-js-hydrated");
+    if (mark === "1" || mark === "pending") continue;
     const instance = byId.get(Number(el.getAttribute("data-frosh-js-id")));
     if (!instance || instance.module !== el.getAttribute("data-frosh-js-island")) continue;
+    if (mark === "kept") {
+      // A later response must not take the id for one of its own.
+      el.setAttribute("data-frosh-js-hydrated", "1");
+      mounts.push(
+        updateJsIsland(el, instance, hub).catch((err) => {
+          console.error(`frosh: JS island \`${instance.module}\` (${instance.id}) failed to take its new props:`, err);
+        }),
+      );
+      continue;
+    }
     el.setAttribute("data-frosh-js-hydrated", "pending");
     const url = resolveJsIslandUrl(instance.module, manifest, env);
     const modPromise = url
@@ -745,7 +779,18 @@ export async function hydrateJsIslands(root, state = null, manifest = null, opti
     );
   }
   const mounted = await Promise.all(mounts);
-  return mounted.reduce((total, count) => total + count, 0);
+  return mounted.reduce((total, count) => total + (count ?? 0), 0);
+}
+
+// A module without `update` keeps the props it was mounted with, and so the
+// signals in them.
+// [spec:frosh:req:partials.kept-island-props]
+async function updateJsIsland(el, instance, hub) {
+  const mount = jsMounts.get(el);
+  const wire = JSON.stringify(instance.props || {});
+  if (!mount?.update || mount.wire === wire) return;
+  mount.wire = wire;
+  await mount.update(hub.readProps(el, instance.props || {}));
 }
 
 // Answers whether the island is mounted.
@@ -769,13 +814,21 @@ async function mountJsIsland(el, instance, modPromise, hub) {
     signal: hub.ref,
     resolveSignals: hub.resolveProps,
   };
-  const cleanup = await entryFn(el, props, ctx);
+  const mounted = await entryFn(el, props, ctx);
+  // Any other object is a chart or map that the module happens to return.
+  const isHandle =
+    typeof mounted?.update === "function" && typeof mounted?.unmount === "function";
+  const cleanup = isHandle ? () => mounted.unmount() : mounted;
   // What dropped the element while it was mounting found no cleanup to run.
   if (el.isConnected === false) {
     if (typeof cleanup === "function") cleanup();
     return false;
   }
   if (typeof cleanup === "function") el.__froshCleanup = cleanup;
+  jsMounts.set(el, {
+    wire: JSON.stringify(instance.props || {}),
+    update: isHandle && ((next) => mounted.update(next)),
+  });
   el.setAttribute("data-frosh-js-hydrated", "1");
   return true;
 }

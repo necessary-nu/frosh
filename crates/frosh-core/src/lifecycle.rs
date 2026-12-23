@@ -1,8 +1,10 @@
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
 use dioxus::prelude::*;
+
+use crate::signal_hub::SignalHold;
 
 type CleanupFn = Box<dyn FnOnce()>;
 
@@ -11,7 +13,7 @@ pub struct IslandLifecycle {
     cleanups: Rc<RefCell<BTreeMap<u64, CleanupFn>>>,
     next_cleanup: Rc<Cell<u64>>,
     is_hydrating: Rc<Cell<bool>>,
-    held_signals: Rc<RefCell<HashSet<String>>>,
+    pub(crate) held_signals: Rc<RefCell<HashMap<String, SignalHold>>>,
 }
 
 impl IslandLifecycle {
@@ -32,8 +34,14 @@ impl IslandLifecycle {
         self.is_hydrating.get()
     }
 
-    pub(crate) fn starts_to_hold(&self, signal_id: &str) -> bool {
-        self.held_signals.borrow_mut().insert(signal_id.to_owned())
+    /// For the signals of props that the island has no more. A component that
+    /// is still bound to one keeps it.
+    // [spec:frosh:req:islands.signal-lifetime+2]
+    pub fn let_go_of<'a>(&self, signal_ids: impl IntoIterator<Item = &'a String>) {
+        let mut held = self.held_signals.borrow_mut();
+        for id in signal_ids {
+            held.remove(id);
+        }
     }
 
     /// A component that can go before its island must pass the returned id to
@@ -57,6 +65,7 @@ impl IslandLifecycle {
         for cleanup in cleanups.into_values() {
             cleanup();
         }
+        self.held_signals.take();
     }
 }
 

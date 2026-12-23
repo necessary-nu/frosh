@@ -6,7 +6,7 @@ import {
   isClientNavEnabled,
   isViewTransitionEnabled,
   parsePartialResponse,
-  reconcileIslands,
+  unmountIslands,
   updateActiveLinks,
 } from "./runtime.js";
 
@@ -167,7 +167,7 @@ function withoutModes(html) {
 function replaceBody(env, html) {
   const { document: doc } = env;
   const answer = new env.DOMParser().parseFromString(html, "text/html");
-  reconcileIslands([doc.body], []);
+  unmountIslands([doc.body]);
   if (answer.title) doc.title = answer.title;
   doc.body.replaceWith(doc.adoptNode(answer.body));
 }

@@ -10,8 +10,8 @@ import {
   hydrateJsIslands,
   isClientNavEnabled,
   parsePartialResponse,
-  reconcileIslands,
   updateActiveLinks,
+  replaceNodes,
 } from "./runtime.js";
 
 import { readFileSync } from "node:fs";
@@ -244,7 +244,7 @@ function createMockDoc() {
 }
 
 // [spec:frosh:req:partials.swap-modes-and-head+3/test]
-// [spec:frosh:req:partials.island-reconciliation+1/test]
+// [spec:frosh:req:partials.island-reconciliation+2/test]
 test("partial swaps handle replace/append/prepend, head delta, and keyed islands", () => {
   const doc = createMockDoc();
   const keptIsland = el("frosh-island", {
@@ -257,6 +257,8 @@ test("partial swaps handle replace/append/prepend, head delta, and keyed islands
     "data-frosh-island": "Banner",
     "data-frosh-key": "drop-me",
   });
+  const unmounted = [];
+  droppedIsland.__froshCleanup = () => unmounted.push("drop-me");
 
   const mainOpen = comment("frosh-partial:main:replace");
   const mainClose = comment("/frosh-partial");
@@ -278,7 +280,6 @@ test("partial swaps handle replace/append/prepend, head delta, and keyed islands
   doc.body.appendChild(el("span", {}, [text("older")]));
   doc.body.appendChild(alertClose);
 
-  const unmounted = [];
   const booted = [];
   const payload = partialResponse(
     headDelta('<title>Swapped</title><meta name="description" content="fresh"/>'),
@@ -292,7 +293,6 @@ test("partial swaps handle replace/append/prepend, head delta, and keyed islands
 
   applyPartialResponse(doc, payload, {
     parseFragment: parseMiniFragment,
-    unmountIsland: (node) => unmounted.push(node.getAttribute("data-frosh-key")),
     bootIslands: (nodes, state) => booted.push({ count: nodes.length, state }),
   });
 
@@ -525,7 +525,7 @@ test("an element's id cannot stand in for a hook", async () => {
       '{"islands":[{"id":0,"name":"A","props":{}}],"js_islands":[{"id":0,"module":"Probe","props":{}}]}',
     ),
   );
-  const ids = ["parseFragment", "bootIslands", "unmountIsland", "importer", "jsManifest", "env"];
+  const ids = ["parseFragment", "bootIslands", "importer", "jsManifest", "env"];
   const browser = createBrowser(doc, {
     url: "/",
     respond: () => htmlResponse(page),
@@ -577,7 +577,7 @@ function incomingIsland(component, key, children = []) {
   return el("frosh-island", { "data-frosh-island": component, "data-frosh-key": key }, children);
 }
 
-// [spec:frosh:req:partials.island-reconciliation+1/test]
+// [spec:frosh:req:partials.island-reconciliation+2/test]
 test("a kept island keeps the islands in its slot", () => {
   const unmounted = [];
   const nested = liveIsland("Counter", null, unmounted);
@@ -585,16 +585,15 @@ test("a kept island keeps the islands in its slot", () => {
   const banner = liveIsland("Banner", null, unmounted);
 
   const incomingNested = incomingIsland("Counter", "inner");
-  const { incomingNodes } = reconcileIslands(
-    [shell, banner],
-    inFragment([el("p"), incomingIsland("SlotShell", "shell", [incomingNested])]),
-  );
-  assert.equal(incomingNodes[1], shell);
+  const region = el("div", {}, [shell, banner]);
+  const incoming = [el("p"), incomingIsland("SlotShell", "shell", [incomingNested])];
+  const shown = replaceNodes(region, [shell, banner], incoming, null);
+  assert.equal(shown[1], shell);
   assert.equal(nested.parentNode.parentNode, shell);
   assert.deepEqual(unmounted, ["Banner"]);
 });
 
-// [spec:frosh:req:partials.island-reconciliation+1/test]
+// [spec:frosh:req:partials.island-reconciliation+2/test]
 test("a key matches one live island of the same component", () => {
   const unmounted = [];
   const counter = liveIsland("Counter", "panel", unmounted);
@@ -604,16 +603,109 @@ test("a key matches one live island of the same component", () => {
   const clock = incomingIsland("Clock", "panel");
   const rows = [incomingIsland("Chart", "row"), incomingIsland("Chart", "row")];
   const late = incomingIsland("Counter", "late");
-  const { incomingNodes, preserved } = reconcileIslands(
-    [counter, chart, pending],
-    inFragment([clock, ...rows, late]),
-  );
-  assert.deepEqual(incomingNodes, [clock, chart, rows[1], late]);
-  assert.deepEqual([...preserved], [chart]);
+  const region = el("div", {}, [counter, chart, pending]);
+  const shown = replaceNodes(region, [...region.childNodes], [clock, ...rows, late], null);
+  assert.deepEqual(shown, [clock, chart, rows[1], late]);
+  assert.deepEqual(region.childNodes, shown);
   assert.deepEqual(unmounted, ["panel"]);
 });
 
-// [spec:frosh:req:partials.island-reconciliation+1/test]
+// [spec:frosh:req:partials.kept-island-props/test]
+test("a kept island gets the id of its new props without leaving the page", () => {
+  const unmounted = [];
+  const cart = liveIsland("Cart", "cart", unmounted);
+  cart.setAttribute("data-frosh-id", "0");
+  const wrapper = el("section", {}, [cart]);
+  const incoming = incomingIsland("Cart", "cart");
+  incoming.setAttribute("data-frosh-id", "7");
+  const newWrapper = el("section", {}, [incoming]);
+  const moves = [];
+  newWrapper.moveBefore = (node, before) => {
+    moves.push([node, node.isConnected]);
+    newWrapper.insertBefore(node, before);
+  };
+
+  replaceNodes(el("div", {}, [wrapper]), [wrapper], [newWrapper], null);
+  assert.deepEqual(moves, [[cart, true]]);
+  assert.deepEqual(newWrapper.childNodes, [cart]);
+  assert.equal(cart.getAttribute("data-frosh-id"), "7");
+  assert.equal(cart.getAttribute("data-frosh-hydrated"), "kept");
+  assert.deepEqual(unmounted, []);
+});
+
+// [spec:frosh:req:partials.kept-island-props/test]
+test("kept js islands take new props if they can", async () => {
+  const log = [];
+  const handle = (name) => ({
+    mount: (_el, props) => {
+      log.push(`${name} mounted with ${props.n}`);
+      return {
+        update: (next) => {
+          if (next.n === "bad") throw new Error("cannot show this");
+          log.push(`${name} updated to ${next.n}`);
+        },
+        unmount: () => log.push(`${name} unmounted`),
+      };
+    },
+  });
+  const modules = {
+    Chart: handle("Chart"),
+    Broken: handle("Broken"),
+    Same: handle("Same"),
+    Plain: {
+      mount: (_el, props) => {
+        log.push(`Plain mounted with ${props.n}`);
+        return () => log.push("Plain unmounted");
+      },
+    },
+    Library: { mount: () => ({ update: () => log.push("a library object is no handle") }) },
+  };
+  const names = Object.keys(modules);
+  const env = { __froshJsManifest: Object.fromEntries(names.map((name) => [name, name])) };
+  const importer = async (name) => modules[name];
+  const islands = (order) =>
+    order.map((name) =>
+      el("frosh-js-island", {
+        "data-frosh-js-island": name,
+        "data-frosh-js-id": String(order.indexOf(name)),
+        "data-frosh-key": name,
+      }),
+    );
+  const state = (order, props) => ({
+    js_islands: order.map((module, id) => ({ id, module, props: props[module] ?? { n: 1 } })),
+  });
+
+  const page = el("div", {}, islands(names));
+  await hydrateJsIslands(page, state(names, {}), null, { env, importer });
+  log.length = 0;
+
+  const reversed = names.toReversed();
+  const kept = [...page.childNodes];
+  replaceNodes(page, kept, islands(reversed), null);
+  assert.deepEqual(page.childNodes, kept.toReversed());
+  const errors = [];
+  const { error } = console;
+  console.error = (message) => errors.push(message);
+  const next = state(reversed, { Chart: { n: 2 }, Broken: { n: "bad" }, Plain: { n: 2 }, Library: { n: 2 } });
+  try {
+    await hydrateJsIslands(page, next, null, { env, importer });
+    await hydrateJsIslands(page, state(names, { Chart: { n: 3 } }), null, { env, importer });
+  } finally {
+    console.error = error;
+  }
+  assert.deepEqual(log, ["Chart updated to 2"]);
+  assert.match(errors.join(), /^frosh: JS island `Broken` \(\d\) failed to take its new props:$/);
+
+  replaceNodes(page, [...page.childNodes], [], null);
+  assert.deepEqual(log.slice(1).sort(), [
+    "Broken unmounted",
+    "Chart unmounted",
+    "Plain unmounted",
+    "Same unmounted",
+  ]);
+});
+
+// [spec:frosh:req:partials.island-reconciliation+2/test]
 test("a js island is not left mounted once its page is gone", async () => {
   const log = [];
   const island = (id, name) =>
@@ -1298,9 +1390,8 @@ test("hydrateJsIslands lazily imports, cleans up on swap, and syncs signals", as
     "data-frosh-js-id": "0",
     "data-frosh-key": "kbd-sme",
   });
-  const { incomingNodes, preserved } = reconcileIslands([kbdEl, chartEl], [incomingKbd]);
-  assert.equal(incomingNodes[0], kbdEl);
-  assert.equal(preserved.has(kbdEl), true);
+  assert.deepEqual(replaceNodes(root, [kbdEl, chartEl], [incomingKbd], null), [kbdEl]);
+  assert.deepEqual(root.childNodes, [kbdEl]);
   assert.deepEqual(cleanups, ["Chart"]);
 });
 

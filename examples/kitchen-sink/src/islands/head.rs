@@ -68,8 +68,8 @@ mod tests {
         }
 
         fn assert_report(Report { page }: Report) -> Result<(), String> {
-            if !page.starts_with("<head><title>(0) Inbox</title>") || page.contains("Panel</title>")
-            {
+            let head = "<head><!--frosh-island-head--><title>(0) Inbox</title>";
+            if !page.starts_with(head) || page.contains("Panel</title>") {
                 return Err(format!("the head should name the inbox: {page}"));
             }
             Ok(())
@@ -85,19 +85,23 @@ mod tests {
         }
 
         fn produce() -> Report {
-            let sheets = [(); 2].map(|()| ThemeSheet(ThemeSheetProps { frosh_key: None }));
-            let body = frosh::render_element(rsx! {
-                for sheet in sheets {
-                    {sheet}
-                }
+            let page = frosh::island::collect_islands(|| {
+                let sheets = [(); 2].map(|()| ThemeSheet(ThemeSheetProps { frosh_key: None }));
+                frosh::render_element(rsx! {
+                    for sheet in sheets {
+                        {sheet}
+                    }
+                })
             });
+            let html = format!("<head></head>{}", page.html);
             Report {
-                page: frosh::inject_head_into_document(format!("<head></head>{body}")),
+                page: frosh::inject_head_into_document(html, page.head),
             }
         }
 
         fn assert_report(Report { page }: Report) -> Result<(), String> {
-            let head = "<head><style>:root { color-scheme: light }</style></head>";
+            let head =
+                "<head><!--frosh-island-head--><style>:root { color-scheme: light }</style></head>";
             if !page.starts_with(head) {
                 return Err(format!("expected {head} in {page}"));
             }

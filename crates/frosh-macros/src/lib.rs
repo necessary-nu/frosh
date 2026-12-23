@@ -32,6 +32,7 @@ impl Parse for IslandArgs {
 }
 
 // [spec:frosh:req:islands.wrapper-names]
+// [spec:frosh:req:islands.unserializable-props]
 fn expand_island(attr: TokenStream2, item: TokenStream2) -> syn::Result<TokenStream2> {
     let args: IslandArgs = syn::parse2(attr)?;
     let func: ItemFn = syn::parse2(item)?;
@@ -108,8 +109,13 @@ fn expand_island(attr: TokenStream2, item: TokenStream2) -> syn::Result<TokenStr
             let wire = #wire_ref_name {
                 #(#param_idents: &#param_idents,)*
             };
-            let props_json = ::frosh::serde_json::to_value(&wire)
-                .expect("island props must serialize to JSON");
+            let ::core::option::Option::Some(props_json) =
+                ::frosh::island::serialize_island_props(#fn_name_str, &wire)
+            else {
+                return #inner_name(#inner_props_name {
+                    #(#param_idents,)*
+                });
+            };
         }
     };
 
@@ -202,6 +208,43 @@ mod tests {
     use quote::quote;
 
     use super::expand_island;
+
+    // [spec:frosh:req:islands.unserializable-props/test]
+    #[test]
+    fn unserializable_props_fall_back_to_the_component() -> Result<(), String> {
+        struct Report {
+            expanded: String,
+        }
+
+        fn produce() -> Report {
+            let expanded = expand_island(
+                quote! {},
+                quote! {
+                    pub fn Counter(initial: i32) -> Element {
+                        rsx! { button { "{initial}" } }
+                    }
+                },
+            );
+            Report {
+                expanded: expanded.map_or_else(|err| err.to_string(), |tokens| tokens.to_string()),
+            }
+        }
+
+        fn assert_report(Report { expanded }: Report) -> Result<(), String> {
+            let fallback = quote! {
+                else {
+                    return __frosh_inner_Counter(__frosh_inner_CounterProps { initial, });
+                }
+            }
+            .to_string();
+            if !expanded.contains(&fallback) || expanded.contains("expect") {
+                return Err(format!("expected a fallback, not a panic, got {expanded}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
 
     // [spec:frosh:def:islands.attribute/test]
     #[test]

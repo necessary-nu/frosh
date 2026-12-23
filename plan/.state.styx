@@ -59,6 +59,7 @@ rule_versions (
     {id frosh:req:islands.slot-reviver, version 0}
     {id frosh:req:islands.ssr-boundary, version 1}
     {id frosh:req:islands.unnamed-signals, version 0}
+    {id frosh:req:islands.unserializable-props, version 0}
     {id frosh:req:islands.wrapper-names, version 0}
     {id frosh:req:kitchen-sink.browser-e2e, version 0}
     {id frosh:req:kitchen-sink.fresh2-parity, version 0}
@@ -654,6 +655,13 @@ impl_evidence (
         {id frosh:req:islands.discovery, version 0}
         {id frosh:req:islands.outermost-nesting, version 0}
         {id frosh:req:islands.ssr-boundary, version 1}
+    )}
+    {id islands.prop-serialize-errors, covered_rules (
+        frosh:req:islands.unserializable-props
+    ), covered_claims (
+        {impl_name main, rule frosh:req:islands.unserializable-props}
+    ), rule_versions_seen (
+        {id frosh:req:islands.unserializable-props, version 0}
     )}
     {id islands.signal-request-isolation, covered_rules (
         frosh:req:islands.signal-isolation

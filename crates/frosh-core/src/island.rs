@@ -67,6 +67,7 @@ mod ssr_support {
 
     use dioxus::dioxus_vdom::ComponentFunction;
     use dioxus::prelude::*;
+    use serde::Serialize;
     use serde_json::Value;
 
     use super::{FroshPageState, IslandInstance, JsIslandInstance, escape_json_for_script};
@@ -353,6 +354,22 @@ mod ssr_support {
                 }
             });
         }
+    }
+
+    /// Logs why and returns `None` when `props` do not serialize. The browser
+    /// could not hydrate such an island, so it must be rendered without a
+    /// boundary. Dioxus drops a component that panics, so a panic here would
+    /// take the island's HTML with it.
+    // [spec:frosh:req:islands.unserializable-props]
+    pub fn serialize_island_props(name: &str, props: &impl Serialize) -> Option<Value> {
+        serde_json::to_value(props)
+            .inspect_err(|err| {
+                tracing::error!(
+                    target: "frosh::islands",
+                    "the {name} island will not hydrate, because its props do not serialize: {err}"
+                );
+            })
+            .ok()
     }
 
     // [spec:frosh:req:islands.ssr-boundary+1]
@@ -665,13 +682,16 @@ pub(crate) use ssr_support::mark_suspended;
 pub use ssr_support::{
     CollectedRender, IslandIds, collect_islands, collect_islands_from, format_state_script,
     has_active_collector, inject_state_script, is_inside_island, next_signal_id, register_slot,
-    render_element, render_island_boundary, render_js_island_boundary,
+    render_element, render_island_boundary, render_js_island_boundary, serialize_island_props,
 };
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
+    use std::collections::BTreeMap;
+
     use dioxus::prelude::*;
-    use serde_json::json;
+    use serde::Serialize;
+    use serde_json::{Value, json};
 
     use crate::js_island::{JsIsland, JsIslandProps};
     use crate::{Slot, SlotView};
@@ -679,7 +699,9 @@ mod tests {
     use super::{
         FroshPageState, IslandIds, collect_islands, collect_islands_from, inject_state_script,
         is_inside_island, render_element, render_island_boundary, render_js_island_boundary,
+        serialize_island_props,
     };
+    use crate::signal::IslandSignal;
 
     #[derive(Clone, PartialEq)]
     struct BoxProps {
@@ -689,6 +711,51 @@ mod tests {
     fn inner_box(props: BoxProps) -> Element {
         let nested = is_inside_island();
         rsx! { span { "{props.label}:{nested}" } }
+    }
+
+    // [spec:frosh:req:islands.unserializable-props/test]
+    #[test]
+    fn unserializable_props_and_signals_give_no_props() -> Result<(), String> {
+        struct Report {
+            valid: Option<Value>,
+            invalid: Option<Value>,
+            invalid_signal: Option<Value>,
+            signal_error: String,
+        }
+
+        fn produce() -> Report {
+            let seats = BTreeMap::from([((1, 2), "Ada".to_owned())]);
+            let shared = IslandSignal::named("seats", seats.clone());
+            let signal_error = shared.serialize(serde_json::value::Serializer);
+            Report {
+                valid: serialize_island_props("Counter", &json!({ "initial": 3 })),
+                invalid: serialize_island_props("SeatingChart", &seats),
+                invalid_signal: serialize_island_props("SharedChart", &shared),
+                signal_error: signal_error.map_or_else(|err| err.to_string(), |v| v.to_string()),
+            }
+        }
+
+        fn assert_report(
+            Report {
+                valid,
+                invalid,
+                invalid_signal,
+                signal_error,
+            }: Report,
+        ) -> Result<(), String> {
+            if valid != Some(json!({ "initial": 3 })) {
+                return Err(format!("expected the props, got {valid:?}"));
+            }
+            if let Some(props) = invalid.or(invalid_signal) {
+                return Err(format!("expected no props, got {props}"));
+            }
+            if signal_error != "key must be a string" {
+                return Err(format!("expected the value's error, got {signal_error}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 
     // [spec:frosh:req:ssr.streaming-islands/test]

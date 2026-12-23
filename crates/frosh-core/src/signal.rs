@@ -380,9 +380,10 @@ impl<T: Clone + Serialize + DeserializeOwned + 'static> IslandSignal<T> {
 // [spec:frosh:req:islands.signal-sync+1]
 impl<T: Serialize> Serialize for IslandSignal<T> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let initial = serde_json::to_value(&self.initial).map_err(serde::ser::Error::custom)?;
         SignalWireRef {
             id: self.id.clone(),
-            initial: serde_json::to_value(&self.initial).ok(),
+            initial: Some(initial),
         }
         .serialize(serializer)
     }

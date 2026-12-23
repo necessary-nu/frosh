@@ -1,7 +1,14 @@
 #![cfg(not(target_arch = "wasm32"))]
 
+use std::collections::BTreeMap;
+use std::fmt::Debug;
+use std::sync::{Arc, Mutex};
+
 use frosh::prelude::*;
 use frosh::serde_json::Value;
+use tracing::field::Field;
+use tracing::span::{Attributes, Id, Record};
+use tracing::{Metadata, Subscriber};
 
 #[island]
 pub fn Counter(initial: i32) -> Element {
@@ -50,6 +57,114 @@ pub fn AccordionShell(title: String, body: Slot) -> Element {
             SlotView { slot: body }
         }
     }
+}
+
+/// JSON has no tuple keys, so a chart with any seats does not serialize.
+#[island]
+pub fn SeatingChart(seats: BTreeMap<(u8, u8), String>) -> Element {
+    rsx! {
+        ul {
+            for ((row, seat) , guest) in seats {
+                li { "{row}-{seat} {guest}" }
+            }
+        }
+        Counter { initial: 5 }
+    }
+}
+
+#[derive(Clone, Default)]
+struct Recorder {
+    messages: Arc<Mutex<Vec<String>>>,
+}
+
+impl Subscriber for Recorder {
+    fn enabled(&self, _: &Metadata<'_>) -> bool {
+        true
+    }
+
+    fn new_span(&self, _: &Attributes<'_>) -> Id {
+        Id::from_u64(1)
+    }
+
+    fn record(&self, _: &Id, _: &Record<'_>) {}
+
+    fn record_follows_from(&self, _: &Id, _: &Id) {}
+
+    fn event(&self, event: &tracing::Event<'_>) {
+        let level = *event.metadata().level();
+        event.record(&mut |_: &Field, value: &dyn Debug| {
+            let mut messages = self.messages.lock().unwrap();
+            messages.push(format!("{level}: {value:?}"));
+        });
+    }
+
+    fn enter(&self, _: &Id) {}
+
+    fn exit(&self, _: &Id) {}
+}
+
+#[tokio::test]
+async fn unserializable_props_leave_the_island_static() -> Result<(), String> {
+    struct Report {
+        status: u16,
+        html: String,
+        messages: Vec<String>,
+    }
+
+    async fn produce() -> Report {
+        let recorder = Recorder::default();
+        let messages = Arc::clone(&recorder.messages);
+        let _guard = tracing::subscriber::set_default(recorder);
+        let client = App::<()>::new()
+            .get("/seats", |ctx| async move {
+                let seats = BTreeMap::from([((1, 2), "Ada".to_owned())]);
+                ctx.render(rsx! {
+                    SeatingChart { seats }
+                    OuterCard { title: "After".to_owned(), start: 7 }
+                })
+            })
+            .test_client();
+        let response = client.get("/seats").send().await.0;
+        Report {
+            status: response.status().as_u16(),
+            html: response.into_body().into_string().await.unwrap(),
+            messages: std::mem::take(&mut messages.lock().unwrap()),
+        }
+    }
+
+    fn assert_report(
+        Report {
+            status,
+            html,
+            messages,
+        }: Report,
+    ) -> Result<(), String> {
+        if status != 200 {
+            return Err(format!("expected a 200, got {status}: {html}"));
+        }
+        if !html.contains("<li>1-2 Ada</li>") || html.contains("SeatingChart") {
+            return Err(format!("expected static seats, got {html}"));
+        }
+        for island in [
+            r#"data-frosh-island="Counter" data-frosh-id="0""#,
+            r#"data-frosh-island="OuterCard" data-frosh-id="1""#,
+            r#"{"id":0,"name":"Counter","props":{"initial":5}}"#,
+        ] {
+            if !html.contains(island) {
+                return Err(format!("expected {island} to hydrate, got {html}"));
+            }
+        }
+        let expected = "ERROR: the SeatingChart island will not hydrate, because its props do \
+                        not serialize: key must be a string";
+        if !messages.iter().any(|message| message == expected) {
+            return Err(format!(
+                "expected {expected:?} in the log, got {messages:?}"
+            ));
+        }
+        Ok(())
+    }
+
+    assert_report(produce().await)
 }
 
 // [spec:frosh:req:islands.ssr-boundary+1/test]

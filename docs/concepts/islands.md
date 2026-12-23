@@ -39,6 +39,8 @@ pub async fn page(_ctx: Context<AppState>) -> Element {
 2. **Conditional boot script:** If a page has zero Rust islands, Frosh injects **no WASM boot script at all**. When Rust islands are present, Frosh injects a tiny `<script type="module">` that loads the hashed WASM bundle and calls `frosh_hydrate_document()`.
 3. **In-place hydration:** `frosh-client` deserializes props from `__FROSH_STATE__`, syncs any SSR `<textarea value>` / `<select value>` DOM properties, and hydrates each `<frosh-island>` in place with `dioxus-web`, marking `data-frosh-hydrated="1"`.
 
+Props must serialize to JSON. If an island's props fail to, for example because they contain a map whose keys are tuples, the page still shows the island's HTML, but the island is not interactive and the server logs an error that names it.
+
 ## Island Options
 
 ### Custom Wrapper Element (`wrapper = "..."`)

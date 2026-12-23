@@ -1945,12 +1945,22 @@ children (
                 id islands.prop-serialize-errors
                 title "Report island props that do not serialise instead of panicking"
                 kind @fix
+                implements {
+                    main ([spec:frosh:req:islands.unserializable-props])
+                }
                 log (
                     {
                         at 2026-12-23T17:38:43.814292Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Low severity.\nFrom the external security review of 2026-12-23. crates/frosh-macros/src/lib.rs calls expect on the props' serialisation, so a failing Serialize panics the request. Render the island without hydration and log the island's name, or answer 500 through the error page."
+                    }
+
+                    {
+                        at 2026-12-23T18:52:28.439003Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
                     }
                 )
             }

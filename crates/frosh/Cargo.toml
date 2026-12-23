@@ -22,6 +22,7 @@ frosh-client.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 tokio.workspace = true
+tracing.workspace = true
 
 [lints.rust]
 dead_code = "deny"

@@ -31,6 +31,12 @@
 > (or the configured `wrapper` element), and serialize all `serde` props
 > into the page's `__FROSH_STATE__` JSON payload.
 
+> [spec:frosh:req:islands.unserializable-props]
+> When the props of an outermost `#[island]`, or the value of a signal among
+> them, fail to serialize, the server MUST log an error naming the island and
+> render its HTML without a hydration boundary. The rest of the page MUST
+> render and hydrate as usual, including any island nested inside it.
+
 > [spec:frosh:req:islands.outermost-nesting]
 > When an `#[island]` directly renders another `#[island]` inside its own
 > component body, the server MUST render the inner island as an ordinary

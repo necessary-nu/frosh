@@ -106,6 +106,7 @@ Full guides and reference documentation live in [`docs/`](docs/README.md):
 - **Getting Started**
   - [Installation & Project Structure](docs/getting-started/index.md)
   - [Running Locally & Testing](docs/getting-started/running-locally.md)
+  - [Upgrading](docs/getting-started/upgrading.md)
 - **Concepts**
   - [Routing](docs/concepts/routing.md)
   - [App Wrapper & Layouts](docs/concepts/app-wrapper-and-layouts.md)

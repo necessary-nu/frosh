@@ -5,8 +5,9 @@ Welcome to the documentation for **Frosh** — a Fresh 2–equivalent full-stack
 ## Table of Contents
 
 ### Getting Started
-- [Introduction & Project Setup](getting-started/index.md) — Prerequisites, `Cargo.toml`, directory conventions, and your first route + island.
-- [Running Locally & Testing](getting-started/running-locally.md) — `frosh dev` incremental reloads, live reload, and in-process integration tests with `App::test_client()`.
+- [Introduction & Project Setup](getting-started/index.md) — Prerequisites, `frosh init`, the project's files, and adding Frosh to an existing crate.
+- [Running Locally & Testing](getting-started/running-locally.md) — `frosh dev`, live reload, manual builds, and tests with `App::test_client()`.
+- [Upgrading](getting-started/upgrading.md) — What an existing app has to change.
 
 ### Core Concepts
 - [Routing](concepts/routing.md) — File-system routes (`routes/`), `frosh gen`, dynamic/optional/catch-all segments, route groups, typed params, and programmatic routing.

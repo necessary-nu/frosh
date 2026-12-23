@@ -1,0 +1,66 @@
+# Upgrading
+
+What an app written against commit `1b0c921` (22 December 2026) or earlier may have to change. The entries that most apps meet come first in each section.
+
+To upgrade, set the new commit as `rev` for `frosh` and `frosh-build` in `Cargo.toml`, install the CLI from the same commit, and run your tests and a build:
+
+```bash
+cargo install --git https://github.com/necessary-nu/frosh --rev <commit> frosh-cli
+cargo test
+frosh build
+```
+
+## The Build Fails or Warns
+
+- **`no method named test_client`.** It now needs a feature, so that release builds leave it out. Add `frosh = { ..., features = ["test-client"] }` to your [dev-dependencies](running-locally.md#integration-testing-apptest_client).
+- **A route file is refused.** Files that were left out of the router without a word now stop the build with an error that names them: a route file without a page or handler, one with a `pub async fn` that is no handler, a `_middleware.rs`, `_app.rs`, `_layout.rs` or `_error.rs` without its function, and two files for the same URL. Make helpers private or `pub(crate)`, and put modules that are not routes into files whose names start with `_`. See [Route Exports](../concepts/routing.md#route-exports).
+- **`unknown dev flag`, `unknown gen flag`.** `frosh dev --reload-port` is gone, because the app itself now serves live reload. `frosh gen --state` is gone too: set `state` under `[package.metadata.frosh]`.
+- **`cargo build` is refused** on a machine where it used to pass. The check now also works when a tool such as `kache` or `sccache` wraps the compiler. Use `frosh build`, or set `FROSH_CLI=1` where you do want plain Cargo.
+- **An island is refused.** Two islands cannot have the same component name, and a `wrapper` has to be the lowercase name of an element that can hold markup.
+- **A link in `static/` is refused.** Replace a symbolic link that leads out of `static/` with a copy of the file.
+- **`--out-dir` is refused.** `frosh build` replaces `assets/` in the output directory, so it does not take one that overlaps the project's own files, or whose `assets/` it did not write. The directories `dist/pkg` and `dist/js` are gone: a server needs `dist/assets/` and `dist/frosh-assets.json`.
+- **`wasm-bindgen` warns about `strip = true`** in a release build. Remove that line from `[profile.wasm-release]`. In a workspace, the profile belongs in the `Cargo.toml` of the workspace root.
+- **A name is missing.** `OtelConfig::otlp_endpoint` never sent anything: export spans from a [span sink](../advanced/websockets-and-observability.md#programmatic-configuration--span-sink). Show a slot with `SlotView` instead of `Slot::html()`. In tests of signals, `with_live_signals(...)` replaces `clear_signal_hub()`. `frosh_build::write_routes_module` takes only the project directory.
+
+## The App Does Not Start
+
+- **`cors: ...`** The configuration could not have worked: credentials without a list of sites, an origin with a path or upper case letters, or an invalid header name. The message says which.
+- **`csp: ...`** The policy holds a character that no header can carry, such as a curly quote. Until now the app ran without any policy.
+
+## The App Behaves Differently
+
+### Security
+
+- **CORS admits only the sites you list.** `CorsConfig::default()` used to let every site in, and now lets none in. Name each with `allow_origin("https://...")`, or use `allow_origin("*")` for data that anyone may read. Your own pages need no entry any more.
+- **Exports that did nothing now work.** `pub fn middlewares()` in a `_middleware.rs`, and `config()`, `head` and `patch` in a route file, were ignored. Check that you still want what they do.
+- **An `ip_filter` refuses a client whose address is unknown**, even if it only has `deny` rules. Tests have no address: use `.trust_proxy(true)` and send `X-Forwarded-For`. Behind a proxy, the address is unknown if `Forwarded` and `X-Forwarded-For` disagree, so let the proxy remove the one it does not write. Better still, name your proxies with [`trust_proxies`](../advanced/security.md#ip-cidr-filtering-ip_filter--proxy-trust).
+- **`csrf` checks every method** except `GET`, `HEAD`, `OPTIONS` and `TRACE`, and accepts only tokens it has issued. A test cannot make one up: send the page's token and the cookie from `Set-Cookie`.
+- **Several `csp` policies all apply.** The one of a mounted app used to be replaced by the outer app's.
+
+### Requests and Middleware
+
+- **`ctx.next().await` returns error pages as `Ok`.** Pages from `.on_error(...)`, `.not_found(...)` and `_error.rs` now pass through your middleware and get its headers. A middleware that looked for `Err` has to look at the status.
+- **URLs without a route show your `_error.rs`.** You can remove a `.not_found(...)` handler that only did this.
+- **`base_path` covers static files.** With `.base_path("/app")`, `static/logo.svg` is at `/app/logo.svg` and no longer at `/logo.svg`, and `ctx.asset(...)` adds the prefix. Remove it where you added it yourself.
+- **A static file has one URL.** `/logo%402x.png` and `/fonts//a.woff2` no longer find `logo@2x.png` and `fonts/a.woff2`.
+- **Route parameters are only in `ctx.param(...)`.** Poem's `Path` extractor does not see them. In a catch-all parameter, `%2F` stays escaped.
+- **Sockets have limits:** 1 MiB for a message from the client, and 4 MiB waiting for a slow one. Raise them with [`with_ws_limits`](../advanced/websockets-and-observability.md#limits-ctxwith_ws_limits).
+- **Frontmatter has limits too:** 64 KiB, and 32 levels of nesting.
+- **`SpanRecord::route` is the pattern of the route**, such as `/blog/:slug`, and not the path of the request.
+
+### Pages, Islands and Client Navigation
+
+- **A response that cannot be swapped loads as a page.** Client navigation used to leave the old page on screen when no `<Partial>` matched. This also happens with a partial response that your handler wrote by hand: use [`ctx.render`](../concepts/partials.md#detecting-partial-requests-on-the-server).
+- **Forms are sent as the browser sends them,** urlencoded and not as multipart. A form with a file input needs `enctype="multipart/form-data"`.
+- **An island with a key keeps its state and takes the new page's props.** It used to keep the old props, or to start over if it stood directly in the `<Partial>`. If new props should make a new island, [put them into the key](../concepts/partials.md#new-props-for-a-preserved-island). Islands in a slot that such an island shows need keys of their own to keep their state.
+- **The `<head>` follows the page.** What an earlier page put there goes away, and a script in the new page's `<Head>` [runs](../concepts/partials.md#scripts-in-head). Use `data-frosh-key` where you used `key` to replace an element.
+- **A page whose component suspends answers `500`** instead of showing its fallback for good. Await the data in the handler, or [stream it](../concepts/forms-and-data-fetching.md#streaming-ssr-ctxrender_stream).
+- **Only a link with the full path is marked as current** below a base path or a mount prefix: `/app/blog`, not `/blog`.
+
+## Worth Taking Over
+
+An app made by an earlier `frosh init` lacks three things that a new one has:
+
+- **`frosh build --embed` had no effect.** The binary still looked for `dist/` and `static/`. Copy `with_client_assets` and `mod embedded` from [`src/app.rs`](../advanced/cli-and-deployment.md#single-binary-deployment---embed).
+- **The server accepts connections from other machines.** A new `src/main.rs` listens on `127.0.0.1` unless `HOST` names another address.
+- **`frosh build` fails once `AppState` holds something for the server only,** such as a `JsBridge` or a database pool. Put `#[cfg(server)]` before `pub mod state;` in `src/lib.rs`.

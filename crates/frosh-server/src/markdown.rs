@@ -8,7 +8,11 @@ use markdawn::{
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde_saphyr::options::{DuplicateKeyPolicy, MergeKeyPolicy, NonFiniteFloatPolicy};
 use unicode_normalization::UnicodeNormalization;
+
+const MAX_FRONTMATTER_BYTES: usize = 64 * 1024;
+const MAX_FRONTMATTER_DEPTH: usize = 32;
 
 #[derive(Debug)]
 pub enum MarkdownError {
@@ -92,12 +96,49 @@ pub fn split_frontmatter(source: &str) -> (Option<&str>, &str) {
     (None, source)
 }
 
+/// Splits off the YAML frontmatter and deserializes it, reading a document
+/// without any as an empty map.
+///
+/// Frontmatter over 64 KiB, or nested more than 32 levels deep, is an error.
+/// To read larger frontmatter, take the YAML from [`split_frontmatter`] and
+/// parse it yourself.
 // [spec:frosh:req:ssr.markdown]
+// [spec:frosh:req:ssr.markdown.frontmatter-limits]
 pub fn parse_frontmatter<T: DeserializeOwned>(source: &str) -> Result<(T, &str), MarkdownError> {
     let (yaml, body) = split_frontmatter(source);
     let raw = yaml.unwrap_or("{}");
-    let parsed: T =
-        serde_yaml::from_str(raw).map_err(|err| MarkdownError::Frontmatter(err.to_string()))?;
+    if raw.len() > MAX_FRONTMATTER_BYTES {
+        return Err(MarkdownError::Frontmatter(format!(
+            "{} bytes of YAML exceed the limit of {MAX_FRONTMATTER_BYTES}",
+            raw.len()
+        )));
+    }
+    let options = serde_saphyr::options! {
+        budget: serde_saphyr::budget! {
+            max_depth: MAX_FRONTMATTER_DEPTH,
+            flow_nesting_limit: MAX_FRONTMATTER_DEPTH,
+            // Aliases repeat what they name, so a document under the size limit
+            // can still expand into gigabytes. These two count the repeats.
+            max_nodes: MAX_FRONTMATTER_BYTES,
+            max_total_scalar_bytes: 16 * MAX_FRONTMATTER_BYTES,
+            enforce_alias_anchor_ratio: false,
+        },
+        // The crate's defaults read an untyped `no` as false and `0755` as 755,
+        // and refuse a map with a repeated key or an empty value for a `String`.
+        duplicate_keys: DuplicateKeyPolicy::PassThrough,
+        merge_keys: MergeKeyPolicy::AsOrdinary,
+        non_finite_float_policy: NonFiniteFloatPolicy::PassThrough,
+        null_as_string: true,
+        strict_booleans: true,
+        leading_zero_numbers_as_strings: true,
+        allow_numeric_underscores: false,
+        lowercase_radix_prefixes_only: true,
+        ignore_binary_tag_for_string: true,
+        bom_inside_document_as_content: true,
+        with_snippet: false,
+    };
+    let parsed: T = serde_saphyr::from_str_with_options(raw, options)
+        .map_err(|err| MarkdownError::Frontmatter(err.to_string()))?;
     Ok((parsed, body))
 }
 
@@ -467,14 +508,16 @@ pub fn parse_markdown<F: DeserializeOwned>(
 mod tests {
     use dioxus::prelude::*;
     use serde::Deserialize;
+    use serde::de::DeserializeOwned;
+    use serde_json::{Value, json};
 
     use super::{
-        MarkdownOptions, extract_toc, parse_markdown, render_markdown_element,
+        MarkdownOptions, extract_toc, parse_frontmatter, parse_markdown, render_markdown_element,
         render_markdown_html, slugify_heading,
     };
     use crate::App;
 
-    // [spec:frosh:req:ssr.markdown.optional/test]
+    // [spec:frosh:req:ssr.markdown.optional+1/test]
     #[test]
     fn markdown_dependencies_come_only_with_the_feature() {
         let server = include_str!("../Cargo.toml");
@@ -482,7 +525,7 @@ mod tests {
         for dependency in [
             "markdawn",
             "ntreesitter-catalog",
-            "serde_yaml",
+            "serde-saphyr",
             "unicode-normalization",
         ] {
             assert!(
@@ -603,6 +646,224 @@ fn main() {
             rendered.contains("<a-"),
             "expected ntreesitter highlight custom elements in Dioxus SSR, got: {rendered}"
         );
+    }
+
+    // [spec:frosh:req:ssr.markdown.frontmatter-limits/test]
+    #[test]
+    fn frontmatter_rejects_oversized_and_deep_yaml() -> Result<(), String> {
+        struct Report {
+            largest: Result<usize, String>,
+            oversized: Result<usize, String>,
+            nested: Result<usize, String>,
+            deep_block: Result<usize, String>,
+            deep_flow: Result<usize, String>,
+            repeated_text: Result<usize, String>,
+            repeated_values: Result<usize, String>,
+        }
+
+        fn parsed_size(yaml: &str) -> Result<usize, String> {
+            let source = format!("---\n{yaml}---\n\nBody\n");
+            parse_markdown::<Value>(&source, &MarkdownOptions::default())
+                .map(|parsed| parsed.frontmatter.to_string().len())
+                .map_err(|err| err.to_string())
+        }
+
+        fn titled(bytes: usize) -> String {
+            format!("title: {}\n", "x".repeat(bytes - "title: \n".len()))
+        }
+
+        fn block(levels: usize) -> String {
+            (0..levels)
+                .map(|level| format!("{}a:\n", " ".repeat(level)))
+                .collect()
+        }
+
+        fn produce() -> Report {
+            let limit = 64 * 1024;
+            let text = "x".repeat(limit / 2);
+            let of_text = "*a, ".repeat(100);
+            let ones = "1, ".repeat(300);
+            let of_ones = "*a, ".repeat(300);
+            Report {
+                largest: parsed_size(&titled(limit)),
+                oversized: parsed_size(&titled(limit + 1)),
+                nested: parsed_size(&block(32)),
+                deep_block: parsed_size(&block(33)),
+                deep_flow: parsed_size(&format!("a: {}{}\n", "[".repeat(32), "]".repeat(32))),
+                repeated_text: parsed_size(&format!("a: &a {text}\nb: [{of_text}]\n")),
+                repeated_values: parsed_size(&format!("a: &a [{ones}]\nb: [{of_ones}]\n")),
+            }
+        }
+
+        fn assert_report(
+            Report {
+                largest,
+                oversized,
+                nested,
+                deep_block,
+                deep_flow,
+                repeated_text,
+                repeated_values,
+            }: Report,
+        ) -> Result<(), String> {
+            for (label, parsed) in [("64 KiB", largest), ("32 levels", nested)] {
+                parsed.map_err(|err| format!("{label} should parse: {err}"))?;
+            }
+            for (label, parsed) in [
+                ("over 64 KiB", oversized),
+                ("33 block levels", deep_block),
+                ("33 levels with flow lists", deep_flow),
+                ("text repeated by aliases", repeated_text),
+                ("values repeated by aliases", repeated_values),
+            ] {
+                match parsed {
+                    Ok(bytes) => return Err(format!("{label}: parsed into {bytes} bytes")),
+                    Err(err) if !err.starts_with("frontmatter error: ") => {
+                        return Err(format!("{label}: expected a frontmatter error, got {err}"));
+                    }
+                    Err(_) => {}
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:ssr.markdown/test]
+    #[test]
+    fn frontmatter_reads_dates_blocks_anchors_and_nulls() -> Result<(), String> {
+        #[derive(Debug, Default, Deserialize, PartialEq)]
+        #[serde(default)]
+        struct Post {
+            title: String,
+            date: String,
+            draft: bool,
+            tags: Vec<String>,
+            author: Option<String>,
+        }
+
+        struct Report {
+            untyped: Result<Value, String>,
+            typed: Result<Post, String>,
+            defaults: Vec<Result<Post, String>>,
+            word_as_bool: Result<Post, String>,
+            repeated_field: Result<Post, String>,
+        }
+
+        fn read<T: DeserializeOwned>(source: &str) -> Result<T, String> {
+            parse_frontmatter(source)
+                .map(|(frontmatter, _)| frontmatter)
+                .map_err(|err| err.to_string())
+        }
+
+        fn produce() -> Report {
+            Report {
+                untyped: read(
+                    r#"---
+# comment
+date: 2026-12-23
+updated: 2026-12-23T17:39:23Z
+time: 12:30
+version: 1.10
+order: 0755
+population: 1_000
+language: no
+draft: true
+empty:
+literal: |
+  one
+  two
+folded: >-
+  one
+  two
+
+  three
+plain: one
+  two
+quoted: "Tabs:\tand caf\u00e9 # kept"
+og: &og
+  image: { src: /a.png, width: 1200 }
+  tags: [a, "b, c", 3]
+twitter: *og
+merged:
+  <<: *og
+twice: 1
+twice: 2
+---
+"#,
+                ),
+                typed: read(
+                    "---\r\ntitle: 2026\r\ndate: 2026-12-23\r\ndraft: true\r\n\
+                     tags:\r\n- a\r\n- 7\r\nauthor: ~\r\n---\r\nBody",
+                ),
+                defaults: ["", "---\n---\n", "---\n# none\n---\n", "---\ntitle:\n---\n"]
+                    .map(read)
+                    .into(),
+                word_as_bool: read("---\ndraft: yes\n---\n"),
+                repeated_field: read("---\ntitle: a\ntitle: b\n---\n"),
+            }
+        }
+
+        fn assert_report(
+            Report {
+                untyped,
+                typed,
+                defaults,
+                word_as_bool,
+                repeated_field,
+            }: Report,
+        ) -> Result<(), String> {
+            let og = json!({"image": {"src": "/a.png", "width": 1200}, "tags": ["a", "b, c", 3]});
+            let expected = json!({
+                "date": "2026-12-23",
+                "updated": "2026-12-23T17:39:23Z",
+                "time": "12:30",
+                "version": 1.1,
+                "order": "0755",
+                "population": "1_000",
+                "language": "no",
+                "draft": true,
+                "empty": null,
+                "literal": "one\ntwo\n",
+                "folded": "one two\nthree",
+                "plain": "one two",
+                "quoted": "Tabs:\tand café # kept",
+                "og": og,
+                "twitter": og,
+                "merged": {"<<": og},
+                "twice": 2,
+            });
+            let untyped = untyped?;
+            if untyped != expected {
+                return Err(format!("expected {expected}, got {untyped}"));
+            }
+            let typed = typed?;
+            let post = Post {
+                title: "2026".to_owned(),
+                date: "2026-12-23".to_owned(),
+                draft: true,
+                tags: vec!["a".to_owned(), "7".to_owned()],
+                author: None,
+            };
+            if typed != post {
+                return Err(format!("expected {post:?}, got {typed:?}"));
+            }
+            for parsed in defaults {
+                let parsed = parsed?;
+                if parsed != Post::default() {
+                    return Err(format!("expected default frontmatter, got {parsed:?}"));
+                }
+            }
+            for (label, parsed) in [("yes", word_as_bool), ("two titles", repeated_field)] {
+                if let Ok(post) = parsed {
+                    return Err(format!("{label} should not parse, got {post:?}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 
     #[test]

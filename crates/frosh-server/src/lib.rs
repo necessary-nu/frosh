@@ -10,7 +10,7 @@ mod fs_routes;
 mod info;
 pub mod js_bridge;
 mod layout;
-// [spec:frosh:req:ssr.markdown.optional]
+// [spec:frosh:req:ssr.markdown.optional+1]
 #[cfg(feature = "markdown")]
 pub mod markdown;
 mod middleware_list;
@@ -42,7 +42,7 @@ pub use js_bridge::{
     resolve_js_runtime,
 };
 pub use layout::{LayoutChain, LayoutFn, RouteConfig, RsxLayoutChain, RsxLayoutFn};
-// [spec:frosh:req:ssr.markdown.optional]
+// [spec:frosh:req:ssr.markdown.optional+1]
 #[cfg(feature = "markdown")]
 pub use markdawn;
 #[cfg(feature = "markdown")]

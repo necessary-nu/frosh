@@ -40,7 +40,7 @@ pub use frosh_server::{
     static_files_embedded, trailing_slashes, with_asset_manifest,
 };
 
-// [spec:frosh:req:ssr.markdown.optional]
+// [spec:frosh:req:ssr.markdown.optional+1]
 #[cfg(all(not(target_arch = "wasm32"), feature = "markdown"))]
 pub use frosh_server::{
     MarkdownError, MarkdownOptions, ParsedMarkdown, TocEntry, extract_toc, markdawn,
@@ -73,7 +73,7 @@ pub mod prelude {
         trailing_slashes, with_asset_manifest,
     };
 
-    // [spec:frosh:req:ssr.markdown.optional]
+    // [spec:frosh:req:ssr.markdown.optional+1]
     #[cfg(all(not(target_arch = "wasm32"), feature = "markdown"))]
     pub use frosh_server::{
         MarkdownError, MarkdownOptions, ParsedMarkdown, TocEntry, extract_toc, markdawn,
@@ -97,7 +97,7 @@ mod tests {
         res.assert_text("pong").await;
     }
 
-    // [spec:frosh:req:ssr.markdown.optional/test]
+    // [spec:frosh:req:ssr.markdown.optional+1/test]
     #[cfg(feature = "markdown")]
     #[test]
     fn the_markdown_feature_exports_the_pipeline() {

@@ -766,12 +766,29 @@ children (
                 id ssr.markdown-limits
                 title "Replace serde_yaml and bound frontmatter"
                 kind @fix
+                implements {
+                    main ([spec:frosh:req:ssr.markdown.frontmatter-limits])
+                }
                 log (
                     {
                         at 2026-12-23T17:38:45.787911Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Medium severity.\nFrom the external security review of 2026-12-23. The default markdown feature depends on serde_yaml, which is deprecated and unmaintained, and parses frontmatter of any size. Move to a maintained YAML parser and cap the frontmatter's size and nesting. Check the reported per-call Highlighter::new against ssr.markdown-highlighter-cache, which was meant to remove it."
+                    }
+
+                    {
+                        at 2026-12-23T17:39:23.77897Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan worktree)"
+                    }
+
+                    {
+                        at 2026-12-23T18:08:42.311402Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Highlighter::new per call is not a problem and stays: markdawn 5e88660 keeps the compiled grammars in one process-wide OnceLock registry, so each call only clones an Arc. Measured in a debug build: 9.4 s for the first call in the process, about 1 microsecond for every later one. Only that first call is slow."
                     }
                 )
             }

@@ -79,9 +79,15 @@
 > and HTML rendering, and tree-sitter syntax highlighting via `markdawn`'s
 > `Highlighter`.
 
-> [spec:frosh:req:ssr.markdown.optional]
+> [spec:frosh:req:ssr.markdown.optional+1]
 > The Markdown pipeline MUST sit behind a `markdown` feature of `frosh-server`
 > and of `frosh`, on by default. Without it, neither crate depends on
-> `markdawn`, `ntreesitter-catalog`, `serde_yaml`, or `unicode-normalization`,
-> and neither exports the pipeline's types or functions, so an app that renders
-> no Markdown builds without them.
+> `markdawn`, `ntreesitter-catalog`, `serde-saphyr`, or
+> `unicode-normalization`, and neither exports the pipeline's types or
+> functions, so an app that renders no Markdown builds without them.
+
+> [spec:frosh:req:ssr.markdown.frontmatter-limits]
+> Parsing frontmatter MUST fail with `MarkdownError::Frontmatter` when its
+> YAML is longer than 64 KiB, nests more than 32 levels deep, or expands
+> through aliases into more than 65,536 values or 1 MiB of text, so that an
+> untrusted document cannot exhaust memory or CPU.

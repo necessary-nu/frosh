@@ -30,6 +30,8 @@ pub fn load_post(raw_markdown: &str) -> Result<ParsedMarkdown<PostFrontmatter>, 
 - `html: String` — Rendered HTML with heading IDs and syntax-highlighted code blocks
 - `toc: Vec<TocEntry>` — Nested heading tree (`id`, `level`, `text`, `children`)
 
+Frontmatter longer than 64 KiB, or nested more than 32 levels deep, returns `MarkdownError::Frontmatter`, as does YAML whose aliases expand into more than 65,536 values or 1 MiB of text. If your own documents need more, take the YAML from `split_frontmatter` and parse it with a YAML crate of your choice. The Markdown body has no size limit, so cap uploads from untrusted authors before you render them.
+
 Render the HTML and TOC in a route:
 
 ```rust

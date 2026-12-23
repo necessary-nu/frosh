@@ -33,7 +33,7 @@ Pass `--embed` to generate `dist/embedded_assets.rs` (containing `include_bytes!
 frosh build --release --embed
 ```
 
-`frosh_build::build()` sets the `frosh_embedded_assets` cfg exactly when `FROSH_EMBEDDED_ASSETS` is set, so the same crate still builds under `frosh dev` and plain `frosh build`. Include the generated module at module level, and serve it with `static_files_embedded(...)`, deriving the asset manifest and client boot config from the same set:
+`frosh_build::build()` sets the `frosh_embedded_assets` cfg exactly when `FROSH_EMBEDDED_ASSETS` is set, so the same crate still builds under `frosh dev` and plain `frosh build`. An app made by `frosh init` already uses the module (see its `src/app.rs`). In any other app, include the generated module at module level, and serve it with `static_files_embedded(...)`, deriving the asset manifest and client boot config from the same set:
 
 ```rust
 #[cfg(frosh_embedded_assets)]
@@ -53,6 +53,8 @@ fn with_assets(app: App<AppState>) -> App<AppState> {
     app.with(static_files_embedded(assets))
 }
 ```
+
+If the app never includes the module, `frosh build --embed` ends with a warning, since the binary would go on looking for `dist/` and `static/` on disk.
 
 Then deploy the single compiled binary (`target/release/my-app`) anywhere with zero runtime filesystem dependencies (unless you also run `JsBridge`, which needs Deno/Bun/Node installed on the host).
 

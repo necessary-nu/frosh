@@ -433,36 +433,51 @@ pub async fn get(ctx: Context<AppState>) -> Response {
 }
 "#;
 
-const APP_RS: &str = r#"use std::path::Path;
-
-use frosh::prelude::*;
+// [spec:frosh:req:cli.single-binary-output+1]
+const APP_RS: &str = r#"use frosh::prelude::*;
 
 use crate::routes::build_fs_router;
 use crate::state::AppState;
 
 pub fn build_app() -> App<AppState> {
-    let static_dir = Path::new("static");
-    let manifest = AssetManifest::from_dir(static_dir).unwrap_or_default();
-
-    let mut app = App::<AppState>::new()
-        .asset_manifest(manifest)
-        .rsx_app_wrapper(crate::routes::_app::app_wrapper);
-
-    let dist_assets = Path::new("dist/assets");
-    if dist_assets.is_dir() {
-        app = app.with(static_files(dist_assets));
-    }
-    let manifest_json = Path::new("dist/frosh-assets.json");
-    if let Ok(boot) = ClientBootConfig::from_build_manifest(manifest_json) {
-        app = app.client_boot(boot);
-    }
-
-    app.with(static_files(static_dir))
+    with_client_assets(App::<AppState>::new())
+        .rsx_app_wrapper(crate::routes::_app::app_wrapper)
         .fs_routes(build_fs_router())
         .not_found(|ctx| async move {
             let err: frosh::poem::Error = HttpError::not_found("Page not found").into();
             crate::routes::_error::error(ctx, err).await
         })
+}
+
+// `frosh build --embed` compiles the client assets into the binary.
+#[cfg(frosh_embedded_assets)]
+mod embedded {
+    include!(env!("FROSH_EMBEDDED_ASSETS"));
+}
+
+#[cfg(frosh_embedded_assets)]
+fn with_client_assets(app: App<AppState>) -> App<AppState> {
+    let assets = embedded::embedded_assets();
+    let manifest = AssetManifest::from_embedded(&assets);
+    let boot = ClientBootConfig::from_manifest(&manifest);
+    let mut app = app.asset_manifest(manifest);
+    if let Some(boot) = boot {
+        app = app.client_boot(boot);
+    }
+    app.with(static_files_embedded(assets))
+}
+
+// Any other build reads them from the directory the server is started in.
+#[cfg(not(frosh_embedded_assets))]
+fn with_client_assets(app: App<AppState>) -> App<AppState> {
+    use std::path::Path;
+
+    let manifest = AssetManifest::from_dir(Path::new("static")).unwrap_or_default();
+    let mut app = app.asset_manifest(manifest);
+    if let Ok(boot) = ClientBootConfig::from_build_manifest(Path::new("dist/frosh-assets.json")) {
+        app = app.with(static_files("dist/assets")).client_boot(boot);
+    }
+    app.with(static_files("static"))
 }
 "#;
 
@@ -1036,6 +1051,44 @@ mod tests {
                     .ok_or_else(|| format!("no path dependency on {dep}: {manifest}"))?;
                 if !app.join(path).join("Cargo.toml").is_file() {
                     return Err(format!("{dep} is not at {path} as seen from the app"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:cli.single-binary-output+1/test]
+    #[test]
+    fn scaffold_serves_embedded_assets() -> Result<(), String> {
+        struct Report {
+            embedded: String,
+        }
+
+        fn produce() -> Report {
+            let dir = temp_dir("embedded");
+            run_init(&InitConfig::for_dir(&dir)).unwrap();
+            let app = fs::read_to_string(dir.join("src/app.rs")).unwrap();
+            let _ = fs::remove_dir_all(&dir);
+            let embedded = app
+                .split("\n\n")
+                .filter(|item| item.contains("#[cfg(frosh_embedded_assets)]"))
+                .collect();
+            Report { embedded }
+        }
+
+        fn assert_report(Report { embedded }: Report) -> Result<(), String> {
+            for part in [
+                "include!(env!(\"FROSH_EMBEDDED_ASSETS\"))",
+                "AssetManifest::from_embedded(",
+                "client_boot(",
+                "static_files_embedded(",
+            ] {
+                if !embedded.contains(part) {
+                    return Err(format!(
+                        "an embedded build of the scaffold lacks {part}: {embedded}"
+                    ));
                 }
             }
             Ok(())

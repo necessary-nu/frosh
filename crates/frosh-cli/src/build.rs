@@ -321,7 +321,7 @@ pub(crate) fn sync_generated_routes_module(project_dir: &Path) -> io::Result<()>
 }
 
 // [spec:frosh:req:cli.dual-target-build]
-// [spec:frosh:req:cli.single-binary-output]
+// [spec:frosh:req:cli.single-binary-output+1]
 // [spec:frosh:req:cli.output-dir]
 pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result<BuildOutput> {
     // Build steps run in the project directory, so a relative path handed to
@@ -654,7 +654,7 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
-    // [spec:frosh:req:cli.single-binary-output/test]
+    // [spec:frosh:req:cli.single-binary-output+1/test]
     #[test]
     fn release_embed_generates_standalone_embedded_assets_module() {
         let root = temp_project("demo-app");

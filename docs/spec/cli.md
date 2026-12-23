@@ -13,10 +13,13 @@
 > directory it was invoked from, for every build step, whatever
 > `--project-dir` names.
 
-> [spec:frosh:req:cli.single-binary-output]
+> [spec:frosh:req:cli.single-binary-output+1]
 > `frosh build --release --embed` MUST package compiled client WASM/JS
 > bundles and `static/` files inside the native server executable so the
-> binary deploys standalone with no external runtime dependencies.
+> binary deploys standalone with no external runtime dependencies. An app
+> that `frosh init` scaffolded MUST do so without further changes. When
+> the application does not include the generated assets module, the build
+> MUST warn that `--embed` had no effect.
 
 ## Smart Dev Server
 

@@ -5,6 +5,7 @@ use std::time::Duration;
 use crate::build::{BuildConfig, CommandRunner, run_build};
 use crate::dev::{DevConfig, run_dev_loop};
 use crate::init::{InitConfig, run_init};
+use crate::precompress::unused_embed_warning;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CliCommand {
@@ -267,12 +268,16 @@ pub fn dispatch(command: CliCommand, runner: &dyn CommandRunner) -> io::Result<S
             cfg.release = release;
             cfg.embed = embed;
             let output = run_build(&cfg, runner)?;
-            Ok(format!(
+            let mut summary = format!(
                 "Built {} hashed assets into {} (manifest: {})",
                 output.manifest.entries.len(),
                 output.assets_dir.display(),
                 output.manifest_path.display()
-            ))
+            );
+            if let Some(warning) = unused_embed_warning(&output) {
+                summary.push_str(&format!("\n\n{warning}"));
+            }
+            Ok(summary)
         }
     }
 }
@@ -430,6 +435,79 @@ mod tests {
             );
             if !summary.contains(&expected) {
                 return Err(format!("the summary leaves out a change: {summary}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:cli.single-binary-output+1/test]
+    #[test]
+    fn embed_warns_when_the_app_ignores_it() -> Result<(), String> {
+        /// Leaves the dependency list that Cargo writes beside a binary.
+        struct CargoRunner {
+            includes_module: bool,
+        }
+
+        impl CommandRunner for CargoRunner {
+            fn run(&self, spec: &CommandSpec) -> std::io::Result<()> {
+                let Some(module) = spec.env.get("FROSH_EMBEDDED_ASSETS") else {
+                    return Ok(());
+                };
+                let target = spec.cwd.join("target/debug");
+                std::fs::create_dir_all(&target)?;
+                let mut dep_info = "/app/target/debug/demo: /app/src/main.rs".to_owned();
+                if self.includes_module {
+                    dep_info.push_str(&format!(" {}", module.replace(' ', "\\ ")));
+                }
+                std::fs::write(target.join("demo.d"), dep_info + "\n")
+            }
+        }
+
+        struct Report {
+            ignored: String,
+            included: String,
+            not_embedded: String,
+        }
+
+        fn produce() -> Report {
+            let dir = std::env::temp_dir().join(format!("frosh cli embed {}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"demo\"\n").unwrap();
+            let build = |embed: bool, includes_module: bool| {
+                let command = CliCommand::Build {
+                    project_dir: dir.clone(),
+                    out_dir: None,
+                    release: false,
+                    embed,
+                };
+                dispatch(command, &CargoRunner { includes_module }).unwrap()
+            };
+            let report = Report {
+                ignored: build(true, false),
+                included: build(true, true),
+                not_embedded: build(false, false),
+            };
+            let _ = std::fs::remove_dir_all(&dir);
+            report
+        }
+
+        fn assert_report(
+            Report {
+                ignored,
+                included,
+                not_embedded,
+            }: Report,
+        ) -> Result<(), String> {
+            if !ignored.contains("warning: --embed had no effect") {
+                return Err(format!("no warning about the unused module: {ignored}"));
+            }
+            for summary in [included, not_embedded] {
+                if summary.contains("warning") {
+                    return Err(format!("a false warning: {summary}"));
+                }
             }
             Ok(())
         }

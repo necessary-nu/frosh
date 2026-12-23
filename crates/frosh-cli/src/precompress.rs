@@ -7,7 +7,7 @@ use std::thread;
 
 use frosh_server::{ContentEncoding, is_compressible_content_type, mime_from_path};
 
-use crate::build::BuildManifest;
+use crate::build::{BuildManifest, BuildOutput};
 
 const PRECOMPRESS_MIN_SIZE: usize = 1024;
 
@@ -18,7 +18,7 @@ fn encoding_suffix(encoding: &str) -> Option<&'static str> {
         .map(ContentEncoding::file_suffix)
 }
 
-// [spec:frosh:req:cli.single-binary-output]
+// [spec:frosh:req:cli.single-binary-output+1]
 pub fn generate_embedded_module(assets_dir: &Path, manifest: &BuildManifest) -> io::Result<String> {
     let canonical_dir = fs::canonicalize(assets_dir).unwrap_or_else(|_| assets_dir.to_path_buf());
     let mut code = String::from(
@@ -48,6 +48,33 @@ pub fn generate_embedded_module(assets_dir: &Path, manifest: &BuildManifest) -> 
     }
     code.push_str("    assets\n}\n");
     Ok(code)
+}
+
+// [spec:frosh:req:cli.single-binary-output+1]
+pub(crate) fn unused_embed_warning(output: &BuildOutput) -> Option<String> {
+    let module = output.embedded_module_path.as_deref()?;
+    // Cargo lists every source file the binary was compiled from here.
+    let sources = fs::read_to_string(output.server_binary.with_extension("d")).ok()?;
+    if dep_info_names(&sources, module) {
+        return None;
+    }
+    Some(
+        "warning: --embed had no effect, because the app does not include the generated assets\n\
+         module: the binary will look for `dist/` and `static/` where it is started, and without\n\
+         them serves no assets and starts no islands. To embed them, see\n\
+         https://github.com/necessary-nu/frosh/blob/main/docs/advanced/cli-and-deployment.md"
+            .to_owned(),
+    )
+}
+
+fn dep_info_names(dep_info: &str, file: &Path) -> bool {
+    let resolve = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let file = resolve(file);
+    dep_info
+        .replace("\\ ", "\0")
+        .split_whitespace()
+        .map(|source| PathBuf::from(source.replace('\0', " ")))
+        .any(|source| source.file_name() == file.file_name() && resolve(&source) == file)
 }
 
 // Compression at maximum quality is too slow for every response (brotli 11

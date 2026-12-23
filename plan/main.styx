@@ -4009,6 +4009,13 @@ children (
                         kind @note
                         text "Medium severity.\nFrom the external security review of 2026-12-23. crates/frosh-cli/src/init.rs:\n1) dependencies, frosh-build included, point at the git repository without a revision, so any push to main runs in every new project's build; pin the revision the CLI was built from;\n2) the app binds 0.0.0.0 while its log says 127.0.0.1 (seen in a scaffolded app); bind 127.0.0.1 unless HOST is set.\nAlso reported, not confirmed: Ctrl-C on frosh dev leaves the server running; init and the routes generator write through dangling symlinks."
                     }
+
+                    {
+                        at 2026-12-23T18:10:25.596211Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
                 )
             }
 
@@ -4045,12 +4052,27 @@ children (
                 id cli.embed-scaffold
                 title "Make frosh build --embed work for scaffolded apps"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-23T17:43:12.951191Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "High severity: the documented deployment does not work out of the box.\nAn untouched `frosh init` app built with `frosh build --release --embed` and run from an empty directory serves its pages, but every asset is 404 and no island starts, with no warning. The template never uses the embedded assets. Wire them in the template (docs/advanced/cli-and-deployment.md shows how), and have the build warn when --embed is given and the app never reads them. Rule: cli.single-binary-output."
+                    }
+
+                    {
+                        at 2026-12-23T17:58:24.342917Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-23T18:10:23.209533Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

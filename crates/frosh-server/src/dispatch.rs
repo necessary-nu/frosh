@@ -5,6 +5,7 @@ use poem::http::{Extensions, Uri};
 use poem::{Endpoint, EndpointExt, PathPattern, Request, Response};
 
 use crate::chain::{ErrorStateSlot, Next, RequestEnvelope};
+use crate::either_slash::EitherSlash;
 use crate::error::ErrorPages;
 use crate::fingerprint::AssetManifest;
 use crate::fs_routes::{FsRouterEndpoint, RouteMatch};
@@ -15,6 +16,20 @@ use crate::ssr::PreparedClientBoot;
 /// skip any: a path of a mounted app still has to go through that app.
 #[derive(Clone, Copy)]
 pub(crate) struct RouteProbe;
+
+impl RouteProbe {
+    pub(crate) fn of_uri(uri: Uri) -> Request {
+        Request::builder().uri(uri).extension(Self).finish()
+    }
+
+    fn of_request(req: &Request) -> Request {
+        let mut probe = Self::of_uri(req.uri().clone());
+        if let Some(either) = req.extensions().get::<EitherSlash>() {
+            probe.extensions_mut().insert(*either);
+        }
+        probe
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PathOwner {
@@ -29,8 +44,10 @@ impl PathOwner {
         response
     }
 
-    async fn find(endpoint: &BoxEndpoint<'static>, uri: Uri) -> Option<Self> {
-        let probe = Request::builder().uri(uri).extension(RouteProbe).finish();
+    pub(crate) async fn find(
+        endpoint: &impl Endpoint<Output = Response>,
+        probe: Request,
+    ) -> Option<Self> {
         endpoint.call(probe).await.ok()?.data::<Self>().copied()
     }
 }
@@ -57,7 +74,7 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for Dispatcher<S> {
                 _ => return self.registered.call(req).await,
             },
         };
-        match PathOwner::find(&self.registered, req.uri().clone()).await {
+        match PathOwner::find(&self.registered, RouteProbe::of_request(&req)).await {
             None => router.serve(req, matched).await,
             Some(PathOwner::Route) => self.registered.call(req).await,
             Some(PathOwner::Mount) => {
@@ -209,7 +226,9 @@ impl Endpoint for OwnRoutes {
     async fn call(&self, req: Request) -> poem::Result<Self::Output> {
         let outer = req.extensions().get::<Fallthrough>().cloned();
         if let Some(outer) = outer
-            && PathOwner::find(&self.0, req.uri().clone()).await.is_none()
+            && PathOwner::find(&self.0, RouteProbe::of_request(&req))
+                .await
+                .is_none()
         {
             return outer.route.call(req).await;
         }

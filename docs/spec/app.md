@@ -126,13 +126,15 @@
 
 ## Trailing Slash Canonicalization
 
-> [spec:frosh:req:app.trailing-slashes+1]
+> [spec:frosh:req:app.trailing-slashes+2]
 > `trailing_slashes(mode)` middleware MUST canonicalize non-root request
 > paths (defaulting to `308 Permanent Redirect` and configurable to
 > `301 Moved Permanently` via `with_status`, preserving query strings) in
 > `Always` or `Never` mode while skipping file paths (final segment
-> containing `.`) and configured excluded prefixes (such as `/api/`), and
-> MUST preserve canonical URLs while downstream `FsRouter` matching
-> succeeds for optional and nested routes. In a mounted sub-app it MUST
+> containing `.`) and configured excluded prefixes (such as `/api/`). A
+> path in its canonical form MUST match file routes, optional and nested
+> ones included, and routes registered on the app or on a mounted sub-app,
+> whether those were registered with a trailing slash or without, and
+> their handlers MUST see the canonical URL. In a mounted sub-app it MUST
 > redirect to the full path, mount prefix and base path included. Requests
 > that name no path (`OPTIONS *`, `CONNECT`) MUST be left alone.

@@ -16,6 +16,7 @@ use crate::context::{
     Middleware,
 };
 use crate::dispatch::{Dispatcher, Fallthrough, OwnRoutes, PathOwner, RouteProbe};
+use crate::either_slash::{RegisteredRoutes, SentUri};
 use crate::error::ErrorPages;
 use crate::fingerprint::AssetManifest;
 use crate::fs_routes::{FsRouter, MatchedParams};
@@ -165,6 +166,7 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for PathEndpoint<S> {
         if req.extensions().get::<RouteProbe>().is_some() {
             return Ok(PathOwner::Route.answer());
         }
+        SentUri::restore(&mut req);
         RouteName::record(&req, "");
         let RequestEnvelope {
             state,
@@ -615,6 +617,7 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
         for (prefix, sub_ep) in self.mounts {
             inner = inner.nest(prefix, sub_ep);
         }
+        let inner = RegisteredRoutes(inner);
 
         let terminal = if fs_router.is_empty() {
             inner.boxed()

@@ -3790,12 +3790,27 @@ children (
                 title "Match registered routes in the form trailing_slashes redirects to"
                 kind @fix
                 deps (app.fallback-dispatch security.trailing-slash-mounts)
+                sealed true
                 log (
                     {
                         at 2026-12-23T17:43:14.802628Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "High severity: the middleware breaks its own app.\nWith trailing_slashes(TrailingSlash::Always) and App::get(\"/about\"), GET /about redirects to /about/, which answers 404. File routes match both forms. Match registered routes and mounts with and without the trailing slash while the middleware is active, as the rule app.trailing-slashes asks for file routes."
+                    }
+
+                    {
+                        at 2026-12-23T19:45:55.770561Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-23T19:52:11.059928Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

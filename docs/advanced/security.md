@@ -128,4 +128,4 @@ let app = App::<AppState>::new().with(
 );
 ```
 
-Choose `TrailingSlash::Always` (`/about/`), `TrailingSlash::Never` (`/about`), and another status with `.with_status(StatusCode::MOVED_PERMANENTLY)`. In a mounted sub-app, prefixes are matched against the path inside the mount, and redirects keep the mount prefix.
+Choose `TrailingSlash::Always` (`/about/`), `TrailingSlash::Never` (`/about`), and another status with `.with_status(StatusCode::MOVED_PERMANENTLY)`. Register routes in either form: `.get("/about", ...)` answers `/about/` under `Always`, and the handler sees the URL the browser shows. Paths that the middleware leaves alone, such as those under an excluded prefix, match only the form you registered. In a mounted sub-app, prefixes are matched against the path inside the mount, and redirects keep the mount prefix.

@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-23T19:44:01.504539Z
+last_sync_at 2026-12-23T19:52:10.881533Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -21,7 +21,7 @@ rule_versions (
     {id frosh:req:app.response-compression, version 0}
     {id frosh:req:app.route-ownership, version 0}
     {id frosh:req:app.test-client, version 0}
-    {id frosh:req:app.trailing-slashes, version 1}
+    {id frosh:req:app.trailing-slashes, version 2}
     {id frosh:req:app.trust-proxy, version 2}
     {id frosh:req:app.trusted-proxies, version 0}
     {id frosh:req:assets.auto-img-lock, version 0}
@@ -415,6 +415,7 @@ assertions (
     {id security.open-redirect-hardening, kind @complete, author "brendan@necessary.nu", at 2026-12-22T01:13:46.332262Z}
     {id security.proxy-header-spoofing, kind @complete, author "brendan@necessary.nu", at 2026-12-22T01:13:46.750481Z}
     {id security.trailing-slash-mounts, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:25:58.798416Z}
+    {id security.trailing-slash-routes, kind @complete, author "brendan@necessary.nu", at 2026-12-23T19:52:11.059928Z}
     {id ssr.markdown-highlighter-cache, kind @complete, author "brendan@necessary.nu", at 2026-12-21T16:59:48.939239Z}
     {id ssr.markdown-warmup, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:52:04.358581Z}
     {id ssr.render-error-headers, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:30:32.750537Z}

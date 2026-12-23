@@ -259,7 +259,7 @@ mod tests {
         r.assert_header(header::LOCATION, "/about/?tab=2");
     }
 
-    // [spec:frosh:req:app.trailing-slashes+1/test]
+    // [spec:frosh:req:app.trailing-slashes+2/test]
     #[tokio::test]
     async fn trailing_slashes_exclusions_and_fs_routes() {
         let router = crate::FsRouter::<()>::default()

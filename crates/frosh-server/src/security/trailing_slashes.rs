@@ -4,6 +4,7 @@ use poem::Response;
 use poem::http::{StatusCode, header};
 
 use crate::context::{BoxFuture, Context, Middleware, RouteResult};
+use crate::either_slash::EitherSlash;
 use crate::request_path::normalized;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,13 +26,13 @@ impl TrailingSlashesMiddleware {
         self
     }
 
-    // [spec:frosh:req:app.trailing-slashes+1]
+    // [spec:frosh:req:app.trailing-slashes+2]
     pub fn skip_files(mut self, skip: bool) -> Self {
         self.skip_files = skip;
         self
     }
 
-    // [spec:frosh:req:app.trailing-slashes+1]
+    // [spec:frosh:req:app.trailing-slashes+2]
     pub fn exclude_prefix(mut self, prefix: impl Into<String>) -> Self {
         let mut prefixes = self.excluded_prefixes.to_vec();
         prefixes.push(prefix.into());
@@ -62,9 +63,9 @@ fn matches_excluded_prefix(path: &str, prefixes: &[String]) -> bool {
 }
 
 // [spec:frosh:req:security.trailing-slashes]
-// [spec:frosh:req:app.trailing-slashes+1]
+// [spec:frosh:req:app.trailing-slashes+2]
 impl<S: Clone + Send + Sync + 'static> Middleware<S> for TrailingSlashesMiddleware {
-    fn call(&self, ctx: Context<S>) -> BoxFuture<'static, RouteResult> {
+    fn call(&self, mut ctx: Context<S>) -> BoxFuture<'static, RouteResult> {
         let mode = self.mode;
         let status = self.status;
         let skip_files = self.skip_files;
@@ -72,6 +73,7 @@ impl<S: Clone + Send + Sync + 'static> Middleware<S> for TrailingSlashesMiddlewa
         Box::pin(async move {
             let uri = ctx.url();
             let path = uri.path();
+            let mut settled = false;
             // `OPTIONS *` and `CONNECT` name no path.
             if path.starts_with('/')
                 && path != "/"
@@ -92,6 +94,7 @@ impl<S: Clone + Send + Sync + 'static> Middleware<S> for TrailingSlashesMiddlewa
                     }
                     _ => None,
                 };
+                settled = target_path.is_none();
 
                 // A mounted app sees the path without its prefix, which the browser
                 // needs back.
@@ -110,6 +113,9 @@ impl<S: Clone + Send + Sync + 'static> Middleware<S> for TrailingSlashesMiddlewa
                         .header(header::LOCATION, location)
                         .finish());
                 }
+            }
+            if settled {
+                ctx.req_mut().extensions_mut().insert(EitherSlash);
             }
             ctx.next().await
         })
@@ -200,7 +206,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:app.trailing-slashes+1/test]
+    // [spec:frosh:req:app.trailing-slashes+2/test]
     #[tokio::test]
     async fn redirects_keep_the_prefix_of_a_mount() -> Result<(), String> {
         struct Report {

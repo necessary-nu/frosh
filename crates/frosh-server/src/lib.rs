@@ -9,6 +9,7 @@ mod compression;
 mod context;
 mod disk_files;
 mod dispatch;
+mod either_slash;
 mod error;
 pub mod fingerprint;
 mod fs_routes;

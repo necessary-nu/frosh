@@ -2,88 +2,132 @@ use std::sync::Arc;
 
 use poem::endpoint::BoxEndpoint;
 use poem::http::{Extensions, Uri};
-use poem::{Endpoint, EndpointExt, PathPattern, Request, Response};
+use poem::{Endpoint, EndpointExt, Request, Response};
 
 use crate::chain::{ErrorStateSlot, Next, RequestEnvelope};
+use crate::context::RouteResult;
 use crate::either_slash::EitherSlash;
 use crate::error::ErrorPages;
 use crate::fingerprint::AssetManifest;
-use crate::fs_routes::{FsRouterEndpoint, RouteMatch};
+use crate::fs_routes::{FsRouter, FsRouterEndpoint, RouteMatch};
+use crate::registered::RouteTable;
+use crate::request_path::{below, enter};
+use crate::route_name::MountPoint;
+use crate::route_pattern::{Precedence, RoutePattern};
 use crate::ssr::PreparedClientBoot;
 
-/// Asks an endpoint tree what a path belongs to, because calling the tree would
-/// consume the request. It runs no middleware, so it must not be read as leave to
-/// skip any: a path of a mounted app still has to go through that app.
-#[derive(Clone, Copy)]
-pub(crate) struct RouteProbe;
+pub(crate) struct Mount {
+    /// Without a slash at its end, so that of an app mounted at `/` is empty.
+    prefix: String,
+    /// That of a catch-all route at the prefix.
+    precedence: Precedence,
+    app: BoxEndpoint<'static>,
+}
 
-impl RouteProbe {
-    pub(crate) fn of_uri(uri: Uri) -> Request {
-        Request::builder().uri(uri).extension(Self).finish()
-    }
-
-    fn of_request(req: &Request) -> Request {
-        let mut probe = Self::of_uri(req.uri().clone());
-        if let Some(either) = req.extensions().get::<EitherSlash>() {
-            probe.extensions_mut().insert(*either);
+impl Mount {
+    /// # Panics
+    ///
+    /// If `prefix` has parameters, which nothing could read.
+    pub(crate) fn new(prefix: String, app: BoxEndpoint<'static>) -> Self {
+        assert!(
+            !prefix.contains([':', '*']),
+            "`{prefix}` cannot be a mount prefix: it holds a parameter"
+        );
+        let everything = RoutePattern::parse(&format!("{prefix}/*")).expect("a prefix is text");
+        Self {
+            precedence: everything.precedence(),
+            prefix,
+            app,
         }
-        probe
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PathOwner {
-    Route,
-    Mount,
+/// What an app has behind its middleware.
+pub(crate) struct AppRoutes<S> {
+    base_path: String,
+    registered: RouteTable<S>,
+    /// The longest prefix first.
+    mounts: Vec<Mount>,
+    file_routes: Arc<FsRouterEndpoint<S>>,
+    error_pages: Option<Arc<ErrorPages<S>>>,
 }
 
-impl PathOwner {
-    pub(crate) fn answer(self) -> Response {
-        let mut response = Response::default();
-        response.set_data(self);
-        response
+impl<S: Clone + Send + Sync + 'static> AppRoutes<S> {
+    /// # Panics
+    ///
+    /// If a mounted app could never answer, because another is mounted at the
+    /// same prefix or a registered route takes all of its paths.
+    pub(crate) fn new(
+        base_path: String,
+        registered: RouteTable<S>,
+        mut mounts: Vec<Mount>,
+        file_routes: FsRouter<S>,
+        error_pages: Option<Arc<ErrorPages<S>>>,
+    ) -> Self {
+        mounts.sort_by_key(|mount| std::cmp::Reverse(mount.prefix.len()));
+        for (index, mount) in mounts.iter().enumerate() {
+            let is_hidden = registered.holds(&mount.precedence)
+                || mounts[..index]
+                    .iter()
+                    .any(|other| other.prefix == mount.prefix);
+            assert!(
+                !is_hidden,
+                "the app mounted at `{}/` would never answer: a route or another app takes all \
+                 of its paths",
+                mount.prefix
+            );
+        }
+        Self {
+            base_path,
+            registered: registered.sorted(),
+            mounts,
+            file_routes: Arc::new(file_routes.into_router_endpoint()),
+            error_pages,
+        }
     }
-
-    async fn find(endpoint: &BoxEndpoint<'static>, probe: Request) -> Option<Self> {
-        endpoint.call(probe).await.ok()?.data::<Self>().copied()
-    }
 }
 
-pub(crate) struct Dispatcher<S> {
-    pub(crate) registered: BoxEndpoint<'static>,
-    pub(crate) file_routes: Arc<FsRouterEndpoint<S>>,
-    pub(crate) error_pages: Option<Arc<ErrorPages<S>>>,
-}
-
-impl<S: Clone + Send + Sync + 'static> Endpoint for Dispatcher<S> {
+impl<S: Clone + Send + Sync + 'static> Endpoint for AppRoutes<S> {
     type Output = Response;
 
-    // [spec:frosh:req:app.route-ownership]
+    // [spec:frosh:req:app.route-ownership+1]
+    // [spec:frosh:req:app.mount-fallthrough]
     // [spec:frosh:req:runtime-net.upgrade-routing+1]
     async fn call(&self, mut req: Request) -> poem::Result<Self::Output> {
+        let outer = req.extensions().get::<Fallthrough>().cloned();
+        if below(req.uri().path(), &self.base_path).is_none() {
+            return Fallthrough::answer(outer, req).await;
+        }
+        enter(&mut req, &self.base_path);
+        let either_slash = req.extensions().get::<EitherSlash>().copied();
         let path = req.uri().path();
-        let probed = req.extensions().get::<RouteProbe>().is_some();
-        let (router, matched) = match self.file_routes.match_route(path) {
-            Some(_) if probed => return Ok(PathOwner::Route.answer()),
-            Some(matched) => (&self.file_routes, matched),
-            None => match self.file_routes.match_boundary(path) {
-                Some(boundary) if !probed => boundary,
-                _ => return self.registered.call(req).await,
-            },
+        let mount = self
+            .mounts
+            .iter()
+            .find(|mount| below(path, &mount.prefix).is_some());
+        if let Some((route, params)) = self.registered.find(path, either_slash)
+            && mount.is_none_or(|mount| route.precedence < mount.precedence)
+        {
+            return route.call(req, params).await;
+        }
+        let file_route = self.file_routes.match_route(path);
+        let file_route = file_route.map(|matched| (&self.file_routes, matched));
+        let page = match file_route {
+            None if outer.is_none() => self.file_routes.match_boundary(path),
+            file_route => file_route,
         };
-        match PathOwner::find(&self.registered, RouteProbe::of_request(&req)).await {
-            None => router.serve(req, matched).await,
-            Some(PathOwner::Route) => self.registered.call(req).await,
-            Some(PathOwner::Mount) => {
-                let fallthrough = Fallthrough::new(
-                    &mut req,
-                    Arc::clone(router),
-                    matched,
-                    self.error_pages.clone(),
-                )?;
+        if let Some(mount) = mount {
+            if let Some((router, matched)) = page {
+                let pages = self.error_pages.clone();
+                let fallthrough = Fallthrough::new(&mut req, Arc::clone(router), matched, pages)?;
                 req.extensions_mut().insert(fallthrough);
-                self.registered.call(req).await
             }
+            enter(&mut req, &mount.prefix);
+            return mount.app.call(req).await;
+        }
+        match page {
+            Some((router, matched)) => router.serve(req, matched).await,
+            None => Fallthrough::answer(outer, req).await,
         }
     }
 }
@@ -114,6 +158,13 @@ impl Fallthrough {
             static_segments: router.static_prefix_len(&matched),
             route: Arc::new(OuterFileRoute::detach(req, router, matched, error_pages)?.boxed()),
         })
+    }
+
+    async fn answer(outer: Option<Self>, req: Request) -> RouteResult {
+        match outer {
+            Some(outer) => outer.route.call(req).await,
+            None => Err(poem::error::NotFoundError.into()),
+        }
     }
 
     /// For a mounted app that answers unmatched paths itself: drops the outer
@@ -152,7 +203,7 @@ struct OuterFileRoute<S> {
     route: Arc<BoxEndpoint<'static>>,
     error_pages: Option<Arc<ErrorPages<S>>>,
     uri: Uri,
-    mounted_at: Option<PathPattern>,
+    mounted_at: Option<MountPoint>,
     envelope: RequestEnvelope<S>,
     state_slot: Option<ErrorStateSlot<S>>,
     assets: Option<AssetManifest>,
@@ -212,27 +263,6 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for OuterFileRoute<S> {
     }
 }
 
-/// The innermost handler of an app: its own routes, then the file route an outer
-/// app has for a path that none of them match.
-pub(crate) struct OwnRoutes(pub(crate) BoxEndpoint<'static>);
-
-impl Endpoint for OwnRoutes {
-    type Output = Response;
-
-    // [spec:frosh:req:app.mount-fallthrough]
-    async fn call(&self, req: Request) -> poem::Result<Self::Output> {
-        let outer = req.extensions().get::<Fallthrough>().cloned();
-        if let Some(outer) = outer
-            && PathOwner::find(&self.0, RouteProbe::of_request(&req))
-                .await
-                .is_none()
-        {
-            return outer.route.call(req).await;
-        }
-        self.0.call(req).await
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
@@ -283,7 +313,7 @@ mod tests {
         FsRouter::default().route(file_page("/*rest", "catch-all"))
     }
 
-    // [spec:frosh:req:app.route-ownership/test]
+    // [spec:frosh:req:app.route-ownership+1/test]
     #[tokio::test]
     async fn route_owner_receives_the_original_request() -> Result<(), String> {
         struct Report {
@@ -455,7 +485,7 @@ mod tests {
         assert_report(produce().await)
     }
 
-    // [spec:frosh:req:app.route-ownership/test]
+    // [spec:frosh:req:app.route-ownership+1/test]
     // [spec:frosh:req:app.mount-fallthrough/test]
     #[tokio::test]
     async fn mounted_app_answers_in_documented_order() -> Result<(), String> {

@@ -5,8 +5,11 @@
 use std::borrow::Cow;
 use std::fmt::Write;
 
+use poem::Request;
 use poem::http::Uri;
 use poem::http::uri::PathAndQuery;
+
+use crate::route_name::MountPoint;
 
 fn is_unreserved(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || b"-._~".contains(&byte)
@@ -44,7 +47,7 @@ pub(crate) fn normalized(path: &str) -> String {
     out
 }
 
-// [spec:frosh:req:routing.path-matching]
+// [spec:frosh:req:routing.path-matching+1]
 pub(crate) fn normalize_uri(uri: &mut Uri) {
     if uri.path().bytes().all(is_path_byte) {
         return;
@@ -63,9 +66,40 @@ pub(crate) fn normalize_uri(uri: &mut Uri) {
     }
 }
 
+/// What follows `prefix`, which names whole segments, in `path`.
+pub(crate) fn below<'a>(path: &'a str, prefix: &str) -> Option<&'a str> {
+    let rest = path.strip_prefix(prefix)?;
+    (rest.is_empty() || rest.starts_with('/')).then_some(rest)
+}
+
+/// Takes `prefix` off the path of a request, for what is mounted there.
+pub(crate) fn enter(req: &mut Request, prefix: &str) {
+    if prefix.is_empty() {
+        return;
+    }
+    let target = req
+        .uri()
+        .path_and_query()
+        .map_or("", |target| target.as_str());
+    let Some(rest) = target.strip_prefix(prefix) else {
+        return;
+    };
+    let slash = if rest.starts_with('/') { "" } else { "/" };
+    let mut parts = req.uri().clone().into_parts();
+    parts.path_and_query = PathAndQuery::try_from(format!("{slash}{rest}")).ok();
+    if let Ok(uri) = Uri::from_parts(parts) {
+        *req.uri_mut() = uri;
+        let extensions = req.extensions_mut();
+        extensions
+            .get_or_insert_default::<MountPoint>()
+            .0
+            .push_str(prefix);
+    }
+}
+
 /// `None` for a path with an empty or a dot segment. A handler that joins such
 /// a path onto a directory reads another file than middleware saw named.
-// [spec:frosh:req:routing.path-matching]
+// [spec:frosh:req:routing.path-matching+1]
 pub(crate) fn segments(path: &str) -> Option<Vec<&str>> {
     let path = path.strip_prefix('/').unwrap_or(path);
     let path = match path.strip_suffix('/') {
@@ -182,7 +216,7 @@ mod tests {
         answers
     }
 
-    // [spec:frosh:req:routing.path-matching/test]
+    // [spec:frosh:req:routing.path-matching+1/test]
     #[tokio::test]
     async fn no_spelling_of_a_path_avoids_middleware() -> Result<(), String> {
         struct Report {
@@ -228,7 +262,7 @@ mod tests {
         assert_report(produce().await)
     }
 
-    // [spec:frosh:req:routing.path-matching/test]
+    // [spec:frosh:req:routing.path-matching+1/test]
     #[tokio::test]
     async fn escapes_reach_the_route_they_name() -> Result<(), String> {
         struct Report {

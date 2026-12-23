@@ -1153,6 +1153,7 @@ dependencies = [
  "multer",
  "ntreesitter-catalog",
  "poem",
+ "regex",
  "serde",
  "serde-saphyr",
  "serde_json",

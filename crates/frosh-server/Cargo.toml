@@ -24,6 +24,7 @@ markdawn = { workspace = true, optional = true }
 multer.workspace = true
 ntreesitter-catalog = { workspace = true, optional = true }
 poem.workspace = true
+regex.workspace = true
 serde.workspace = true
 serde-saphyr = { workspace = true, optional = true }
 serde_json.workspace = true

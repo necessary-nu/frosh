@@ -58,14 +58,17 @@
 > only a path that ends in what follows it, and bind the segments before
 > that, at least one and no more than it has to.
 
-> [spec:frosh:req:routing.path-matching]
+> [spec:frosh:req:routing.path-matching+1]
 > `App` MUST give middleware, routes and handlers one spelling of a request
 > path, percent-escaped only where RFC 3986 requires it and in upper case,
 > so that no other spelling of a path reaches a route past a middleware that
-> compares it. `FsRouter` MUST match that path segment by segment, ignoring
-> one trailing slash: an escaped slash MUST NOT separate segments and stays
-> `%2F` in a catch-all parameter, and a path with an empty, `.` or `..`
-> segment MUST match no file route.
+> compares it. File routes and routes registered on an `App` MUST match that
+> path segment by segment, whichever way the text of their pattern is
+> escaped. An escaped slash MUST NOT separate segments, and stays `%2F` in a
+> parameter that can hold several of them: a catch-all or a regular
+> expression. A path with an empty, `.` or `..` segment MUST match no route.
+> `FsRouter` ignores one trailing slash; in a registered route it is part of
+> the pattern.
 
 > [spec:frosh:req:routing.auto-get-and-methods]
 > A route module defining only a page component MUST register `GET` (with

@@ -1,11 +1,4 @@
-use std::cmp::Ordering;
-
-use poem::http::Uri;
-use poem::http::uri::PathAndQuery;
-use poem::{Endpoint, PathPattern, Request, Response, Route};
-
-use crate::dispatch::{PathOwner, RouteProbe};
-use crate::fs_routes::{PatternSegment, compare_patterns, parse_pattern};
+use std::borrow::Cow;
 
 /// On a request whose path `trailing_slashes` has settled. Its trailing slash
 /// follows from the mode, not from how the route was registered, so it does not
@@ -13,89 +6,15 @@ use crate::fs_routes::{PatternSegment, compare_patterns, parse_pattern};
 #[derive(Clone, Copy)]
 pub(crate) struct EitherSlash;
 
-/// The URI of a request that is matched by the other form of its path.
-#[derive(Clone)]
-pub(crate) struct SentUri(Uri);
-
-impl SentUri {
-    /// Gives a handler the URI that middleware and the browser know.
-    pub(crate) fn restore(req: &mut Request) {
-        if let Some(Self(uri)) = req.extensions_mut().remove() {
-            *req.uri_mut() = uri;
-        }
+/// The same path with its trailing slash removed, or one added. `/about//` has
+/// no other form: it ends in an empty segment, and middleware that knows
+/// `/about/` would not recognise it.
+pub(crate) fn other_form(path: &str) -> Option<Cow<'_, str>> {
+    match path.strip_suffix('/') {
+        Some(bare) if bare.is_empty() || bare.ends_with('/') => None,
+        Some(bare) => Some(Cow::Borrowed(bare)),
+        None => Some(Cow::Owned(format!("{path}/"))),
     }
-}
-
-/// The routes and mounts an app registered itself.
-pub(crate) struct RegisteredRoutes(pub(crate) Route);
-
-impl Endpoint for RegisteredRoutes {
-    type Output = Response;
-
-    // [spec:frosh:req:app.trailing-slashes+2]
-    async fn call(&self, mut req: Request) -> poem::Result<Self::Output> {
-        if req.extensions().get::<EitherSlash>().is_some()
-            && let Some(other) = other_form(req.uri())
-            && let Some(theirs) = self.route_of(&other).await
-        {
-            let ours = self.route_of(req.uri()).await;
-            if ours.is_none_or(|ours| theirs.cmp(&ours).is_lt()) {
-                let sent = std::mem::replace(req.uri_mut(), other);
-                req.extensions_mut().insert(SentUri(sent));
-            }
-        }
-        self.0.call(req).await
-    }
-}
-
-impl RegisteredRoutes {
-    fn route_of(&self, uri: &Uri) -> impl Future<Output = Option<FoundRoute>> {
-        let has_slash = uri.path().ends_with('/');
-        let answer = self.0.call(RouteProbe::of_uri(uri.clone()));
-        async move {
-            let answer = answer.await.ok()?;
-            let owner = answer.data::<PathOwner>()?;
-            let PathPattern(pattern) = answer.data::<PathPattern>()?;
-            (*owner == PathOwner::Route).then(|| FoundRoute {
-                pattern: parse_pattern(pattern),
-                takes_slash: pattern.ends_with('/') != has_slash,
-            })
-        }
-    }
-}
-
-/// The route that one form of a path belongs to.
-struct FoundRoute {
-    pattern: Vec<PatternSegment>,
-    /// Whether the slash differs from the pattern's, and so has ended up in the
-    /// parameter of a catch-all.
-    takes_slash: bool,
-}
-
-impl FoundRoute {
-    fn cmp(&self, other: &Self) -> Ordering {
-        compare_patterns(&self.pattern, &other.pattern)
-            .then(self.takes_slash.cmp(&other.takes_slash))
-    }
-}
-
-/// The same URI with its trailing slash removed, or one added. `/about//` has no
-/// other form: it ends in an empty segment, and middleware that knows `/about/`
-/// would not recognise it.
-fn other_form(uri: &Uri) -> Option<Uri> {
-    let path = uri.path();
-    let mut target = match path.strip_suffix('/') {
-        Some(bare) if bare.is_empty() || bare.ends_with('/') => return None,
-        Some(bare) => bare.to_owned(),
-        None => format!("{path}/"),
-    };
-    if let Some(query) = uri.query() {
-        target.push('?');
-        target.push_str(query);
-    }
-    let mut parts = uri.clone().into_parts();
-    parts.path_and_query = Some(PathAndQuery::try_from(target).ok()?);
-    Uri::from_parts(parts).ok()
 }
 
 #[cfg(test)]

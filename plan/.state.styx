@@ -19,7 +19,7 @@ rule_versions (
     {id frosh:req:app.mount-fallthrough, version 0}
     {id frosh:req:app.redirect-safety, version 1}
     {id frosh:req:app.response-compression, version 0}
-    {id frosh:req:app.route-ownership, version 0}
+    {id frosh:req:app.route-ownership, version 1}
     {id frosh:req:app.test-client, version 0}
     {id frosh:req:app.trailing-slashes, version 2}
     {id frosh:req:app.trust-proxy, version 2}
@@ -96,6 +96,7 @@ rule_versions (
     {id frosh:req:routing.generated-module, version 1}
     {id frosh:req:routing.middleware-forms, version 1}
     {id frosh:req:routing.optional-segments, version 0}
+    {id frosh:req:routing.path-matching, version 1}
     {id frosh:req:routing.typed-params, version 0}
     {id frosh:req:routing.unmatched-errors, version 0}
     {id frosh:req:runtime-net.opentelemetry, version 2}
@@ -484,6 +485,13 @@ impl_evidence (
     ), rule_versions_seen (
         {id frosh:req:app.mount-fallthrough, version 0}
         {id frosh:req:app.route-ownership, version 0}
+    )}
+    {id app.registered-path-decoding, covered_rules (
+        frosh:req:routing.path-matching
+    ), covered_claims (
+        {impl_name main, rule frosh:req:routing.path-matching}
+    ), rule_versions_seen (
+        {id frosh:req:routing.path-matching, version 1}
     )}
     {id app.response-compression, covered_rules (
         frosh:req:app.response-compression

@@ -1,30 +1,28 @@
-use std::collections::HashMap;
 use std::future::Future;
 use std::sync::Arc;
 
 use poem::endpoint::BoxEndpoint;
-use poem::http::{HeaderMap, Method, StatusCode, Uri, Version, header};
+use poem::http::{HeaderMap, Method, Uri, Version};
 use poem::listener::TcpListener;
 #[cfg(any(test, feature = "test-client"))]
 use poem::test::TestClient;
-use poem::{Body, Endpoint, EndpointExt, PathPattern, Request, Response, Route, Server};
+use poem::{Endpoint, EndpointExt, Request, Response, Server};
 
-use crate::chain::{ErrorStateSlot, Next, RequestEnvelope};
+use crate::chain::{ErrorStateSlot, Next};
 use crate::compression::CompressionEndpoint;
 use crate::context::{
     Context, ErrorHandler, FnErrorHandler, FnHandler, FnMiddleware, Handler, IntoRouteResult,
     Middleware,
 };
-use crate::dispatch::{Dispatcher, Fallthrough, OwnRoutes, PathOwner, RouteProbe};
-use crate::either_slash::{RegisteredRoutes, SentUri};
+use crate::dispatch::{AppRoutes, Fallthrough, Mount};
 use crate::error::ErrorPages;
 use crate::fingerprint::AssetManifest;
 use crate::fs_routes::{FsRouter, MatchedParams};
 use crate::info::{ConnectionInfo, ProxyTrust};
 use crate::layout::{LayoutChain, RsxLayoutChain};
 use crate::partial_redirects::AskedFor;
-use crate::request_path::normalize_uri;
-use crate::route_name::RouteName;
+use crate::registered::RouteTable;
+use crate::request_path::{normalize_uri, normalized};
 use crate::security::{CspNonce, CsrfToken, IpNet, LazyCspNonce, answer_cors_error};
 use crate::ssr::{ClientBootConfig, PreparedClientBoot};
 
@@ -113,100 +111,6 @@ impl RenderExtensionsSnap {
     }
 }
 
-struct MethodMap<S> {
-    methods: HashMap<Method, Arc<dyn Handler<S>>>,
-    all: Option<Arc<dyn Handler<S>>>,
-}
-
-impl<S> Default for MethodMap<S> {
-    fn default() -> Self {
-        Self {
-            methods: HashMap::new(),
-            all: None,
-        }
-    }
-}
-
-impl<S> MethodMap<S> {
-    fn allow_header(&self) -> String {
-        const ORDER: [Method; 6] = [
-            Method::GET,
-            Method::HEAD,
-            Method::POST,
-            Method::PUT,
-            Method::PATCH,
-            Method::DELETE,
-        ];
-
-        let mut allowed: Vec<&str> = Vec::new();
-        for method in &ORDER {
-            if self.methods.contains_key(method)
-                || (*method == Method::HEAD && self.methods.contains_key(&Method::GET))
-            {
-                allowed.push(method.as_str());
-            }
-        }
-        for method in self.methods.keys() {
-            if !ORDER.contains(method) {
-                allowed.push(method.as_str());
-            }
-        }
-        allowed.join(", ")
-    }
-}
-
-struct PathEndpoint<S> {
-    map: MethodMap<S>,
-}
-
-impl<S: Clone + Send + Sync + 'static> Endpoint for PathEndpoint<S> {
-    type Output = Response;
-
-    // [spec:frosh:req:app.method-routing]
-    async fn call(&self, mut req: Request) -> poem::Result<Self::Output> {
-        if req.extensions().get::<RouteProbe>().is_some() {
-            let mut answer = PathOwner::Route.answer();
-            if let Some(pattern) = req.data::<PathPattern>() {
-                answer.set_data(pattern.clone());
-            }
-            return Ok(answer);
-        }
-        SentUri::restore(&mut req);
-        RouteName::record(&req, "");
-        let RequestEnvelope {
-            state,
-            info,
-            layouts,
-            rsx_layouts,
-        } = RequestEnvelope::<S>::take(&mut req)?;
-
-        let method = req.method().clone();
-        if let Some(handler) = self.map.methods.get(&method) {
-            let ctx = Context::new_with_rsx(req, state, info, layouts, rsx_layouts);
-            return handler.call(ctx).await;
-        }
-
-        if method == Method::HEAD
-            && let Some(get_handler) = self.map.methods.get(&Method::GET)
-        {
-            let ctx = Context::new_with_rsx(req, state, info, layouts, rsx_layouts);
-            let mut resp = get_handler.call(ctx).await?;
-            resp.set_body(Body::empty());
-            return Ok(resp);
-        }
-
-        if let Some(all_handler) = &self.map.all {
-            let ctx = Context::new_with_rsx(req, state, info, layouts, rsx_layouts);
-            return all_handler.call(ctx).await;
-        }
-
-        Ok(Response::builder()
-            .status(StatusCode::METHOD_NOT_ALLOWED)
-            .header(header::ALLOW, self.map.allow_header())
-            .finish())
-    }
-}
-
 /// The connection an outer app resolved, for the apps mounted under it.
 #[derive(Clone)]
 struct OuterConnection(ConnectionInfo);
@@ -229,9 +133,6 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for AppEndpoint<S> {
 
     // [spec:frosh:req:app.trust-proxy+2]
     async fn call(&self, mut req: Request) -> poem::Result<Self::Output> {
-        if req.extensions().get::<RouteProbe>().is_some() {
-            return Ok(PathOwner::Mount.answer());
-        }
         normalize_uri(req.uri_mut());
         if self.answers_unmatched {
             Fallthrough::yield_to_not_found(&mut req);
@@ -268,17 +169,14 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for AppEndpoint<S> {
     }
 }
 
-pub(crate) fn normalize_prefix(prefix: &str) -> String {
-    let trimmed = prefix.trim();
-    if trimmed.is_empty() || trimmed == "/" {
-        return String::new();
-    }
-    let stripped = trimmed.trim_end_matches('/');
-    if stripped.starts_with('/') {
-        stripped.to_owned()
-    } else {
-        format!("/{stripped}")
-    }
+/// The prefix as request paths spell it, without a slash at its end: `/` is empty.
+fn normalize_prefix(prefix: &str) -> String {
+    prefix
+        .trim()
+        .split('/')
+        .filter(|segment| !segment.is_empty())
+        .map(|segment| format!("/{}", normalized(segment)))
+        .collect()
 }
 
 // [spec:frosh:def:app.builder]
@@ -286,9 +184,8 @@ pub struct App<S = ()> {
     state: S,
     base_path: String,
     proxies: ProxyTrust,
-    routes: Vec<(String, MethodMap<S>)>,
-    route_index: HashMap<String, usize>,
-    mounts: Vec<(String, BoxEndpoint<'static>)>,
+    routes: RouteTable<S>,
+    mounts: Vec<Mount>,
     fs_router: FsRouter<S>,
     middlewares: Vec<Arc<dyn Middleware<S>>>,
     layouts: LayoutChain,
@@ -318,8 +215,7 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
             state,
             base_path: String::new(),
             proxies: ProxyTrust::Nobody,
-            routes: Vec::new(),
-            route_index: HashMap::new(),
+            routes: RouteTable::default(),
             mounts: Vec::new(),
             fs_router: FsRouter::default(),
             middlewares: Vec::new(),
@@ -439,26 +335,9 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
     where
         SubS: Clone + Send + Sync + 'static,
     {
-        let norm = normalize_prefix(prefix);
-        let mount_path = if norm.is_empty() {
-            "/".to_owned()
-        } else {
-            norm
-        };
-        self.mounts
-            .push((mount_path, sub_app.into_uncompressed_endpoint()));
+        let app = sub_app.into_uncompressed_endpoint();
+        self.mounts.push(Mount::new(normalize_prefix(prefix), app));
         self
-    }
-
-    fn method_map_mut(&mut self, path: &str) -> &mut MethodMap<S> {
-        if let Some(&idx) = self.route_index.get(path) {
-            &mut self.routes[idx].1
-        } else {
-            let idx = self.routes.len();
-            self.route_index.insert(path.to_owned(), idx);
-            self.routes.push((path.to_owned(), MethodMap::default()));
-            &mut self.routes[idx].1
-        }
     }
 
     fn register_method<F, Fut, R, M>(mut self, method: Method, path: &str, handler: F) -> Self
@@ -468,7 +347,8 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
         R: IntoRouteResult<M>,
         M: 'static,
     {
-        self.method_map_mut(path)
+        self.routes
+            .methods_mut(path)
             .methods
             .insert(method, Arc::new(FnHandler::new(handler)));
         self
@@ -559,7 +439,7 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
         R: IntoRouteResult<M>,
         M: 'static,
     {
-        self.method_map_mut(path).all = Some(Arc::new(FnHandler::new(handler)));
+        self.routes.methods_mut(path).all = Some(Arc::new(FnHandler::new(handler)));
         self
     }
 
@@ -617,35 +497,13 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
         };
         let answers_unmatched = self.not_found.is_some() || fs_router.has_boundaries();
         let error_pages = ErrorPages::new(self.not_found, self.on_error);
-        let has_registered = !self.routes.is_empty() || !self.mounts.is_empty();
-
-        let mut inner = Route::new();
-        for (path, map) in self.routes {
-            inner = inner.at(path, PathEndpoint { map });
-        }
-        for (prefix, sub_ep) in self.mounts {
-            inner = inner.nest(prefix, sub_ep);
-        }
-        let inner = RegisteredRoutes(inner);
-
-        let terminal = if fs_router.is_empty() {
-            inner.boxed()
-        } else if has_registered {
-            Dispatcher {
-                registered: inner.boxed(),
-                file_routes: Arc::new(fs_router.into_router_endpoint()),
-                error_pages: error_pages.clone(),
-            }
-            .boxed()
-        } else {
-            fs_router.into_router_endpoint().boxed()
-        };
-
-        let terminal = if self.base_path.is_empty() {
-            terminal
-        } else {
-            Route::new().nest(self.base_path, terminal).boxed()
-        };
+        let routes = AppRoutes::new(
+            self.base_path,
+            self.routes,
+            self.mounts,
+            fs_router,
+            error_pages.clone(),
+        );
 
         let client_boot = self
             .client_boot
@@ -655,7 +513,7 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
 
         AppEndpoint {
             middlewares: Arc::from(self.middlewares),
-            terminal: Arc::new(OwnRoutes(terminal).boxed()),
+            terminal: Arc::new(routes.boxed()),
             initial_state: self.state,
             proxies: self.proxies,
             layouts: self.layouts,

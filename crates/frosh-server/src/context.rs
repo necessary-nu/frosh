@@ -254,12 +254,8 @@ impl<S: Clone + Send + Sync + 'static> Context<S> {
     }
 
     pub fn param(&self, name: &str) -> Option<&str> {
-        if let Some(matched) = self.req.extensions().get::<MatchedParams>()
-            && let Some(val) = matched.0.get(name)
-        {
-            return Some(val.as_str());
-        }
-        self.req.raw_path_param(name)
+        let matched = self.req.extensions().get::<MatchedParams>()?;
+        matched.0.get(name).map(String::as_str)
     }
 
     // [spec:frosh:req:routing.typed-params]

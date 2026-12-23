@@ -49,6 +49,7 @@ ntreesitter-catalog = { git = "https://github.com/necessary-nu/ntreesitter", rev
 poem = { version = "3.1.12", features = ["websocket"] }
 proc-macro2 = "1"
 quote = "1"
+regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde-saphyr = { version = "3.1", default-features = false, features = ["deserialize"] }
 serde_json = "1"

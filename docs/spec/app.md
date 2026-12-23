@@ -76,13 +76,17 @@
 > isolating the sub-app's layouts, routes, and error handlers under that
 > prefix.
 
-> [spec:frosh:req:app.route-ownership]
+> [spec:frosh:req:app.route-ownership+1]
 > `App` MUST choose who answers a request from its path alone and hand on
 > the original request, with its unread body, peer address and connection
 > upgrade. A registered route comes before a matching file route, and
 > before a mounted sub-app if its pattern spells out the mount prefix in
-> static segments (a sub-app mounted at `/` keeps `/` itself). An error from the chosen side, `404` and `405`
-> included, MUST NOT send the request to another side.
+> static segments. Of several registered patterns that match, the one that is
+> more definite where they first differ comes first: text, then a regular
+> expression, a parameter and a catch-all. An error from the chosen side,
+> `404` and `405` included, MUST NOT send the request to another side.
+> Building the `App` MUST fail for a malformed pattern, and for a mounted
+> sub-app whose every path belongs to a route or to another sub-app.
 
 > [spec:frosh:req:app.mount-fallthrough]
 > Every other request under a mount prefix MUST pass the sub-app's

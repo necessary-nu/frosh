@@ -1,7 +1,12 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use poem::{PathPattern, Request};
+use poem::Request;
 use tracing::Span;
+
+/// The prefixes that have been taken off a request's path: the base path of its
+/// app and those the app is mounted at.
+#[derive(Clone, Default)]
+pub(crate) struct MountPoint(pub(crate) String);
 
 /// The pattern of the route a request reaches. The dispatch leaves it here for
 /// the spans around it, which only ever see the raw path, and which an error
@@ -16,17 +21,14 @@ struct NamedSpans {
 }
 
 impl RouteName {
-    /// To be called by whatever calls the handlers of a route. `file_pattern`
-    /// is that of a file route, and empty for a registered one: poem keeps
-    /// the pattern of those in the request, together with every prefix that
-    /// their app is mounted at.
+    /// To be called by whatever calls the handlers of a route.
     // [spec:frosh:req:runtime-net.opentelemetry+2]
-    pub(crate) fn record(req: &Request, file_pattern: &str) {
+    pub(crate) fn record(req: &Request, pattern: &str) {
         let Some(name) = req.extensions().get::<Self>() else {
             return;
         };
-        let prefix = req.data::<PathPattern>().map_or("", |pattern| &pattern.0);
-        let pattern = format!("{}{file_pattern}", prefix.trim_end_matches('/'));
+        let prefix = req.extensions().get().map_or("", |MountPoint(at)| at);
+        let pattern = format!("{prefix}{pattern}");
         let pattern = match pattern.trim_end_matches('/') {
             "" => "/",
             pattern => pattern,

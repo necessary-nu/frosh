@@ -13,7 +13,6 @@ use crate::context::{
     Context, ErrorHandler, FnErrorHandler, FnHandler, Handler, IntoRouteResult, PageRenderer,
     RouteResult,
 };
-use crate::dispatch::{PathOwner, RouteProbe};
 use crate::error::{ErrorPages, HttpError, MethodNotAllowedError};
 use crate::layout::{LayoutChain, RouteConfig, RsxLayoutChain};
 use crate::layout_export::LayoutExport;
@@ -30,7 +29,7 @@ pub trait FromParams: Sized {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum PatternSegment {
+enum PatternSegment {
     Static(String),
     Dynamic(String),
     Optional(String),
@@ -38,7 +37,7 @@ pub(crate) enum PatternSegment {
 }
 
 // [spec:frosh:req:routing.optional-segments]
-pub(crate) fn parse_pattern(pattern: &str) -> Vec<PatternSegment> {
+fn parse_pattern(pattern: &str) -> Vec<PatternSegment> {
     let trimmed = pattern.trim_matches('/');
     if trimmed.is_empty() {
         return Vec::new();
@@ -69,7 +68,7 @@ fn segment_rank(seg: &PatternSegment) -> u8 {
 }
 
 // [spec:frosh:sem:routing.specificity]
-pub(crate) fn compare_patterns(a: &[PatternSegment], b: &[PatternSegment]) -> std::cmp::Ordering {
+fn compare_patterns(a: &[PatternSegment], b: &[PatternSegment]) -> std::cmp::Ordering {
     for (sa, sb) in a.iter().zip(b.iter()) {
         let ord = segment_rank(sa).cmp(&segment_rank(sb));
         if ord != std::cmp::Ordering::Equal {
@@ -529,10 +528,6 @@ impl<S: Clone + Send + Sync + 'static> FsRouter<S> {
         self
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
-        self.routes.is_empty() && !self.has_boundaries()
-    }
-
     pub(crate) fn has_boundaries(&self) -> bool {
         !self.boundaries.is_empty()
     }
@@ -671,7 +666,8 @@ pub(crate) struct FsRouterEndpoint<S> {
 pub(crate) type RouteMatch = (usize, HashMap<String, String>);
 
 impl<S: Clone + Send + Sync + 'static> FsRouterEndpoint<S> {
-    // [spec:frosh:req:routing.path-matching]
+    // [spec:frosh:req:routing.path-matching+1]
+    // [spec:frosh:sem:routing.specificity]
     pub(crate) fn match_route(&self, path: &str) -> Option<RouteMatch> {
         let req_parts = request_path::segments(path)?;
         if let Some(&idx) = self.static_routes.get(path.trim_matches('/')) {
@@ -750,13 +746,6 @@ impl<S: Clone + Send + Sync + 'static> FsRouterEndpoint<S> {
     ) -> RouteResult {
         let compiled = &self.routes[route_idx];
         let route = &compiled.route;
-        if req.extensions().get::<RouteProbe>().is_some() {
-            return if route.has_handlers() {
-                Ok(PathOwner::Route.answer())
-            } else {
-                Err(poem::error::NotFoundError.into())
-            };
-        }
         if route.has_handlers() {
             RouteName::record(&req, route.pattern());
         }
@@ -778,22 +767,6 @@ impl<S: Clone + Send + Sync + 'static> FsRouterEndpoint<S> {
         )
         .run(req, state, info, merged_layouts, merged_rsx_layouts)
         .await
-    }
-}
-
-impl<S: Clone + Send + Sync + 'static> Endpoint for FsRouterEndpoint<S> {
-    type Output = Response;
-
-    // [spec:frosh:sem:routing.specificity]
-    async fn call(&self, req: Request) -> poem::Result<Self::Output> {
-        let path = req.uri().path();
-        if let Some(matched) = self.match_route(path) {
-            return self.serve(req, matched).await;
-        }
-        match self.match_boundary(path) {
-            Some((directories, matched)) => directories.serve(req, matched).await,
-            None => Err(poem::error::NotFoundError.into()),
-        }
     }
 }
 

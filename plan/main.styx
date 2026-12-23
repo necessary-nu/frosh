@@ -363,6 +363,9 @@ children (
                 id app.registered-path-decoding
                 title "Show middleware the path that registered catch-all routes match"
                 kind @fix
+                implements {
+                    main ([spec:frosh:req:routing.path-matching])
+                }
                 deps (routing.path-normalisation app.fallback-dispatch)
                 log (
                     {
@@ -370,6 +373,13 @@ children (
                         author "brendan@necessary.nu"
                         kind @note
                         text "High severity: a path check in middleware can be bypassed. Registered routes go through Poem, which decodes %2F in a catch-all and accepts // and .. in the path. With App::get(\"/files/*path\") and a middleware refusing /files/private/, GET /files/private%2Fkey reaches the handler with path = private/key. File routes were fixed by routing.path-normalisation; static registered routes and mounts are not affected. Hand handlers a param that keeps %2F apart from /, and refuse what stays ambiguous."
+                    }
+
+                    {
+                        at 2026-12-23T19:35:00.317013Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan worktree)"
                     }
                 )
             }

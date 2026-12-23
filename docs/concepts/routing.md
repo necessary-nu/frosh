@@ -142,9 +142,12 @@ Parameters are percent-decoded: `/en/post/datamaskiner-snakker-s%C3%B8rsamisk/` 
 
 Before any middleware runs, a path is rewritten to one spelling, so what middleware compares is what the router matches: `/%61dmin` becomes `/admin`, `%c3%b8` becomes `%C3%B8`, and a character that needs no escape loses it. `ctx.req().original_uri()` keeps the path as it was sent.
 
-- `%2F` is never a separator. `/a%2Fb` is one segment, whose dynamic parameter is `a/b`; a catch-all parameter keeps it as `%2F`, so that every `/` in the parameter is one in the URL.
+- `%2F` is never a separator. `/files/a%2Fb` has two segments, and both `routes/files/[name].rs` and `.get("/files/:name", ...)` get `a/b` from it. A parameter that can hold several segments (a catch-all, or a regular expression in a registered pattern) keeps it as `%2F`, so that every `/` in the parameter is one in the URL.
 - Other escaped delimiters stay escaped too: `/%40me` does not match a route named `@me`.
-- One trailing slash is ignored. A path with an empty, `.` or `..` segment (`//admin`, `/a/../b`) matches no file route.
+- A path with an empty, `.` or `..` segment (`//admin`, `/a/../b`) matches no route.
+- A file route ignores one trailing slash. For a registered route it is part of the pattern: `/about` and `/about/` are two routes.
+
+> **Check a parameter before you use it as a file path or in a permission check.** Even a one-segment parameter can hold `/` and `..`: `/files/..%2Fsecret` gives `:name` the value `../secret`. Middleware that refuses `/files/private/` does not take `/files/private%2Fkey` for such a path.
 
 ## Route Configuration (`RouteConfig`)
 
@@ -186,6 +189,8 @@ let app = App::<AppState>::new()
     .fs_routes(crate::routes::build_fs_router());
 ```
 
+Registered patterns take `:name` for a segment, `*name` for the rest of the path, and `:name<\d+>` or `<\d+>` for what a regular expression matches. A parameter may start inside a segment: `/v:major/docs`. Read them with `ctx.param("name")`; Poem's own `Path` extractor does not see them. If several patterns match, text comes before a regular expression, that before `:name`, and `*name` last. A malformed pattern panics while the app is being built.
+
 ### Which route answers
 
 The path alone decides who answers a request. The first that applies wins:
@@ -203,6 +208,6 @@ Every path under a mount prefix goes through the mounted app's middleware. Insid
 3. The mounted app's `.not_found(...)` handler or its own `_error.rs`, if it has one.
 4. Any other file route of the outer app that matches, then the outer app's [error pages](error-pages.md).
 
-With an app mounted at `/`, that covers every file route: the mounted app's middleware runs for all of them, and its routes come first. Such an app also answers `/` itself, even if the outer app registers a route for it.
+With an app mounted at `/`, that covers every file route: the mounted app's middleware runs for all of them, and its routes come first.
 
 > **A route registered on the outer app does not pass the mounted app's middleware.** `.get("/admin/report", ...)` on an app that mounts another at `/admin` answers before the mounted app is asked, so an `ip_filter` or a login check in the mounted app does not protect it. Put its access checks on the outer app. This holds only for a pattern that spells the prefix out: `.get("/:section/report", ...)` never answers under `/admin`.

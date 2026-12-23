@@ -683,7 +683,7 @@ mod tests {
             let mut answers = Vec::new();
             for (source, client) in [("disk", &disk), ("embedded", &embedded)] {
                 for path in [
-                    "/t/a%5Cb", "/t/a\\b", "/t/100%", "/t/%zz", "/t/%ff", "/t/a%00", "/t/..",
+                    "/t/a%5Cb", "/t/a\\b", "/t/100%", "/t/%zz", "/t/%ff", "/t/a%00",
                 ] {
                     answers.push(ask(source, client, path).await);
                 }

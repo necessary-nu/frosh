@@ -427,6 +427,20 @@ children (
                     }
                 )
             }
+
+            {
+                id app.panicking-handlers
+                title "Answer 500 when a handler panics"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T22:29:47.901173Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "High. A panic in a handler, a page or a middleware drops the connection: the browser gets no answer at all, and neither on_error nor _error.rs runs. Reproduced: a plain panic!, and also button { onclick: |_| {} } or SuspenseBoundary with a fallback closure written directly in a page, because Dioxus creates closures only inside a running component. Fresh answers 500 for an exception. Catch the panic where the error handlers can see it, log it, and answer 500 without its text. Also say in docs/concepts/islands.md what a closure outside a component does and how to write it."
+                    }
+                )
+            }
         )
     }
 
@@ -3282,6 +3296,20 @@ children (
                     }
                 )
             }
+
+            {
+                id partials.upstream-landing
+                title "Merge the navigation fix that origin/main got meanwhile"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T22:29:48.505071Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "origin/main has c147d0c (partials.landing), which fixed the same defects as partials.unswappable-responses and others here, in code that has since been rewritten. Merge it, keep one implementation, and carry over every case that only it covers."
+                    }
+                )
+            }
         )
     }
 
@@ -3734,6 +3762,20 @@ children (
                         author "brendan@necessary.nu"
                         kind @status
                         text "Doing → Done (nplan complete)"
+                    }
+                )
+            }
+
+            {
+                id assets.scss-missing-entry
+                title "Name the stylesheet that is not there"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T22:29:48.312432Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "frosh build and build.rs fail for a missing SCSS entry without naming the file."
                     }
                 )
             }
@@ -5154,6 +5196,20 @@ children (
                         author "brendan@necessary.nu"
                         kind @status
                         text "Doing → Done (nplan complete)"
+                    }
+                )
+            }
+
+            {
+                id cli.scaffold-build-speed
+                title "Optimise build scripts in a new app"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T22:29:48.111525Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Without [profile.dev.build-override] opt-level = 3, which this workspace has, a new app's first build spends over 100 s of CPU on each of two tree-sitter grammars. frosh init does not write it. Found by the documentation agent."
                     }
                 )
             }

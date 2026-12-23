@@ -154,6 +154,7 @@ derived_priorities (
     {id app.middleware-and-request-clones, priority 8, derived_at 2026-12-21T19:52:36.487104Z}
     {id app.mounted-trust-proxy, priority 1, derived_at 2026-12-23T16:58:23.46441Z}
     {id app.no-fallback-body-buffer, priority 4, derived_at 2026-12-21T16:05:56.056638Z}
+    {id app.panicking-handlers, priority 0, derived_at 2026-12-23T22:29:50.805759Z}
     {id app.redirect-encoding, priority 0, derived_at 2026-12-23T16:58:23.46441Z}
     {id app.registered-path-decoding, priority 1, derived_at 2026-12-23T18:48:42.558282Z}
     {id app.response-compression, priority 0, derived_at 2026-12-10T11:15:22.815358Z}
@@ -170,6 +171,7 @@ derived_priorities (
     {id assets.precompressed, priority 0, derived_at 2026-12-10T11:20:04.33965Z}
     {id assets.range-requests, priority 0, derived_at 2026-12-23T17:59:17.242519Z}
     {id assets.scss, priority 6, derived_at 2026-12-06T19:25:38.471705Z}
+    {id assets.scss-missing-entry, priority 0, derived_at 2026-12-23T22:29:50.805759Z}
     {id assets.shared-manifest-boot, priority 6, derived_at 2026-12-21T16:05:56.056638Z}
     {id assets.srcset-commas, priority 1, derived_at 2026-12-23T18:48:42.558282Z}
     {id assets.static-fallthrough, priority 0, derived_at 2026-12-23T16:58:23.46441Z}
@@ -204,6 +206,7 @@ derived_priorities (
     {id cli.parallel-build-and-bundles, priority 8, derived_at 2026-12-21T16:05:56.056638Z}
     {id cli.relative-out-dir, priority 6, derived_at 2026-12-23T15:53:32.182942Z}
     {id cli.release-toolchain, priority 1, derived_at 2026-12-23T17:43:28.207715Z}
+    {id cli.scaffold-build-speed, priority 0, derived_at 2026-12-23T22:29:50.805759Z}
     {id cli.staged-client-assets, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
     {id cli.target-dir-from-cargo, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
     {id deps-alignment, priority 0, derived_at 2026-12-08T11:30:32.723058161Z}
@@ -283,6 +286,7 @@ derived_priorities (
     {id partials.traversal-swap, priority 5, derived_at 2026-12-10T06:41:28.995377557Z}
     {id partials.trusted-protocol-data, priority 0, derived_at 2026-12-23T17:39:03.126388Z}
     {id partials.unswappable-responses, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
+    {id partials.upstream-landing, priority 0, derived_at 2026-12-23T22:29:50.805759Z}
     {id partials.vdom-disposal, priority 6, derived_at 2026-12-21T18:04:17.039519Z}
     {id partials.wasm-island-unmount, priority 5, derived_at 2026-12-21T16:05:56.056638Z}
     {id routing.auto-codegen, priority 4, derived_at 2026-12-06T18:40:22.968512Z}

@@ -40,7 +40,7 @@ rule_versions (
     {id frosh:req:islands.client-boot, version 0}
     {id frosh:req:islands.client-head, version 0}
     {id frosh:req:islands.discovery, version 0}
-    {id frosh:req:islands.js-bridge-packages, version 0}
+    {id frosh:req:islands.js-bridge-packages, version 1}
     {id frosh:req:islands.js-bundle, version 0}
     {id frosh:req:islands.js-island, version 0}
     {id frosh:req:islands.js-server-bridge, version 0}
@@ -308,6 +308,7 @@ assertions (
     {id islands.empty-registry, kind @complete, author "brendan@necessary.nu", at 2026-12-10T11:39:12.809793Z}
     {id islands.js-bridge-docs, kind @complete, author "brendan@necessary.nu", at 2026-12-23T15:55:36.335063Z}
     {id islands.js-bridge-perf, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:21:03.863122Z}
+    {id islands.js-bridge-runtime-regressions, kind @complete, author "brendan@necessary.nu", at 2026-12-23T17:44:50.362133Z}
     {id islands.js-bridge-sandbox-hardening, kind @complete, author "brendan@necessary.nu", at 2026-12-22T01:33:19.242383Z}
     {id islands.js-only-signals, kind @complete, author "brendan@necessary.nu", at 2026-12-23T17:53:43.575351Z}
     {id islands.js-shared-chunks, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:12:21.645301Z}
@@ -525,7 +526,7 @@ impl_evidence (
     ), covered_claims (
         {impl_name main, rule frosh:req:islands.js-bridge-packages}
     ), rule_versions_seen (
-        {id frosh:req:islands.js-bridge-packages, version 0}
+        {id frosh:req:islands.js-bridge-packages, version 1}
     )}
     {id islands.js-bundle, covered_rules (
         frosh:req:islands.js-bundle

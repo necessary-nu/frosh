@@ -88,6 +88,8 @@ async function handleRequest(req) {
   try {
     if (op === "ping") {
       writeFrame({ id, ok: true, result: true });
+    } else if (op === "resolve") {
+      writeFrame({ id, ok: true, result: import.meta.resolve(resolveSpecifier(req.module)) });
     } else if (op === "call") {
       const mod = await loadModule(req.module);
       const fn = getOwnExport(mod, req.export);

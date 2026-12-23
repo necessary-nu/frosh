@@ -144,13 +144,17 @@ Pass the returned `html` directly into `JsIsland { ssr_html: Some(html), ... }` 
 
 ### Runtimes and npm Packages
 
-Packages resolve from the project directory you pass to `for_project`: its `package.json` and the nearest `node_modules`, which may belong to a parent workspace. Rendering needs the framework's server renderer installed there: `preact` and `preact-render-to-string`, or `react` and `react-dom`.
+Packages resolve from the project directory you pass to `for_project`: its `node_modules` and those of its parent directories, as in a workspace. Rendering needs the framework's server renderer installed there: `preact` and `preact-render-to-string`, or `react` and `react-dom`.
 
 | | Deno | Bun | Node |
 | --- | --- | --- | --- |
 | npm packages from `node_modules` | Yes | Yes | Yes |
+| `npm:` and `jsr:` specifiers | Yes | No | No |
 | Import map in `deno.json` | Yes | No | No |
 | `.tsx` / `.jsx` modules | Yes | Yes | No |
 | Restricted file and network access | Yes | No | No |
+| Child processes | No | Yes | Yes |
 
 `allow_net`, `allow_read` and `deno_config` need Deno. If you set one and Deno is not installed, calls fail instead of falling back to a runtime that would ignore it. Choose `.runtime(JsRuntime::Bun)` or `.runtime(JsRuntime::Node)` to opt out of the restrictions.
+
+On Deno, `npm:` specifiers work whether or not your `package.json` lists them. Next to a `node_modules` directory, `JsBridge` reads a module's imports before it first loads and installs the packages your project lacks into a temporary directory of its own, so the first call to such a module needs access to the npm registry or to Deno's cache. It cannot see a specifier your code builds at run time: list those packages in `package.json`. If the project has a `deno.json`, Deno's own rules apply instead: in a project that also has a `package.json`, list and install every npm package there.

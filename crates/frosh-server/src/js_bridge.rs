@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::fs;
 use std::io;
@@ -14,6 +14,7 @@ use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{Mutex as AsyncMutex, oneshot};
+use tokio::time::Instant;
 
 pub const BRIDGE_WORKER_JS: &str = include_str!("../../../js/bridge_worker.mjs");
 
@@ -137,7 +138,7 @@ impl fmt::Display for JsBridgeError {
 
 impl std::error::Error for JsBridgeError {}
 
-#[derive(Serialize)]
+#[derive(Default, Serialize)]
 struct BridgeRequest<'a> {
     id: u64,
     op: &'static str,
@@ -168,6 +169,9 @@ struct ActiveWorker {
     stdin: Arc<AsyncMutex<ChildStdin>>,
     pending: PendingMap,
     alive: Arc<AtomicBool>,
+    files: Arc<WorkerFiles>,
+    installs_npm_imports: bool,
+    prepared_modules: Mutex<HashMap<String, Arc<AsyncMutex<bool>>>>,
     _child: AsyncMutex<Child>,
 }
 
@@ -176,17 +180,7 @@ struct JsBridgeInner {
     next_id: AtomicU64,
     restarts: AtomicUsize,
     worker: AsyncMutex<Option<Arc<ActiveWorker>>>,
-    worker_script: Mutex<Option<PathBuf>>,
-}
-
-impl Drop for JsBridgeInner {
-    fn drop(&mut self) {
-        if let Some(script_path) = lock_unpoisoned(&self.worker_script).take()
-            && let Some(parent) = script_path.parent()
-        {
-            let _ = fs::remove_dir_all(parent);
-        }
-    }
+    worker_files: Mutex<Option<Arc<WorkerFiles>>>,
 }
 
 // [spec:frosh:req:islands.js-server-bridge]
@@ -253,8 +247,10 @@ fn detect_deno_config(config: &JsBridgeConfig) -> Option<PathBuf> {
     if let Some(ref explicit) = config.deno_config {
         return Some(explicit.clone());
     }
+    // The worker runs in `cwd`, where a path relative to it is wrong.
+    let cwd = std::path::absolute(&config.cwd).unwrap_or_else(|_| config.cwd.clone());
     for candidate in ["deno.json", "deno.jsonc"] {
-        let p = config.cwd.join(candidate);
+        let p = cwd.join(candidate);
         if p.is_file() {
             return Some(p);
         }
@@ -278,10 +274,205 @@ fn check_sandbox_runtime(
     Ok(resolved)
 }
 
-fn build_deno_command(config: &JsBridgeConfig, worker_script: &Path) -> Command {
-    let mut cmd = Command::new("deno");
-    cmd.arg("run");
-    let mut read_paths = vec![config.cwd.clone(), worker_script.to_path_buf()];
+/// The private directory a worker runs from, deleted with its last user.
+struct WorkerFiles {
+    root: PathBuf,
+    script: PathBuf,
+    has_node_modules: bool,
+}
+
+impl Drop for WorkerFiles {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+impl WorkerFiles {
+    // [spec:frosh:req:islands.js-bridge-packages+1]
+    fn create(project_dir: &Path) -> io::Result<Self> {
+        #[cfg(unix)]
+        use std::os::unix::fs::symlink;
+        #[cfg(windows)]
+        use std::os::windows::fs::symlink_dir as symlink;
+
+        let mut rand_bytes = [0u8; 8];
+        let _ = getrandom::fill(&mut rand_bytes);
+        let mut suffix = String::with_capacity(16);
+        for b in rand_bytes {
+            let _ = std::fmt::Write::write_fmt(&mut suffix, format_args!("{b:02x}"));
+        }
+        let root =
+            std::env::temp_dir().join(format!("frosh-js-bridge-{}-{suffix}", std::process::id()));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            fs::DirBuilder::new().mode(0o700).create(&root)?;
+        }
+        #[cfg(not(unix))]
+        fs::create_dir(&root)?;
+        let mut files = Self {
+            script: PathBuf::new(),
+            has_node_modules: false,
+            root,
+        };
+        fs::write(files.root.join("deno.json"), "{}")?;
+
+        // Runtimes look for a package in every `node_modules` from the
+        // importing file upwards, so the script's parents mirror the project's.
+        let project_dir = fs::canonicalize(project_dir)?;
+        let mut dir = files.root.join("project");
+        fs::create_dir(&dir)?;
+        let node_modules: Vec<_> = project_dir
+            .ancestors()
+            .map(|parent| parent.join("node_modules"))
+            .filter(|path| path.is_dir())
+            .collect();
+        for target in node_modules.iter().rev() {
+            dir.push("project");
+            fs::create_dir(&dir)?;
+            match symlink(target, dir.join("node_modules")) {
+                Ok(()) => files.has_node_modules = true,
+                Err(err) => tracing::warn!(
+                    target: "frosh::js_bridge",
+                    "packages in {} will not resolve: {err}",
+                    target.display()
+                ),
+            }
+        }
+        let manifest = project_dir
+            .ancestors()
+            .map(|parent| parent.join("package.json"))
+            .find(|path| path.is_file());
+        if let Some(manifest) = manifest {
+            fs::copy(manifest, dir.join("package.json"))?;
+        }
+        files.script = dir.join("worker.mjs");
+        fs::write(&files.script, BRIDGE_WORKER_JS)?;
+        Ok(files)
+    }
+
+    fn deno_command(&self, subcommand: &str, node_modules_dir: &str) -> Command {
+        let mut cmd = Command::new("deno");
+        cmd.arg(subcommand)
+            .arg("-c")
+            .arg(self.root.join("deno.json"))
+            .arg(format!("--node-modules-dir={node_modules_dir}"));
+        cmd
+    }
+
+    /// Runs a Deno command and returns its output. The command finishes even
+    /// if the caller stops waiting, so a slow download serves the next call.
+    async fn run_deno(self: &Arc<Self>, mut cmd: Command) -> Result<Vec<u8>, JsBridgeError> {
+        cmd.env("NO_COLOR", "1").stdin(Stdio::null());
+        let files = Arc::clone(self);
+        let running = tokio::spawn(async move {
+            let output = cmd.output().await;
+            drop(files);
+            output
+        });
+        let output = running
+            .await
+            .map_err(|err| JsBridgeError::Io(io::Error::other(err)))?
+            .map_err(JsBridgeError::Spawn)?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(JsBridgeError::Remote(stderr.trim().to_owned()));
+        }
+        Ok(output.stdout)
+    }
+
+    async fn install_packages(
+        self: &Arc<Self>,
+        specifiers: &BTreeSet<String>,
+    ) -> Result<(), JsBridgeError> {
+        if !specifiers.is_empty() {
+            let mut cmd = self.deno_command("cache", "auto");
+            cmd.arg("--quiet").args(specifiers);
+            self.run_deno(cmd).await?;
+        }
+        Ok(())
+    }
+
+    async fn missing_npm_imports(self: &Arc<Self>, module_url: String) -> MissingNpmImports {
+        let mut missing = MissingNpmImports::default();
+        if module_url.starts_with("npm:") {
+            missing.required.insert(module_url);
+            return missing;
+        }
+        if module_url.starts_with("node:") {
+            return missing;
+        }
+        let mut cmd = self.deno_command("info", "manual");
+        cmd.args(["--json", "--no-lock"]).arg(module_url);
+        // Loading the module reports whatever keeps its graph from being read.
+        let graph = self.run_deno(cmd).await.unwrap_or_default();
+        let graph: ModuleGraph = serde_json::from_slice(&graph).unwrap_or_default();
+        for import in graph.modules.into_iter().flat_map(|m| m.dependencies) {
+            let unresolved = import.code.is_some_and(|code| code.error.is_some());
+            if unresolved && import.specifier.starts_with("npm:") {
+                if import.is_dynamic {
+                    missing.dynamic.insert(import.specifier);
+                } else {
+                    missing.required.insert(import.specifier);
+                }
+            }
+        }
+        missing
+    }
+}
+
+/// `npm:` specifiers in a module graph that no installed package satisfies.
+#[derive(Default)]
+struct MissingNpmImports {
+    required: BTreeSet<String>,
+    dynamic: BTreeSet<String>,
+}
+
+/// The parts of `deno info --json` that tell which imports do not resolve.
+#[derive(Default, Deserialize)]
+struct ModuleGraph {
+    modules: Vec<GraphModule>,
+}
+
+#[derive(Deserialize)]
+struct GraphModule {
+    #[serde(default)]
+    dependencies: Vec<GraphImport>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GraphImport {
+    specifier: String,
+    code: Option<GraphResolution>,
+    #[serde(default)]
+    is_dynamic: bool,
+}
+
+#[derive(Deserialize)]
+struct GraphResolution {
+    error: Option<String>,
+}
+
+fn build_deno_command(config: &JsBridgeConfig, files: &WorkerFiles) -> Command {
+    let mut cmd = match detect_deno_config(config) {
+        Some(project_config) => {
+            let mut cmd = Command::new("deno");
+            cmd.args(["run", "-c"]).arg(project_config);
+            cmd
+        }
+        None => {
+            let node_modules_dir = if files.has_node_modules {
+                "manual"
+            } else {
+                "none"
+            };
+            let mut cmd = files.deno_command("run", node_modules_dir);
+            cmd.arg("--no-lock");
+            cmd
+        }
+    };
+    let mut read_paths = vec![config.cwd.clone(), files.script.clone()];
     read_paths.extend(config.allow_read.iter().cloned());
     let mut read_list: Vec<String> = Vec::with_capacity(read_paths.len() * 2);
     for p in &read_paths {
@@ -303,32 +494,7 @@ fn build_deno_command(config: &JsBridgeConfig, worker_script: &Path) -> Command 
     if !config.allow_env.is_empty() {
         cmd.arg(format!("--allow-env={}", config.allow_env.join(",")));
     }
-    if let Some(cfg) = detect_deno_config(config) {
-        cmd.arg("-c").arg(cfg);
-    }
-    cmd.arg(worker_script);
     cmd
-}
-
-/// Makes the project's npm packages resolvable from the worker's directory,
-/// which is where Deno looks for the packages the worker itself imports.
-fn link_project_packages(project_dir: &Path, worker_dir: &Path) -> io::Result<()> {
-    #[cfg(unix)]
-    use std::os::unix::fs::symlink;
-    #[cfg(windows)]
-    use std::os::windows::fs::symlink_dir as symlink;
-
-    let project_dir = fs::canonicalize(project_dir)?;
-    for name in ["package.json", "node_modules"] {
-        let nearest = project_dir
-            .ancestors()
-            .map(|dir| dir.join(name))
-            .find(|path| path.exists());
-        if let Some(target) = nearest {
-            symlink(target, worker_dir.join(name))?;
-        }
-    }
-    Ok(())
 }
 
 impl JsBridge {
@@ -339,60 +505,22 @@ impl JsBridge {
                 next_id: AtomicU64::new(1),
                 restarts: AtomicUsize::new(0),
                 worker: AsyncMutex::new(None),
-                worker_script: Mutex::new(None),
+                worker_files: Mutex::new(None),
             }),
         }
     }
 
-    fn ensure_worker_script(&self) -> Result<PathBuf, JsBridgeError> {
-        let mut slot = lock_unpoisoned(&self.inner.worker_script);
+    fn ensure_worker_files(&self) -> Result<Arc<WorkerFiles>, JsBridgeError> {
+        let mut slot = lock_unpoisoned(&self.inner.worker_files);
         if let Some(ref existing) = *slot
-            && existing.is_file()
+            && existing.script.is_file()
         {
-            return Ok(existing.clone());
+            return Ok(Arc::clone(existing));
         }
-        let mut rand_bytes = [0u8; 8];
-        let _ = getrandom::fill(&mut rand_bytes);
-        let mut suffix = String::with_capacity(16);
-        for b in rand_bytes {
-            let _ = std::fmt::Write::write_fmt(&mut suffix, format_args!("{b:02x}"));
-        }
-        let dir =
-            std::env::temp_dir().join(format!("frosh-js-bridge-{}-{suffix}", std::process::id()));
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::DirBuilderExt;
-            fs::DirBuilder::new()
-                .mode(0o700)
-                .create(&dir)
-                .map_err(JsBridgeError::Io)?;
-        }
-        #[cfg(not(unix))]
-        fs::create_dir(&dir).map_err(JsBridgeError::Io)?;
-        let path = dir.join("worker.mjs");
-        fs::write(&path, BRIDGE_WORKER_JS).map_err(JsBridgeError::Io)?;
-        if let Err(err) = link_project_packages(&self.inner.config.cwd, &dir) {
-            tracing::warn!(target: "frosh::js_bridge", "npm packages may not resolve: {err}");
-        }
-        *slot = Some(path.clone());
-        Ok(path)
-    }
-
-    // [spec:frosh:req:islands.js-bridge-packages]
-    fn worker_command(&self, runtime: JsRuntime) -> Result<Command, JsBridgeError> {
-        // Node and Bun resolve the imports of inline code from the working
-        // directory. Deno's inline mode would run without its sandbox.
-        let (program, inline_flags): (_, &[&str]) = match runtime {
-            JsRuntime::Deno | JsRuntime::Auto => {
-                let script = self.ensure_worker_script()?;
-                return Ok(build_deno_command(&self.inner.config, &script));
-            }
-            JsRuntime::Bun => ("bun", &["-e"]),
-            JsRuntime::Node => ("node", &["--input-type=module", "-e"]),
-        };
-        let mut cmd = Command::new(program);
-        cmd.args(inline_flags).arg(BRIDGE_WORKER_JS);
-        Ok(cmd)
+        let files =
+            Arc::new(WorkerFiles::create(&self.inner.config.cwd).map_err(JsBridgeError::Io)?);
+        *slot = Some(Arc::clone(&files));
+        Ok(files)
     }
 
     async fn ensure_worker(&self) -> Result<Arc<ActiveWorker>, JsBridgeError> {
@@ -426,8 +554,14 @@ impl JsBridge {
             }
         }
 
-        let mut cmd = self.worker_command(runtime)?;
-        cmd.current_dir(&self.inner.config.cwd)
+        let files = self.ensure_worker_files()?;
+        let mut cmd = match runtime {
+            JsRuntime::Deno | JsRuntime::Auto => build_deno_command(&self.inner.config, &files),
+            JsRuntime::Bun => Command::new("bun"),
+            JsRuntime::Node => Command::new("node"),
+        };
+        cmd.arg(&files.script)
+            .current_dir(&self.inner.config.cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -494,14 +628,86 @@ impl JsBridge {
             stdin: Arc::new(AsyncMutex::new(stdin)),
             pending,
             alive,
+            installs_npm_imports: runtime == JsRuntime::Deno
+                && files.has_node_modules
+                && detect_deno_config(&self.inner.config).is_none(),
+            files,
+            prepared_modules: Mutex::default(),
             _child: AsyncMutex::new(child),
         });
         *guard = Some(Arc::clone(&active));
         Ok(active)
     }
 
-    async fn send_request(&self, mut req: BridgeRequest<'_>) -> Result<Value, JsBridgeError> {
+    async fn send_request(&self, req: BridgeRequest<'_>) -> Result<Value, JsBridgeError> {
         let worker = self.ensure_worker().await?;
+        let deadline = Instant::now() + self.inner.config.call_timeout;
+        if worker.installs_npm_imports && !req.module.is_empty() {
+            self.install_npm_imports(&worker, req.module, deadline)
+                .await?;
+        }
+        self.exchange(&worker, req, deadline).await
+    }
+
+    /// Installs the `npm:` specifiers a module imports that the project lacks.
+    ///
+    /// Deno takes npm packages either from the project's `node_modules` or from
+    /// its own cache, never from both, so the packages only a specifier names go
+    /// beside the worker. They have to be there before the module first loads:
+    /// a failed load is final until the worker restarts.
+    async fn install_npm_imports(
+        &self,
+        worker: &ActiveWorker,
+        module: &str,
+        deadline: Instant,
+    ) -> Result<(), JsBridgeError> {
+        let timeout = self.inner.config.call_timeout;
+        let prepared = Arc::clone(
+            lock_unpoisoned(&worker.prepared_modules)
+                .entry(module.to_owned())
+                .or_default(),
+        );
+        let install = async {
+            let mut prepared = prepared.lock().await;
+            if *prepared {
+                return Ok(());
+            }
+            let resolve = BridgeRequest {
+                op: "resolve",
+                module,
+                ..BridgeRequest::default()
+            };
+            let Ok(Value::String(url)) = self.exchange(worker, resolve, deadline).await else {
+                return Ok(());
+            };
+            let missing = worker.files.missing_npm_imports(url).await;
+            worker.files.install_packages(&missing.required).await?;
+            // The code that imports these may never run, so neither a failure
+            // nor a slow registry may cost the caller its whole call.
+            let installing = worker.files.install_packages(&missing.dynamic);
+            match tokio::time::timeout_at(deadline - timeout / 2, installing).await {
+                Ok(Ok(())) => {}
+                Ok(Err(err)) => {
+                    tracing::warn!(target: "frosh::js_bridge", "dynamic imports of {module}: {err}");
+                }
+                Err(_) => {
+                    tracing::warn!(target: "frosh::js_bridge", "dynamic imports of {module}: still installing");
+                }
+            }
+            *prepared = true;
+            Ok(())
+        };
+        tokio::time::timeout_at(deadline, install)
+            .await
+            .unwrap_or(Err(JsBridgeError::Timeout(timeout)))
+    }
+
+    async fn exchange(
+        &self,
+        worker: &ActiveWorker,
+        mut req: BridgeRequest<'_>,
+        deadline: Instant,
+    ) -> Result<Value, JsBridgeError> {
         let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
         req.id = id;
 
@@ -525,13 +731,12 @@ impl JsBridge {
             }
         }
 
-        let timeout = self.inner.config.call_timeout;
-        match tokio::time::timeout(timeout, rx).await {
+        match tokio::time::timeout_at(deadline, rx).await {
             Ok(Ok(result)) => result,
             Ok(Err(_)) => Err(JsBridgeError::WorkerExited),
             Err(_) => {
                 lock_unpoisoned(&worker.pending).remove(&id);
-                Err(JsBridgeError::Timeout(timeout))
+                Err(JsBridgeError::Timeout(self.inner.config.call_timeout))
             }
         }
     }
@@ -622,12 +827,19 @@ fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::path::Path;
+    use std::io::Write;
+    use std::path::{Component, Path, PathBuf};
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     use serde_json::json;
 
     use super::{JsBridge, JsBridgeConfig, JsBridgeError, JsRenderFramework, JsRuntime};
+
+    const RUNTIMES: [(JsRuntime, &str); 3] = [
+        (JsRuntime::Deno, "deno"),
+        (JsRuntime::Bun, "bun"),
+        (JsRuntime::Node, "node"),
+    ];
 
     // [spec:frosh:req:islands.js-server-bridge/test]
     #[tokio::test]
@@ -707,7 +919,30 @@ export function crash() {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    // [spec:frosh:req:islands.js-bridge-packages/test]
+    fn write_package(root: &Path, name: &str, esm: &str) {
+        let dir = root.join("node_modules").join(name);
+        fs::create_dir_all(&dir).unwrap();
+        let manifest = json!({
+            "name": name,
+            "version": "1.0.0",
+            "exports": { "import": "./esm.mjs", "require": "./cjs.cjs" },
+        });
+        fs::write(dir.join("package.json"), manifest.to_string()).unwrap();
+        fs::write(dir.join("esm.mjs"), esm).unwrap();
+        fs::write(dir.join("cjs.cjs"), "throw new Error('CommonJS copy');").unwrap();
+    }
+
+    fn temp_project_root(label: &str) -> PathBuf {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("frosh-js-{label}-test-{unique}"));
+        fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    // [spec:frosh:req:islands.js-bridge-packages+1/test]
     #[tokio::test]
     async fn js_bridge_resolves_hoisted_project_packages() -> Result<(), String> {
         struct Report {
@@ -716,25 +951,8 @@ export function crash() {
             packages_survive_drop: bool,
         }
 
-        fn write_package(root: &Path, name: &str, esm: &str) {
-            let dir = root.join("node_modules").join(name);
-            fs::create_dir_all(&dir).unwrap();
-            let manifest = json!({
-                "name": name,
-                "version": "1.0.0",
-                "exports": { "import": "./esm.mjs", "require": "./cjs.cjs" },
-            });
-            fs::write(dir.join("package.json"), manifest.to_string()).unwrap();
-            fs::write(dir.join("esm.mjs"), esm).unwrap();
-            fs::write(dir.join("cjs.cjs"), "throw new Error('CommonJS copy');").unwrap();
-        }
-
         async fn produce() -> Report {
-            let unique = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos();
-            let root = std::env::temp_dir().join(format!("frosh-js-packages-test-{unique}"));
+            let root = temp_project_root("packages");
             let project = root.join("app");
             fs::create_dir_all(&project).unwrap();
             write_package(
@@ -748,13 +966,15 @@ export function crash() {
                 "import { shared } from 'preact'; export const renderToString = (node) => { \
                  shared.renderer = 'one copy'; return node.type(node.props); };",
             );
-            let dependencies = json!({ "preact": "1.0.0", "preact-render-to-string": "1.0.0" });
+            write_package(&project, "badge", "export const badge = 'nested';");
+            let dependencies =
+                json!({ "badge": "1.0.0", "preact": "1.0.0", "preact-render-to-string": "1.0.0" });
             let manifest = json!({ "type": "module", "dependencies": dependencies });
             fs::write(project.join("package.json"), manifest.to_string()).unwrap();
             fs::write(
                 project.join("Card.mjs"),
-                "import { shared } from 'preact'; \
-                 export default (props) => `${shared.renderer}:${props.n}`;",
+                "import { badge } from 'badge'; import { shared } from 'preact'; \
+                 export default (props) => `${shared.renderer}:${badge}:${props.n}`;",
             )
             .unwrap();
             fs::write(root.join("secret.txt"), "secret").unwrap();
@@ -767,11 +987,7 @@ export function crash() {
 
             let mut rendered = Vec::new();
             let mut outside_read = None;
-            for (runtime, binary) in [
-                (JsRuntime::Deno, "deno"),
-                (JsRuntime::Bun, "bun"),
-                (JsRuntime::Node, "node"),
-            ] {
+            for (runtime, binary) in RUNTIMES {
                 if !super::runtime_binary_exists(binary) {
                     continue;
                 }
@@ -790,7 +1006,8 @@ export function crash() {
                     outside_read = Some(read.map_err(|err| err.to_string()));
                 }
             }
-            let packages_survive_drop = root.join("node_modules/preact/esm.mjs").is_file();
+            let packages_survive_drop = root.join("node_modules/preact/esm.mjs").is_file()
+                && project.join("node_modules/badge/esm.mjs").is_file();
             let _ = fs::remove_dir_all(&root);
             Report {
                 rendered,
@@ -810,7 +1027,7 @@ export function crash() {
                 return Err("no JS runtime on PATH to test with".to_owned());
             }
             for (runtime, html) in rendered {
-                if html.as_deref() != Ok("one copy:7") {
+                if html.as_deref() != Ok("one copy:nested:7") {
                     return Err(format!("{runtime:?} rendered {html:?}"));
                 }
             }
@@ -819,6 +1036,310 @@ export function crash() {
             }
             if !packages_survive_drop {
                 return Err("dropping the bridge deleted the project's packages".to_owned());
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    #[tokio::test]
+    async fn js_bridge_finds_deno_config_through_relative_path() -> Result<(), String> {
+        struct Report {
+            mapped: Option<Result<String, String>>,
+        }
+
+        async fn produce() -> Report {
+            if !super::runtime_binary_exists("deno") {
+                return Report { mapped: None };
+            }
+            let root = temp_project_root("relative");
+            let import_map = json!({ "imports": { "mapped": "./mapped.mjs" } });
+            fs::write(root.join("deno.json"), import_map.to_string()).unwrap();
+            fs::write(root.join("mapped.mjs"), "export const value = 'mapped';").unwrap();
+            fs::write(root.join("entry.mjs"), "export { value } from 'mapped';").unwrap();
+
+            let names = |path: PathBuf| -> Vec<_> {
+                path.components()
+                    .filter(|part| matches!(part, Component::Normal(_)))
+                    .map(|part| part.as_os_str().to_owned())
+                    .collect()
+            };
+            let mut relative = PathBuf::new();
+            for _ in names(std::env::current_dir().unwrap()) {
+                relative.push("..");
+            }
+            relative.extend(names(fs::canonicalize(&root).unwrap()));
+
+            let bridge =
+                JsBridge::new(JsBridgeConfig::for_project(relative).runtime(JsRuntime::Deno));
+            let mapped = bridge.get("./entry.mjs", "value").await;
+            let _ = fs::remove_dir_all(&root);
+            Report {
+                mapped: Some(mapped.map_err(|err| err.to_string())),
+            }
+        }
+
+        fn assert_report(Report { mapped }: Report) -> Result<(), String> {
+            match mapped {
+                None => Ok(()),
+                Some(Ok(value)) if value == "mapped" => Ok(()),
+                Some(other) => Err(format!("the import map did not apply: {other:?}")),
+            }
+        }
+
+        assert_report(produce().await)
+    }
+
+    // [spec:frosh:req:islands.js-bridge-packages+1/test]
+    #[tokio::test]
+    async fn js_bridge_modules_start_threads_and_processes() -> Result<(), String> {
+        struct Report {
+            started: Vec<(JsRuntime, &'static str, Result<String, String>)>,
+        }
+
+        async fn produce() -> Report {
+            let root = temp_project_root("children");
+            fs::write(
+                root.join("child.mjs"),
+                "import { parentPort } from 'node:worker_threads'; \
+                 if (parentPort) parentPort.postMessage('started'); \
+                 else process.send('started', () => process.exit(0));",
+            )
+            .unwrap();
+            fs::write(
+                root.join("spawn.mjs"),
+                r#"
+import { fork } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { Worker } from "node:worker_threads";
+const child = fileURLToPath(new URL("./child.mjs", import.meta.url));
+const started = (handle) => new Promise((resolve, reject) => {
+  handle.on("message", resolve);
+  handle.on("error", reject);
+  handle.on("exit", (code) => reject(new Error(`exited with ${code}`)));
+});
+export const thread = () => started(new Worker(child));
+export const process = () => started(fork(child, { silent: true }));
+"#,
+            )
+            .unwrap();
+
+            let mut started = Vec::new();
+            for (runtime, binary) in RUNTIMES {
+                if !super::runtime_binary_exists(binary) {
+                    continue;
+                }
+                let bridge = JsBridge::new(JsBridgeConfig::for_project(&root).runtime(runtime));
+                // The Deno sandbox grants no `--allow-run`.
+                let kinds: &[_] = match runtime {
+                    JsRuntime::Deno => &["thread"],
+                    _ => &["thread", "process"],
+                };
+                for kind in kinds {
+                    let result = bridge.call("./spawn.mjs", kind, json!([])).await;
+                    started.push((runtime, *kind, result.map_err(|err| err.to_string())));
+                }
+            }
+            let _ = fs::remove_dir_all(&root);
+            Report { started }
+        }
+
+        fn assert_report(Report { started }: Report) -> Result<(), String> {
+            for (runtime, kind, result) in started {
+                if result.as_deref() != Ok("started") {
+                    return Err(format!("{runtime:?} {kind}: {result:?}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    const REGISTRY_RESULTS: &str = "FROSH_TEST_REGISTRY_RESULTS";
+
+    /// Serves the npm package `frosh-unlisted` until the test process ends.
+    fn serve_npm_registry(root: &Path) -> String {
+        let package = root.join("package");
+        fs::create_dir_all(&package).unwrap();
+        let manifest = json!({ "name": "frosh-unlisted", "version": "1.0.0", "main": "i.mjs" });
+        fs::write(package.join("package.json"), manifest.to_string()).unwrap();
+        fs::write(package.join("i.mjs"), "export default 'registry';").unwrap();
+        let tarball = root.join("package.tgz");
+        let packed = std::process::Command::new("tar")
+            .arg("-czf")
+            .arg(&tarball)
+            .arg("-C")
+            .arg(root)
+            .arg("package")
+            .status()
+            .unwrap();
+        assert!(packed.success());
+        let tarball = fs::read(&tarball).unwrap();
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let packument = json!({
+            "name": "frosh-unlisted",
+            "dist-tags": { "latest": "1.0.0" },
+            "versions": { "1.0.0": {
+                "name": "frosh-unlisted",
+                "version": "1.0.0",
+                "dist": { "tarball": format!("{url}package.tgz") },
+            } },
+        })
+        .to_string()
+        .into_bytes();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut request = String::new();
+                let _ = std::io::BufRead::read_line(
+                    &mut std::io::BufReader::new(&stream),
+                    &mut request,
+                );
+                let (status, body): (_, &[u8]) = match request.split(' ').nth(1) {
+                    Some("/frosh-unlisted") => ("200 OK", &packument),
+                    Some("/package.tgz") => ("200 OK", &tarball),
+                    _ => ("404 Not Found", b""),
+                };
+                let head = format!(
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(body);
+            }
+        });
+        url
+    }
+
+    // [spec:frosh:req:islands.js-bridge-packages+1/test]
+    #[tokio::test]
+    async fn js_bridge_installs_npm_specifiers_projects_omit() -> Result<(), String> {
+        type Values = Vec<(String, Result<String, String>)>;
+
+        struct Report {
+            values: Option<Values>,
+        }
+
+        // Deno takes its registry and its cache from the environment, so the
+        // bridge runs in a second copy of this test that has its own.
+        async fn produce() -> Report {
+            if !super::runtime_binary_exists("deno") {
+                return Report { values: None };
+            }
+            if let Some(results) = std::env::var_os(REGISTRY_RESULTS) {
+                let results = PathBuf::from(results);
+                let values = call_modules(results.parent().unwrap()).await;
+                fs::write(&results, serde_json::to_vec(&values).unwrap()).unwrap();
+                return Report {
+                    values: Some(values),
+                };
+            }
+            let root = temp_project_root("npm-specifiers");
+            let results = root.join("results.json");
+            let output = tokio::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "--test-threads=1"])
+                .arg("js_bridge::tests::js_bridge_installs_npm_specifiers_projects_omit")
+                .env(REGISTRY_RESULTS, &results)
+                .env("NPM_CONFIG_REGISTRY", serve_npm_registry(&root))
+                .env("DENO_DIR", root.join("deno-dir"))
+                .output()
+                .await
+                .unwrap();
+            let values = fs::read(&results)
+                .ok()
+                .and_then(|json| serde_json::from_slice(&json).ok())
+                .unwrap_or_else(|| {
+                    let output = String::from_utf8_lossy(&output.stdout).into_owned();
+                    vec![("the second copy of this test".to_owned(), Err(output))]
+                });
+            let _ = fs::remove_dir_all(&root);
+            Report {
+                values: Some(values),
+            }
+        }
+
+        async fn call_modules(root: &Path) -> Values {
+            let installed = root.join("installed");
+            let bare = root.join("bare");
+            write_package(&installed, "greeter", "export const greet = 'project';");
+            for project in [&installed, &bare] {
+                fs::create_dir_all(project).unwrap();
+                let manifest = json!({ "dependencies": { "greeter": "1.0.0" } });
+                fs::write(project.join("package.json"), manifest.to_string()).unwrap();
+                fs::write(
+                    project.join("static.mjs"),
+                    "import origin from 'npm:frosh-unlisted@1'; export const load = () => origin;",
+                )
+                .unwrap();
+                fs::write(
+                    project.join("dynamic.mjs"),
+                    "export const load = async () => (await import('npm:frosh-unlisted@1')).default; \
+                     export const unused = () => import('npm:frosh-absent@1');",
+                )
+                .unwrap();
+            }
+            fs::write(
+                installed.join("mixed.mjs"),
+                "import { greet } from 'greeter'; import origin from 'npm:frosh-unlisted@^1.0.0'; \
+                 export const load = () => `${greet} and ${origin}`;",
+            )
+            .unwrap();
+            fs::write(
+                installed.join("absent.mjs"),
+                "import 'npm:frosh-absent@1'; export const load = () => 'loaded';",
+            )
+            .unwrap();
+
+            let mut values = Vec::new();
+            for (label, project, modules) in [
+                (
+                    "installed",
+                    &installed,
+                    &[
+                        "static.mjs",
+                        "dynamic.mjs",
+                        "mixed.mjs",
+                        "absent.mjs",
+                        "npm:frosh-unlisted",
+                    ][..],
+                ),
+                ("bare", &bare, &["static.mjs", "dynamic.mjs"][..]),
+            ] {
+                let bridge =
+                    JsBridge::new(JsBridgeConfig::for_project(project).runtime(JsRuntime::Deno));
+                for module in modules {
+                    let result = match module.strip_prefix("npm:") {
+                        Some(_) => bridge.get(module, "default").await,
+                        None => bridge.call(&format!("./{module}"), "load", json!([])).await,
+                    };
+                    values.push((
+                        format!("{label} {module}"),
+                        result.map_err(|err: JsBridgeError| err.to_string()),
+                    ));
+                }
+            }
+            values
+        }
+
+        fn assert_report(Report { values }: Report) -> Result<(), String> {
+            let Some(values) = values else {
+                return Ok(());
+            };
+            for (module, value) in values {
+                let correct = match (module.as_str(), &value) {
+                    ("installed mixed.mjs", Ok(value)) => value == "project and registry",
+                    ("installed absent.mjs", Err(error)) => {
+                        error.contains("'frosh-absent' does not exist")
+                    }
+                    (_, Ok(value)) => value == "registry",
+                    _ => false,
+                };
+                if !correct {
+                    return Err(format!("{module}: {value:?}"));
+                }
             }
             Ok(())
         }
@@ -838,8 +1359,8 @@ export function crash() {
                     .call_timeout(Duration::from_secs(5)),
             );
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let _guard = bridge.inner.worker_script.lock().unwrap();
-                panic!("poison worker_script mutex");
+                let _guard = bridge.inner.worker_files.lock().unwrap();
+                panic!("poison worker_files mutex");
             }));
             let rt = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -890,17 +1411,16 @@ export function crash() {
             let bridge = JsBridge::new(
                 JsBridgeConfig::for_project(&dir).call_timeout(Duration::from_secs(5)),
             );
-            let script_path = bridge.ensure_worker_script().unwrap();
-            let script_parent = script_path.parent().unwrap().to_path_buf();
+            let private_dir = bridge.ensure_worker_files().unwrap().root.clone();
             #[cfg(unix)]
             let private_dir_mode_ok = {
                 use std::os::unix::fs::PermissionsExt;
-                fs::metadata(&script_parent)
+                fs::metadata(&private_dir)
                     .map(|m| (m.permissions().mode() & 0o777) == 0o700)
                     .unwrap_or(false)
             };
             #[cfg(not(unix))]
-            let private_dir_mode_ok = script_parent.is_dir();
+            let private_dir_mode_ok = private_dir.is_dir();
 
             let rt = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -927,7 +1447,7 @@ export function crash() {
             });
 
             drop(bridge);
-            let cleaned_on_drop = !script_parent.exists();
+            let cleaned_on_drop = !private_dir.exists();
             let _ = fs::remove_dir_all(&dir);
 
             Report {

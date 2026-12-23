@@ -128,9 +128,14 @@
 > constants, and optionally pre-render JS/Preact island HTML on the
 > server with per-call timeouts and automatic worker restart on exit.
 
-> [spec:frosh:req:islands.js-bridge-packages]
+> [spec:frosh:req:islands.js-bridge-packages+1]
 > `JsBridge` MUST resolve npm packages, including the renderer packages it
-> loads itself, from the project directory's `package.json` and nearest
-> `node_modules` on `deno`, `bun`, and `node`, so that a component and its
-> renderer share one copy of a package. A Deno import map MUST keep
-> applying, and resolution MUST NOT widen the Deno sandbox.
+> loads itself, from the `node_modules` of the project directory and its
+> parents on `deno`, `bun`, and `node`, so that a component and its
+> renderer share one copy of a package. On `deno`, `npm:`, `jsr:` and
+> `node:` specifiers MUST resolve whether or not the project's
+> `package.json` lists them; a project's `deno.json` MUST keep applying,
+> with its import map and its own rules for npm packages; and resolution
+> MUST NOT widen the sandbox. Modules MUST be able to start worker threads
+> and child processes as they could outside `JsBridge`, within the limits
+> of the sandbox.

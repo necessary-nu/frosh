@@ -2235,12 +2235,28 @@ children (
                 id islands.bun-js-build
                 title "Build two or more JS islands with Bun"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-23T19:17:21.722942Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Bun rejects the file:// imports frosh-cli writes for the shared entry (crates/frosh-cli/src/js_bundle.rs), so frosh build fails as soon as an app has two JS islands. Also crates/frosh-server/src/boot.rs lists lazy chunks as islands; check whether that matters."
+                    }
+
+                    {
+                        at 2026-12-23T19:52:06.100007Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Done (nplan complete)"
+                    }
+
+                    {
+                        at 2026-12-23T19:52:06.265536Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Fixed by cli.codegen-escaping: Bun gets plain paths instead of file: URLs. Tested with two islands on Bun and Deno."
+                        after_done true
                     }
                 )
             }
@@ -2283,6 +2299,20 @@ children (
                         author "brendan@necessary.nu"
                         kind @note
                         text "bind_signal adds an unmount callback on every mount, so a page that remounts islands grows slowly."
+                    }
+                )
+            }
+
+            {
+                id islands.colocated-modules
+                title "Build islands kept beside their routes"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T19:52:05.511358Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Islands in routes/blog/_islands/ register crate::routes::blog in the browser registry, but the generated routes module does not declare that path, so they never build for the browser. The rule islands.discovery promises they do. Confirmed by the code generation agent; crates/frosh-build/src/islands.rs (module_path) and routes.rs."
                     }
                 )
             }
@@ -3295,6 +3325,34 @@ children (
                         author "brendan@necessary.nu"
                         kind @status
                         text "Todo → Doing (nplan worktree)"
+                    }
+                )
+            }
+
+            {
+                id assets.manifest-link-circles
+                title "Ignore link circles when locking static files"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T19:52:05.742619Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "AssetManifest::from_dir (crates/frosh-server/src/fingerprint.rs) follows symbolic link circles: one link gave 32 URLs for one file. Walk static/ as frosh_build::published_files does."
+                    }
+                )
+            }
+
+            {
+                id assets.js-island-url-escaping
+                title "Escape JS island names in their URLs"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T19:52:05.977575Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "From reading only: crates/frosh-server/src/boot.rs writes JS island URLs unescaped, so an island in C#.tsx would not load. Reproduce first."
                     }
                 )
             }

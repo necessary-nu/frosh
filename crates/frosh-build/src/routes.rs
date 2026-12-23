@@ -3,7 +3,9 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::route_exports::{RouteExports, convention_export, refuse, refuse_misplaced};
+use crate::route_exports::{
+    ROUTE_EXPORTS, RouteExports, convention_export, hidden_exports_check, refuse, route_exports,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Segment {
@@ -71,7 +73,7 @@ pub fn parse_route_segment(stem: &str) -> Result<ParsedSegment, String> {
     }
     match stem {
         "index" => return Ok(ParsedSegment::Index),
-        "_islands" | "mod" => return Ok(ParsedSegment::Ignored),
+        "_islands" => return Ok(ParsedSegment::Ignored),
         _ => {}
     }
     for kind in ConventionKind::ALL {
@@ -187,6 +189,20 @@ fn format_url_pattern(segments: &[Segment]) -> String {
     out
 }
 
+/// Equal for two routes that answer the same URLs: a parameter's name does not
+/// decide what it matches.
+fn url_shape(segments: &[Segment]) -> Vec<&str> {
+    segments
+        .iter()
+        .map(|segment| match segment {
+            Segment::Static(text) => text.as_str(),
+            Segment::Dynamic(_) => "[]",
+            Segment::Optional(_) => "[[]]",
+            Segment::CatchAll(_) => "[...]",
+        })
+        .collect()
+}
+
 fn segment_rank(seg: &Segment) -> u8 {
     match seg {
         Segment::Static(_) => 0,
@@ -254,6 +270,14 @@ fn walk_dir(
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or_default();
+        if stem == "mod" {
+            if dir == tree.routes_root {
+                continue;
+            }
+            let problem = "is not a route file: name it `index.rs`, or keep helper modules in a \
+                           directory whose name starts with `_`";
+            return Err(refuse(&path, problem));
+        }
         let parsed = parse_route_segment(stem).map_err(|problem| refuse(&path, &problem))?;
         let module_path = file_to_module(project_root, &path);
 
@@ -404,7 +428,7 @@ pub fn generate_typed_params(tree: &RouteTree) -> String {
             .collect();
         let struct_name = route_struct_name(&r.module_path);
         out.push_str(&format!(
-            "#[derive(Clone, Debug, PartialEq, Eq)]\npub struct {struct_name} {{\n"
+            "#[allow(dead_code)]\n#[derive(Clone, Debug, PartialEq, Eq)]\npub struct {struct_name} {{\n"
         ));
         for p in &r.param_names {
             if optional_params.contains(p.as_str()) {
@@ -415,7 +439,7 @@ pub fn generate_typed_params(tree: &RouteTree) -> String {
         }
         out.push_str("}\n\n");
         out.push_str(&format!(
-            "impl {struct_name} {{\n    pub fn from_map(map: &::std::collections::HashMap<String, String>) -> Result<Self, String> {{\n        Ok(Self {{\n"
+            "#[allow(dead_code)]\nimpl {struct_name} {{\n    pub fn from_map(map: &::std::collections::HashMap<String, String>) -> Result<Self, String> {{\n        Ok(Self {{\n"
         ));
         for p in &r.param_names {
             if optional_params.contains(p.as_str()) {
@@ -438,7 +462,7 @@ pub fn generate_typed_params(tree: &RouteTree) -> String {
 pub fn generate_routes_manifest(tree: &RouteTree) -> String {
     let mut out = generate_typed_params(tree);
     out.push_str(
-        "#[derive(Clone, Copy, Debug, PartialEq, Eq)]\npub struct RouteManifestEntry {\n    pub url_pattern: &'static str,\n    pub module_path: &'static str,\n    pub params: &'static [&'static str],\n    pub app_wrapper: Option<&'static str>,\n    pub layouts: &'static [&'static str],\n    pub middlewares: &'static [&'static str],\n    pub error_handler: Option<&'static str>,\n}\n\npub const ROUTE_MANIFEST: &[RouteManifestEntry] = &[\n",
+        "#[allow(dead_code)]\n#[derive(Clone, Copy, Debug, PartialEq, Eq)]\npub struct RouteManifestEntry {\n    pub url_pattern: &'static str,\n    pub module_path: &'static str,\n    pub params: &'static [&'static str],\n    pub app_wrapper: Option<&'static str>,\n    pub layouts: &'static [&'static str],\n    pub middlewares: &'static [&'static str],\n    pub error_handler: Option<&'static str>,\n}\n\n#[allow(dead_code)]\npub const ROUTE_MANIFEST: &[RouteManifestEntry] = &[\n",
     );
     for r in &tree.routes {
         let params: Vec<String> = r.param_names.iter().map(|p| format!("{p:?}")).collect();
@@ -624,36 +648,39 @@ pub fn detect_frosh_state_type(project_root: &Path) -> io::Result<Option<String>
     Ok(None)
 }
 
-const ROUTE_EXPORTS: [&str; 5] = ["page", "get", "post", "put", "delete"];
-
 #[derive(Default)]
 struct RouteModules {
     /// Relative path by module name: rustfmt wants `mod` items sorted.
     declarations: BTreeMap<String, String>,
     /// Keyed by the file's module path, as `DiscoveredRoute` refers to it.
     conventions: BTreeMap<String, String>,
-    /// Keyed by index into `RouteTree::routes`, whose order the router keeps.
-    routes: BTreeMap<usize, (String, RouteExports)>,
+    /// In the order of `RouteTree::routes`.
+    routes: Vec<(String, RouteExports)>,
+    hidden_exports_checks: String,
 }
 
 impl RouteModules {
     // [spec:frosh:req:routing.convention-exports]
+    // [spec:frosh:req:routing.route-exports]
     fn read(tree: &RouteTree) -> io::Result<Self> {
         let mut used = BTreeSet::new();
         let mut modules = Self::default();
         for (module_path, (kind, file)) in &tree.convention_files {
-            let export = convention_export(*kind, file)?;
-            let ident = modules.declare(tree, file, &mut used)?;
+            let (export, exports) = convention_export(*kind, file)?;
+            let ident = modules.declare(tree, file, &exports, &mut used)?;
             let function = format!("{ident}::{export}");
             modules.conventions.insert(module_path.clone(), function);
         }
-        for (idx, route) in tree.routes.iter().enumerate() {
-            let exports = RouteExports::read(&route.source_file)?;
-            refuse_misplaced(&exports, &ROUTE_EXPORTS, &route.source_file)?;
-            if ROUTE_EXPORTS.iter().any(|name| exports.contains(name)) {
-                let ident = modules.declare(tree, &route.source_file, &mut used)?;
-                modules.routes.insert(idx, (ident, exports));
+        let mut served = BTreeMap::new();
+        for route in &tree.routes {
+            let file = &route.source_file;
+            if let Some(other) = served.insert(url_shape(&route.segments), file) {
+                let problem = format!("answers the same URLs as {}", other.display());
+                return Err(refuse(file, &problem));
             }
+            let exports = route_exports(file)?;
+            let ident = modules.declare(tree, file, &exports, &mut used)?;
+            modules.routes.push((ident, exports));
         }
         Ok(modules)
     }
@@ -662,10 +689,13 @@ impl RouteModules {
         &mut self,
         tree: &RouteTree,
         file: &Path,
+        exports: &RouteExports,
         used: &mut BTreeSet<String>,
     ) -> io::Result<String> {
         let rel = relative_path_lit(&tree.routes_root, file)?;
         let ident = route_mod_ident(&rel, used);
+        self.hidden_exports_checks
+            .push_str(&hidden_exports_check(&ident, exports));
         self.declarations.insert(ident.clone(), rel);
         Ok(ident)
     }
@@ -674,19 +704,19 @@ impl RouteModules {
     // [spec:frosh:req:ssr.context-layouts]
     fn bind_route(&self, route: &DiscoveredRoute, ident: &str, exports: &RouteExports) -> String {
         let pattern = &route.url_pattern;
-        let has_page = exports.contains("page");
-        let mut calls = Vec::new();
-        let mut expr = if has_page && !exports.contains("get") {
+        let only_page = exports.contains("page") && !exports.contains("get");
+        let mut expr = if only_page {
             format!("::frosh::FsRoute::page({pattern:?}, {ident}::page)")
         } else {
-            if has_page {
-                calls.push(format!("with_page({ident}::page)"));
-            }
             format!("::frosh::FsRoute::new({pattern:?})")
         };
-        for method in ["get", "post", "put", "delete"] {
-            if exports.contains(method) {
-                calls.push(format!("{method}({ident}::{method})"));
+        let mut calls = Vec::new();
+        for name in ROUTE_EXPORTS.iter().filter(|name| exports.contains(name)) {
+            match *name {
+                "config" => calls.push(format!("with_config({ident}::config())")),
+                "page" if only_page => {}
+                "page" => calls.push(format!("with_page({ident}::page)")),
+                method => calls.push(format!("{method}({ident}::{method})")),
             }
         }
         if let Some(app) = &route.app_wrapper {
@@ -724,6 +754,7 @@ impl RouteModules {
 // [spec:frosh:req:cli.generated-cfgs]
 pub fn generate_routes_module(tree: &RouteTree, state_type: &str) -> io::Result<String> {
     let modules = RouteModules::read(tree)?;
+    let hidden_exports_checks = &modules.hidden_exports_checks;
     let mut mod_decls = String::new();
     for (ident, rel) in &modules.declarations {
         mod_decls.push_str(&format!(
@@ -732,10 +763,11 @@ pub fn generate_routes_module(tree: &RouteTree, state_type: &str) -> io::Result<
     }
 
     let manifest = generate_routes_manifest(tree);
-    let route_bindings: String = modules
+    let route_bindings: String = tree
         .routes
         .iter()
-        .map(|(idx, (ident, exports))| modules.bind_route(&tree.routes[*idx], ident, exports))
+        .zip(&modules.routes)
+        .map(|(route, (ident, exports))| modules.bind_route(route, ident, exports))
         .collect();
     let router_body = if route_bindings.is_empty() {
         "    ::frosh::FsRouter::default()\n".to_owned()
@@ -745,9 +777,8 @@ pub fn generate_routes_module(tree: &RouteTree, state_type: &str) -> io::Result<
 
     Ok(format!(
         "{GENERATED_ROUTES_HEADER} — do not edit manually.\n\
-         // Regenerate with `frosh gen` (also run automatically by `frosh dev` and `frosh build`).\n\
-         #![allow(dead_code, unused_imports)]\n\n\
-         {mod_decls}\n\
+         // Regenerate with `frosh gen` (also run automatically by `frosh dev` and `frosh build`).\n\n\
+         {mod_decls}{hidden_exports_checks}\n\
          {manifest}\n\
          #[cfg(server)]\n\
          pub fn build_fs_router() -> ::frosh::FsRouter<{state_type}> {{\n\
@@ -866,6 +897,114 @@ mod tests {
             }
             if !helpers?.contains(".with_middlewares(_middleware::middleware())") {
                 return Err("helpers beside `_middleware.rs` hid its middleware".to_owned());
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:routing.route-exports/test]
+    #[test]
+    fn an_ignored_route_file_is_refused() -> Result<(), String> {
+        struct Report {
+            refusals: Vec<(&'static str, Result<String, String>)>,
+        }
+
+        fn produce() -> Report {
+            let page = "pub async fn page() {}";
+            let route = |source| generate(&[("routes/blog.rs", source)]);
+            let refusals = vec![
+                ("nothing to serve", route("//! Marker.")),
+                ("nothing to serve", route("pub fn config() {}")),
+                ("nothing to serve", route("pub use crate::posts::*;")),
+                (
+                    "`async fn get_all`",
+                    route("pub async fn page() {} pub async fn get_all() {}"),
+                ),
+                (
+                    "`fn options`",
+                    route("pub async fn page() {} pub fn options() {}"),
+                ),
+                (
+                    "`const CONFIG`",
+                    route("pub async fn page() {} pub const CONFIG: RouteConfig = OFF;"),
+                ),
+                (
+                    "`middleware`, which is only read from `_middleware.rs`",
+                    route("pub async fn page() {} pub(crate) fn middleware() {}"),
+                ),
+                (
+                    "`get`, which is only read from a route file",
+                    generate(&[(
+                        "routes/_layout.rs",
+                        "pub fn layout() {} pub async fn get() {}",
+                    )]),
+                ),
+                (
+                    "answers the same URLs as",
+                    generate(&[("routes/(a)/blog.rs", page), ("routes/blog/index.rs", page)]),
+                ),
+                (
+                    "answers the same URLs as",
+                    generate(&[("routes/[id].rs", page), ("routes/[slug].rs", page)]),
+                ),
+                (
+                    "name it `index.rs`",
+                    generate(&[("routes/blog/mod.rs", page)]),
+                ),
+            ];
+            Report { refusals }
+        }
+
+        fn assert_report(Report { refusals }: Report) -> Result<(), String> {
+            for (why, outcome) in refusals {
+                let refusal = outcome.err().ok_or(format!("accepted: {why}"))?;
+                if !refusal.contains(why) || !refusal.contains("frosh_generate_") {
+                    return Err(format!("expected the file and {why:?}: {refusal}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:routing.route-exports/test]
+    #[test]
+    fn every_route_export_is_wired() -> Result<(), String> {
+        struct Report {
+            module: Result<String, String>,
+        }
+
+        fn produce() -> Report {
+            let blog = "pub use crate::posts::{config, head};\n\
+                        pub async fn page() {}\n\
+                        pub(crate) async fn patch() {}\n\
+                        pub(crate) async fn load() {}\n\
+                        pub fn slug() {}\n\
+                        async fn draft() {}\n";
+            Report {
+                module: generate(&[
+                    ("routes/blog.rs", blog),
+                    ("routes/mod/index.rs", "pub async fn get() {}"),
+                ]),
+            }
+        }
+
+        fn assert_report(Report { module }: Report) -> Result<(), String> {
+            let module = module?;
+            let blog = "\n        ::frosh::FsRoute::page(\"/blog\", blog::page)\
+                        \n            .with_config(blog::config())\
+                        \n            .head(blog::head)\
+                        \n            .patch(blog::patch),\n";
+            if !module.contains(blog) {
+                return Err(format!("expected {blog} in {module}"));
+            }
+            if !module.contains("::frosh::FsRoute::new(\"/mod\")") {
+                return Err(format!(
+                    "a directory named `mod` is part of the URL: {module}"
+                ));
             }
             Ok(())
         }

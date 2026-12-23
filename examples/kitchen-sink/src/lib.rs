@@ -19,7 +19,6 @@ mod tests {
     #[test]
     fn build_script_discovers_routes_and_islands() {
         const { assert!(cfg!(server) && !cfg!(browser)) };
-        assert!(ROUTE_MANIFEST.iter().any(|r| r.url_pattern == "/"));
         assert!(
             ROUTE_MANIFEST
                 .iter()

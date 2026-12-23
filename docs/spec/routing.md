@@ -60,6 +60,18 @@
 > `Allow` header routed through the nearest `_error.rs` for unregistered
 > methods.
 
+> [spec:frosh:req:routing.route-exports]
+> A route file's `page`, `get`, `head`, `post`, `put`, `patch`, `delete` and
+> `config` exports MUST all reach the router, whatever Rust form exports
+> them. `config` MUST make the route's pages skip the app wrapper or the
+> inherited layouts as its `RouteConfig` says, leaving error pages wrapped.
+> No route file may be left out in silence: generation MUST fail, naming the
+> file, when it exports no handler, when it exports a public async function
+> or an HTTP method that the router would not call, when it answers the same
+> URLs as another file, and when it is a `mod.rs` below the routes root.
+> When a macro or a glob hides a file's exports from the generator, a
+> handler among them MUST fail to compile.
+
 ## Auto-Generated Router Wiring
 
 > [spec:frosh:req:routing.auto-router-codegen]

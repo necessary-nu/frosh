@@ -672,6 +672,16 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
         self.register_method(Method::PUT, path, handler)
     }
 
+    pub fn patch<F, Fut, R, M>(self, path: &str, handler: F) -> Self
+    where
+        F: Fn(Context<S>) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = R> + Send + 'static,
+        R: IntoRouteResult<M>,
+        M: 'static,
+    {
+        self.register_method(Method::PATCH, path, handler)
+    }
+
     pub fn delete<F, Fut, R, M>(self, path: &str, handler: F) -> Self
     where
         F: Fn(Context<S>) -> Fut + Send + Sync + 'static,

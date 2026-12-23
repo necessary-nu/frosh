@@ -1066,12 +1066,27 @@ children (
                 id routing.route-module-exports
                 title "Wire config, head and patch exports from route files"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-23T16:57:57.862599Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "High severity: documented exports are ignored.\ncrates/frosh-build/src/routes.rs:735 generates only get, post, put and delete. `pub fn config() -> RouteConfig` never reaches the router, so skip_app_wrapper and skip_inherited_layouts do nothing; `head` is ignored; `patch` answers 405, and FsRoute and App have no patch method. The docs also show RouteConfig { route_override }, a field that does not exist: implement it or remove it from docs/concepts/routing.md and app-wrapper-and-layouts.md. Fail generation on a public async function whose name is not a known export."
+                    }
+
+                    {
+                        at 2026-12-23T18:00:52.061618Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-23T18:12:41.476305Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

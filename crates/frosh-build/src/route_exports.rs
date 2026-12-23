@@ -13,12 +13,36 @@ use syn::{Attribute, Ident, Item, Signature, UseTree, Visibility};
 
 use crate::routes::ConventionKind;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reach {
+    Private,
+    Crate,
+    Public,
+}
+
+impl From<Visibility> for Reach {
+    fn from(visibility: Visibility) -> Self {
+        match visibility {
+            Visibility::Inherited => Self::Private,
+            Visibility::Restricted(_) => Self::Crate,
+            Visibility::Public(_) => Self::Public,
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 struct Export {
     name: String,
     keyword: &'static str,
-    public: bool,
+    reach: Reach,
 }
+
+/// In the order the generated router is told of them.
+pub(crate) const ROUTE_EXPORTS: [&str; 8] = [
+    "config", "page", "get", "head", "post", "put", "patch", "delete",
+];
+
+const UNROUTED_METHODS: [&str; 3] = ["connect", "options", "trace"];
 
 #[derive(Debug, Default)]
 pub(crate) struct RouteExports {
@@ -47,9 +71,9 @@ impl RouteExports {
         input.call(Attribute::parse_inner)?;
         while !input.is_empty() {
             input.call(Attribute::parse_outer)?;
-            let public = !matches!(input.parse()?, Visibility::Inherited);
+            let reach = Reach::from(input.parse::<Visibility>()?);
             if input.fork().parse::<Signature>().is_err() {
-                self.push_item(input.parse()?, public);
+                self.push_item(input.parse()?, reach);
                 continue;
             }
             let signature: Signature = input.parse()?;
@@ -60,28 +84,30 @@ impl RouteExports {
             } else {
                 "fn"
             };
-            self.push(&signature.ident, keyword, public);
+            self.push(&signature.ident, keyword, reach);
         }
         Ok(())
     }
 
     pub(crate) fn contains(&self, name: &str) -> bool {
-        self.exports.iter().any(|e| e.public && e.name == name)
+        self.exports
+            .iter()
+            .any(|e| e.reach != Reach::Private && e.name == name)
     }
 
-    fn push(&mut self, ident: &Ident, keyword: &'static str, public: bool) {
+    fn push(&mut self, ident: &Ident, keyword: &'static str, reach: Reach) {
         self.exports.push(Export {
             name: ident.unraw().to_string(),
             keyword,
-            public,
+            reach,
         });
     }
 
-    fn push_item(&mut self, item: Item, public: bool) {
+    fn push_item(&mut self, item: Item, reach: Reach) {
         match item {
-            Item::Const(item) => self.push(&item.ident, "const", public),
-            Item::Static(item) => self.push(&item.ident, "static", public),
-            Item::Use(item) => self.push_use(&item.tree, "", public),
+            Item::Const(item) => self.push(&item.ident, "const", reach),
+            Item::Static(item) => self.push(&item.ident, "static", reach),
+            Item::Use(item) => self.push_use(&item.tree, "", reach),
             Item::Macro(item) if item.ident.is_none() => {
                 let name = item.mac.path.segments.last().map(|s| s.ident.to_string());
                 self.unreadable
@@ -92,40 +118,41 @@ impl RouteExports {
         }
     }
 
-    fn push_use(&mut self, tree: &UseTree, path: &str, public: bool) {
+    fn push_use(&mut self, tree: &UseTree, path: &str, reach: Reach) {
         match tree {
             UseTree::Path(tree) => {
-                self.push_use(&tree.tree, &format!("{path}{}::", tree.ident), public);
+                self.push_use(&tree.tree, &format!("{path}{}::", tree.ident), reach);
             }
             UseTree::Group(group) => {
                 for tree in &group.items {
-                    self.push_use(tree, path, public);
+                    self.push_use(tree, path, reach);
                 }
             }
             // `self` re-exports a module, which nothing here can call.
             UseTree::Name(leaf) if leaf.ident == "self" => {}
-            UseTree::Name(leaf) => self.push(&leaf.ident, "use", public),
-            UseTree::Rename(leaf) => self.push(&leaf.rename, "use", public),
-            UseTree::Glob(_) if public => self.unreadable.push(format!("{path}*")),
+            UseTree::Name(leaf) => self.push(&leaf.ident, "use", reach),
+            UseTree::Rename(leaf) => self.push(&leaf.rename, "use", reach),
+            UseTree::Glob(_) if reach != Reach::Private => self.unreadable.push(format!("{path}*")),
             UseTree::Glob(_) => {}
         }
     }
 
     fn describe(&self, wanted: &[&str]) -> String {
-        let names = |public: bool| -> Vec<String> {
+        let names = |private: bool| -> Vec<String> {
             self.exports
                 .iter()
-                .filter(|e| e.public == public && (public || wanted.contains(&e.name.as_str())))
+                .filter(|e| (e.reach == Reach::Private) == private)
+                .filter(|e| !private || wanted.contains(&e.name.as_str()))
                 .map(|e| format!("`{} {}`", e.keyword, e.name))
                 .collect()
         };
-        let public = names(true);
-        let mut found = if public.is_empty() {
+        let exported = names(false);
+        let mut found = if exported.is_empty() {
             "It exports no function".to_owned()
         } else {
-            format!("It exports {}", public.join(", "))
+            format!("It exports {}", exported.join(", "))
         };
-        let private = names(false);
+        let private = names(true);
         if !private.is_empty() {
             found.push_str(&format!(", and {} lacks `pub`", private.join(", ")));
         }
@@ -163,13 +190,16 @@ impl ConventionKind {
 }
 
 // [spec:frosh:req:routing.convention-exports]
-pub(crate) fn convention_export(kind: ConventionKind, file: &Path) -> io::Result<&'static str> {
+pub(crate) fn convention_export(
+    kind: ConventionKind,
+    file: &Path,
+) -> io::Result<(&'static str, RouteExports)> {
     let found = RouteExports::read(file)?;
     let wanted = kind.exports();
-    refuse_misplaced(&found, wanted, file)?;
+    refuse_unwired(&found, wanted, file)?;
     let mut present = wanted.iter().filter(|name| found.contains(name));
     match (present.next(), present.next()) {
-        (Some(name), None) => Ok(name),
+        (Some(name), None) => Ok((name, found)),
         (None, _) => Err(refuse(
             file,
             &format!(
@@ -187,27 +217,103 @@ pub(crate) fn convention_export(kind: ConventionKind, file: &Path) -> io::Result
     }
 }
 
+// [spec:frosh:req:routing.route-exports]
+pub(crate) fn route_exports(file: &Path) -> io::Result<RouteExports> {
+    let found = RouteExports::read(file)?;
+    refuse_unwired(&found, &ROUTE_EXPORTS, file)?;
+    let mut handlers = ROUTE_EXPORTS.iter().filter(|name| **name != "config");
+    if handlers.any(|name| found.contains(name)) {
+        return Ok(found);
+    }
+    let problem = format!(
+        "nothing to serve. {}. Accepted: `pub async fn page(ctx: Context<S>) -> Element` or \
+         a handler named `get`, `head`, `post`, `put`, `patch` or `delete`. A helper module \
+         belongs in a file or directory whose name starts with `_`",
+        found.describe(&ROUTE_EXPORTS)
+    );
+    Err(refuse(file, &problem))
+}
+
 // [spec:frosh:req:routing.convention-exports]
-pub(crate) fn refuse_misplaced(
-    found: &RouteExports,
-    accepted: &[&str],
-    file: &Path,
-) -> io::Result<()> {
-    for kind in ConventionKind::ALL {
-        for name in kind.exports() {
-            if found.contains(name) && !accepted.contains(name) {
-                return Err(refuse(
-                    file,
-                    &format!(
-                        "exports `{name}`, which is only read from `{}.rs`: move it there, \
-                         or make it private if it is a helper",
-                        kind.stem()
-                    ),
-                ));
-            }
+// [spec:frosh:req:routing.route-exports]
+fn refuse_unwired(found: &RouteExports, accepted: &[&str], file: &Path) -> io::Result<()> {
+    let exports = found.exports.iter().filter(|e| e.reach != Reach::Private);
+    for Export {
+        name,
+        keyword,
+        reach,
+    } in exports
+    {
+        let name = name.as_str();
+        if accepted.contains(&name) {
+            continue;
         }
+        let convention = ConventionKind::ALL
+            .into_iter()
+            .find(|kind| kind.exports().contains(&name));
+        let home = match convention {
+            Some(kind) => Some(format!("`{}.rs`", kind.stem())),
+            None if ROUTE_EXPORTS.contains(&name) => Some("a route file".to_owned()),
+            None => None,
+        };
+        let unknown =
+            *reach == Reach::Public && (*keyword == "async fn" || UNROUTED_METHODS.contains(&name));
+        let constant =
+            matches!(*keyword, "const" | "static") && name.eq_ignore_ascii_case("config");
+        let problem = if let Some(home) = home {
+            format!(
+                "exports `{name}`, which is only read from {home}: move it there, or make it \
+                 private if it is a helper"
+            )
+        } else if unknown {
+            format!(
+                "exports `{keyword} {name}`, which the router would never call: it takes `{}`. \
+                 Make a helper private or `pub(crate)`",
+                accepted.join("`, `")
+            )
+        } else if constant {
+            format!(
+                "exports `{keyword} {name}`, which is not read: a route is configured by \
+                 `pub fn config() -> RouteConfig`"
+            )
+        } else {
+            continue;
+        };
+        return Err(refuse(file, &problem));
     }
     Ok(())
+}
+
+/// Two globs that both bring a name in make every use of it an error, so this
+/// code stops compiling when `module` exports a name that is not seen here.
+// [spec:frosh:req:routing.route-exports]
+pub(crate) fn hidden_exports_check(module: &str, exports: &RouteExports) -> String {
+    if exports.unreadable.is_empty() {
+        return String::new();
+    }
+    let conventions = ConventionKind::ALL
+        .into_iter()
+        .flat_map(ConventionKind::exports);
+    let mut unseen: Vec<&str> = conventions.chain(&ROUTE_EXPORTS).copied().collect();
+    unseen.retain(|name| !exports.contains(name));
+    let stubs: String = unseen
+        .iter()
+        .map(|name| format!("        pub fn {name}() {{}}\n"))
+        .collect();
+    let uses: String = unseen
+        .iter()
+        .map(|name| format!("    let _ = {name};\n"))
+        .collect();
+    let hidden = exports.unreadable.join("`, `").replace('\n', " ");
+    format!(
+        "\n// `frosh gen` cannot see what `{hidden}` exports from `{module}`. An error here\n\
+         // says that a name is ambiguous: `{module}` does export it, and the router would\n\
+         // not use it. Export it by name.\n\
+         #[cfg(server)]\n\
+         #[allow(unused_imports)]\n\
+         const _: () = {{\n    mod not_seen {{\n{stubs}    }}\n    use not_seen::*;\n\n    \
+         use {module}::*;\n\n{uses}}};\n"
+    )
 }
 
 pub(crate) fn refuse(file: &Path, problem: &str) -> io::Error {
@@ -222,7 +328,7 @@ mod tests {
     use std::fs;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use super::convention_export;
+    use super::{convention_export, hidden_exports_check, route_exports};
     use crate::routes::ConventionKind;
 
     fn exported(kind: ConventionKind, source: &str) -> Result<&'static str, String> {
@@ -234,7 +340,9 @@ mod tests {
             kind.stem()
         ));
         fs::write(&file, source).map_err(|err| err.to_string())?;
-        let export = convention_export(kind, &file).map_err(|err| err.to_string());
+        let export = convention_export(kind, &file)
+            .map(|(name, _)| name)
+            .map_err(|err| err.to_string());
         let _ = fs::remove_file(&file);
         export
     }
@@ -319,8 +427,8 @@ mod tests {
                 (App, "pub fn app() {}", "Accepted: `pub fn app_wrapper("),
                 (
                     Error,
-                    "pub async fn page() {}",
-                    "It exports `async fn page`",
+                    "pub async fn handle() {}",
+                    "never call: it takes `error`",
                 ),
                 (
                     Layout,
@@ -340,6 +448,81 @@ mod tests {
                 if !refusal.contains(why) || !refusal.contains("frosh_exports_") {
                     return Err(format!("expected the file and {why:?}: {refusal}"));
                 }
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    fn compile_beside_checks(files: &[(&str, &str)]) -> std::io::Result<String> {
+        let root = std::env::temp_dir().join(format!("frosh_hidden_{}", std::process::id()));
+        fs::create_dir_all(root.join("src"))?;
+        let mut lib = String::new();
+        for (module, source) in files {
+            let file = root.join(format!("src/{module}.rs"));
+            fs::write(&file, source)?;
+            let check = hidden_exports_check(module, &route_exports(&file)?);
+            lib.push_str(&format!("pub mod {module};\n{check}"));
+        }
+        fs::write(root.join("src/lib.rs"), lib)?;
+        fs::write(
+            root.join("Cargo.toml"),
+            "[package]\nname = \"hidden\"\nedition = \"2024\"\n\n[workspace]\n",
+        )?;
+        // With its own Cargo home it does not wait for other builds' locks.
+        let output = std::process::Command::new(env!("CARGO"))
+            .args(["check", "--offline", "--quiet"])
+            .env("CARGO_HOME", root.join("home"))
+            .env("CARGO_TARGET_DIR", root.join("target"))
+            .env("CARGO_ENCODED_RUSTFLAGS", "--cfg\u{1f}server")
+            .current_dir(&root)
+            .output()?;
+        fs::remove_dir_all(&root)?;
+        Ok(String::from_utf8_lossy(&output.stderr).into_owned())
+    }
+
+    // [spec:frosh:req:routing.route-exports/test]
+    #[test]
+    fn a_hidden_handler_does_not_compile() -> Result<(), String> {
+        struct Report {
+            errors: std::io::Result<String>,
+        }
+
+        fn produce() -> Report {
+            let from_macro = "macro_rules! handlers {\n\
+                              ($($name:ident)*) => { $(pub async fn $name() {})* }\n\
+                              }\n\
+                              handlers!(post);\n\
+                              pub async fn get() {}\n";
+            let from_glob = "mod shared {\n\
+                             pub async fn get() {}\n\
+                             pub async fn patch() {}\n\
+                             }\n\
+                             pub use shared::*;\n\
+                             pub use shared::get;\n";
+            let nothing_hidden = "thread_local!(static HITS: u8 = 0);\n\
+                                  pub async fn get() {}\n\
+                                  fn put() {}\n";
+            Report {
+                errors: compile_beside_checks(&[
+                    ("from_macro", from_macro),
+                    ("from_glob", from_glob),
+                    ("nothing_hidden", nothing_hidden),
+                ]),
+            }
+        }
+
+        fn assert_report(Report { errors }: Report) -> Result<(), String> {
+            let errors = errors.map_err(|err| err.to_string())?;
+            let ambiguous: Vec<&str> = errors
+                .lines()
+                .filter(|line| line.starts_with("error[E0659]"))
+                .collect();
+            let expected =
+                ["post", "patch"].map(|name| format!("error[E0659]: `{name}` is ambiguous"));
+            if ambiguous != expected {
+                return Err(format!("expected the two hidden handlers: {errors}"));
             }
             Ok(())
         }

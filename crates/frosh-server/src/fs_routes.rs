@@ -15,7 +15,7 @@ use crate::context::{
 };
 use crate::error::{HttpError, MethodNotAllowedError};
 use crate::info::ConnectionInfo;
-use crate::layout::{LayoutChain, RsxLayoutChain};
+use crate::layout::{LayoutChain, RouteConfig, RsxLayoutChain};
 use crate::layout_export::LayoutExport;
 use crate::middleware_list::{IntoMiddlewareStack, SharedMiddleware};
 use crate::request_path;
@@ -281,6 +281,7 @@ fn match_pattern_parts<'a>(
 pub struct FsRoute<S = ()> {
     pattern: String,
     segments: Vec<PatternSegment>,
+    config: RouteConfig,
     methods: HashMap<Method, Arc<dyn Handler<S>>>,
     page_renderer: Option<PageRenderer<S>>,
     middlewares: Vec<SharedMiddleware<S>>,
@@ -294,6 +295,7 @@ impl<S: Clone + Send + Sync + 'static> FsRoute<S> {
         Self {
             pattern: pattern.to_owned(),
             segments: parse_pattern(pattern),
+            config: RouteConfig::default(),
             methods: HashMap::new(),
             page_renderer: None,
             middlewares: Vec::new(),
@@ -327,6 +329,12 @@ impl<S: Clone + Send + Sync + 'static> FsRoute<S> {
         self
     }
 
+    // [spec:frosh:req:routing.route-exports]
+    pub fn with_config(mut self, config: RouteConfig) -> Self {
+        self.config = config;
+        self
+    }
+
     pub fn method<F, Fut, R, M>(mut self, method: Method, handler: F) -> Self
     where
         F: Fn(Context<S>) -> Fut + Send + Sync + 'static,
@@ -349,6 +357,17 @@ impl<S: Clone + Send + Sync + 'static> FsRoute<S> {
         self.method(Method::GET, handler)
     }
 
+    // [spec:frosh:req:routing.route-exports]
+    pub fn head<F, Fut, R, M>(self, handler: F) -> Self
+    where
+        F: Fn(Context<S>) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = R> + Send + 'static,
+        R: IntoRouteResult<M>,
+        M: 'static,
+    {
+        self.method(Method::HEAD, handler)
+    }
+
     pub fn post<F, Fut, R, M>(self, handler: F) -> Self
     where
         F: Fn(Context<S>) -> Fut + Send + Sync + 'static,
@@ -367,6 +386,17 @@ impl<S: Clone + Send + Sync + 'static> FsRoute<S> {
         M: 'static,
     {
         self.method(Method::PUT, handler)
+    }
+
+    // [spec:frosh:req:routing.route-exports]
+    pub fn patch<F, Fut, R, M>(self, handler: F) -> Self
+    where
+        F: Fn(Context<S>) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = R> + Send + 'static,
+        R: IntoRouteResult<M>,
+        M: 'static,
+    {
+        self.method(Method::PATCH, handler)
     }
 
     pub fn delete<F, Fut, R, M>(self, handler: F) -> Self
@@ -551,10 +581,12 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for FsRouteLeaf<S> {
     // [spec:frosh:req:routing.auto-get-and-methods]
     // [spec:frosh:req:ssr.context-layouts]
     async fn call(&self, mut req: Request) -> poem::Result<Self::Output> {
-        let env = req
+        let mut env = req
             .extensions_mut()
             .remove::<RequestEnvelope<S>>()
             .ok_or_else(|| poem::Error::from_status(StatusCode::INTERNAL_SERVER_ERROR))?;
+        env.layouts = env.layouts.opting_out(&self.route.config);
+        env.rsx_layouts = env.rsx_layouts.opting_out(&self.route.config);
 
         let method = req.method().clone();
         if let Some(handler) = self.route.methods.get(&method) {
@@ -751,7 +783,9 @@ mod tests {
     use poem::Response;
     use poem::http::{StatusCode, header};
 
-    use crate::{App, Context, FromParams, FsRoute, FsRouter, HttpError, middleware_fn};
+    use crate::{
+        App, Context, FromParams, FsRoute, FsRouter, HttpError, RouteConfig, middleware_fn,
+    };
 
     #[derive(Clone, Debug, PartialEq, Eq)]
     struct BlogSlugParams {
@@ -871,6 +905,89 @@ mod tests {
             let page = "<section><main>page</main></section>";
             if !body.contains(&html(page.to_owned())) || !body.contains("<html-app>") {
                 return Err(format!("expected both shapes of wrapper: {body}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    // [spec:frosh:req:routing.route-exports/test]
+    #[tokio::test]
+    async fn head_patch_and_config_reach_a_route() -> Result<(), String> {
+        struct Report {
+            head: Option<String>,
+            patches: [String; 2],
+            allow: Option<String>,
+            bare: String,
+            unwrapped: String,
+        }
+
+        async fn produce() -> Report {
+            let route = |config| {
+                FsRoute::new("/post")
+                    .with_config(config)
+                    .with_layout(|inner| format!("<layout>{inner}</layout>"))
+                    .with_rsx_app_wrapper(|_ctx, children| rsx! { section { {children} } })
+                    .get(|ctx| async move { ctx.render(rsx! { "post" }) })
+                    .head(|_ctx| async { Response::builder().header("x-handler", "head").finish() })
+                    .patch(|_ctx| async { "patched" })
+            };
+            let app = |config| {
+                App::<()>::new()
+                    .layout(|inner| format!("<outer>{inner}</outer>"))
+                    .patch("/registered", |_ctx| async { "patched" })
+                    .fs_routes(FsRouter::default().route(route(config)))
+                    .test_client()
+            };
+            let bare = app(RouteConfig {
+                skip_app_wrapper: true,
+                skip_inherited_layouts: true,
+            });
+            let unwrapped = app(RouteConfig {
+                skip_app_wrapper: true,
+                ..RouteConfig::default()
+            });
+            let text = async |request: poem::test::TestRequestBuilder<'_, _>| {
+                let answer = request.send().await.0;
+                answer.into_body().into_string().await.unwrap_or_default()
+            };
+            let head = bare.head("/post").send().await.0;
+            let refused = bare.delete("/post").send().await.0;
+            Report {
+                head: head.header("x-handler").map(ToOwned::to_owned),
+                patches: [
+                    text(bare.patch("/post")).await,
+                    text(bare.patch("/registered")).await,
+                ],
+                allow: refused.header(header::ALLOW).map(ToOwned::to_owned),
+                bare: text(bare.get("/post")).await,
+                unwrapped: text(unwrapped.get("/post")).await,
+            }
+        }
+
+        fn assert_report(
+            Report {
+                head,
+                patches,
+                allow,
+                bare,
+                unwrapped,
+            }: Report,
+        ) -> Result<(), String> {
+            if head.as_deref() != Some("head") || patches != ["patched", "patched"] {
+                return Err(format!("a handler was not called: {head:?} {patches:?}"));
+            }
+            if allow.as_deref() != Some("GET, HEAD, PATCH") {
+                return Err(format!("expected every method to be listed: {allow:?}"));
+            }
+            if bare.contains("<layout>") || bare.contains("<outer>") || bare.contains("<section>") {
+                return Err(format!("the route opted out of every wrapper: {bare}"));
+            }
+            if !unwrapped.contains("<outer><layout>post</layout></outer>") {
+                return Err(format!(
+                    "only the app wrapper was opted out of: {unwrapped}"
+                ));
             }
             Ok(())
         }

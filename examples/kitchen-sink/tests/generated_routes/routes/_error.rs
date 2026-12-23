@@ -1,1 +1,1 @@
-pub use crate::shared::{self, error};
+pub use crate::shared::error;

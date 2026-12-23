@@ -350,6 +350,7 @@ assertions (
     {id routing.fs-router-fast-path, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:02:22.542833Z}
     {id routing.middleware-exports, kind @complete, author "brendan@necessary.nu", at 2026-12-23T17:48:09.029041Z}
     {id routing.path-normalisation, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:00:29.300739Z}
+    {id routing.route-module-exports, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:12:41.476305Z}
     {id runtime-net.graphql-guide, kind @complete, author "brendan@necessary.nu", at 2026-12-23T15:41:09.020911Z}
     {id runtime-net.middleware-allocs, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:21:03.984634Z}
     {id runtime-net.otel-env, kind @complete, author "brendan@necessary.nu", at 2026-12-23T17:56:40.444345Z}

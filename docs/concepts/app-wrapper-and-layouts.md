@@ -79,7 +79,6 @@ use frosh::prelude::*;
 
 pub fn config() -> RouteConfig {
     RouteConfig {
-        route_override: None,
         skip_app_wrapper: false,
         skip_inherited_layouts: true,
     }

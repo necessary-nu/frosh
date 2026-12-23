@@ -65,6 +65,20 @@ impl LayoutChain {
         }
     }
 
+    // [spec:frosh:req:routing.route-exports]
+    pub(crate) fn opting_out(mut self, config: &RouteConfig) -> Self {
+        if self.inner.is_some() && *config != RouteConfig::default() {
+            let inner = self.inner_mut();
+            if config.skip_app_wrapper {
+                inner.app_wrapper = None;
+            }
+            if config.skip_inherited_layouts {
+                inner.layouts.clear();
+            }
+        }
+        self
+    }
+
     // [spec:frosh:sem:app.layout-hooks]
     pub fn apply(&self, mut html: String, config: &RouteConfig) -> String {
         let Some(inner) = &self.inner else {
@@ -169,6 +183,20 @@ impl<S> RsxLayoutChain<S> {
                 }
             }
         }
+    }
+
+    // [spec:frosh:req:routing.route-exports]
+    pub(crate) fn opting_out(mut self, config: &RouteConfig) -> Self {
+        if self.inner.is_some() && *config != RouteConfig::default() {
+            let inner = self.inner_mut();
+            if config.skip_app_wrapper {
+                inner.app_wrapper = None;
+            }
+            if config.skip_inherited_layouts {
+                inner.layouts.clear();
+            }
+        }
+        self
     }
 
     pub fn is_empty(&self) -> bool {

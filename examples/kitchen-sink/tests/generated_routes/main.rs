@@ -4,6 +4,7 @@
 
 use std::path::Path;
 
+use frosh::poem::http::Method;
 use frosh::prelude::*;
 
 pub mod shared;
@@ -92,6 +93,81 @@ async fn every_convention_export_reaches_the_router() -> Result<(), String> {
         }
         if error != "boundary:405" {
             return Err(format!("expected the error boundary's answer: {error}"));
+        }
+        Ok(())
+    }
+
+    assert_report(produce().await)
+}
+
+// [spec:frosh:req:routing.route-exports/test]
+#[tokio::test]
+async fn every_route_export_reaches_the_router() -> Result<(), String> {
+    struct Report {
+        generated: Result<(), String>,
+        methods: Vec<(Method, u16, String)>,
+        head: Option<String>,
+        bare: String,
+        bare_error: String,
+    }
+
+    async fn produce() -> Report {
+        let generated = regenerate();
+        let client = App::<State>::new()
+            .fs_routes(routes::build_fs_router())
+            .test_client();
+        let mut methods = Vec::new();
+        for method in [
+            Method::GET,
+            Method::POST,
+            Method::PUT,
+            Method::PATCH,
+            Method::DELETE,
+        ] {
+            let answer = client.request(method.clone(), "/methods").send().await.0;
+            let status = answer.status().as_u16();
+            let body = answer.into_body().into_string().await.unwrap_or_default();
+            methods.push((method, status, body));
+        }
+        let head = client.head("/methods").send().await.0;
+        let bare = client.get("/bare").send().await.0;
+        let bare_error = client.post("/bare").send().await.0;
+        Report {
+            generated,
+            methods,
+            head: head.header("x-handler").map(ToOwned::to_owned),
+            bare: bare.into_body().into_string().await.unwrap_or_default(),
+            bare_error: bare_error
+                .into_body()
+                .into_string()
+                .await
+                .unwrap_or_default(),
+        }
+    }
+
+    fn assert_report(
+        Report {
+            generated,
+            methods,
+            head,
+            bare,
+            bare_error,
+        }: Report,
+    ) -> Result<(), String> {
+        generated?;
+        for (method, status, body) in methods {
+            if status != 200 || body != method.as_str().to_lowercase() {
+                return Err(format!("{method} answered {status} {body:?}"));
+            }
+        }
+        if head.as_deref() != Some("head") {
+            return Err(format!("HEAD did not reach its handler: {head:?}"));
+        }
+        if !bare.contains("bare") || bare.contains("<app>") || bare.contains("<main") {
+            return Err(format!("the route opted out of its wrappers: {bare}"));
+        }
+        if bare_error != "boundary:405" {
+            return Err(format!("the error boundary stays in charge: {bare_error}"));
         }
         Ok(())
     }

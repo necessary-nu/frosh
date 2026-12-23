@@ -33,3 +33,7 @@ pub async fn error(_ctx: Context<State>, err: frosh::poem::Error) -> Response {
         .status(err.status())
         .body(format!("boundary:{}", err.status().as_u16()))
 }
+
+pub async fn echo_method(ctx: Context<State>) -> RouteResult {
+    Ok(Response::from(ctx.req().method().as_str().to_lowercase()))
+}

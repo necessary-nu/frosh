@@ -49,9 +49,18 @@ let app = App::<AppState>::new()
 
 A route module can export any combination of:
 
-- **HTTP method handlers:** `pub async fn get(ctx: Context<S>) -> ...`, `post`, `put`, `delete`, `head`
+- **HTTP method handlers:** `pub async fn get(ctx: Context<S>) -> ...`, `head`, `post`, `put`, `patch`, `delete`
 - **Page renderer:** `pub async fn page(ctx: Context<S>) -> Element`
 - **Route config:** `pub fn config() -> RouteConfig`
+
+Each name may also be re-exported (`pub use crate::posts::create as post;`). `frosh gen`, `frosh dev` and `frosh build` fail, naming the file, rather than leave part of a route out:
+
+- a route file exports no page and no handler. Helper modules belong in files or directories whose names start with `_`, which are not routes;
+- a route file exports another `pub async fn`, such as `options` or a misspelled `pots`. Make a helper private or `pub(crate)`;
+- two files answer the same URLs, such as `blog.rs` and `blog/index.rs`, or `[id].rs` and `[slug].rs`;
+- a directory below the routes root has a `mod.rs`.
+
+A handler that comes from a macro or a glob (`pub use crate::posts::*`) cannot be seen by `frosh gen` and stops the generated module from compiling, with an error that the name is ambiguous. Export it by name.
 
 ### Page-only route
 
@@ -138,19 +147,20 @@ Before any middleware runs, a path is rewritten to one spelling, so what middlew
 
 ## Route Configuration (`RouteConfig`)
 
-Export `pub fn config() -> RouteConfig` from a route file to override its URL pattern or opt out of wrappers/layouts:
+Export `pub fn config() -> RouteConfig` from a route file to render its pages without the app wrapper or the layouts it inherits, including those of `App<S>`:
 
 ```rust
 use frosh::prelude::*;
 
 pub fn config() -> RouteConfig {
     RouteConfig {
-        route_override: Some("/custom/:id".to_owned()),
         skip_app_wrapper: false,
         skip_inherited_layouts: true,
     }
 }
 ```
+
+The error pages of such a route keep their wrappers. The route's URL is its place under `routes/`.
 
 ## Precedence & Method Dispatch
 

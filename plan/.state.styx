@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-23T19:43:44.620295Z
+last_sync_at 2026-12-23T19:44:01.504539Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -911,7 +911,7 @@ impl_evidence (
     ), covered_claims (
         {impl_name main, rule frosh:req:routing.generated-module}
     ), rule_versions_seen (
-        {id frosh:req:routing.generated-module, version 0}
+        {id frosh:req:routing.generated-module, version 1}
     )}
     {id routing.optional-segments, covered_rules (
         frosh:req:routing.optional-segments

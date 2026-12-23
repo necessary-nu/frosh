@@ -634,6 +634,7 @@ mod tests {
             let client = |mut manifest: AssetManifest| {
                 manifest.insert("/added.js", "e1");
                 App::<()>::new()
+                    .base_path("/site")
                     .asset_manifest(manifest)
                     .get("/", |ctx| async move {
                         ["/app.css", "/old.css", "/new.css", "/added.js"]
@@ -651,7 +652,7 @@ mod tests {
                 .insert("/old.css", b"old");
             let embedded = client(AssetManifest::from_embedded(&files));
             let page = async |client: &poem::test::TestClient<_>| {
-                let page = client.get("/").send().await.0;
+                let page = client.get("/site").send().await.0;
                 page.into_body().into_string().await.unwrap()
             };
 
@@ -677,16 +678,16 @@ mod tests {
             }: Report,
         ) -> Result<(), String> {
             let url = |path: &str, text: &str| {
-                format!("{path}?__frosh={}", content_hash(text.as_bytes()))
+                format!("/site{path}?__frosh={}", content_hash(text.as_bytes()))
             };
-            let added = "/added.js?__frosh=e1";
+            let added = "/site/added.js?__frosh=e1";
             let started = format!(
-                "{} {} /new.css {added}",
+                "{} {} /site/new.css {added}",
                 url("/app.css", "one"),
                 url("/old.css", "old")
             );
             let edited = format!(
-                "{} /old.css {} {added}",
+                "{} /site/old.css {} {added}",
                 url("/app.css", "two"),
                 url("/new.css", "new")
             );

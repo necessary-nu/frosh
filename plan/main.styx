@@ -2366,6 +2366,42 @@ children (
                     }
                 )
             }
+
+            {
+                id islands.component-made-signals
+                title "Drop signals a component makes on each mount"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-23T20:17:38.413544Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "From reading only, reproduce first. A component that calls IslandSignal::new itself leaves one hub entry per mount until its island goes, so opening and closing part of an island grows the hub slowly (crates/frosh-core/src/signal.rs, signal_hub.rs)."
+                    }
+                )
+            }
+
+            {
+                id islands.lint-browser-code
+                title "Lint the code that only builds for the browser"
+                kind @ci
+                sealed true
+                log (
+                    {
+                        at 2026-12-23T20:17:38.620204Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "The project's lint check runs clippy for the host only, so code behind cfg(target_arch = wasm32) is never linted. Add a wasm32 clippy run for frosh-core and frosh-client to .config/nplan/config.styx if it stays fast, and fix what it reports."
+                    }
+
+                    {
+                        at 2026-12-23T20:23:16.41153Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Done (nplan complete)"
+                    }
+                )
+            }
         )
     }
 

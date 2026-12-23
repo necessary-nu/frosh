@@ -20,6 +20,9 @@ platforms (
             lint {
                 cmd "cargo clippy --workspace --all-targets -- -D warnings"
             }
+            lint-browser {
+                cmd "cargo clippy -p frosh-core -p frosh-client --all-targets --target wasm32-unknown-unknown -- -D warnings && cargo clippy -p frosh -p kitchen-sink --lib --target wasm32-unknown-unknown -- -D warnings"
+            }
             test {
                 cmd "cargo test --workspace"
             }

@@ -262,6 +262,13 @@ try {
     `document.querySelector('[data-frosh-key="shell-counter"][data-frosh-hydrated="1"]') !== null`,
     "streamed shell hydration",
   );
+  assert.deepEqual(
+    await cdp.eval(`performance.getEntriesByType("resource")
+      .filter((e) => /\\/_frosh\\/kitchen_sink(_bg)?\\.[0-9a-f]{16}\\.(js|wasm)$/.test(e.name))
+      .map((e) => e.transferSize)`),
+    [0, 0],
+    "a second page must take hashed client assets from the cache without a request",
+  );
   await click(shellCounter);
   await waitForText(shellCounter, "Count: 8", "streamed shell island increment");
   await click('[data-frosh-island="SignalTrigger"] button');

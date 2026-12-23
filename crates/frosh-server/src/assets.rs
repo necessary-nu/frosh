@@ -15,6 +15,7 @@ use crate::context::{BoxFuture, Context, Middleware, RouteResult};
 
 const MAX_DISK_HASH_CACHE_ENTRIES: usize = 4096;
 const HASH_READ_BUFFER_BYTES: usize = 16 * 1024;
+const IMMUTABLE: &str = "public, max-age=31536000, immutable";
 
 struct Fnv1a(u64);
 
@@ -346,8 +347,7 @@ fn build_asset_headers(
     content_type: &'static str,
     len: u64,
     etag: &str,
-    query_hash: Option<&str>,
-    actual_hash: &str,
+    immutable: bool,
 ) -> poem::http::HeaderMap {
     let mut headers = poem::http::HeaderMap::new();
     headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
@@ -359,11 +359,8 @@ fn build_asset_headers(
     if let Ok(v) = HeaderValue::from_str(etag) {
         headers.insert(header::ETAG, v);
     }
-    if query_hash.is_some_and(|h| h == actual_hash) {
-        headers.insert(
-            header::CACHE_CONTROL,
-            HeaderValue::from_static("public, max-age=31536000, immutable"),
-        );
+    if immutable {
+        headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(IMMUTABLE));
     }
     headers
 }
@@ -375,6 +372,23 @@ struct StaticRequestMeta {
     query_hash: Option<String>,
     accepted: Vec<ContentEncoding>,
     directory_index: bool,
+}
+
+impl StaticRequestMeta {
+    /// Whether the requested URL names this content by its hash, in its query
+    /// or, as in `app.<hash>.js`, in its file name. A browser never asks again
+    /// for an immutable response, so a hash that merely looks right, or stands
+    /// in the name of the file a link points to, must not count.
+    // [spec:frosh:req:assets.url-helpers]
+    // [spec:frosh:req:assets.hashed-names]
+    fn pins(&self, content_hash: &str) -> bool {
+        self.query_hash.as_deref() == Some(content_hash)
+            || self
+                .rel
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.split('.').any(|part| part == content_hash))
+    }
 }
 
 fn serve_embedded(
@@ -418,11 +432,8 @@ fn serve_embedded(
     );
     headers.insert(header::CONTENT_LENGTH, content_length.clone());
     headers.insert(header::ETAG, etag.clone());
-    if meta.query_hash.as_deref().is_some_and(|h| h == entry.hash) {
-        headers.insert(
-            header::CACHE_CONTROL,
-            HeaderValue::from_static("public, max-age=31536000, immutable"),
-        );
+    if meta.pins(&entry.hash) {
+        headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(IMMUTABLE));
     }
     if !entry.siblings.is_empty() {
         mark_representation(&mut headers, encoding);
@@ -506,8 +517,7 @@ async fn serve_disk(disk: &DiskStaticState, meta: &StaticRequestMeta) -> Option<
         None => (None, canon_file.clone(), file_meta.len()),
     };
     let etag = encoded_etag(&hash, encoding);
-    let mut headers =
-        build_asset_headers(content_type, len, &etag, meta.query_hash.as_deref(), &hash);
+    let mut headers = build_asset_headers(content_type, len, &etag, meta.pins(&hash));
     if !siblings.is_empty() {
         mark_representation(&mut headers, encoding);
     }
@@ -1107,6 +1117,100 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    // [spec:frosh:req:assets.hashed-names/test]
+    #[tokio::test]
+    async fn only_names_with_their_hash_are_immutable() -> Result<(), String> {
+        const CONTENT: &[u8] = b"export const answer = 42;";
+
+        struct Report {
+            pinned: Vec<(String, String)>,
+            unpinned: Vec<(String, String)>,
+        }
+
+        async fn cache_control(
+            client: &TestClient<BoxEndpoint<'static>>,
+            path: &str,
+            header: (&str, &str),
+        ) -> (String, String) {
+            let res = client.get(path).header(header.0, header.1).send().await;
+            let value = res.0.headers().get(header::CACHE_CONTROL);
+            let value = value.map_or("none", |v| v.to_str().unwrap()).to_owned();
+            (format!("{} {path} {header:?}", res.0.status()), value)
+        }
+
+        async fn produce() -> Report {
+            let hash = content_hash(CONTENT);
+            let other = content_hash(b"something else");
+            let hashed = format!("app.{hash}.js");
+            let mislabelled = format!("app.{other}.js");
+            let dir = temp_dir("hashed-names");
+            fs::write(dir.join(&hashed), CONTENT).unwrap();
+            fs::write(dir.join(format!("{hashed}.br")), "brotli-bytes").unwrap();
+            fs::write(dir.join(&mislabelled), CONTENT).unwrap();
+            fs::write(dir.join("app.js"), CONTENT).unwrap();
+            fs::write(dir.join(format!("LICENSE.{hash}")), CONTENT).unwrap();
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(dir.join(&hashed), dir.join("latest.js")).unwrap();
+
+            let disk = App::<()>::new().with(static_files(&dir)).test_client();
+            let embedded = App::<()>::new()
+                .with(static_files_embedded(
+                    EmbeddedAssets::default()
+                        .insert(hashed.as_str(), CONTENT)
+                        .insert(format!("{hashed}.br"), b"brotli-bytes")
+                        .insert(mislabelled.as_str(), CONTENT)
+                        .insert("app.js", CONTENT)
+                        .insert(format!("LICENSE.{hash}"), CONTENT),
+                ))
+                .test_client();
+
+            let none = ("x-none", "");
+            let mut pinned = Vec::new();
+            let mut unpinned = Vec::new();
+            for client in [&disk, &embedded] {
+                for (path, header) in [
+                    (format!("/{hashed}"), none),
+                    (format!("/{hashed}"), ("accept-encoding", "br")),
+                    (format!("/{hashed}"), ("if-none-match", "*")),
+                    (format!("/LICENSE.{hash}"), none),
+                    (format!("/app.js?__frosh={hash}"), none),
+                ] {
+                    pinned.push(cache_control(client, &path, header).await);
+                }
+                for path in [
+                    format!("/{mislabelled}"),
+                    format!("/{mislabelled}?__frosh={other}"),
+                    format!("/app.js?v={hash}"),
+                    format!("/app.js?__frosh={other}"),
+                    "/app.js".to_owned(),
+                    "/latest.js".to_owned(),
+                ] {
+                    unpinned.push(cache_control(client, &path, none).await);
+                }
+            }
+            fs::write(dir.join(&hashed), "rewritten in place").unwrap();
+            unpinned.push(cache_control(&disk, &format!("/{hashed}"), none).await);
+            let _ = fs::remove_dir_all(&dir);
+            Report { pinned, unpinned }
+        }
+
+        fn assert_report(Report { pinned, unpinned }: Report) -> Result<(), String> {
+            for (request, cache_control) in pinned {
+                if cache_control != "public, max-age=31536000, immutable" {
+                    return Err(format!("{request} must be immutable: {cache_control}"));
+                }
+            }
+            for (request, cache_control) in unpinned {
+                if cache_control != "none" {
+                    return Err(format!("{request} must revalidate: {cache_control}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
     #[tokio::test]
     async fn media_fonts_and_documents_keep_their_type() -> Result<(), String> {
         struct Report {
@@ -1177,8 +1281,7 @@ mod tests {
         }
 
         fn produce() -> Report {
-            let disk_headers =
-                super::build_asset_headers("image/svg+xml", 12, "\"abc\"", None, "abc");
+            let disk_headers = super::build_asset_headers("image/svg+xml", 12, "\"abc\"", false);
             let disk_header = disk_headers
                 .get(header::X_CONTENT_TYPE_OPTIONS)
                 .and_then(|v| v.to_str().ok())

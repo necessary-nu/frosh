@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-23T17:45:07.41646Z
+last_sync_at 2026-12-23T17:50:10.779678Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -22,6 +22,7 @@ rule_versions (
     {id frosh:req:app.trust-proxy, version 0}
     {id frosh:req:assets.auto-img-lock, version 0}
     {id frosh:req:assets.directory-index, version 0}
+    {id frosh:req:assets.hashed-names, version 0}
     {id frosh:req:assets.precompressed, version 0}
     {id frosh:req:assets.scss-compile, version 0}
     {id frosh:req:assets.single-binary-embed, version 0}
@@ -274,7 +275,6 @@ assertions (
     {id app.middleware-and-request-clones, kind @complete, author "brendan@necessary.nu", at 2026-12-21T19:54:29.057458Z}
     {id app.no-fallback-body-buffer, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:02:22.344247Z}
     {id assets.disk-hash-cache, kind @complete, author "brendan@necessary.nu", at 2026-12-21T16:55:56.641504Z}
-    {id assets.hashed-filename-cache, kind @doing, author "brendan@necessary.nu", at 2026-12-23T17:45:00.059572Z}
     {id assets.mime-types, kind @complete, author "brendan@necessary.nu", at 2026-12-23T17:43:10.772867Z}
     {id assets.shared-manifest-boot, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:04:36.674852Z}
     {id assets.static-fallthrough, kind @complete, author "brendan@necessary.nu", at 2026-12-23T17:37:20.378552Z}
@@ -392,6 +392,13 @@ impl_evidence (
     ), rule_versions_seen (
         {id frosh:req:assets.auto-img-lock, version 0}
         {id frosh:req:assets.url-helpers, version 0}
+    )}
+    {id assets.hashed-filename-cache, covered_rules (
+        frosh:req:assets.hashed-names
+    ), covered_claims (
+        {impl_name main, rule frosh:req:assets.hashed-names}
+    ), rule_versions_seen (
+        {id frosh:req:assets.hashed-names, version 0}
     )}
     {id assets.precompressed, covered_rules (
         frosh:req:assets.precompressed

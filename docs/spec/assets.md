@@ -43,6 +43,15 @@
 > the response MUST include
 > `Cache-Control: public, max-age=31536000, immutable`.
 
+> [spec:frosh:req:assets.hashed-names]
+> When the file name in a request to `static_files()` has the content hash
+> of the served file as one of its dot-separated parts, as in the
+> `app.<hash>.js` that `frosh build` writes, the response MUST include
+> `Cache-Control: public, max-age=31536000, immutable`. No other hash may
+> bring that header: neither one in the requested name or query that is not
+> the hash of the served content, nor one found only in the name of the
+> file a symbolic link leads to.
+
 > [spec:frosh:req:assets.auto-img-lock]
 > During SSR, Frosh MUST rewrite `<img src>` and `srcset` attributes
 > targeting `static/` files to their fingerprinted asset URLs unless the

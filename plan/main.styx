@@ -2407,6 +2407,9 @@ children (
                 id assets.hashed-filename-cache
                 title "Send immutable caching for content-hashed filenames"
                 kind @fix
+                implements {
+                    main ([spec:frosh:req:assets.hashed-names])
+                }
                 log (
                     {
                         at 2026-12-23T16:57:58.905342Z

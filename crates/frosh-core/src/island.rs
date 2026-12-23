@@ -583,14 +583,28 @@ mod ssr_support {
         /// Puts what each marker stands for in its place, moves the elements of
         /// every `Head` to `head`, and disarms markup that only looks like
         /// frosh's. `None` when nothing changes.
+        ///
+        /// The result opens and closes its own templates only, so it can go into
+        /// one of frosh's. In a page a browser ignores a stray `</template>`,
+        /// and closes an open template at the end.
+        // [spec:frosh:req:ssr.balanced-templates]
         // [spec:frosh:req:security.forged-markers]
         // [spec:frosh:req:ssr.html-scanning]
         fn finish_html(&self, html: &str, head: &mut Vec<HeadElement>) -> Option<String> {
             let mut edits = Edits::new(html);
             let mut tokens = Tokens::new(html);
+            let mut open_templates = 0;
             while let Some(token) = tokens.next() {
                 let tag = match token {
                     Token::Open(tag) => tag,
+                    Token::Close(tag) if tag.is("template") => {
+                        if open_templates == 0 {
+                            edits.replace(tag.start..tag.end);
+                        } else {
+                            open_templates -= 1;
+                        }
+                        continue;
+                    }
                     Token::Comment { text, span } => {
                         if is_own_comment(text) {
                             let text_start = span.start + "<!--".len();
@@ -602,6 +616,9 @@ mod ssr_support {
                 };
                 let Some(marker) = self.read_marker(&tag) else {
                     disarm_tag(&tag, &mut edits);
+                    if tag.is("template") && !tag.is_empty {
+                        open_templates += 1;
+                    }
                     continue;
                 };
                 let Some(range) = tokens.take_if_childless(tag) else {
@@ -632,6 +649,11 @@ mod ssr_support {
                     continue;
                 }
                 self.write_marked(edits.replace(range), marker, &tag, head);
+            }
+            for _ in 0..open_templates {
+                edits
+                    .replace(html.len()..html.len())
+                    .push_str("</template>");
             }
             edits.finish()
         }
@@ -1284,6 +1306,58 @@ mod tests {
             for (found, expected) in pages {
                 if found != expected {
                     return Err(format!("expected {expected}\n     got {found}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:ssr.balanced-templates/test]
+    #[test]
+    fn raw_html_cannot_end_a_slot_template() -> Result<(), String> {
+        struct Report {
+            pages: Vec<(String, &'static str)>,
+        }
+
+        fn produce() -> Report {
+            let pages = [
+                ("a</template>b", "<p>ab</p>"),
+                (
+                    "<template>a</template></TEMPLATE>b",
+                    "<p><template>a</template>b</p>",
+                ),
+                ("<template>a", "<p><template>a</p></template>"),
+                (
+                    "<svg><template/></svg></template >",
+                    "<p><svg><template/></svg></p>",
+                ),
+                (
+                    "<!-- </template> --><i title='</template>'></i>",
+                    "<p><!-- </template> --><i title='</template>'></i></p>",
+                ),
+            ]
+            .map(|(raw, expected)| {
+                let page = collect_islands(|| {
+                    let slot = Slot::from_element(rsx! { p { dangerous_inner_html: raw } });
+                    render_element(rsx! { SlotView { slot } })
+                });
+                (append_slot_templates(page.html, &page.slots), expected)
+            });
+            Report {
+                pages: pages.to_vec(),
+            }
+        }
+
+        fn assert_report(Report { pages }: Report) -> Result<(), String> {
+            for (page, content) in pages {
+                let expected = format!(
+                    "<div style=\"display:contents\" data-frosh-slot-target=\"0\">{content}</div>\
+                     <template data-frosh-slot=\"0\">{content}</template>"
+                );
+                if page != expected {
+                    return Err(format!("expected {expected}\n     got {page}"));
                 }
             }
             Ok(())

@@ -36,11 +36,17 @@ pub fn add_lab_routes(app: App<AppState>) -> App<AppState> {
             ctx.render_stream(|suspense| {
                 let late = suspense.boundary(rsx! { p { "Loading" } }, async {
                     tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                    let stray = "</template><b class=\"stray\">not</b> spilled";
                     rsx! {
+                        p { dangerous_inner_html: stray }
                         Counter { initial: 300 }
                         Disclosure {
                             start_open: false,
-                            body: Slot::from_element(rsx! { p { class: "deep", "deep" } Counter { initial: 400 } }),
+                            body: Slot::from_element(rsx! {
+                                p { dangerous_inner_html: stray }
+                                p { class: "deep", "deep" }
+                                Counter { initial: 400 }
+                            }),
                         }
                     }
                 });
@@ -441,6 +447,7 @@ mod tests {
             waiting: usize,
             in_templates: usize,
             arrived: usize,
+            strays: [usize; 2],
         }
 
         async fn produce() -> Report {
@@ -452,6 +459,10 @@ mod tests {
                 waiting: count("<div id=\"__frosh_s_"),
                 in_templates: count("\"><div id=\"__frosh_s_"),
                 arrived: count("<template id=\"__frosh_r_"),
+                strays: [
+                    count("<b class=\"stray\">"),
+                    count("</template><b class=\"stray\">"),
+                ],
             }
         }
 
@@ -460,12 +471,16 @@ mod tests {
                 waiting,
                 in_templates,
                 arrived,
+                strays,
             }: Report,
         ) -> Result<(), String> {
             if (waiting, in_templates, arrived) != (2, 2, 2) {
                 return Err(format!(
                     "{waiting} placeholders, {in_templates} of them in templates, {arrived} arrivals"
                 ));
+            }
+            if strays != [2, 0] {
+                return Err(format!("(raw HTML, ends of templates in it): {strays:?}"));
             }
             Ok(())
         }

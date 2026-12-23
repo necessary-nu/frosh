@@ -204,6 +204,8 @@ export async function checkLateSlots(cdp, base) {
 
   await click(cdp, `${disclosure} ${disclosure.split(" > ")[1]} button`);
   await waitForText(cdp, "#late-slot .deep", "deep", "a slot the boundary brought");
+  const spilled = `[...document.querySelectorAll(".stray")].some((el) => !el.closest("#late-slot p"))`;
+  assert.equal(await cdp.eval(spilled), false, "a stray </template> let slot content out");
 
   await click(cdp, "#late-widget button");
   await waitForText(cdp, "#late-widget [data-frosh-js-island]", "late: 0", "a JS island the boundary brought");

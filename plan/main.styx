@@ -2334,12 +2334,22 @@ children (
                 id islands.slot-template-escape
                 title "Keep a stray closing template tag inside its slot"
                 kind @fix
+                implements {
+                    main ([spec:frosh:req:ssr.balanced-templates])
+                }
                 log (
                     {
                         at 2026-12-23T19:17:21.889848Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Raw slot HTML that contains a stray </template> closes frosh's slot template early and spills the rest into the page."
+                    }
+
+                    {
+                        at 2026-12-23T20:46:55.587043Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
                     }
                 )
             }

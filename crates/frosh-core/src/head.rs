@@ -576,6 +576,7 @@ mod tests {
     }
 
     // [spec:frosh:req:ssr.html-scanning/test]
+    // [spec:frosh:req:ssr.balanced-templates/test]
     #[test]
     fn head_elements_move_out_of_their_component() -> Result<(), String> {
         struct Report {
@@ -595,7 +596,7 @@ mod tests {
                     Head {
                         title { "New" }
                         Seo {}
-                        noscript { dangerous_inner_html: "<template><i>n</i></template>" }
+                        noscript { dangerous_inner_html: "<template><i>n</i></template></template>" }
                     }
                     p { "x" }
                 })

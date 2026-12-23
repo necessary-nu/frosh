@@ -53,6 +53,11 @@
 > the content of `<script>`, `<style>`, `<textarea>`, `<title>` and the
 > other raw text elements. An edit MUST NOT let such text out as markup.
 
+> [spec:frosh:req:ssr.balanced-templates]
+> Slot snapshots, the content of streamed boundaries and head deltas travel
+> in `<template>` elements. A stray `</template>` or an unclosed `<template>`
+> in raw HTML MUST NOT end or extend such an element.
+
 ## Async Pages & Streaming
 
 > [spec:frosh:req:ssr.async-pages]

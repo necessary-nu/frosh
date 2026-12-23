@@ -1604,4 +1604,31 @@ mod tests {
 
         assert_report(produce().await)
     }
+
+    // [spec:frosh:req:ssr.balanced-templates/test]
+    #[tokio::test]
+    async fn raw_html_cannot_end_a_boundary_template() -> Result<(), String> {
+        struct Report {
+            page: String,
+        }
+
+        async fn produce() -> Report {
+            let [page, _] = page_and_partial(|suspense| {
+                suspense.boundary(rsx! { "wait" }, async {
+                    rsx! { p { dangerous_inner_html: "late</template><b>text</b>" } }
+                })
+            })
+            .await;
+            Report { page }
+        }
+
+        fn assert_report(Report { page }: Report) -> Result<(), String> {
+            if !page.contains("\"><p>late<b>text</b></p></template><script>") {
+                return Err(format!("the boundary's template ends early: {page}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
 }

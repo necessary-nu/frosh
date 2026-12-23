@@ -117,6 +117,7 @@ rule_versions (
     {id frosh:req:security.trailing-slashes, version 0}
     {id frosh:req:security.user-html, version 0}
     {id frosh:req:ssr.async-pages, version 0}
+    {id frosh:req:ssr.balanced-templates, version 0}
     {id frosh:req:ssr.context-layouts, version 0}
     {id frosh:req:ssr.head-dedup, version 1}
     {id frosh:req:ssr.head-placement, version 0}
@@ -831,6 +832,13 @@ impl_evidence (
         {impl_name main, rule frosh:req:islands.unnamed-signals}
     ), rule_versions_seen (
         {id frosh:req:islands.unnamed-signals, version 0}
+    )}
+    {id islands.slot-template-escape, covered_rules (
+        frosh:req:ssr.balanced-templates
+    ), covered_claims (
+        {impl_name main, rule frosh:req:ssr.balanced-templates}
+    ), rule_versions_seen (
+        {id frosh:req:ssr.balanced-templates, version 0}
     )}
     {id islands.slots, covered_rules (
         frosh:def:islands.slot-type

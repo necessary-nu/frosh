@@ -192,6 +192,16 @@ pub fn build_kitchen_sink_app(
                 }
             })
         })
+        .get("/signals", |ctx| async move {
+            let solo = IslandSignal::named("ks_js_only", 42);
+            ctx.render(rsx! {
+                JsIsland {
+                    module: "/signal-probe.js",
+                    island_key: "js-only",
+                    props: frosh::serde_json::json!({ "signal": solo }),
+                }
+            })
+        })
         .get("/partials", |ctx| async move {
             ctx.render(rsx! {
                 Head { title { "Partials View" } }
@@ -306,6 +316,31 @@ mod tests {
             }
             if !partial.contains(r#""props":{"initial":42}"#) {
                 return Err(format!("the partial lost its island props: {partial}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    // [spec:frosh:req:islands.signal-sync+1/test]
+    #[tokio::test]
+    async fn js_only_signals_keep_their_value() -> Result<(), String> {
+        struct Report {
+            page: String,
+        }
+
+        async fn produce() -> Report {
+            let client = build_kitchen_sink_app(Path::new("static"), None, None).test_client();
+            let body = client.get("/signals").send().await.0.into_body();
+            Report {
+                page: body.into_string().await.unwrap(),
+            }
+        }
+
+        fn assert_report(Report { page }: Report) -> Result<(), String> {
+            if !page.contains(r#""ks_js_only":42"#) {
+                return Err(format!("the page state lacks the signal's value: {page}"));
             }
             Ok(())
         }

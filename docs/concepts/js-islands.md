@@ -79,7 +79,7 @@ If a page renders **only** `<JsIsland>` components and zero Rust `#[island]` com
 
 ## Bi-Directional WASM ↔ JS Signals
 
-Pass an `IslandSignal<T>` inside `<JsIsland>` `props`, and both Rust WASM islands and JS islands stay synchronized without echo loops via `window.__froshSignals`:
+Pass an `IslandSignal<T>` inside `<JsIsland>` `props`, and both Rust WASM islands and JS islands stay synchronized without echo loops via `window.__froshSignals`. A signal that only JS islands use works too:
 
 ```rust
 let theme = IslandSignal::named("theme", "dark".to_owned());
@@ -95,12 +95,12 @@ rsx! {
 Inside the JS island:
 
 ```ts
-export function mount(el: HTMLElement, props: { theme: { $frosh_signal: string } }) {
-  const sig = window.__froshSignals.get(props.theme.$frosh_signal);
-  const unsub = sig.subscribe((val: string) => {
+export function mount(el: HTMLElement, props: { theme: { $frosh_signal: string } }, ctx) {
+  const theme = ctx.signal(props.theme);
+  el.dataset.theme = theme.get();
+  return theme.subscribe((val: string) => {
     el.dataset.theme = val;
   });
-  return unsub;
 }
 ```
 

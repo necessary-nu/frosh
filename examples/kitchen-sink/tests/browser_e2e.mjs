@@ -361,6 +361,10 @@ try {
   await waitForText('[data-frosh-key="panel"] button', "Bump (21)", "another component under the same id");
   await cdp.send("Fetch.disable");
 
+  // 9. A signal that only a JS island uses arrives with its value
+  await cdp.send("Page.navigate", { url: `${BASE_URL}/signals` });
+  await waitForText('[data-frosh-key="js-only"]', "JS: 42", "a signal without Rust islands");
+
   assert.deepEqual(errors, [], `Browser reported errors:\n${errors.join("\n")}`);
   console.log("ALL HEADLESS CHROME E2E CHECKS PASSED!");
   cdp.ws.close();

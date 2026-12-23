@@ -66,12 +66,13 @@
 > `IslandSignal<T>` is a serializable reactive signal handle carrying a
 > page-scoped signal identifier and a `serde`-serializable initial value.
 
-> [spec:frosh:req:islands.signal-sync]
-> When the same `IslandSignal<T>` is passed to multiple islands on a
-> page, the server MUST serialize its initial value once under
-> `__FROSH_STATE__.signals`, and client hydration MUST bind every
-> referencing island to the same live Dioxus `Signal<T>` instance so
-> mutations propagate reactively across islands.
+> [spec:frosh:req:islands.signal-sync+1]
+> When an `IslandSignal<T>` is passed to one or more Rust or JS islands on
+> a page, the server MUST serialize its initial value once under
+> `__FROSH_STATE__.signals`, whether or not the signal is serialized while
+> an island renders. Client hydration MUST bind every referencing island to
+> the same live value, so that mutations propagate reactively across
+> islands.
 
 > [spec:frosh:req:islands.signal-isolation]
 > The server MUST render an `IslandSignal<T>` with the initial value that

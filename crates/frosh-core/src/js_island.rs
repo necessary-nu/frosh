@@ -38,9 +38,12 @@ pub fn JsIsland(
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use dioxus::prelude::*;
+    use serde::Serialize;
     use serde_json::json;
 
-    use crate::island::{collect_islands, inject_state_script};
+    use crate::island::{
+        collect_islands, inject_state_script, render_island_boundary, render_js_island_boundary,
+    };
     use crate::js_island::JsIsland;
     use crate::signal::IslandSignal;
 
@@ -98,5 +101,53 @@ mod tests {
         let with_state = inject_state_script(collected.html, &collected.state);
         assert!(with_state.contains("\"js_islands\""));
         assert!(with_state.contains("\"KeyboardPicker\""));
+    }
+
+    // [spec:frosh:req:islands.signal-sync+1/test]
+    #[test]
+    fn signals_reach_the_page_state_from_any_props() -> Result<(), String> {
+        struct Report {
+            signals: serde_json::Value,
+            props: serde_json::Value,
+        }
+
+        fn js_island(props: serde_json::Value) -> Element {
+            render_js_island_boundary("Tasks", None, None, None, props, String::new(), false)
+        }
+
+        fn produce() -> Report {
+            let done = IslandSignal::named("done", true);
+            let tasks = IslandSignal::named("tasks", vec![done]);
+            let solo = IslandSignal::named("solo", 42);
+            // Built before the render that collects islands, as `rsx!` does it.
+            let tasks = tasks.serialize(serde_json::value::Serializer).unwrap();
+            let first = json!({ "tasks": tasks, "limits": [solo] });
+            let second = json!({ "solo": solo });
+            let collected = collect_islands(|| {
+                let js = js_island(first);
+                let rust = render_island_boundary("Solo", None, None, second, (), |_: ()| rsx! {});
+                dioxus_ssr::render_element(rsx! { {js} {rust} })
+            });
+            let state = collected.state;
+            Report {
+                signals: json!(state.signals),
+                props: json!([state.js_islands[0].props, state.islands[0].props]),
+            }
+        }
+
+        fn assert_report(Report { signals, props }: Report) -> Result<(), String> {
+            let done = json!({ "$frosh_signal": "done" });
+            if signals != json!({ "done": true, "tasks": [done], "solo": 42 }) {
+                return Err(format!("the page state lacks signal values: {signals}"));
+            }
+            let tasks = json!({ "$frosh_signal": "tasks" });
+            let solo = json!({ "$frosh_signal": "solo" });
+            if props != json!([{ "tasks": tasks, "limits": [solo] }, { "solo": solo }]) {
+                return Err(format!("a value must be sent only once: {props}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 }

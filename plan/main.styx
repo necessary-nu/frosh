@@ -1675,12 +1675,27 @@ children (
                 id islands.js-only-signals
                 title "Send the value of signals that only JS islands use"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-23T17:07:03.948818Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Medium severity.\ncrates/frosh-core/src/signal.rs registers a signal's value while it is serialised. In `props: json!({ \"sig\": signal })` that happens before the collector is active, so __FROSH_STATE__ has the reference and no value, and the JS island reads undefined. Reproduced with IslandSignal::named(\"solo\", 42). Register the value when the island renders. Rule: islands.signal-sync."
+                    }
+
+                    {
+                        at 2026-12-23T17:48:47.358932Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-23T17:53:43.575351Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

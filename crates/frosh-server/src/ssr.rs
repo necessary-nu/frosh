@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use dioxus::prelude::Element;
@@ -11,6 +11,7 @@ use frosh_core::island::{
     format_state_script, inject_state_script,
 };
 use frosh_core::partial::{materialize_partial_markers_owned, parse_partial_regions};
+use frosh_core::serde_json::Value;
 use poem::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use poem::{Body, Response};
 
@@ -130,10 +131,10 @@ fn filter_state_to_html(html: &str, state: &FroshPageState) -> FroshPageState {
         .collect();
     let mut referenced_signals = HashSet::new();
     for isl in &islands {
-        collect_signal_refs(&isl.props, &mut referenced_signals);
+        collect_signal_refs(&isl.props, &state.signals, &mut referenced_signals);
     }
     for js_isl in &js_islands {
-        collect_signal_refs(&js_isl.props, &mut referenced_signals);
+        collect_signal_refs(&js_isl.props, &state.signals, &mut referenced_signals);
     }
     let signals = state
         .signals
@@ -149,19 +150,23 @@ fn filter_state_to_html(html: &str, state: &FroshPageState) -> FroshPageState {
     }
 }
 
-fn collect_signal_refs(val: &frosh_core::serde_json::Value, out: &mut HashSet<String>) {
+// [spec:frosh:req:islands.signal-sync+1]
+fn collect_signal_refs(val: &Value, signals: &BTreeMap<String, Value>, out: &mut HashSet<String>) {
     match val {
-        frosh_core::serde_json::Value::Object(map) => {
-            if let Some(id) = map.get("$frosh_signal").and_then(|v| v.as_str()) {
-                out.insert(id.to_owned());
+        Value::Object(map) => {
+            if let Some(id) = map.get("$frosh_signal").and_then(|v| v.as_str())
+                && out.insert(id.to_owned())
+                && let Some(value) = signals.get(id)
+            {
+                collect_signal_refs(value, signals, out);
             }
             for v in map.values() {
-                collect_signal_refs(v, out);
+                collect_signal_refs(v, signals, out);
             }
         }
-        frosh_core::serde_json::Value::Array(arr) => {
+        Value::Array(arr) => {
             for v in arr {
-                collect_signal_refs(v, out);
+                collect_signal_refs(v, signals, out);
             }
         }
         _ => {}
@@ -858,6 +863,51 @@ mod tests {
         assert!(partial_html.contains("\"KeyboardPicker\""));
         assert!(!partial_html.contains("\"UnusedChart\""));
         assert!(partial_html.contains("\"kbd_layer\""));
+    }
+
+    // [spec:frosh:req:islands.signal-sync+1/test]
+    #[tokio::test]
+    async fn partials_send_signals_inside_signals() -> Result<(), String> {
+        struct Report {
+            partial: String,
+        }
+
+        async fn produce() -> Report {
+            let client = App::<()>::new()
+                .get("/tasks", |ctx| async move {
+                    let done = frosh_core::IslandSignal::named("done", true);
+                    let tasks = frosh_core::IslandSignal::named("tasks", vec![done]);
+                    let other = frosh_core::IslandSignal::named("other", 1);
+                    ctx.render(rsx! {
+                        frosh_core::Partial { name: "main",
+                            frosh_core::JsIsland {
+                                module: "Tasks",
+                                props: frosh_core::serde_json::json!({ "tasks": tasks }),
+                            }
+                        }
+                        frosh_core::JsIsland {
+                            module: "Outside",
+                            props: frosh_core::serde_json::json!({ "other": other }),
+                        }
+                    })
+                })
+                .test_client();
+            let request = client.get("/tasks").header("Frosh-Partial", "true");
+            let body = request.send().await.0.into_body();
+            Report {
+                partial: body.into_string().await.unwrap(),
+            }
+        }
+
+        fn assert_report(Report { partial }: Report) -> Result<(), String> {
+            let signals = r#""signals":{"done":true,"tasks":[{"$frosh_signal":"done"}]}"#;
+            if !partial.contains(signals) {
+                return Err(format!("expected {signals} in {partial}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
     }
 
     #[test]

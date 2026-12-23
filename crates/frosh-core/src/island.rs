@@ -59,6 +59,7 @@ pub fn escape_json_for_script(json: &str) -> String {
 #[cfg(not(target_arch = "wasm32"))]
 mod ssr_support {
     use std::cell::RefCell;
+    use std::collections::BTreeMap;
     use std::hash::{BuildHasher, RandomState};
     use std::sync::LazyLock;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -137,12 +138,32 @@ mod ssr_support {
         })
     }
 
-    pub fn register_signal_value(id: String, value: Value) {
-        COLLECTOR.with(|cell| {
-            if let Some(collector) = cell.borrow_mut().as_mut() {
-                collector.state.signals.entry(id).or_insert(value);
+    /// Moves the values that signal references carry into the page state, so
+    /// that each is sent once. Serialising a signal cannot do this, because
+    /// `rsx!` serialises some props before the render that collects islands.
+    // [spec:frosh:req:islands.signal-sync+1]
+    fn extract_signal_values(props: &mut Value, signals: &mut BTreeMap<String, Value>) {
+        match props {
+            Value::Array(items) => {
+                for item in items {
+                    extract_signal_values(item, signals);
+                }
             }
-        });
+            Value::Object(fields) => {
+                if let Some(Value::String(id)) = fields.get("$frosh_signal") {
+                    let id = id.clone();
+                    if let Some(mut value) = fields.remove("initial") {
+                        extract_signal_values(&mut value, signals);
+                        signals.entry(id).or_insert(value);
+                    }
+                    return;
+                }
+                for field in fields.values_mut() {
+                    extract_signal_values(field, signals);
+                }
+            }
+            _ => {}
+        }
     }
 
     // [spec:frosh:req:islands.slot-reviver]
@@ -234,7 +255,7 @@ mod ssr_support {
         export: Option<String>,
         wrapper: Option<String>,
         key: Option<String>,
-        props_json: Value,
+        mut props_json: Value,
         inner_html: String,
         has_ssr: bool,
     ) -> Element {
@@ -243,6 +264,7 @@ mod ssr_support {
             if let Some(collector) = borrow.as_mut() {
                 let id = collector.next.js_islands;
                 collector.next.js_islands += 1;
+                extract_signal_values(&mut props_json, &mut collector.state.signals);
                 collector.state.js_islands.push(JsIslandInstance {
                     id,
                     module: module.to_owned(),
@@ -297,7 +319,7 @@ mod ssr_support {
         name: &str,
         wrapper: Option<&str>,
         key: Option<String>,
-        props_json: Value,
+        mut props_json: Value,
         props: P,
         component: impl ComponentFunction<P, M>,
     ) -> Element
@@ -322,6 +344,7 @@ mod ssr_support {
             if let Some(collector) = borrow.as_mut() {
                 let id = collector.next.islands;
                 collector.next.islands += 1;
+                extract_signal_values(&mut props_json, &mut collector.state.signals);
                 collector.state.islands.push(IslandInstance {
                     id,
                     name: name.to_owned(),
@@ -598,8 +621,8 @@ mod ssr_support {
 #[cfg(not(target_arch = "wasm32"))]
 pub use ssr_support::{
     CollectedRender, IslandIds, collect_islands, collect_islands_from, format_state_script,
-    has_active_collector, inject_state_script, is_inside_island, next_signal_id,
-    register_signal_value, register_slot, render_island_boundary, render_js_island_boundary,
+    has_active_collector, inject_state_script, is_inside_island, next_signal_id, register_slot,
+    render_island_boundary, render_js_island_boundary,
 };
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -609,7 +632,7 @@ mod tests {
 
     use super::{
         FroshPageState, IslandIds, collect_islands, collect_islands_from, inject_state_script,
-        is_inside_island, register_signal_value, render_island_boundary, render_js_island_boundary,
+        is_inside_island, render_island_boundary, render_js_island_boundary,
     };
 
     #[derive(Clone, PartialEq)]
@@ -690,12 +713,11 @@ mod tests {
     #[test]
     fn collect_islands_injects_wrapper_and_signals_json() {
         let collected = collect_islands(|| {
-            register_signal_value("sig_0".to_owned(), json!(99));
             let el = render_island_boundary(
                 "Box",
                 None,
                 Some("k1".to_owned()),
-                json!({"label": "hi"}),
+                json!({"label": "hi", "count": {"$frosh_signal": "sig_0", "initial": 99}}),
                 BoxProps {
                     label: "hi".to_owned(),
                 },

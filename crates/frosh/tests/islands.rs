@@ -128,7 +128,7 @@ async fn nested_island_hydrates_only_outermost_boundary() {
     assert!(html.contains("Count: 42"));
 }
 
-// [spec:frosh:req:islands.signal-sync/test]
+// [spec:frosh:req:islands.signal-sync+1/test]
 #[tokio::test]
 async fn shared_signal_serializes_once_across_two_islands() {
     let client = App::<()>::new()

@@ -76,7 +76,7 @@ pub fn with_live_signals<R>(page: impl FnOnce() -> R) -> R {
     page()
 }
 
-// [spec:frosh:req:islands.signal-sync]
+// [spec:frosh:req:islands.signal-sync+1]
 pub fn seed_signals_from_state(state: &FroshPageState) {
     with_hub(|hub| {
         for (id, val) in &state.signals {
@@ -213,7 +213,7 @@ fn write_hub_signal_value(id: &str, json_val: Value) {
     }
 }
 
-// [spec:frosh:req:islands.signal-sync]
+// [spec:frosh:req:islands.signal-sync+1]
 pub fn write_hub_signal<T: Serialize>(id: &str, value: &T) {
     let Ok(json_val) = serde_json::to_value(value) else {
         return;
@@ -311,12 +311,12 @@ impl<T: Clone + Serialize + DeserializeOwned + 'static> IslandSignal<T> {
         read_hub_signal::<T>(&self.id).unwrap_or_else(|| self.initial.clone())
     }
 
-    // [spec:frosh:req:islands.signal-sync]
+    // [spec:frosh:req:islands.signal-sync+1]
     pub fn set(&self, value: T) {
         write_hub_signal(&self.id, &value);
     }
 
-    // [spec:frosh:req:islands.signal-sync]
+    // [spec:frosh:req:islands.signal-sync+1]
     // [spec:frosh:req:islands.signal-isolation]
     pub fn bind_signal(&self) -> Signal<T> {
         if !has_live_signals() {
@@ -389,18 +389,12 @@ impl<T: Clone + Serialize + DeserializeOwned + 'static> IslandSignal<T> {
     }
 }
 
-// [spec:frosh:req:islands.signal-sync]
+// [spec:frosh:req:islands.signal-sync+1]
 impl<T: Serialize> Serialize for IslandSignal<T> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            if let Ok(val) = serde_json::to_value(&self.initial) {
-                crate::island::register_signal_value(self.id.clone(), val);
-            }
-        }
         SignalWireRef {
             id: self.id.clone(),
-            initial: None,
+            initial: serde_json::to_value(&self.initial).ok(),
         }
         .serialize(serializer)
     }
@@ -473,21 +467,25 @@ mod tests {
         unsubscribe_hub_signal, with_hub, with_live_signals, write_hub_signal,
         write_hub_signal_from_external,
     };
-    use crate::island::collect_islands;
+    use crate::JsIsland;
+    use crate::island::{FroshPageState, collect_islands};
 
     // [spec:frosh:def:islands.shared-signal/test]
-    // [spec:frosh:req:islands.signal-sync/test]
+    // [spec:frosh:req:islands.signal-sync+1/test]
     #[test]
     fn island_signal_serializes_once_and_syncs_across_subscribers() {
         let collected = collect_islands(|| {
             let sig = IslandSignal::named("counter_sig", 10i32);
-            let ref_a = serde_json::to_value(&sig).unwrap();
-            let ref_b = serde_json::to_value(&sig).unwrap();
-            assert_eq!(ref_a["$frosh_signal"], "counter_sig");
-            assert_eq!(ref_b["$frosh_signal"], "counter_sig");
-            String::new()
+            dioxus_ssr::render_element(rsx! {
+                JsIsland { module: "A", props: serde_json::json!({ "sig": sig }) }
+                JsIsland { module: "B", props: serde_json::json!({ "sig": sig }) }
+            })
         });
 
+        for island in &collected.state.js_islands {
+            let expected = serde_json::json!({ "sig": { "$frosh_signal": "counter_sig" } });
+            assert_eq!(island.props, expected);
+        }
         assert_eq!(collected.state.signals.len(), 1);
         assert_eq!(collected.state.signals["counter_sig"], 10);
 
@@ -517,7 +515,7 @@ mod tests {
         });
     }
 
-    // [spec:frosh:req:islands.signal-sync/test]
+    // [spec:frosh:req:islands.signal-sync+1/test]
     #[test]
     fn late_islands_adopt_the_live_signal_value() -> Result<(), String> {
         struct Report {
@@ -537,11 +535,10 @@ mod tests {
         }
 
         fn run_page() -> Report {
-            let state = collect_islands(|| {
-                let shared = IslandSignal::named("late_shared", 1i32);
-                serde_json::to_value(&shared).unwrap().to_string()
-            })
-            .state;
+            let state = FroshPageState {
+                signals: [("late_shared".to_owned(), serde_json::json!(1))].into(),
+                ..FroshPageState::default()
+            };
             seed_signals_from_state(&state);
             subscribe_hub_signal("late_shared", serde_json::json!(1), |_| {});
             write_hub_signal_from_external("late_shared", serde_json::json!(5));

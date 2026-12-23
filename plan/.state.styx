@@ -722,7 +722,7 @@ impl_evidence (
         {impl_name main, rule frosh:req:islands.client-head}
         {impl_name main, rule frosh:req:islands.real-hydration}
     ), rule_versions_seen (
-        {id frosh:req:islands.client-head, version 1}
+        {id frosh:req:islands.client-head, version 2}
         {id frosh:req:islands.real-hydration, version 0}
     )}
     {id islands.js-bridge-hardening, covered_rules (
@@ -1116,7 +1116,7 @@ impl_evidence (
         {impl_name main, rule frosh:req:ssr.head-dedup}
     ), rule_versions_seen (
         {id frosh:def:ssr.head-component, version 0}
-        {id frosh:req:ssr.head-dedup, version 0}
+        {id frosh:req:ssr.head-dedup, version 1}
     )}
     {id ssr.html-scanning, covered_rules (
         frosh:req:ssr.head-placement

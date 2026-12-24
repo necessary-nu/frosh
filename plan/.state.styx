@@ -187,6 +187,7 @@ derived_priorities (
     {id cli.build-helper, priority 8, derived_at 2026-12-07T12:51:30.414946Z}
     {id cli.codegen-escaping, priority 0, derived_at 2026-12-23T17:39:03.126388Z}
     {id cli.dev, priority 6, derived_at 2026-12-06T16:43:30.950911Z}
+    {id cli.dev-build-script-output, priority 0, derived_at 2026-12-24T03:16:15.839277Z}
     {id cli.dev-failed-island-build, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
     {id cli.dev-island-reload, priority 8, derived_at 2026-12-23T16:17:08.871631Z}
     {id cli.dev-live-reload, priority 1, derived_at 2026-12-23T16:58:23.46441Z}
@@ -194,8 +195,11 @@ derived_priorities (
     {id cli.dev-shutdown-windows, priority 0, derived_at 2026-12-24T00:50:28.233374Z}
     {id cli.dev-signal-shutdown, priority 0, derived_at 2026-12-23T19:17:26.70334Z}
     {id cli.dev-static-during-build, priority 0, derived_at 2026-12-24T00:50:28.233374Z}
+    {id cli.dev-static-during-packaging, priority 0, derived_at 2026-12-24T03:16:15.839277Z}
     {id cli.dev-static-urls, priority 0, derived_at 2026-12-23T16:58:23.46441Z}
     {id cli.dev-watch-mapped-scripts, priority 0, derived_at 2026-12-24T00:50:28.233374Z}
+    {id cli.dev-watch-older-bun, priority 0, derived_at 2026-12-24T03:16:15.839277Z}
+    {id cli.dev-watch-outside-import-maps, priority 0, derived_at 2026-12-24T03:16:15.839277Z}
     {id cli.dev-watch-scope, priority 0, derived_at 2026-12-23T19:17:26.70334Z}
     {id cli.dev-workspace-target, priority 7, derived_at 2026-12-23T16:17:08.871631Z}
     {id cli.embed-module, priority 0, derived_at 2026-12-10T10:59:16.223633Z}
@@ -214,8 +218,10 @@ derived_priorities (
     {id cli.release-toolchain, priority 1, derived_at 2026-12-23T17:43:28.207715Z}
     {id cli.scaffold-build-speed, priority 0, derived_at 2026-12-23T22:29:50.805759Z}
     {id cli.staged-client-assets, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
+    {id cli.stale-assets-indirect-modules, priority 0, derived_at 2026-12-24T03:16:15.839277Z}
     {id cli.stale-assets-other-crates, priority 0, derived_at 2026-12-24T00:50:28.233374Z}
     {id cli.target-dir-from-cargo, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
+    {id cli.workspace-resolver, priority 0, derived_at 2026-12-24T03:16:15.839277Z}
     {id deps-alignment, priority 0, derived_at 2026-12-08T11:30:32.723058161Z}
     {id dioxus-fork, priority 1, derived_at 2026-12-12T02:33:55.74686Z}
     {id dioxus.closure-outside-component, priority 0, derived_at 2026-12-24T00:50:28.233374Z}
@@ -223,6 +229,7 @@ derived_priorities (
     {id dioxus.event-converter-poison, priority 0, derived_at 2026-12-24T03:02:04.859092Z}
     {id dioxus.failed-element-in-rsx, priority 0, derived_at 2026-12-24T01:48:58.794098Z}
     {id dioxus.failing-fallback-loop, priority 0, derived_at 2026-12-24T01:48:58.794098Z}
+    {id dioxus.form-field-names, priority 0, derived_at 2026-12-24T03:16:15.839277Z}
     {id dioxus.frosh-upgrade, priority 1, derived_at 2026-12-24T00:50:28.233374Z}
     {id dioxus.hook-unwind-safety, priority 0, derived_at 2026-12-24T02:17:30.167581Z}
     {id dioxus.hydration-mismatch-error, priority 0, derived_at 2026-12-24T00:50:28.233374Z}
@@ -240,6 +247,7 @@ derived_priorities (
     {id islands.colocated-modules, priority 0, derived_at 2026-12-23T19:52:20.280931Z}
     {id islands.component-made-signals, priority 0, derived_at 2026-12-23T20:23:21.63167Z}
     {id islands.empty-registry, priority 0, derived_at 2026-12-10T11:39:55.557996Z}
+    {id islands.form-wrapper-names, priority 0, derived_at 2026-12-24T03:16:15.839277Z}
     {id islands.head-boundary-hydration, priority 0, derived_at 2026-12-24T01:48:58.794098Z}
     {id islands.head-in-islands, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
     {id islands.hydrate, priority 3, derived_at 2026-12-06T16:43:30.950911Z}
@@ -292,6 +300,7 @@ derived_priorities (
     {id partials.client-runtime-perf, priority 7, derived_at 2026-12-21T16:05:56.056638Z}
     {id partials.cross-site-kept-method, priority 0, derived_at 2026-12-24T00:50:28.233374Z}
     {id partials.cross-site-post-redirect, priority 0, derived_at 2026-12-23T18:30:00.619737Z}
+    {id partials.document-named-elements, priority 0, derived_at 2026-12-24T03:16:15.839277Z}
     {id partials.form-named-inputs, priority 0, derived_at 2026-12-24T02:32:14.560268Z}
     {id partials.form-submission, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
     {id partials.forwarded-form-origin, priority 0, derived_at 2026-12-24T01:48:58.794098Z}

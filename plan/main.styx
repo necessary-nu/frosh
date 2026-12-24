@@ -2696,6 +2696,20 @@ children (
                     }
                 )
             }
+
+            {
+                id islands.form-wrapper-names
+                title "Mount islands whose wrapper is a form"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T03:15:55.071409Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "An island with wrapper = \"form\" is a form itself: frosh-client calls setAttribute and similar directly on it (crates/frosh-client/src/registry.rs), so a field of that name in it breaks the mount. From reading only; reproduce first."
+                    }
+                )
+            }
         )
     }
 
@@ -3706,6 +3720,20 @@ children (
                         author "brendan@necessary.nu"
                         kind @status
                         text "Todo → Doing (nplan start)"
+                    }
+                )
+            }
+
+            {
+                id partials.document-named-elements
+                title "Read a document that named elements shadow"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T03:15:54.75281Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "<form name=body> or <form name=head> replaces document.body or document.head, and <iframe name=querySelectorAll> replaces that method. Confirmed in Chrome on a plain page; that it breaks frosh is from reading: js/runtime.js, js/page_head.js, js/client_nav.js read these from the document itself. A user's HTML that keeps name attributes can do it. See partials.form-named-inputs, which solved the same for forms."
                     }
                 )
             }
@@ -5858,6 +5886,90 @@ children (
                     }
                 )
             }
+
+            {
+                id cli.workspace-resolver
+                title "Say that a virtual workspace needs a resolver"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T03:15:55.226314Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "A virtual workspace without a resolver setting gets resolver 1, so the browser build is compiled with the server's features. cargo check for WASM passes and Cargo prints a warning, but frosh init does not mention it (crates/frosh-cli/src/cli.rs)."
+                    }
+                )
+            }
+
+            {
+                id cli.dev-watch-outside-import-maps
+                title "Watch an import map outside the project"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T03:15:55.378661Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "An import map or deno.json outside the project directory decides what a JS island imports, but frosh dev does not watch the file itself (crates/frosh-cli/src/js_inputs.rs)."
+                    }
+                )
+            }
+
+            {
+                id cli.dev-watch-older-bun
+                title "Watch mapped scripts with a Bun without --metafile"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T03:15:55.530605Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "A Bun that does not know --metafile makes frosh dev fall back to relative imports, so mapped scripts are not watched (crates/frosh-cli/src/js_inputs.rs). Find another way to list the inputs, or name the version that is needed."
+                    }
+                )
+            }
+
+            {
+                id cli.dev-static-during-packaging
+                title "Reload for static edits while assets are packaged"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T03:15:55.684564Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "A static edit reloads the page while Cargo compiles, but still waits while wasm-bindgen and the bundler run (crates/frosh-cli/src/dev.rs)."
+                    }
+                )
+            }
+
+            {
+                id cli.dev-build-script-output
+                title "Reload once for what a build script writes"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T03:15:55.884145Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "If an app's own build script writes a static file, other than CSS from SCSS, the page now reloads once more during the build (crates/frosh-cli/src/dev.rs)."
+                    }
+                )
+            }
+
+            {
+                id cli.stale-assets-indirect-modules
+                title "Follow re-exports for the stale-assets warning"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T03:15:56.041427Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "An item in the root of another crate connects only that lib.rs and not the modules its code uses, and a pub use in the app's own lib.rs is not followed, so an edit there gives no warning (crates/frosh-build/src/module_uses.rs)."
+                    }
+                )
+            }
         )
     }
 
@@ -6499,6 +6611,20 @@ children (
                         author "brendan@necessary.nu"
                         kind @status
                         text "Todo → Done (nplan complete)"
+                    }
+                )
+            }
+
+            {
+                id dioxus.form-field-names
+                title "Find an event's element in a form with odd field names"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T03:15:54.915787Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "In the fork, targetId in packages/interpreter/src/ts/core.ts calls getAttribute and parentNode on the elements themselves, so in a form with a field of such a name it throws, and no handler of the form or above it runs. Other DOM calls of the interpreter and of packages/web on elements that can be forms need the same look."
                     }
                 )
             }

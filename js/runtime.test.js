@@ -227,11 +227,13 @@ function createMockDoc() {
     documentElement: htmlEl,
     head,
     body,
-    querySelectorAll: (sel) => htmlEl.querySelectorAll(sel),
+    querySelectorAll: htmlEl.querySelectorAll.bind(htmlEl),
     importNode: (node) => node.cloneNode(true),
-    addEventListener: (t, fn) => body.addEventListener(t, fn),
-    removeEventListener: (t, fn) => body.removeEventListener(t, fn),
-    dispatch: (t, ev) => body.dispatch(t, ev),
+    adoptNode: (node) => node.parentNode?.removeChild(node),
+    implementation: { createHTMLDocument: createMockDoc },
+    addEventListener: body.addEventListener.bind(body),
+    removeEventListener: body.removeEventListener.bind(body),
+    dispatch: body.dispatch.bind(body),
     createElement: (tag) => {
       const node = el(tag);
       Object.defineProperty(node, "innerHTML", {

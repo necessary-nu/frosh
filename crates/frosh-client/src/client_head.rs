@@ -57,6 +57,15 @@ export function find_below(node) {
     return skip_unused(record_of(node).below);
 }
 
+// `stopScripts` in js/page_head.js tells why.
+export function leave_page(node) {
+    const { users, below } = record_of(node);
+    const is_gone = users === 0 && below !== node && !node.parentNode;
+    if (is_gone && node.localName === "script") {
+        document.implementation.createHTMLDocument("").adoptNode(node);
+    }
+}
+
 export function put_above(node, below) {
     node.__froshIslandHead = { users: 1, awaited: 0, below: skip_unused(below) ?? null };
 }
@@ -66,6 +75,7 @@ extern "C" {
     fn add_user(node: &Element);
     fn remove_user(node: &Element);
     fn find_below(node: &Element) -> Option<Element>;
+    fn leave_page(node: &Element);
     fn put_above(node: &Element, below: Option<&Element>);
 }
 
@@ -80,6 +90,11 @@ impl HeadHost for DocumentHead {
         container.remove();
         let mut mirror = HeadMirror {
             head,
+            island: template
+                .closest("[data-frosh-island]")
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| template.clone()),
             container: container.clone(),
             placed: Vec::new(),
         };
@@ -120,6 +135,7 @@ impl Drop for AttachedHead {
 
 struct HeadMirror {
     head: HtmlHeadElement,
+    island: Element,
     container: Element,
     placed: Vec<PlacedElement>,
 }
@@ -272,9 +288,14 @@ impl HeadMirror {
         self.holds(node) && count_users(node) == 1 && find_below(node).is_none()
     }
 
+    // [spec:frosh:req:partials.head-scripts]
     fn release_all(&mut self) {
+        let is_page_left = !self.island.is_connected();
         for placed in std::mem::take(&mut self.placed) {
             self.release(&placed);
+            if is_page_left {
+                leave_page(&placed.node);
+            }
         }
     }
 
@@ -321,6 +342,7 @@ mod wasm_tests {
         container.set_inner_html(html);
         HeadMirror {
             head: document.head().unwrap(),
+            island: document.body().unwrap().into(),
             container,
             placed: Vec::new(),
         }
@@ -385,6 +407,60 @@ mod wasm_tests {
             }
             if released != format!("<title>Page</title>{style}") {
                 return Err(format!("the page's head was not restored: {released}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:partials.head-scripts/test]
+    #[test]
+    fn scripts_go_with_an_island_that_is_left() -> Result<(), String> {
+        struct Report {
+            stopped: Vec<(&'static str, bool)>,
+        }
+
+        fn produce() -> Report {
+            let document = web_sys::window().unwrap().document().unwrap();
+            let head = document.head().unwrap();
+            let script = "<script src=\"data:text/javascript,1\"></script>";
+            let new_island = || {
+                let island = document.create_element("div").unwrap();
+                island.set_attribute("data-frosh-island", "Map").unwrap();
+                island.set_inner_html(&format!("<template>{script}</template>"));
+                document.body().unwrap().append_child(&island).unwrap();
+                let container = document.create_element("div").unwrap();
+                let template = island.first_element_child().unwrap();
+                template.append_child(&container).unwrap();
+                let attached = DocumentHead.attach(&MountedData::new(Container(container)));
+                (island, attached.unwrap())
+            };
+            let is_stopped = |is_page_left: bool, others: usize| {
+                head.set_inner_html(&format!("<!--frosh-island-head-->{script}"));
+                let mut islands: Vec<_> = (0..=others).map(|_| new_island()).collect();
+                let placed = head.first_element_child().unwrap();
+                let (island, attached) = islands.remove(0);
+                if is_page_left {
+                    island.remove();
+                }
+                drop(attached);
+                placed.owner_document().as_ref() != Some(&document)
+            };
+            Report {
+                stopped: vec![
+                    ("left with its page", is_stopped(true, 0)),
+                    ("taken back on the page", is_stopped(false, 0)),
+                    ("left, but another island has it", is_stopped(true, 1)),
+                ],
+            }
+        }
+
+        fn assert_report(Report { stopped }: Report) -> Result<(), String> {
+            for (case, is_stopped) in stopped {
+                if is_stopped != (case == "left with its page") {
+                    return Err(format!("{case}: stopped {is_stopped}"));
+                }
             }
             Ok(())
         }

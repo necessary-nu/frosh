@@ -411,15 +411,21 @@ export async function checkHeadScripts(cdp, base) {
   await show("extra", () => click(cdp, "#add-extra"));
   assert.deepEqual(await takeRun(1, "the script of a fragment"), ["extra"]);
 
+  const hasArrived = (name) =>
+    cdp.waitFor(
+      `performance.getEntriesByType("resource").some((file) => file.name.includes("name=${name}&"))`,
+      `the file ${name}`,
+    );
   await show("left");
   await show("start");
-  const late = await takeRun(1, "a file that was loading when its page was left");
-  assert.deepEqual(late, ["left"], "the script after it has no page to run in");
+  await hasArrived("left");
   await show("island");
-  assert.deepEqual(await takeRun(1, "an island's script"), ["island"]);
+  assert.deepEqual(await takeRun(1, "an island's script"), ["island"], "a left page's file must not run");
   await cdp.waitFor(`document.querySelector("[data-frosh-hydrated='1']") !== null`, "hydration", 15000);
   await show("start");
-  assert.deepEqual(await cdp.eval("window.ran"), [], "the island must not run its script again");
+  await hasArrived("island+left");
+  await cdp.eval("new Promise((resolve) => setTimeout(resolve, 20))");
+  assert.deepEqual(await cdp.eval("window.ran"), [], "nor may a left island's, and the first not again");
 
   const kept = cdp.errors.filter((error) => !error.includes("Content Security Policy"));
   cdp.errors.splice(0, cdp.errors.length, ...kept);

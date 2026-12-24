@@ -26,13 +26,16 @@ const inline = (text, attrs) => new Script(attrs, text);
 const file = (src, attrs) => new Script({ src, ...attrs });
 
 // Records in `started` what the browser would start, and lets a test say when
-// a file has run.
+// a file has arrived. It does not run if its element is in another document by
+// then.
 const openPage = () => {
   const children = [];
   const started = [];
+  const ran = [];
   const put = (el, index, removed) => {
     children.splice(index, removed, el);
     el.parentNode = head;
+    el.ownerDocument = doc;
     if (el.isNew) started.push(el);
   };
   const head = {
@@ -48,7 +51,16 @@ const openPage = () => {
       children.splice(children.indexOf(el), 1);
     },
   };
-  const doc = { head, createElement: () => Object.assign(new Script(), { isNew: true }) };
+  const doc = {
+    head,
+    createElement: () => Object.assign(new Script(), { isNew: true }),
+    implementation: {
+      createHTMLDocument: () => {
+        const other = {};
+        return Object.assign(other, { adoptNode: (el) => (el.ownerDocument = other) });
+      },
+    },
+  };
   const named = (el) => el.getAttribute("src") ?? el.textContent;
   return {
     show: (headDelta, { policy = "", isFragment = false } = {}) =>
@@ -57,10 +69,22 @@ const openPage = () => {
         { headDelta, regions: [] },
         { awaited: [], parseFragment: (_doc, elements) => [...elements], isFragment, policy },
       ),
-    finish: (src, outcome = "load") => started.find((el) => named(el) === src).outcomes[outcome](),
+    finish: (src, outcome = "load") => {
+      const script = started.findLast((el) => named(el) === src);
+      if (script.ownerDocument !== doc) return;
+      if (outcome === "load") ran.push(src);
+      script.outcomes[outcome]?.();
+    },
+    ran: () => ran,
     started: () => started.map(named),
     nonces: () => started.map((el) => el.nonce),
     head: () => children.map(named),
+    elements: () => [...children],
+    placeForIsland: (el, below) => {
+      el.__froshIslandHead = { users: 1, awaited: 0, below };
+      head.replaceChild(el, below);
+      return el;
+    },
   };
 };
 
@@ -107,6 +131,32 @@ test("a script runs only while its page is there", () => {
   page.show([inline("four")]);
   assert.deepEqual(page.started().slice(5), ["four"], "a page shown again runs its script again");
   assert.deepEqual(page.head(), ["four"]);
+});
+
+// [spec:frosh:req:partials.head-scripts/test]
+test("a file that arrives after its page was left does not run", () => {
+  const page = openPage();
+  const files = () => [file("left async", { async: "" }), file("left"), file("shared")];
+  page.show(files());
+  page.show([file("shared"), file("next")]);
+  page.show([file("added")], { isFragment: true });
+  for (const src of ["left async", "left", "shared", "next", "added"]) page.finish(src);
+  assert.deepEqual(page.ran(), ["shared", "next", "added"]);
+
+  page.show(files());
+  page.finish("left");
+  assert.deepEqual(page.ran().slice(3), ["left"], "the page is there again");
+});
+
+// [spec:frosh:req:partials.head-scripts/test]
+test("a left script under an island's does not run", () => {
+  const page = openPage();
+  page.show([file("page", { id: "map" })]);
+  const [below] = page.elements();
+  const above = page.placeForIsland(file("island", { id: "map" }), below);
+  page.show([]);
+  page.finish("page");
+  assert.deepEqual([page.ran(), page.elements()], [[], [above]]);
 });
 
 // [spec:frosh:req:partials.head-scripts/test]

@@ -110,7 +110,7 @@ If the response appends or prepends to a `<Partial>`, the earlier page's stylesh
 
 ### Scripts in `<Head>`
 
-A script in the new page's `<Head>` runs after a navigation as it does on a full load, and in the same order. A script that is already in the head does not run again. Any other runs each time its page is shown, also when the visitor goes back to it. Put a script that should run once, such as a library, in your app wrapper's `<head>`.
+A script in the new page's `<Head>` runs after a navigation as it does on a full load, and in the same order. A script that is already in the head does not run again. Any other runs each time its page is shown, also when the visitor goes back to it. A file that is still loading when the visitor moves on does not run any more. Put a script that should run once, such as a library, in your app wrapper's `<head>`.
 
 The document stays the same across navigations, which a script can notice:
 

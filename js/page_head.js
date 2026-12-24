@@ -162,6 +162,25 @@ function startScript(doc, page, parsed) {
   doc.head.replaceChild(script, parsed);
 }
 
+// Those that islands cover count too. A covered one can still be loading.
+function scriptsIn(head) {
+  const elements = [...head.children].flatMap((el) => [el, readHeadLayers(el).base]);
+  return new Set(elements.filter((el) => el?.localName === "script"));
+}
+
+// Taking a script off the page does not stop its file, but the browser runs no
+// script whose element has moved to another document. An island that is left
+// does the same for its own scripts, in frosh-client.
+// [spec:frosh:req:partials.head-scripts]
+function stopScripts(doc, page, scripts) {
+  if (scripts.length === 0) return;
+  const other = doc.implementation.createHTMLDocument("");
+  for (const script of scripts) {
+    other.adoptNode(script);
+    page.loading.delete(script);
+  }
+}
+
 // Runs the scripts whose turn it is. A page that is left takes along what is
 // still waiting, and nothing waits for its files.
 // [spec:frosh:req:partials.head-scripts]
@@ -196,6 +215,7 @@ export function applyHeadDelta(
   const own = new Set(isFragment ? ownBefore : []);
   page.own = own;
   const before = new Set(head.children);
+  const scriptsBefore = scriptsIn(head);
 
   for (const { __froshIslandHead: record } of head.children) {
     if (!record) continue;
@@ -244,6 +264,11 @@ export function applyHeadDelta(
     if (existing) head.replaceChild(placed, existing);
     else head.appendChild(placed);
     placedForIslands.push(placed);
+  }
+
+  if (!isFragment) {
+    const kept = scriptsIn(head);
+    stopScripts(doc, page, [...scriptsBefore].filter((script) => !kept.has(script)));
   }
 
   // Under 'strict-dynamic' the browser takes any file from a script that is

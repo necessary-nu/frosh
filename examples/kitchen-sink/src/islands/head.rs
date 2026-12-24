@@ -45,7 +45,8 @@ pub fn ThemeSheet() -> Element {
 pub fn HeadScript(nonce: String) -> Element {
     rsx! {
         Head {
-            script { nonce, "(window.ran ??= []).push('island');" }
+            script { nonce: nonce.clone(), "(window.ran ??= []).push('island');" }
+            script { nonce, src: "/lab/ran.js?name=island+left&after=300" }
         }
     }
 }
@@ -112,6 +113,10 @@ mod tests {
             let head = "<head><!--frosh-island-head--><script nonce=\"n1\">(window.ran";
             if !page.starts_with(head) {
                 return Err(format!("expected {head} in {page}"));
+            }
+            let file = "<!--frosh-island-head--><script src=\"/lab/ran.js?";
+            if !page.contains(file) {
+                return Err(format!("expected {file} in {page}"));
             }
             Ok(())
         }

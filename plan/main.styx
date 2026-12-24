@@ -3468,12 +3468,27 @@ children (
                 id partials.left-page-scripts
                 title "Drop a left page's script that is still loading"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T00:50:10.580032Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "A script file in a page's Head that is still loading when the visitor navigates on runs anyway, on the next page (js/page_head.js). Reported by an agent; reproduce first."
+                    }
+
+                    {
+                        at 2026-12-24T01:27:00.077487Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-24T01:32:04.258049Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

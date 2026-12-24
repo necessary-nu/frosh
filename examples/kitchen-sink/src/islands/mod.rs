@@ -164,13 +164,16 @@ mod tests {
                 seats: 9,
                 frosh_key: None,
             };
-            Report {
-                html: render_element(Signup(props)),
-            }
+            let page = frosh::island::collect_islands(|| render_element(Signup(props)));
+            Report { html: page.html }
         }
 
         fn assert_report(Report { html }: Report) -> Result<(), String> {
-            for part in ["name=\"getAttribute\"", "0 of 9 seats</button></form>"] {
+            for part in [
+                "<form ",
+                "name=\"getAttribute\"",
+                "0 of 9 seats</button></form>",
+            ] {
                 if !html.contains(part) {
                     return Err(format!("the form has no {part}: {html}"));
                 }

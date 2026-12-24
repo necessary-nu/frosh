@@ -435,7 +435,7 @@ assertions (
     {id cli.dev-island-reload, kind @complete, author "brendan@necessary.nu", at 2026-12-23T16:19:57.752834Z}
     {id cli.dev-os-watcher, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:23:11.109263Z}
     {id cli.dev-shutdown-windows, kind @complete, author "brendan@necessary.nu", at 2026-12-24T02:44:09.927384Z}
-    {id cli.dev-static-during-build, kind @doing, author "brendan@necessary.nu", at 2026-12-24T02:53:17.523132Z}
+    {id cli.dev-static-during-build, kind @complete, author "brendan@necessary.nu", at 2026-12-24T04:12:17.012241Z}
     {id cli.dev-watch-mapped-scripts, kind @complete, author "brendan@necessary.nu", at 2026-12-24T02:38:02.797686Z}
     {id cli.dev-watch-scope, kind @complete, author "brendan@necessary.nu", at 2026-12-23T21:41:03.717946Z}
     {id cli.dev-workspace-target, kind @complete, author "brendan@necessary.nu", at 2026-12-23T16:16:37.68812Z}
@@ -443,11 +443,11 @@ assertions (
     {id cli.guard-shared-sources, kind @complete, author "brendan@necessary.nu", at 2026-12-23T21:57:38.975303Z}
     {id cli.init-overwrites, kind @complete, author "brendan@necessary.nu", at 2026-12-23T17:58:10.381433Z}
     {id cli.macos-guard-build, kind @complete, author "brendan@necessary.nu", at 2026-12-10T10:56:53.255051Z}
-    {id cli.member-profile-warning, kind @doing, author "brendan@necessary.nu", at 2026-12-24T02:59:17.863657Z}
+    {id cli.member-profile-warning, kind @complete, author "brendan@necessary.nu", at 2026-12-24T04:12:17.096852Z}
     {id cli.module-size-hygiene, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:15:18.242578Z}
     {id cli.parallel-build-and-bundles, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:23:11.002763Z}
     {id cli.scaffold-build-speed, kind @complete, author "brendan@necessary.nu", at 2026-12-24T00:28:50.503252Z}
-    {id cli.stale-assets-other-crates, kind @doing, author "brendan@necessary.nu", at 2026-12-24T02:46:00.799127Z}
+    {id cli.stale-assets-other-crates, kind @complete, author "brendan@necessary.nu", at 2026-12-24T04:12:16.923808Z}
     {id cli.target-dir-from-cargo, kind @complete, author "brendan@necessary.nu", at 2026-12-23T17:50:16.6555Z}
     {id deps-alignment, kind @complete, author "brendan@necessary.nu", at 2026-12-12T02:29:34.068345Z}
     {id dioxus-fork, kind @complete, author "brendan@necessary.nu", at 2026-12-24T00:25:19.403078Z}
@@ -499,7 +499,7 @@ assertions (
     {id partials.client-runtime-hardening, kind @complete, author "brendan@necessary.nu", at 2026-12-22T01:33:19.86847Z}
     {id partials.client-runtime-perf, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:19:25.058402Z}
     {id partials.cross-site-kept-method, kind @complete, author "brendan@necessary.nu", at 2026-12-24T01:44:31.513577Z}
-    {id partials.form-named-inputs, kind @doing, author "brendan@necessary.nu", at 2026-12-24T03:02:40.511528Z}
+    {id partials.form-named-inputs, kind @complete, author "brendan@necessary.nu", at 2026-12-24T04:12:16.830467Z}
     {id partials.forwarded-form-origin, kind @complete, author "brendan@necessary.nu", at 2026-12-24T02:23:39.689712Z}
     {id partials.head-delta, kind @complete, author "brendan@necessary.nu", at 2026-12-23T17:52:47.299995Z}
     {id partials.head-scripts, kind @complete, author "brendan@necessary.nu", at 2026-12-23T21:23:18.061409Z}

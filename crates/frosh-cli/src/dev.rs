@@ -30,6 +30,8 @@ pub trait ServerProcess {
 #[derive(Default)]
 pub struct ChildServerProcess {
     child: Option<Child>,
+    #[cfg(windows)]
+    job: Option<crate::job::Job>,
 }
 
 impl ServerProcess for ChildServerProcess {
@@ -39,6 +41,11 @@ impl ServerProcess for ChildServerProcess {
             .current_dir(&spec.cwd)
             .envs(&spec.env)
             .spawn()?;
+        #[cfg(windows)]
+        match crate::job::Job::holding(&child) {
+            Ok(job) => self.job = Some(job),
+            Err(err) => eprintln!("warning: the server may outlive frosh dev: {err}"),
+        }
         self.child = Some(child);
         Ok(())
     }
@@ -48,6 +55,9 @@ impl ServerProcess for ChildServerProcess {
             let _ = child.kill();
             let _ = child.wait();
         }
+        // Ends what the server has started, too.
+        #[cfg(windows)]
+        drop(self.job.take());
         Ok(())
     }
 }
@@ -278,6 +288,7 @@ pub fn run_dev_loop(config: DevConfig, runner: &dyn CommandRunner) -> io::Result
 mod tests {
     use std::cell::{Cell, RefCell};
     use std::collections::BTreeSet;
+    use std::env::consts::EXE_SUFFIX;
     use std::fs;
     use std::io;
     use std::path::{Path, PathBuf};
@@ -453,7 +464,7 @@ mod tests {
                 wasm,
             }: Report,
         ) -> Result<(), String> {
-            if binary != Some(target.join("debug/site")) {
+            if binary != Some(target.join(format!("debug/site{EXE_SUFFIX}"))) {
                 return Err(format!("started {binary:?}, not the one in {target:?}"));
             }
             if wasm != target.join("wasm32-unknown-unknown/debug/site.wasm") {
@@ -746,6 +757,82 @@ mod tests {
                 Err(err) if err.to_string() == "does not compile" => Ok(()),
                 outcome => Err(format!("a broken app gave {outcome:?}")),
             }
+        }
+
+        assert_report(produce())
+    }
+
+    /// On Unix the server itself sees to this, in frosh-server.
+    // [spec:frosh:req:cli.dev-shutdown+1/test]
+    #[cfg(windows)]
+    #[test]
+    fn servers_end_with_a_killed_frosh_dev() -> Result<(), String> {
+        use std::collections::BTreeMap;
+        use std::io::{BufRead, BufReader};
+        use std::process::{Command, Stdio};
+        use std::sync::mpsc;
+        use std::thread;
+
+        use super::ChildServerProcess;
+
+        const TEST: &str = "dev::tests::servers_end_with_a_killed_frosh_dev";
+        const ROLE: &str = "FROSH_TEST_ROLE";
+
+        struct Report {
+            started: Option<String>,
+            ended: Option<String>,
+        }
+
+        fn produce() -> Report {
+            let this_test = std::env::current_exe().unwrap();
+            let args = ["--exact", TEST, "--nocapture"];
+            match std::env::var(ROLE).as_deref() {
+                Ok("server") => {
+                    println!("the server is up");
+                    thread::sleep(Duration::from_secs(60));
+                }
+                Ok("frosh dev") => {
+                    let server = CommandSpec {
+                        program: this_test.to_string_lossy().into_owned(),
+                        args: args.map(ToOwned::to_owned).to_vec(),
+                        cwd: std::env::temp_dir(),
+                        env: BTreeMap::from([(ROLE.to_owned(), "server".to_owned())]),
+                    };
+                    let mut process = ChildServerProcess::default();
+                    process.start(&server).unwrap();
+                    thread::sleep(Duration::from_secs(60));
+                }
+                _ => {}
+            }
+            let mut frosh_dev = Command::new(this_test)
+                .args(args)
+                .env(ROLE, "frosh dev")
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            // The server has it too, so it ends when both processes have.
+            let mut output = BufReader::new(frosh_dev.stdout.take().unwrap()).lines();
+            let (tx, rx) = mpsc::channel();
+            thread::spawn(move || {
+                let started = output.find(|line| line.as_ref().unwrap().contains("is up"));
+                tx.send(started.unwrap().unwrap()).unwrap();
+                output.for_each(drop);
+                tx.send("ended".to_owned()).unwrap();
+            });
+            let next = || rx.recv_timeout(Duration::from_secs(20)).ok();
+            let started = next();
+            frosh_dev.kill().unwrap();
+            frosh_dev.wait().unwrap();
+            Report {
+                started,
+                ended: next(),
+            }
+        }
+
+        fn assert_report(Report { started, ended }: Report) -> Result<(), String> {
+            started.ok_or("the server never started")?;
+            ended.ok_or("the server outlived frosh dev")?;
+            Ok(())
         }
 
         assert_report(produce())

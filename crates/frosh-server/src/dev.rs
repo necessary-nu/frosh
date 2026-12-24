@@ -44,7 +44,7 @@ impl PageVersion {
 
 /// Ends this process when `frosh dev` has. A signal may have ended it with no
 /// chance to stop its server, which would keep the port from the next one.
-// [spec:frosh:req:cli.dev-shutdown]
+// [spec:frosh:req:cli.dev-shutdown+1]
 #[cfg(unix)]
 fn end_with_frosh_dev() {
     static WATCH: std::sync::Once = std::sync::Once::new();
@@ -628,7 +628,7 @@ mod tests {
         assert_report(produce().await)
     }
 
-    // [spec:frosh:req:cli.dev-shutdown/test]
+    // [spec:frosh:req:cli.dev-shutdown+1/test]
     #[cfg(unix)]
     #[test]
     fn servers_end_with_their_frosh_dev() -> Result<(), String> {
@@ -642,6 +642,7 @@ mod tests {
         const ROLE: &str = "FROSH_TEST_ROLE";
 
         struct Report {
+            has_frosh_dev: bool,
             started: Option<String>,
             ended: Option<String>,
         }
@@ -690,10 +691,23 @@ mod tests {
             frosh_dev.wait().unwrap();
             let ended = next();
             let _ = fs::remove_dir_all(&dir);
-            Report { started, ended }
+            Report {
+                has_frosh_dev: PageVersion::from_env().is_some(),
+                started,
+                ended,
+            }
         }
 
-        fn assert_report(Report { started, ended }: Report) -> Result<(), String> {
+        fn assert_report(
+            Report {
+                has_frosh_dev,
+                started,
+                ended,
+            }: Report,
+        ) -> Result<(), String> {
+            if has_frosh_dev {
+                return Err("an app without frosh dev would end with its parent".to_owned());
+            }
             started.ok_or("the server never started")?;
             ended.ok_or("the server outlived frosh dev")?;
             Ok(())

@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::env::consts::EXE_SUFFIX;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -313,7 +314,10 @@ pub fn plan_build_commands(
         package_wasm,
         optimize_wasm,
         compile_server,
-        server_binary: workspace.target_dir.join(profile).join(package_name),
+        server_binary: workspace
+            .target_dir
+            .join(profile)
+            .join(format!("{package_name}{EXE_SUFFIX}")),
         workspace,
     })
 }

@@ -22,6 +22,9 @@ serde_json = { workspace = true }
 toml_edit = { workspace = true }
 walkdir = { workspace = true }
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true }
+
 [dev-dependencies]
 toml_edit = { workspace = true, features = ["display"] }
 

@@ -1280,6 +1280,7 @@ dependencies = [
  "serde_json",
  "toml_edit",
  "walkdir",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

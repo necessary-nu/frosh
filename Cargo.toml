@@ -64,6 +64,7 @@ url = "2"
 walkdir = "2"
 wasm-bindgen = "0.2.130"
 wasm-bindgen-test = "0.3.80"
+windows-sys = { version = "0.61", features = ["Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
 web-sys = { version = "0.3", features = ["Document", "DocumentFragment", "Element", "Event", "EventInit", "EventTarget", "HtmlCollection", "HtmlElement", "HtmlHeadElement", "HtmlTemplateElement", "MutationObserver", "MutationObserverInit", "Node", "NodeList", "Window"] }
 frosh-core = { path = "crates/frosh-core" }
 frosh-macros = { path = "crates/frosh-macros" }

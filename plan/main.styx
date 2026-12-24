@@ -5757,12 +5757,27 @@ children (
                 id cli.dev-shutdown-windows
                 title "Stop the server with frosh dev on Windows"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T00:50:09.448276Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "The rule cli.dev-shutdown covers Unix only. On Windows the server keeps running and holds its port when frosh dev is ended. A job object that kills its processes on close would do it. frosh has not been run on Windows."
+                    }
+
+                    {
+                        at 2026-12-24T02:39:03.231559Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-24T02:44:09.927384Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

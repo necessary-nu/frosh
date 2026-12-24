@@ -5,6 +5,8 @@ pub mod cli;
 mod client_sources;
 pub mod dev;
 pub mod init;
+#[cfg(windows)]
+mod job;
 pub mod js_bundle;
 mod js_inputs;
 mod precompress;

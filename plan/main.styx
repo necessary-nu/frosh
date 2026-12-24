@@ -2832,12 +2832,34 @@ children (
                 id islands.window-handler-panics
                 title "Name the island whose window handler panics"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T05:00:56.116707Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "A panic in an event handler on the window or the document (document::Window, document::Document) is logged without the name of its island, because no element of the island is involved (handling_island in crates/frosh-client/src/registry.rs). From reading only; reproduce first."
+                    }
+
+                    {
+                        at 2026-12-24T05:07:58.277517Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan worktree)"
+                    }
+
+                    {
+                        at 2026-12-24T05:12:06.11938Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Does not reproduce as written: frosh builds Dioxus without its `document` feature, so an island has no document::Window or document::Document (E0433). What an island can have is a listener it adds with web-sys itself. In Chrome, a panic in one is logged without a name and the island goes on. Its island cannot be known: it runs outside of any Dioxus runtime, and the event's currentTarget is the window. The current runtime is no help. It was empty at first, but after a panic in another handler it stayed set, and was still there for the next panic of the listener made by hand, so it would name the wrong island. With the features switched on by hand, document::Window does run in its island's runtime, but the same leftover makes that unsafe to use, and frosh does not offer it. Nothing changed in the code; docs/concepts/islands.md says that such an error has no name."
+                    }
+
+                    {
+                        at 2026-12-24T05:12:06.221332Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

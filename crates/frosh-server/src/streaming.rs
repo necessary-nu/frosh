@@ -678,8 +678,8 @@ mod tests {
     fn boot_manifest() -> crate::AssetManifest {
         let mut manifest = crate::AssetManifest::default();
         manifest.insert("/_frosh/runtime.js", "rt1");
-        manifest.insert("/_frosh/app.js", "js1");
-        manifest.insert("/_frosh/app_bg.wasm", "bg1");
+        manifest.insert("/_frosh/client.js", "js1");
+        manifest.insert("/_frosh/client_bg.wasm", "bg1");
         manifest.insert("/_frosh/js/Chart.js", "ch1");
         manifest.insert("/styles.css", "css1");
         manifest

@@ -93,6 +93,10 @@ impl AssetManifest {
         &self.base_path
     }
 
+    pub(crate) fn has(&self, pathname: &str) -> bool {
+        self.hash(pathname).is_some()
+    }
+
     fn hash(&self, pathname: &str) -> Option<&str> {
         let hash = if pathname.starts_with('/') {
             self.hashes.get(pathname)

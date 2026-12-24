@@ -45,6 +45,15 @@
 > as they were written and say so. Every other build MUST serve them as they
 > were written.
 
+> [spec:frosh:req:cli.client-name]
+> The script that starts an app's WASM module and the module itself MUST be
+> `/_frosh/client.js` and `/_frosh/client_bg.wasm` in the manifest and in the
+> embedded assets, whatever the app is called. `ClientBootConfig` MUST take
+> those and no other file below `/_frosh/` for them.
+> `ClientBootConfig::from_build_manifest` MUST warn, as in
+> `cli.stale-assets-warning`, when the build that wrote the manifest did not
+> use these names.
+
 > [spec:frosh:req:cli.output-dir]
 > `frosh build` MUST resolve a relative output directory against the
 > directory it was invoked from, for every build step, whatever

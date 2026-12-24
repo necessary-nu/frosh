@@ -41,6 +41,7 @@ rule_versions (
     {id frosh:req:assets.static-serving, version 1}
     {id frosh:req:assets.url-helpers, version 0}
     {id frosh:req:cli.build-helper, version 0}
+    {id frosh:req:cli.client-name, version 0}
     {id frosh:req:cli.dev-shutdown, version 1}
     {id frosh:req:cli.dual-target-build, version 2}
     {id frosh:req:cli.embedded-assets-cfg, version 0}
@@ -791,6 +792,13 @@ impl_evidence (
         {impl_name main, rule frosh:req:assets.one-path}
     ), rule_versions_seen (
         {id frosh:req:assets.one-path, version 0}
+    )}
+    {id cli.app-named-runtime, covered_rules (
+        frosh:req:cli.client-name
+    ), covered_claims (
+        {impl_name main, rule frosh:req:cli.client-name}
+    ), rule_versions_seen (
+        {id frosh:req:cli.client-name, version 0}
     )}
     {id cli.build, covered_rules (
         frosh:req:cli.dual-target-build

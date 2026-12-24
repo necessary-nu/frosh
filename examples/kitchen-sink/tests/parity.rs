@@ -39,8 +39,8 @@ impl CommandRunner for PackagingStubRunner {
         {
             let out = PathBuf::from(&spec.args[pos + 1]);
             fs::create_dir_all(&out)?;
-            fs::write(out.join("kitchen_sink.js"), b"export default function() {}")?;
-            fs::write(out.join("kitchen_sink_bg.wasm"), b"\0asm\x01\0\0\0")?;
+            fs::write(out.join("client.js"), b"export default function() {}")?;
+            fs::write(out.join("client_bg.wasm"), b"\0asm\x01\0\0\0")?;
         }
         Ok(())
     }
@@ -294,7 +294,7 @@ async fn kitchen_sink_verifies_assets_security_ws_and_packaging() {
         output
             .manifest
             .entries
-            .contains_key("/_frosh/kitchen_sink_bg.wasm")
+            .contains_key("/_frosh/client_bg.wasm")
     );
     let embed_mod = fs::read_to_string(output.embedded_module_path.unwrap()).unwrap();
     assert!(embed_mod.contains("include_bytes!("));

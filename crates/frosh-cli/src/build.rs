@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use frosh_build::{FROSH_EMBEDDED_ASSETS_ENV, JsFrameworkAdapter};
-use frosh_server::{client_runtime_js, content_hash};
+use frosh_server::{CLIENT_NAME, client_runtime_js, content_hash};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use toml_edit::DocumentMut;
@@ -279,6 +279,8 @@ pub fn plan_build_commands(
         "web".to_owned(),
         "--out-dir".to_owned(),
         pkg_dir.to_string_lossy().into_owned(),
+        "--out-name".to_owned(),
+        CLIENT_NAME.to_owned(),
         "--no-typescript".to_owned(),
     ];
     if config.release {
@@ -295,7 +297,7 @@ pub fn plan_build_commands(
     };
 
     let optimize_wasm = config.release.then(|| {
-        let bg_wasm = pkg_dir.join(format!("{lib_name}_bg.wasm"));
+        let bg_wasm = pkg_dir.join(format!("{CLIENT_NAME}_bg.wasm"));
         CommandSpec {
             program: "wasm-opt".to_owned(),
             args: vec![
@@ -343,7 +345,7 @@ pub fn plan_build_commands(
         client_nightly: nightly,
         wasm: wasm_input,
         package_wasm,
-        glue: pkg_dir.join(format!("{lib_name}.js")),
+        glue: pkg_dir.join(format!("{CLIENT_NAME}.js")),
         optimize_wasm,
         compile_server,
         server_binary: workspace
@@ -790,6 +792,8 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    use frosh_server::ClientBootConfig;
+
     use super::{
         BuildConfig, BuildManifest, CommandRunner, CommandSpec, Workspace, cargo_metadata,
         detect_package_name, plan_build_commands, read_metadata, run_build,
@@ -839,13 +843,16 @@ mod tests {
     impl CommandRunner for StubRunner {
         fn run(&self, spec: &CommandSpec) -> io::Result<()> {
             self.recorded.borrow_mut().push(spec.clone());
-            if spec.program == "wasm-bindgen"
-                && let Some(pos) = spec.args.iter().position(|a| a == "--out-dir")
-            {
-                let out_dir = spec.cwd.join(&spec.args[pos + 1]);
+            if spec.program == "wasm-bindgen" {
+                let option = |name: &str| {
+                    let mut from = spec.args.iter().skip_while(|arg| *arg != name);
+                    from.nth(1).unwrap()
+                };
+                let (out_dir, name) = (spec.cwd.join(option("--out-dir")), option("--out-name"));
                 fs::create_dir_all(&out_dir)?;
-                fs::write(out_dir.join("demo_app.js"), b"export default function() {}")?;
-                fs::write(out_dir.join("demo_app_bg.wasm"), b"\0asm\x01\0\0\0")?;
+                let glue = "export default function() {}";
+                fs::write(out_dir.join(format!("{name}.js")), glue)?;
+                fs::write(out_dir.join(format!("{name}_bg.wasm")), b"\0asm\x01\0\0\0")?;
             }
             let mut args = spec.args.iter();
             if let Some(file) = args.find_map(|arg| arg.strip_prefix("--outfile=")) {
@@ -900,12 +907,12 @@ mod tests {
 
         assert!(output.manifest_path.is_file());
         assert!(output.manifest.entries.contains_key("/_frosh/runtime.js"));
-        assert!(output.manifest.entries.contains_key("/_frosh/demo_app.js"));
+        assert!(output.manifest.entries.contains_key("/_frosh/client.js"));
         assert!(
             output
                 .manifest
                 .entries
-                .contains_key("/_frosh/demo_app_bg.wasm")
+                .contains_key("/_frosh/client_bg.wasm")
         );
         assert!(output.manifest.entries.contains_key("/logo.svg"));
         assert!(output.embedded_module_path.is_none());
@@ -922,7 +929,7 @@ mod tests {
     // [spec:frosh:req:cli.minified-client-js/test]
     #[test]
     fn only_releases_serve_minified_scripts() -> Result<(), String> {
-        const SCRIPTS: [&str; 2] = ["/_frosh/runtime.js", "/_frosh/demo_app.js"];
+        const SCRIPTS: [&str; 2] = ["/_frosh/runtime.js", "/_frosh/client.js"];
 
         struct Report {
             release: Vec<String>,
@@ -958,6 +965,40 @@ mod tests {
                 || debug[1] != "export default function() {}"
             {
                 return Err(format!("a debug build serves {debug:?}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:cli.client-name/test]
+    #[test]
+    fn apps_may_be_called_runtime() -> Result<(), String> {
+        struct Report {
+            boot: ClientBootConfig,
+            runtime: String,
+        }
+
+        fn produce() -> Report {
+            let root = temp_project("runtime");
+            let config = BuildConfig::for_project(&root);
+            let output = run_build(&config, &StubRunner::new()).unwrap();
+            let boot = ClientBootConfig::from_build_manifest(&output.manifest_path).unwrap();
+            let runtime = output.assets_dir.join(&boot.runtime_js[1..]);
+            let runtime = fs::read_to_string(runtime).unwrap();
+            let _ = fs::remove_dir_all(&root);
+            Report { boot, runtime }
+        }
+
+        fn assert_report(Report { boot, runtime }: Report) -> Result<(), String> {
+            if !runtime.contains("export function installClientNav(") {
+                return Err(format!(
+                    "another file took the place of the runtime: {boot:?}"
+                ));
+            }
+            if boot.wasm_js.is_none() || boot.wasm_bg.is_none() {
+                return Err(format!("the server does not find the client: {boot:?}"));
             }
             Ok(())
         }
@@ -1024,7 +1065,7 @@ mod tests {
         let src = fs::read_to_string(&module_path).unwrap();
         assert!(src.contains("pub fn embedded_assets() -> ::frosh::EmbeddedAssets"));
         assert!(src.contains("    assets = assets.insert(\"/logo.svg\", include_bytes!("));
-        assert!(src.contains("\"/_frosh/demo_app_bg.wasm\""));
+        assert!(src.contains("\"/_frosh/client_bg.wasm\""));
         assert!(src.contains("\"/_frosh/runtime.js\""));
         assert!(src.contains("\"/logo.svg\""));
         assert!(src.contains("include_bytes!("));
@@ -1124,7 +1165,7 @@ mod tests {
             }: Report,
         ) -> Result<(), String> {
             for assets in [default_out_dir, explicit_out_dir] {
-                if !assets.iter().any(|url| url == "/_frosh/demo_app_bg.wasm") {
+                if !assets.iter().any(|url| url == "/_frosh/client_bg.wasm") {
                     return Err(format!("the build lost its WASM bundle: {assets:?}"));
                 }
             }
@@ -1158,7 +1199,7 @@ mod tests {
         assert!(js_entry.hashed_path.starts_with("/_frosh/js/Chart."));
         assert!(js_entry.hashed_path.ends_with(".js"));
 
-        let boot = frosh_server::ClientBootConfig::from_build_manifest(&output.manifest_path)
+        let boot = ClientBootConfig::from_build_manifest(&output.manifest_path)
             .expect("load ClientBootConfig");
         assert_eq!(
             boot.js_islands.get("Chart").map(String::as_str),

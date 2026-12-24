@@ -240,8 +240,8 @@ mod tests {
             "styles.css",
             "logo.png",
             "_frosh/runtime.js",
-            "_frosh/shop.js",
-            "_frosh/shop_bg.wasm",
+            "_frosh/client.js",
+            "_frosh/client_bg.wasm",
             "_frosh/js/Chart.js",
         ];
 
@@ -389,8 +389,8 @@ mod tests {
                     r#"modulepreload" href="/app/_frosh/runtime.js?__frosh=h1""#,
                     r#"from"/app/_frosh/runtime.js?__frosh=h1""#,
                     r#"{"Chart":"/app/_frosh/js/Chart.js?__frosh=h1"}"#,
-                    r#"import("/app/_frosh/shop.js?__frosh=h1")"#,
-                    r#"module_or_path:"/app/_frosh/shop_bg.wasm?__frosh=h1""#,
+                    r#"import("/app/_frosh/client.js?__frosh=h1")"#,
+                    r#"module_or_path:"/app/_frosh/client_bg.wasm?__frosh=h1""#,
                 ] {
                     if !page.contains(part) {
                         return Err(format!("{path} lacks {part}: {page}"));

@@ -727,7 +727,7 @@ mod tests {
             let pkg_dir = Path::new(&spec.args[flag.unwrap() + 1]);
             fs::copy(
                 self.root.join("target/app.wasm"),
-                pkg_dir.join("live_demo_bg.wasm"),
+                pkg_dir.join("client_bg.wasm"),
             )?;
             Ok(())
         }
@@ -1371,7 +1371,7 @@ mod tests {
             if !scripts.is_empty() {
                 return Err(format!("an app without scripts watches {scripts:?}"));
             }
-            if !built.entries.contains_key("/_frosh/live_demo_bg.wasm") || built != developed {
+            if !built.entries.contains_key("/_frosh/client_bg.wasm") || built != developed {
                 return Err(format!("built {built:?}, but developed {developed:?}"));
             }
             Ok(())

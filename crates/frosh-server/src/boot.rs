@@ -4,10 +4,27 @@ use std::io;
 use std::path::Path;
 
 use frosh_core::island::FroshPageState;
+use frosh_core::serde_json::Value;
 
 use crate::base_path::BasePath;
 use crate::fingerprint::AssetManifest;
 use crate::request_path::escape_path;
+
+/// What `wasm-bindgen` calls the files that it writes for an app, whatever the app
+/// itself is called.
+// [spec:frosh:req:cli.client-name]
+pub const CLIENT_NAME: &str = "client";
+
+pub(crate) const RUNTIME_URL: &str = "/_frosh/runtime.js";
+
+/// The script that starts the WASM module, by its URL before it gets a hash.
+pub(crate) fn glue_url() -> String {
+    format!("/_frosh/{CLIENT_NAME}.js")
+}
+
+fn wasm_url() -> String {
+    format!("/_frosh/{CLIENT_NAME}_bg.wasm")
+}
 
 // [spec:frosh:req:islands.client-boot]
 // [spec:frosh:req:islands.js-island]
@@ -207,36 +224,26 @@ fn js_island_name<'a>(url_path: &'a str, hash: &str) -> Option<&'a str> {
 }
 
 impl ClientBootConfig {
+    // [spec:frosh:req:cli.client-name]
     pub fn from_manifest(assets: &AssetManifest) -> Option<Self> {
-        let mut runtime_js = None;
-        let mut wasm_js = None;
-        let mut wasm_bg = None;
-        let mut js_islands = BTreeMap::new();
-        let mut keys: Vec<(&String, &String)> = assets.iter().collect();
-        keys.sort();
-        for (key, hash) in keys {
-            if key == "/_frosh/runtime.js" {
-                runtime_js = Some(assets.asset(key));
-            } else if let Some(name) = js_island_name(key, hash) {
+        let find = |url: &str| assets.has(url).then(|| assets.asset(url));
+        let runtime_js = find(RUNTIME_URL);
+        let wasm_js = find(&glue_url());
+        let js_islands: BTreeMap<String, String> = assets
+            .iter()
+            .filter_map(|(key, hash)| {
+                let name = js_island_name(key, hash)?;
                 let url = assets.asset(key).replacen(key, &escape_path(key), 1);
-                js_islands.insert(name.to_owned(), url);
-            } else if let Some(rest) = key.strip_prefix("/_frosh/")
-                && !rest.contains('/')
-            {
-                if rest.ends_with("_bg.wasm") {
-                    wasm_bg = Some(assets.asset(key));
-                } else if rest.ends_with(".js") {
-                    wasm_js = Some(assets.asset(key));
-                }
-            }
-        }
+                Some((name.to_owned(), url))
+            })
+            .collect();
         if runtime_js.is_none() && wasm_js.is_none() && js_islands.is_empty() {
             return None;
         }
         Some(Self {
-            runtime_js: runtime_js.unwrap_or_else(|| assets.asset("/_frosh/runtime.js")),
+            runtime_js: runtime_js.unwrap_or_else(|| assets.asset(RUNTIME_URL)),
             wasm_js,
-            wasm_bg,
+            wasm_bg: find(&wasm_url()),
             js_islands,
         })
     }
@@ -256,44 +263,28 @@ impl ClientBootConfig {
         }
     }
 
+    // [spec:frosh:req:cli.client-name]
     pub fn from_build_manifest(path: &Path) -> io::Result<Self> {
         crate::client_build::warn_unless_current(path);
         let raw = fs::read_to_string(path)?;
-        let json: frosh_core::serde_json::Value =
-            frosh_core::serde_json::from_str(&raw).map_err(io::Error::other)?;
+        let json: Value = frosh_core::serde_json::from_str(&raw).map_err(io::Error::other)?;
         let entries = json
             .get("entries")
             .and_then(|v| v.as_object())
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing entries object"))?;
 
-        let mut runtime_js = "/_frosh/runtime.js".to_owned();
-        let mut wasm_js = None;
-        let mut wasm_bg = None;
-        let mut js_islands = BTreeMap::new();
-        for (url_path, entry) in entries {
-            let Some(hashed) = entry.get("hashed_path").and_then(|v| v.as_str()) else {
-                continue;
-            };
-            let hash = entry.get("hash").and_then(|v| v.as_str());
-            if url_path == "/_frosh/runtime.js" {
-                runtime_js = hashed.to_owned();
-            } else if let Some(name) = js_island_name(url_path, hash.unwrap_or_default()) {
-                js_islands.insert(name.to_owned(), escape_path(hashed));
-            } else if let Some(rest) = url_path.strip_prefix("/_frosh/")
-                && !rest.contains('/')
-            {
-                if rest.ends_with("_bg.wasm") {
-                    wasm_bg = Some(hashed.to_owned());
-                } else if rest.ends_with(".js") {
-                    wasm_js = Some(hashed.to_owned());
-                }
-            }
-        }
+        let text = |entry: &Value, field| Some(entry.get(field)?.as_str()?.to_owned());
+        let find = |url: &str| text(entries.get(url)?, "hashed_path");
+        let js_islands = entries.iter().filter_map(|(url, entry)| {
+            let hash = text(entry, "hash").unwrap_or_default();
+            let name = js_island_name(url, &hash)?;
+            Some((name.to_owned(), escape_path(&text(entry, "hashed_path")?)))
+        });
         Ok(Self {
-            runtime_js,
-            wasm_js,
-            wasm_bg,
-            js_islands,
+            runtime_js: find(RUNTIME_URL).unwrap_or_else(|| RUNTIME_URL.to_owned()),
+            wasm_js: find(&glue_url()),
+            wasm_bg: find(&wasm_url()),
+            js_islands: js_islands.collect(),
         })
     }
 
@@ -495,8 +486,8 @@ mod tests {
     fn preload_hints_match_eager_island_assets_only() {
         let mut manifest = AssetManifest::default();
         manifest.insert("/_frosh/runtime.js", "rt1");
-        manifest.insert("/_frosh/app.js", "js1");
-        manifest.insert("/_frosh/app_bg.wasm", "ws1");
+        manifest.insert("/_frosh/client.js", "js1");
+        manifest.insert("/_frosh/client_bg.wasm", "ws1");
         manifest.insert("/_frosh/js/Chart.js", "ch1");
         manifest.insert("/_frosh/js/Unused.js", "un1");
         let prepared = PreparedClientBoot::new(ClientBootConfig::from_manifest(&manifest).unwrap());
@@ -506,7 +497,7 @@ mod tests {
 
         let nav_preloads = prepared.render_preload_links(&empty_state, true).unwrap();
         assert!(nav_preloads.contains("href=\"/_frosh/runtime.js?__frosh=rt1\""));
-        assert!(!nav_preloads.contains("app_bg.wasm"));
+        assert!(!nav_preloads.contains("client_bg.wasm"));
 
         let mut rust_and_js = frosh_core::island::FroshPageState::default();
         rust_and_js
@@ -528,9 +519,11 @@ mod tests {
             });
         let full_preloads = prepared.render_preload_links(&rust_and_js, false).unwrap();
         assert!(
-            full_preloads.contains("rel=\"modulepreload\" href=\"/_frosh/app.js?__frosh=js1\"")
+            full_preloads.contains("rel=\"modulepreload\" href=\"/_frosh/client.js?__frosh=js1\"")
         );
-        assert!(full_preloads.contains("rel=\"preload\" href=\"/_frosh/app_bg.wasm?__frosh=ws1\""));
+        assert!(
+            full_preloads.contains("rel=\"preload\" href=\"/_frosh/client_bg.wasm?__frosh=ws1\"")
+        );
         assert!(full_preloads.contains("href=\"/_frosh/js/Chart.js?__frosh=ch1\""));
         assert!(!full_preloads.contains("Unused.js"));
     }
@@ -560,7 +553,7 @@ mod tests {
 
         fn produce() -> Report {
             let mut manifest = AssetManifest::default();
-            manifest.insert("/_frosh/app.js", "js1");
+            manifest.insert("/_frosh/client.js", "js1");
             let config = ClientBootConfig::from_manifest(&manifest).unwrap();
             let state = frosh_core::island::FroshPageState::default();
             let mut scripts = vec![
@@ -620,8 +613,8 @@ mod tests {
 
         fn produce() -> Report {
             let mut manifest = AssetManifest::default();
-            manifest.insert("/_frosh/app.js", "js1");
-            manifest.insert("/_frosh/app_bg.wasm", "ws1");
+            manifest.insert("/_frosh/client.js", "js1");
+            manifest.insert("/_frosh/client_bg.wasm", "ws1");
             let config = ClientBootConfig::from_manifest(&manifest).unwrap();
             let mut state = frosh_core::island::FroshPageState::default();
             state.islands.push(frosh_core::island::IslandInstance {
@@ -671,7 +664,7 @@ mod tests {
 
         fn produce() -> Report {
             let mut manifest = AssetManifest::default();
-            manifest.insert("/_frosh/app.js", "js1");
+            manifest.insert("/_frosh/client.js", "js1");
             let config = ClientBootConfig::from_manifest(&manifest).unwrap();
             let state = frosh_core::island::FroshPageState::default();
             Report {
@@ -709,7 +702,7 @@ mod tests {
 
         fn produce() -> Report {
             let mut manifest = AssetManifest::default();
-            manifest.insert("/_frosh/app.js", "js1");
+            manifest.insert("/_frosh/client.js", "js1");
             let config = ClientBootConfig::from_manifest(&manifest).unwrap();
             let boot = PreparedClientBoot::new(config);
             let mut state = frosh_core::island::FroshPageState::default();
@@ -757,7 +750,7 @@ mod tests {
 
         fn produce() -> Report {
             let mut manifest = AssetManifest::default();
-            manifest.insert("/_frosh/app.js", "js1");
+            manifest.insert("/_frosh/client.js", "js1");
             let config = ClientBootConfig::from_manifest(&manifest).unwrap();
             Report {
                 eager: config.render_boot_script(true, true, None).unwrap(),
@@ -777,6 +770,60 @@ mod tests {
                 {
                     return Err(format!("a swap may hydrate before the document: {script}"));
                 }
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:cli.client-name/test]
+    #[test]
+    fn only_the_client_itself_is_started() -> Result<(), String> {
+        const FILES: [&str; 8] = [
+            "/_frosh/a_bg.wasm",
+            "/_frosh/client.js",
+            "/_frosh/client_bg.wasm",
+            "/_frosh/islands/client.js",
+            "/_frosh/islands/client_bg.wasm",
+            "/_frosh/runtime.js",
+            "/_frosh/z.js",
+            "/_frosh/z_bg.wasm",
+        ];
+
+        struct Report {
+            built: ClientBootConfig,
+            embedded: ClientBootConfig,
+        }
+
+        fn produce() -> Report {
+            let mut assets = AssetManifest::default();
+            let mut entries = frosh_core::serde_json::Map::new();
+            for url in FILES {
+                assets.insert(url, "h1");
+                let entry = frosh_core::serde_json::json!({ "hashed_path": url, "hash": "h1" });
+                entries.insert(url.to_owned(), entry);
+            }
+            let file = std::env::temp_dir().join(format!("frosh-client-{}", std::process::id()));
+            let manifest = frosh_core::serde_json::json!({ "entries": entries });
+            std::fs::write(&file, manifest.to_string()).unwrap();
+            let built = ClientBootConfig::from_build_manifest(&file).unwrap();
+            let _ = std::fs::remove_file(&file);
+            Report {
+                built,
+                embedded: ClientBootConfig::from_manifest(&assets).unwrap(),
+            }
+        }
+
+        fn assert_report(Report { built, embedded }: Report) -> Result<(), String> {
+            let expected = |suffix: &str| ClientBootConfig {
+                runtime_js: format!("/_frosh/runtime.js{suffix}"),
+                wasm_js: Some(format!("/_frosh/client.js{suffix}")),
+                wasm_bg: Some(format!("/_frosh/client_bg.wasm{suffix}")),
+                js_islands: Default::default(),
+            };
+            if built != expected("") || embedded != expected("?__frosh=h1") {
+                return Err(format!("the browser loads {built:?} or {embedded:?}"));
             }
             Ok(())
         }

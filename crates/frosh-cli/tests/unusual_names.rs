@@ -21,7 +21,10 @@ impl CommandRunner for NoCompiler {
             .nth(1)
         {
             fs::create_dir_all(out_dir)?;
-            fs::write(Path::new(out_dir).join("app_bg.wasm"), b"\0asm\x01\0\0\0")?;
+            fs::write(
+                Path::new(out_dir).join("client_bg.wasm"),
+                b"\0asm\x01\0\0\0",
+            )?;
         }
         Ok(())
     }

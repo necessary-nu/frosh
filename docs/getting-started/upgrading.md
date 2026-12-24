@@ -20,6 +20,7 @@ frosh build
 - **A link in `static/` is refused.** Replace a symbolic link that leads out of `static/` with a copy of the file.
 - **`--out-dir` is refused.** `frosh build` replaces `assets/` in the output directory, so it does not take one that overlaps the project's own files, or whose `assets/` it did not write. The directories `dist/pkg` and `dist/js` are gone: a server needs `dist/assets/` and `dist/frosh-assets.json`.
 - **`wasm-bindgen` warns about `strip = true`** in a release build. Remove that line from `[profile.wasm-release]`. In a workspace, the profile belongs in the `Cargo.toml` of the workspace root.
+- **The app warns that another version of the CLI built the client,** and its islands do not start. Install the CLI from the commit that you set as `rev`. The WASM module and its script used to have the name of the app, and are now `/_frosh/client_bg.wasm` and `/_frosh/client.js`, with a hash in the name of the file. Change that wherever you name them yourself, as in the rules of a proxy.
 - **A name is missing.** `OtelConfig::otlp_endpoint` never sent anything: export spans from a [span sink](../advanced/websockets-and-observability.md#programmatic-configuration--span-sink). Show a slot with `SlotView` instead of `Slot::html()`. In tests of signals, `with_live_signals(...)` replaces `clear_signal_hub()`. `frosh_build::write_routes_module` takes only the project directory.
 
 ## The App Does Not Start

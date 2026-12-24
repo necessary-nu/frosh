@@ -116,14 +116,14 @@ fn bundle_components(out_dir: &Path) {
 /// Copies `build` to `dist_dir`, with the scripts that a release would serve.
 fn copy_with_minified_scripts(build: &BuildOutput, dist_dir: &Path) {
     let runtime = build.pkg_dir.with_file_name("runtime.js");
-    let glue = build.pkg_dir.join("kitchen_sink.js");
+    let glue = build.pkg_dir.join("client.js");
     minify_client_js(&runtime, &glue, JsBundler::Deno, &SystemRunner)
         .expect("this test needs Deno to minify the scripts");
     for (url, entry) in &build.manifest.entries {
         let served = Path::new("assets").join(&entry.hashed_path[1..]);
         let file = match url.as_str() {
             "/_frosh/runtime.js" => &runtime,
-            "/_frosh/kitchen_sink.js" => &glue,
+            "/_frosh/client.js" => &glue,
             url if url.starts_with("/_frosh/snippets/") => continue,
             _ => &build.manifest_path.with_file_name(&served),
         };
@@ -173,14 +173,9 @@ async fn live_frosh_build_and_headless_chrome_e2e() {
         build_out
             .manifest
             .entries
-            .contains_key("/_frosh/kitchen_sink_bg.wasm")
+            .contains_key("/_frosh/client_bg.wasm")
     );
-    assert!(
-        build_out
-            .manifest
-            .entries
-            .contains_key("/_frosh/kitchen_sink.js")
-    );
+    assert!(build_out.manifest.entries.contains_key("/_frosh/client.js"));
     assert!(
         build_out
             .manifest

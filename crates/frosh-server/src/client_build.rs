@@ -7,6 +7,7 @@ use frosh_core::serde_json::{self, Value};
 use tracing::subscriber::NoSubscriber;
 
 use crate::assets::content_hash;
+use crate::boot::{RUNTIME_URL, glue_url};
 
 /// Nothing else notices that a server came from plain `cargo build`: Cargo
 /// reuses the build script result of an earlier `cargo check` or `cargo test`,
@@ -35,6 +36,14 @@ fn client_build_problem(manifest: &Path) -> Option<String> {
         }
         Err(err) => return Some(format!("{shown}: {err}, so islands will not start")),
     };
+    let contents: Value = serde_json::from_slice(&contents).ok()?;
+    if is_of_other_version(&contents) {
+        return Some(format!(
+            "another version of the frosh CLI built the client in {shown}, so islands will not \
+             start. Install the CLI from the commit that Cargo.toml names for frosh, and build \
+             the app again"
+        ));
+    }
     let (source, change) = changed_source(manifest, &contents)?;
     Some(format!(
         "the islands in {shown} are out of date: {} was {change} after they were built. Build \
@@ -43,9 +52,15 @@ fn client_build_problem(manifest: &Path) -> Option<String> {
     ))
 }
 
+/// Older ones gave the client the name of the app.
+// [spec:frosh:req:cli.client-name]
+fn is_of_other_version(contents: &Value) -> bool {
+    let has = |url: &str| contents["entries"].get(url).is_some();
+    has(RUNTIME_URL) && !has(&glue_url())
+}
+
 /// Compares contents, since dates tell little: a checkout renews them all.
-fn changed_source(manifest: &Path, contents: &[u8]) -> Option<(PathBuf, &'static str)> {
-    let contents: Value = serde_json::from_slice(contents).ok()?;
+fn changed_source(manifest: &Path, contents: &Value) -> Option<(PathBuf, &'static str)> {
     let dir = manifest.parent()?;
     let mut known = HashSet::new();
     for (path, built_from) in contents.get("sources")?.as_object()? {
@@ -254,6 +269,43 @@ mod tests {
                 if !is_right || log.contains("dist/..") {
                     return Err(format!("{contents:?} in {file} gave {log:?}"));
                 }
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:cli.client-name/test]
+    #[test]
+    fn clients_of_an_older_cli_are_reported() -> Result<(), String> {
+        struct Report {
+            older: String,
+            current: String,
+        }
+
+        fn produce() -> Report {
+            let name = format!("frosh_client_name_{}.json", std::process::id());
+            let manifest = std::env::temp_dir().join(name);
+            let log = |glue: &str| {
+                let entries = json!({ "/_frosh/runtime.js": {}, glue: {} });
+                fs::write(&manifest, json!({ "entries": entries }).to_string()).unwrap();
+                log_of_loading(&manifest)
+            };
+            let report = Report {
+                older: log("/_frosh/shop.js"),
+                current: log("/_frosh/client.js"),
+            };
+            let _ = fs::remove_file(&manifest);
+            report
+        }
+
+        fn assert_report(Report { older, current }: Report) -> Result<(), String> {
+            if !older.contains("another version of the frosh CLI") {
+                return Err(format!("nothing says why no island starts: {older:?}"));
+            }
+            if !current.is_empty() {
+                return Err(format!("a warning about a good client: {current:?}"));
             }
             Ok(())
         }

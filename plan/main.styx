@@ -6742,12 +6742,22 @@ children (
                 id cli.app-named-runtime
                 title "Build a working client for an app called runtime"
                 kind @fix
+                implements {
+                    main ([spec:frosh:req:cli.client-name])
+                }
                 log (
                     {
                         at 2026-12-24T14:45:49.36166Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "The glue of the app and the client runtime are both /_frosh/runtime.js in the manifest, and the glue replaces the runtime. To reproduce: frosh init runtime, frosh build, then look at dist/frosh-assets.json. ClientBootConfig also takes any script directly below /_frosh/ for the glue, so a name of its own for the glue would settle both."
+                    }
+
+                    {
+                        at 2026-12-24T14:47:25.64693Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan worktree)"
                     }
                 )
             }

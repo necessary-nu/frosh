@@ -813,8 +813,8 @@ mod tests {
     async fn client_boot_injects_module_script_when_needed() {
         let mut manifest = crate::AssetManifest::default();
         manifest.insert("/_frosh/runtime.js", "rt123");
-        manifest.insert("/_frosh/app.js", "js456");
-        manifest.insert("/_frosh/app_bg.wasm", "ws789");
+        manifest.insert("/_frosh/client.js", "js456");
+        manifest.insert("/_frosh/client_bg.wasm", "ws789");
 
         let client = App::<()>::new()
             .asset_manifest(manifest)
@@ -842,11 +842,11 @@ mod tests {
         let nav_html = nav.0.into_body().into_string().await.unwrap();
         assert!(nav_html.contains("<script type=\"module\" nonce=\""));
         assert!(nav_html.contains("/_frosh/runtime.js?__frosh=rt123"));
-        assert!(nav_html.contains("/_frosh/app.js?__frosh=js456"));
-        assert!(nav_html.contains("/_frosh/app_bg.wasm?__frosh=ws789"));
+        assert!(nav_html.contains("/_frosh/client.js?__frosh=js456"));
+        assert!(nav_html.contains("/_frosh/client_bg.wasm?__frosh=ws789"));
         assert!(nav_html.contains("window.__froshHydrateRoot="));
         assert!(nav_html.contains("installClientNav(window)"));
-        assert!(nav_html.contains("import(\"/_frosh/app.js?__frosh=js456\")"));
+        assert!(nav_html.contains("import(\"/_frosh/client.js?__frosh=js456\")"));
         assert!(!nav_html.contains("import init,"));
     }
 
@@ -960,8 +960,8 @@ mod tests {
     async fn js_island_boot_omits_wasm_and_scopes_partials() {
         let mut manifest = crate::AssetManifest::default();
         manifest.insert("/_frosh/runtime.js", "rt1");
-        manifest.insert("/_frosh/app.js", "wasm1");
-        manifest.insert("/_frosh/app_bg.wasm", "bg1");
+        manifest.insert("/_frosh/client.js", "wasm1");
+        manifest.insert("/_frosh/client_bg.wasm", "bg1");
         manifest.insert("/_frosh/js/KeyboardPicker.js", "kp1");
         manifest.insert("/_frosh/js/UnusedChart.js", "uc1");
 
@@ -1001,7 +1001,7 @@ mod tests {
         assert!(only_html.contains("hydrateJsIslands"));
         assert!(only_html.contains("/_frosh/js/KeyboardPicker.js?__frosh=kp1"));
         assert!(!only_html.contains("UnusedChart"));
-        assert!(!only_html.contains("app_bg.wasm"));
+        assert!(!only_html.contains("client_bg.wasm"));
         assert!(!only_html.contains("frosh_hydrate_document"));
         assert!(only_html.contains("<script type=\"module\" nonce=\""));
 

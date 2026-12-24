@@ -1087,10 +1087,10 @@ children (
                 kind @fix
                 log (
                     {
-                        at 2026-12-24T00:45:50.364671Z
+                        at 2026-12-24T00:50:07.516881Z
                         author "brendan@necessary.nu"
                         kind @note
-                        text "High. When a component inside Dioxus's ErrorBoundary fails on the server, the fallback is never rendered, so the page goes out with a gap and status 200. ssr.failed-components leaves such errors to the boundary, so nothing reports them either. See render_vdom in crates/frosh-core/src/island.rs. Seen by the agent that did app.panicking-handlers; reproduce first."
+                        text "Reproduced: when a component inside ErrorBoundary fails on the server, the page goes out with a gap and status 200, and nothing reports the error. The boundary is marked for another render, but render_vdom in crates/frosh-core/src/island.rs renders once (rebuild_in_place). A second pass, vdom.render_immediate(&mut NoOpMutations), shows the fallback. Log the error too. See dioxus.ssr-error-boundary for the same defect in dioxus-ssr itself."
                     }
                 )
             }
@@ -1101,24 +1101,10 @@ children (
                 kind @fix
                 log (
                     {
-                        at 2026-12-24T00:45:50.675228Z
+                        at 2026-12-24T00:50:07.869129Z
                         author "brendan@necessary.nu"
                         kind @note
-                        text "Medium. render_streamed_partial_response (crates/frosh-server/src/streaming.rs) applies the string layouts inside the response body, after the status is sent, so a layout that panics there cuts the response off. The client only swaps a complete response, so nothing needs the early status: render first, then answer."
-                    }
-                )
-            }
-
-            {
-                id ssr.dioxus-panic-cleanup
-                title "Make the Dioxus fork clean up after a panic"
-                kind @fix
-                log (
-                    {
-                        at 2026-12-24T00:46:02.028616Z
-                        author "brendan@necessary.nu"
-                        kind @note
-                        text "Medium. In necessary-nu/dioxus, with_owner (vdom/src/generational_box.rs:14) and ReactiveContext::run_in (reactive_context.rs:205) do not restore their state when something unwinds through them. A closure or signal prop outside a component leaves a stale owner behind, later signals leak, and the process can abort when the thread ends. frosh works around it (drop_stale_owner in crates/frosh-server/src/panics.rs, render_vdom in frosh-core). Fix it in the fork, bump the rev in frosh and markdawn together, then remove the workaround."
+                        text "render_streamed_partial_response (crates/frosh-server/src/streaming.rs) applies the string layouts inside the response body, after the status is sent, so a layout that panics there cuts the response off. The client only swaps a complete response, so nothing needs the early status: render first, then answer."
                     }
                 )
             }
@@ -2608,10 +2594,10 @@ children (
                 kind @test
                 log (
                     {
-                        at 2026-12-24T00:45:52.339759Z
+                        at 2026-12-24T00:50:09.733906Z
                         author "brendan@necessary.nu"
                         kind @note
-                        text "Low. partials.kept-island-props was proven in Chrome with Preact, in an app that is not in the repo. The React shim was only tested against stand-in modules. Test both adapters with the real packages, or say why the checks cannot have them."
+                        text "partials.kept-island-props was proven in Chrome with Preact, in an app that is not in the repo. The React shim was only tested against stand-in modules. Test both adapters with the real packages."
                     }
                 )
             }
@@ -3411,10 +3397,10 @@ children (
                 kind @fix
                 log (
                     {
-                        at 2026-12-24T00:45:51.417411Z
+                        at 2026-12-24T00:50:08.841852Z
                         author "brendan@necessary.nu"
                         kind @note
-                        text "Low. With client navigation a form whose answer is a 307 or 308 to another site is not followed: the page stays and the console says to set f-client-nav=false. A browser would send the form on. The server could name the target and the method, and the runtime submit a real form there; the visitor's data then goes to the other site, as it would without frosh."
+                        text "With client navigation a form whose answer is a 307 or 308 to another site is not followed: the page stays and the console says to set f-client-nav=false. A browser sends the form on. The server could name the target and the method, and the runtime submit a real form there."
                     }
                 )
             }
@@ -3425,10 +3411,10 @@ children (
                 kind @fix
                 log (
                     {
-                        at 2026-12-24T00:45:52.928037Z
+                        at 2026-12-24T00:50:10.287997Z
                         author "brendan@necessary.nu"
                         kind @note
-                        text "Low. If only a streamed boundary turns on client navigation, the head elements of the first page stay after a navigation, because the marks around them are not written. js/page_head.js, crates/frosh-server/src/boot.rs. Reported by an agent; reproduce first."
+                        text "If only a streamed boundary turns on client navigation, the head elements of the first page stay after a navigation, because the marks around them are not written. js/page_head.js, crates/frosh-server/src/boot.rs. Reported by an agent; reproduce first."
                     }
                 )
             }
@@ -3439,10 +3425,24 @@ children (
                 kind @fix
                 log (
                     {
-                        at 2026-12-24T00:45:53.23324Z
+                        at 2026-12-24T00:50:10.580032Z
                         author "brendan@necessary.nu"
                         kind @note
-                        text "Low. A script file in a page's Head that is still loading when the visitor navigates on runs anyway, on the next page. Under 'strict-dynamic', files allowed only by an integrity hash are also left out after a navigation. js/page_head.js. Reported by an agent."
+                        text "A script file in a page's Head that is still loading when the visitor navigates on runs anyway, on the next page (js/page_head.js). Reported by an agent; reproduce first."
+                    }
+                )
+            }
+
+            {
+                id partials.integrity-scripts
+                title "Run integrity-checked head scripts after navigation"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T00:50:10.846677Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Under 'strict-dynamic', a script file in a page's Head that the policy allows by its integrity hash runs on a full load but is left out after a client navigation (isRefused in js/page_head.js). Reported by an agent; reproduce first."
                     }
                 )
             }
@@ -3930,10 +3930,10 @@ children (
                 kind @fix
                 log (
                     {
-                        at 2026-12-24T00:45:53.51415Z
+                        at 2026-12-24T00:50:11.121624Z
                         author "brendan@necessary.nu"
                         kind @note
-                        text "Low. A static file must have one path, but the check for upper and lower case runs only on macOS and Windows (crates/frosh-server/src/disk_files.rs), so on a case-insensitive mount under Linux /PRIVATE/key.txt still gets past a middleware that guards /private/. Not tested on Windows."
+                        text "A static file must have one path, but the check for upper and lower case runs only on macOS and Windows (crates/frosh-server/src/disk_files.rs), so on a case-insensitive mount under Linux /PRIVATE/key.txt still gets past a middleware that guards /private/. The Windows side is untested."
                     }
                 )
             }
@@ -4436,10 +4436,10 @@ children (
                 kind @fix
                 log (
                     {
-                        at 2026-12-24T00:45:50.918167Z
+                        at 2026-12-24T00:50:08.130092Z
                         author "brendan@necessary.nu"
                         kind @note
-                        text "Medium. The server renames data-frosh-* attributes and comments in raw HTML, but HTML that an island puts into the page in the browser is not checked, so markup copied from frosh can pose as an island or a region at the next navigation. Documented in docs/advanced/security.md as the app's job. Decide whether the client can tell its own markup apart cheaply; if not, close this with the reason."
+                        text "The server renames data-frosh-* attributes and comments in raw HTML, but HTML that an island puts into the page in the browser is not checked, so markup copied from frosh can pose as an island or a region at the next navigation. docs/advanced/security.md leaves it to the app today."
                     }
                 )
             }
@@ -4450,10 +4450,10 @@ children (
                 kind @fix
                 log (
                     {
-                        at 2026-12-24T00:45:51.1716Z
+                        at 2026-12-24T00:50:08.400969Z
                         author "brendan@necessary.nu"
                         kind @note
-                        text "Low. Strings given to app_wrapper, layout and render_html count as the app's own markup, so user HTML in them can pose as frosh's. Documented, with rsx_app_wrapper and rsx_layout as the safe way. Only the inserted page content could be told apart from the string around it."
+                        text "Strings given to app_wrapper, layout and render_html count as the app's own markup, so user HTML in them can pose as frosh's. rsx_app_wrapper and rsx_layout are safe, and the docs point to them."
                     }
                 )
             }
@@ -5414,10 +5414,10 @@ children (
                 kind @fix
                 log (
                     {
-                        at 2026-12-24T00:45:51.68798Z
+                        at 2026-12-24T00:50:09.154942Z
                         author "brendan@necessary.nu"
                         kind @note
-                        text "Low. frosh dev watches what a JS island imports by a relative path, but not scripts reached through an import map or a linked package in node_modules, so an edit there does not rebuild. Documented in docs/getting-started/running-locally.md. A bundler's own metafile would list every input."
+                        text "frosh dev watches what a JS island imports by a relative path, but not scripts reached through an import map or a linked package in node_modules, so an edit there does not rebuild. A bundler's own metafile would list every input. docs/getting-started/running-locally.md describes today's behaviour."
                     }
                 )
             }
@@ -5428,10 +5428,10 @@ children (
                 kind @fix
                 log (
                     {
-                        at 2026-12-24T00:45:51.984844Z
+                        at 2026-12-24T00:50:09.448276Z
                         author "brendan@necessary.nu"
                         kind @note
-                        text "Low. The rule cli.dev-shutdown covers Unix only. On Windows the server keeps running and holds its port when frosh dev is ended. A job object that kills its processes on close would do it. Nobody has run frosh on Windows."
+                        text "The rule cli.dev-shutdown covers Unix only. On Windows the server keeps running and holds its port when frosh dev is ended. A job object that kills its processes on close would do it. frosh has not been run on Windows."
                     }
                 )
             }
@@ -5442,10 +5442,10 @@ children (
                 kind @fix
                 log (
                     {
-                        at 2026-12-24T00:45:53.768569Z
+                        at 2026-12-24T00:50:11.373571Z
                         author "brendan@necessary.nu"
                         kind @note
-                        text "Low. The stale-assets warning compares the files of the app's own crate, so an edit to a shared crate of the workspace that islands use is missed, and possibly modules used through _islands folders beside routes (from reading only). docs/getting-started/running-locally.md says so for other crates."
+                        text "The stale-assets warning compares the files of the app's own crate, so an edit to a shared crate of the workspace that islands use is missed, and possibly modules used through _islands folders beside routes (from reading only)."
                     }
                 )
             }
@@ -5456,10 +5456,24 @@ children (
                 kind @fix
                 log (
                     {
-                        at 2026-12-24T00:45:54.018528Z
+                        at 2026-12-24T00:50:11.687798Z
                         author "brendan@necessary.nu"
                         kind @note
-                        text "Low. frosh dev handles one change at a time, so an edit under static/ waits for a running Cargo build, though it needs none."
+                        text "frosh dev handles one change at a time, so an edit under static/ waits for a running Cargo build, though it needs none."
+                    }
+                )
+            }
+
+            {
+                id cli.member-profile-warning
+                title "Stop Cargo's profile warning in workspace members"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T00:50:12.002426Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "frosh init writes [profile.*] tables into the app's Cargo.toml. In a workspace Cargo ignores a member's profiles and warns about it in every build. Write them only for a standalone app, and tell the user what to add to the workspace root."
                     }
                 )
             }
@@ -5570,10 +5584,10 @@ children (
                 kind @test
                 log (
                     {
-                        at 2026-12-24T00:45:52.645996Z
+                        at 2026-12-24T00:50:10.010336Z
                         author "brendan@necessary.nu"
                         kind @note
-                        text "Low. The media check at the end of browser_e2e.mjs failed once with 'the seek never ended' after 10 s, at a load of 30 to 55, and has passed in every full run since. Load is the suspected cause, not a proven one. Run it repeatedly under load, and fix the byte range code or the test."
+                        text "The media check at the end of browser_e2e.mjs failed once with 'the seek never ended' after 10 s, at a load of 30 to 55, and has passed in every full run since. Load is suspected, not proven. Run it repeatedly under load, and fix the byte range code or the test."
                     }
                 )
             }
@@ -5692,6 +5706,119 @@ children (
                         author "brendan@necessary.nu"
                         kind @status
                         text "Doing → Done (nplan complete)"
+                    }
+                )
+            }
+        )
+    }
+
+    {
+        id dioxus
+        title "Fix the Dioxus fork (necessary-nu/dioxus, branch optimisations)"
+        kind @fix
+        children (
+            {
+                id dioxus.owner-unwind-safety
+                title "Restore the owner and render flag after a panic"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T00:50:12.529848Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "with_owner (packages/vdom/src/generational_box.rs:16) sets a thread-local owner, runs the closure and puts the old one back, with no guard. After a panic the owner stays: later signals on that thread go to it and leak, and the process can abort when the thread ends ('cannot access a Thread Local Storage value during or after destruction', seen with frosh). while_rendering and while_not_rendering (runtime.rs:169, 177) have the same shape. with_scope_on_stack next to them already uses a drop guard and has a test for it."
+                    }
+                )
+            }
+
+            {
+                id dioxus.reactive-context-unwind-safety
+                title "Restore the reactive context after a panic"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T00:50:12.863483Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "ReactiveContext::run_in (packages/vdom/src/reactive_context.rs) pushes itself onto CURRENT and pops it after the closure, with no guard, so a panic leaves it there and later reads on that thread subscribe the wrong context."
+                    }
+                )
+            }
+
+            {
+                id dioxus.nested-root-events
+                title "Keep events of a nested root out of the outer one"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T00:50:13.215501Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Each Dioxus root numbers its elements from zero, and walk_element_for_id (packages/web/src/dom.rs) takes the first data-dioxus-id above the event's target without checking whose it is. With one root inside another, as islands in a slot are, a click in the inner one runs whichever handler of the outer one has that number. frosh wraps addEventListener on every island to get around it (retarget_slot_events in crates/frosh-client/src/slot_reviver.rs)."
+                    }
+                )
+            }
+
+            {
+                id dioxus.hydration-mismatch-error
+                title "Report a failed hydration instead of panicking"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T00:50:13.516586Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "packages/web/src/lib.rs calls websys_dom.rehydrate(..).unwrap(). WASM cannot catch a panic, so markup that does not match leaves the task and its state broken, and one island takes down the queue that all roots share. frosh restarts the queue and forgets the mount handle (report_panics, resume_after_panic in crates/frosh-client/src/registry.rs). Return the error through the mount handle, or render the root anew."
+                    }
+                )
+            }
+
+            {
+                id dioxus.ssr-error-boundary
+                title "Render an ErrorBoundary's fallback in dioxus-ssr"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T00:50:13.840509Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Reproduced: after rebuild_in_place an ErrorBoundary whose child failed renders as nothing, and only another render pass shows its fallback. dioxus_ssr::render_element and the other helpers in packages/ssr/src/renderer.rs (83, 263, 289, 306) render once, so they send the gap."
+                    }
+                )
+            }
+
+            {
+                id dioxus.closure-outside-component
+                title "Explain a closure that stands outside a component"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T00:50:14.194021Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "rsx! with an event handler or a closure prop panics when it is evaluated outside a component, as in a request handler. The message (packages/vdom/src/runtime.rs:117) only explains web-sys closures and never says to move the markup into a component. frosh recognises the text and logs a hint of its own (crates/frosh-server/src/panics.rs)."
+                    }
+                )
+            }
+
+            {
+                id dioxus.frosh-upgrade
+                title "Build frosh on the fixed fork, drop the workarounds"
+                kind @build
+                deps (
+                    dioxus.owner-unwind-safety
+                    dioxus.reactive-context-unwind-safety
+                    dioxus.nested-root-events
+                    dioxus.hydration-mismatch-error
+                    dioxus.ssr-error-boundary
+                    dioxus.closure-outside-component
+                )
+                log (
+                    {
+                        at 2026-12-24T00:50:14.503731Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Bump the fork's rev in frosh and markdawn together (every crate must use one rev), then remove what the fixes make needless: drop_stale_owner and the message match in panics.rs, the owners in render_vdom, retarget_slot_events, and the queue restart in registry.rs. The regression tests for each stay."
                     }
                 )
             }

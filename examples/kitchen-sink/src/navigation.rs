@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use frosh::poem::http::StatusCode;
+use frosh::poem::http::{Method, StatusCode};
 use frosh::poem::web::Form;
 use frosh::poem::{FromRequest, IntoResponse, RequestBody, Response};
 use frosh::prelude::*;
@@ -41,6 +41,19 @@ fn other_site(ctx: &Context<AppState>, path: &str) -> String {
     format!("http://{}{path}", host.replace("127.0.0.1", "localhost"))
 }
 
+/// Answers what the other site got. It takes forms from everywhere, so it comes
+/// before the app's own check of where a form is from.
+pub fn payment_site() -> MiddlewareGroup<AppState> {
+    MiddlewareGroup::new(middleware_fn(|mut ctx: Context<AppState>| async move {
+        if ctx.req().method() != Method::POST || ctx.url().path() != "/nav/paid" {
+            return ctx.next().await;
+        }
+        let content_type = ctx.req().content_type().unwrap_or_default().to_owned();
+        let body = ctx.req_mut().take_body().into_string().await?;
+        Ok(format!("paid by {content_type} {body:?}").into_response())
+    }))
+}
+
 /// Pages the browser test walks with and without the Navigation API.
 pub fn add_navigation_routes(app: App<AppState>) -> App<AppState> {
     app.get("/nav", |ctx| async move {
@@ -65,7 +78,13 @@ pub fn add_navigation_routes(app: App<AppState>) -> App<AppState> {
                     button { id: "pay", "Pay" }
                 }
                 form { method: "post", action: "/nav/pay/kept",
-                    button { id: "pay-kept", "Pay by POST" }
+                    input { name: "note", value: "a & b" }
+                    input { name: "receipt", r#type: "file" }
+                    button { id: "pay-kept", name: "by", value: "card", "Pay by POST" }
+                    button { id: "pay-kept-file", name: "by", value: "invoice",
+                        formenctype: "multipart/form-data",
+                        "Pay with a receipt"
+                    }
                 }
                 form { method: "post", action: "/nav/refuse/",
                     button { id: "refuse-moved", "Refuse at the old address" }
@@ -264,6 +283,7 @@ mod tests {
         struct Report {
             named: Vec<Option<String>>,
             paid: String,
+            paid_by_form: String,
         }
 
         async fn produce() -> Report {
@@ -280,19 +300,34 @@ mod tests {
                 named.push(target.map(|target| target.to_str().unwrap().to_owned()));
             }
             let paid = client.get("/nav/paid").send().await.0;
+            let form = client.post("/nav/paid").content_type("text/plain");
+            let paid_by_form = form.header("origin", "https://shop.example");
+            let paid_by_form = paid_by_form.body("a\r\nb").send().await.0;
             Report {
                 named,
                 paid: paid.into_body().into_string().await.unwrap(),
+                paid_by_form: paid_by_form.into_body().into_string().await.unwrap(),
             }
         }
 
-        fn assert_report(Report { named, paid }: Report) -> Result<(), String> {
+        fn assert_report(
+            Report {
+                named,
+                paid,
+                paid_by_form,
+            }: Report,
+        ) -> Result<(), String> {
             let site = "http://localhost:8080/nav/paid";
             let expected = [
                 Some(format!("{site}?by=form")),
-                None,
+                Some(site.to_owned()),
                 Some(format!("{site}?by=link")),
             ];
+            if paid_by_form != r#"paid by text/plain "a\r\nb""# {
+                return Err(format!(
+                    "the payment site hides what it got: {paid_by_form}"
+                ));
+            }
             if named != expected || paid != "paid, partial: false" {
                 return Err(format!("unexpected payment flow: {named:?}, {paid}"));
             }

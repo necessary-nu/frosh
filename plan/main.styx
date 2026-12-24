@@ -3425,12 +3425,27 @@ children (
                 id partials.cross-site-kept-method
                 title "Send a form on to another site after a 307 or 308"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T00:50:08.841852Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "With client navigation a form whose answer is a 307 or 308 to another site is not followed: the page stays and the console says to set f-client-nav=false. A browser sends the form on. The server could name the target and the method, and the runtime submit a real form there."
+                    }
+
+                    {
+                        at 2026-12-24T01:37:24.94454Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-24T01:44:31.513577Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

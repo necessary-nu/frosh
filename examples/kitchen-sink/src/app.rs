@@ -149,6 +149,7 @@ pub fn build_kitchen_sink_app(
         .with(csp(CspConfig::new(
             "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'nonce-{nonce}'; style-src 'self' 'unsafe-inline'",
         )))
+        .with(crate::navigation::payment_site())
         .with(csrf(CsrfConfig::default()))
         .with(trailing_slashes(TrailingSlash::Never));
 

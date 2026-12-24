@@ -59,7 +59,7 @@ function loadInFull(env, url) {
 
 // Where the server sends the visitor when that is another site. Only this
 // site's own response may say so, and only the browser may go there.
-// [spec:frosh:req:partials.cross-site-redirects]
+// [spec:frosh:req:partials.cross-site-redirects+1]
 function otherSite(resp, env) {
   const named = localUrl(resp.url, env) && resp.headers.get("Frosh-Location");
   if (!named) return null;
@@ -111,6 +111,23 @@ async function requestPage(env, request) {
   }
 }
 
+// The browser sends the same form again, as it does after a 307 or 308 of its
+// own. The entries go in as they are, without inputs: a hidden one holds no file,
+// and replaces the value of a field named `_charset_`.
+// [spec:frosh:req:partials.cross-site-redirects+1]
+function sendFormOn({ document: doc }, { body, formData }, action) {
+  const form = doc.createElement("form");
+  const enctype = body === formData ? "multipart/form-data" : "application/x-www-form-urlencoded";
+  Object.assign(form, { method: "post", action, enctype, acceptCharset: "utf-8", hidden: true });
+  form.addEventListener("formdata", (event) => {
+    event.stopPropagation(); // The page has seen this form once.
+    for (const [name, value] of formData) event.formData.append(name, value);
+  });
+  doc.body.append(form);
+  form.submit();
+  form.remove();
+}
+
 function saveAsFile(env, blob, disposition) {
   const link = env.document.createElement("a");
   link.href = URL.createObjectURL(blob);
@@ -124,6 +141,15 @@ function saveAsFile(env, blob, disposition) {
 async function openResponse(env, request, page) {
   const { resp } = page;
   if (resp.status === 204 || resp.status === 205) return null;
+  const takesFormAlong = page.answersForm && (resp.status === 307 || resp.status === 308);
+  if (takesFormAlong && page.elsewhere) {
+    // Without frosh the browser would not ask the `f-partial` URL.
+    if (request.partialUrl) {
+      throw new Error("an f-partial cannot send the form on to another site, but the form's action can");
+    }
+    sendFormOn(env, request, page.elsewhere);
+    return null;
+  }
   const repeatable = request.method !== "POST";
   // A 307 or 308 took the form along, so what it led to is still the answer.
   const isNextPage = resp.redirected && !page.answersForm;
@@ -133,7 +159,7 @@ async function openResponse(env, request, page) {
     return null;
   }
   if (resp.status >= 300 && resp.status < 400) {
-    throw new Error('it was sent on to another site, which takes f-client-nav="false" on the form');
+    throw new Error("it was redirected to where no form can be sent");
   }
   // The server has acted on this request: show its answer, never send it again.
   const type = resp.headers.get("content-type") || "text/plain";
@@ -282,6 +308,7 @@ function navigationRequest(env, source, targetUrl, formData = null) {
     const enctype = (attr("enctype") || "").toLowerCase();
     if (enctype === "text/plain") return null;
     request.method = "POST";
+    request.formData = formData;
     request.body = enctype === "multipart/form-data" ? formData : urlEncoded(formData);
   } else if (submitted && partialUrl) {
     const url = new URL(partialUrl);

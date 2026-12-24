@@ -108,14 +108,35 @@ async function walk(cdp, baseUrl, askedOtherSite) {
     );
     assert.deepEqual(askedOtherSite, [`Document GET ${path}`]);
   }
-  await start();
-  askedOtherSite.length = 0;
-  await click("#pay-kept");
-  const refused = (err) => err.includes("sent on to another site");
-  while (!cdp.errors.some(refused)) await new Promise((resolve) => setTimeout(resolve, 20));
-  cdp.errors.splice(0, cdp.errors.length, ...cdp.errors.filter((err) => !refused(err)));
-  await arrived("/nav", "start", "a form is not posted on to another site");
-  assert.deepEqual(askedOtherSite, []);
+
+  // A 307 takes the form along, with all that a browser without frosh sends.
+  for (const [id, parts] of [
+    ["#pay-kept", [`x-www-form-urlencoded "note=a+%26+b&receipt=slip.txt&by=card"`]],
+    ["#pay-kept-file", ["name=\\\"note", "=\\\"slip.txt", "line 1\\r\\nline 2\\n", "invoice"]],
+  ]) {
+    const received = [];
+    for (const clientNav of ["false", "true"]) {
+      await start();
+      askedOtherSite.length = 0;
+      await cdp.eval(`(() => {
+        const { form } = document.querySelector("${id}");
+        form.setAttribute("f-client-nav", "${clientNav}");
+        const files = new DataTransfer();
+        files.items.add(new File(["line 1\\r\\nline 2\\n"], "slip.txt", { type: "text/plain" }));
+        form.elements.receipt.files = files.files;
+      })()`);
+      await click(id);
+      await cdp.waitFor(
+        `location.href === ${JSON.stringify(`${otherSite}/nav/paid`)} && document.readyState === "complete"`,
+        `the other site after ${id}`,
+      );
+      assert.deepEqual(askedOtherSite, ["Document POST /nav/paid"]);
+      const text = await cdp.eval("document.body.textContent");
+      received.push(text.replace(/----WebKitFormBoundary\w+/g, "boundary"));
+    }
+    assert.equal(received[1], received[0]);
+    for (const part of parts) assert.ok(received[0].includes(part), `${part} in ${received[0]}`);
+  }
 
   // Scroll and focus go where the reader expects them.
   await start();

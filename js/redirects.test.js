@@ -7,7 +7,7 @@ import { element, openPage, partialResponse } from "./fake_browser.mjs";
 const REGION = partialResponse("<!--frosh-partial:main:replace--><p>moved</p><!--/frosh-partial-->");
 const clientNav = { "f-client-nav": "true" };
 
-// [spec:frosh:req:partials.cross-site-redirects/test]
+// [spec:frosh:req:partials.cross-site-redirects+1/test]
 async function otherSiteIsTheBrowsers(navigationApi, t) {
   let answer;
   const browser = openPage(navigationApi, () => answer);
@@ -41,13 +41,73 @@ async function otherSiteIsTheBrowsers(navigationApi, t) {
 
   const script = new Response(null, { status: 303, headers: { "Frosh-Location": "javascript:alert(1)" } });
   assert.deepEqual(await loadedAfter(submit, script), []);
-  assert.deepEqual(await loadedAfter(submit, new Response(null, { status: 307 })), []);
-  assert.equal(reported.mock.callCount(), 2, "a form that cannot be followed is reported");
+  assert.equal(reported.mock.callCount(), 1, "a redirect that cannot be followed is reported");
 
   const foreign = sentTo("https://evil.example/named");
   Object.defineProperty(foreign, "url", { value: "https://cdn.example/x" });
   Object.defineProperty(foreign, "redirected", { value: true });
   assert.deepEqual(await loadedAfter(submit, foreign), ["https://cdn.example/x"]);
+}
+
+// A form that a script makes and submits, as far as the runtime uses it.
+class ScriptedForm {
+  constructor(sent) {
+    this.sent = sent;
+  }
+  addEventListener = (_type, fill) => (this.fill = fill);
+  remove = () => (this.isInPage = false);
+  submit() {
+    const formData = new FormData();
+    this.fill({ formData, stopPropagation() {} });
+    const { method, action, enctype, isInPage } = this;
+    this.sent.push({ method, action, enctype, isInPage, fields: [...formData] });
+  }
+}
+
+// [spec:frosh:req:partials.cross-site-redirects+1/test]
+async function keptPostGoesOnToTheOtherSite(navigationApi, t) {
+  let answer;
+  const browser = openPage(navigationApi, () => answer);
+  installClientNav(browser.env);
+  const reported = t.mock.method(console, "error", () => {});
+  const sent = [];
+  const { document: doc } = browser.env;
+  doc.createElement = () => new ScriptedForm(sent);
+  doc.body.append = (form) => (form.isInPage = true);
+  const sentAfter = async (attrs, status, { from, ...headers } = {}) => {
+    const named = { "Frosh-Location": "https://pay.example/x", "Frosh-Method": "POST" };
+    answer = new Response(null, { status, headers: { ...named, ...headers } });
+    if (from) Object.defineProperty(answer, "url", { value: from });
+    const data = new FormData();
+    data.append("note", "a\nb");
+    data.append("file", new File(["x"], "x.txt"));
+    const form = element("FORM", { ...clientNav, action: "/pay", method: "POST", ...attrs });
+    await browser.submit(form, { data });
+    assert.equal(browser.address(), "/cart", "the page stays until the other site answers");
+    return sent.splice(0);
+  };
+
+  for (const [enctype, status] of [[undefined, 307], ["multipart/form-data", 308]]) {
+    const [form, ...more] = await sentAfter({ enctype }, status);
+    assert.deepEqual(more, []);
+    const { fields, ...rest } = form;
+    const expected = { method: "post", action: "https://pay.example/x", isInPage: true };
+    assert.deepEqual(rest, { ...expected, enctype: enctype ?? "application/x-www-form-urlencoded" });
+    assert.deepEqual(fields[0], ["note", "a\nb"]);
+    assert.deepEqual([fields[1][0], fields[1][1].name, await fields[1][1].text()], ["file", "x.txt", "x"]);
+  }
+  assert.deepEqual([browser.pageLoads, reported.mock.callCount()], [[], 0]);
+
+  assert.deepEqual(await sentAfter({}, 303), [], "a 303 asks for a page");
+  assert.deepEqual(browser.pageLoads.splice(0), ["https://pay.example/x"]);
+  const refused = [
+    [{}, 307, { "Frosh-Location": "javascript:alert(1)" }],
+    [{}, 307, { from: "https://cdn.example/x" }],
+    [{ "f-partial": "/partials/pay" }, 307],
+  ];
+  for (const args of refused) assert.deepEqual(await sentAfter(...args), [], JSON.stringify(args));
+  assert.equal(reported.mock.callCount(), 3);
+  assert.deepEqual(browser.pageLoads, []);
 }
 
 // [spec:frosh:req:partials.redirected-post-method/test]
@@ -84,6 +144,7 @@ async function keptPostEndsOnItsAnswer(navigationApi) {
 
 const eitherWay = {
   "a redirect to another site is the browser's to follow": otherSiteIsTheBrowsers,
+  "a redirect that keeps the method takes the form along": keptPostGoesOnToTheOtherSite,
   "a redirect that keeps the method ends on the form's answer": keptPostEndsOnItsAnswer,
 };
 for (const [name, run] of Object.entries(eitherWay)) {

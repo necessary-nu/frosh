@@ -40,7 +40,7 @@ impl AskedFor {
         }
     }
 
-    // [spec:frosh:req:partials.cross-site-redirects]
+    // [spec:frosh:req:partials.cross-site-redirects+1]
     // [spec:frosh:req:partials.redirected-post-method]
     pub(crate) fn answer_with(&self, mut response: Response) -> Response {
         let status = response.status();
@@ -48,9 +48,8 @@ impl AskedFor {
         // A handler may pass on the headers of a server that is not trusted.
         headers.remove(LOCATION_FOR_RUNTIME);
         headers.remove(METHOD_FOR_RUNTIME);
-        let sends_form = !matches!(self.method, Method::GET | Method::HEAD);
         if self.partial
-            && sends_form
+            && !matches!(self.method, Method::GET | Method::HEAD)
             && let Ok(method) = HeaderValue::from_str(self.method.as_str())
         {
             headers.insert(METHOD_FOR_RUNTIME, method);
@@ -61,13 +60,7 @@ impl AskedFor {
         headers.append(header::VARY, HeaderValue::from_static("Frosh-Partial"));
         if self.partial {
             headers.remove(header::LOCATION);
-            let keeps_method = matches!(
-                status,
-                StatusCode::TEMPORARY_REDIRECT | StatusCode::PERMANENT_REDIRECT
-            );
-            if !(sends_form && keeps_method) {
-                headers.insert(LOCATION_FOR_RUNTIME, target);
-            }
+            headers.insert(LOCATION_FOR_RUNTIME, target);
         }
         response
     }
@@ -145,7 +138,7 @@ mod tests {
         }
         let response = request.send().await.0;
         let mut line = response.status().as_u16().to_string();
-        for name in ["location", "frosh-location", "vary"] {
+        for name in ["location", "frosh-location", "frosh-method", "vary"] {
             for value in response.headers().get_all(name) {
                 line.push_str(&format!(" {name}={}", value.to_str().unwrap()));
             }
@@ -153,7 +146,7 @@ mod tests {
         line
     }
 
-    // [spec:frosh:req:partials.cross-site-redirects/test]
+    // [spec:frosh:req:partials.cross-site-redirects+1/test]
     #[tokio::test]
     async fn runtime_learns_where_a_redirect_leads() -> Result<(), String> {
         struct Report {
@@ -192,8 +185,10 @@ mod tests {
         }
 
         fn assert_report(Report { answers }: Report) -> Result<(), String> {
-            let named = |target| format!("303 frosh-location={target} vary=Frosh-Partial");
-            let ordinary = |location| format!("303 location={location}");
+            let named = |target| {
+                format!("303 frosh-location={target} frosh-method=POST vary=Frosh-Partial")
+            };
+            let ordinary = |location| format!("303 location={location} frosh-method=POST");
             for (location, answer) in answers {
                 let expected = match location {
                     "https://pay.example/x?a=1#top"
@@ -213,7 +208,7 @@ mod tests {
         assert_report(produce().await)
     }
 
-    // [spec:frosh:req:partials.cross-site-redirects/test]
+    // [spec:frosh:req:partials.cross-site-redirects+1/test]
     #[tokio::test]
     async fn only_partial_requests_get_a_named_redirect() -> Result<(), String> {
         struct Report {
@@ -299,13 +294,17 @@ mod tests {
                     own_link,
                     "302 location=https://app.example/x",
                 ),
-                ("a form sent on", kept_post, "307 vary=Frosh-Partial"),
+                (
+                    "a form sent on",
+                    kept_post,
+                    "307 frosh-location=https://pay.example/ frosh-method=POST vary=Frosh-Partial",
+                ),
                 (
                     "a link sent on",
                     kept_get,
                     "307 frosh-location=https://pay.example/ vary=Frosh-Partial",
                 ),
-                ("a header from a handler", forged, "200"),
+                ("a header from a handler", forged, "200 frosh-method=POST"),
             ] {
                 if answer != expected {
                     return Err(format!("{name}: expected {expected}, got {answer}"));

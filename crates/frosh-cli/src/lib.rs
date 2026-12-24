@@ -19,6 +19,7 @@ mod metadata;
 mod precompress;
 mod runner;
 mod scaffold;
+mod server_process;
 mod watch;
 
 pub use build::{
@@ -27,7 +28,7 @@ pub use build::{
 };
 pub use client_js::minify_client_js;
 pub use client_toolchain::ClientToolchain;
-pub use dev::{ChildServerProcess, DevConfig, DevReaction, DevSession, ServerProcess};
+pub use dev::{DevConfig, DevReaction, DevSession};
 pub use dev_loop::run_dev_loop;
 pub use enclosing_workspace::EnclosingWorkspace;
 pub use init::{FroshSource, InitConfig, InitOutput, run_init, sanitize_package_name};
@@ -35,3 +36,4 @@ pub use js_bundle::{
     JsBundler, bundle_js_islands, plan_js_bundle_command, plan_js_split_bundle_command,
     resolve_js_bundler,
 };
+pub use server_process::{ChildServerProcess, ServerProcess};

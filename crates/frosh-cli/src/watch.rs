@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, Write};
+use std::mem;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -125,23 +126,34 @@ pub(crate) struct SourceWatch {
 impl SourceWatch {
     pub(crate) fn start(
         project_dir: &Path,
-        outputs: &[&Path],
+        outputs: &BTreeSet<PathBuf>,
         interval: Duration,
     ) -> io::Result<Self> {
         let project = fs::canonicalize(project_dir)?;
-        let outputs = outputs.iter().map(|dir| resolve_path(dir));
-        let mut outputs: Vec<PathBuf> = outputs.collect::<io::Result<_>>()?;
-        outputs.retain(|dir| !project.starts_with(dir));
         let mut watch = Self {
-            outputs,
+            outputs: Vec::new(),
             watching: start_watching(&project, &BTreeSet::new()),
             project,
             outside: BTreeSet::new(),
             interval,
             seen: Snapshot::default(),
         };
+        watch.leave_out(outputs);
         watch.seen = watch.capture();
         Ok(watch)
+    }
+
+    /// Takes no file in `outputs` for a source from now on.
+    // [spec:frosh:req:cli.dev-outputs]
+    pub(crate) fn leave_out(&mut self, outputs: &BTreeSet<PathBuf>) {
+        let outputs = outputs.iter().filter_map(|dir| resolve_path(dir).ok());
+        self.outputs = outputs
+            .filter(|dir| !self.project.starts_with(dir))
+            .collect();
+        let mut seen = mem::take(&mut self.seen);
+        seen.0
+            .retain(|file, _| !self.is_output(&self.project.join(file)));
+        self.seen = seen;
     }
 
     /// Also finds edits to `outside`, and files of it that appear. A build that
@@ -334,7 +346,7 @@ mod tests {
 
         fn changes(polling: bool) -> Option<Vec<PathBuf>> {
             let root = temp_project();
-            let mut watch = SourceWatch::start(&root, &[], DEBOUNCE).unwrap();
+            let mut watch = SourceWatch::start(&root, &BTreeSet::new(), DEBOUNCE).unwrap();
             if polling {
                 watch.watching = None;
             }
@@ -402,8 +414,7 @@ mod tests {
             ] {
                 write(&root.join(file), "");
             }
-            let outputs = [app.join("build"), app.join("dist")];
-            let outputs = outputs.each_ref().map(PathBuf::as_path);
+            let outputs = BTreeSet::from([app.join("build"), app.join("dist")]);
             let mut watch = SourceWatch::start(&app, &outputs, DEBOUNCE).unwrap();
             let read = [
                 shared.clone(),
@@ -490,7 +501,8 @@ mod tests {
         fn produce() -> Report {
             let root = temp_project();
             write(&root.join("app/src/lib.rs"), "");
-            let mut watch = SourceWatch::start(&root.join("app"), &[], DEBOUNCE).unwrap();
+            let mut watch =
+                SourceWatch::start(&root.join("app"), &BTreeSet::new(), DEBOUNCE).unwrap();
             write(&root.join("maps/imports.json"), "");
             let awaited = ["deno.json", "none/deno.json", "maps/imports.json"];
             let awaited = awaited.map(|file| root.join(file));
@@ -533,7 +545,7 @@ mod tests {
                 let git = Command::new("git").arg("init").current_dir(&root).output();
                 assert!(git.unwrap().status.success());
             }
-            let mut watch = SourceWatch::start(&root, &[], DEBOUNCE).unwrap();
+            let mut watch = SourceWatch::start(&root, &BTreeSet::new(), DEBOUNCE).unwrap();
             fs::create_dir(root.join("data")).unwrap();
             fs::create_dir(root.join("assets")).unwrap();
             for file in [

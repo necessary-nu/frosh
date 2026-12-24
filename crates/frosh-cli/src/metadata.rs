@@ -39,7 +39,7 @@ pub(crate) fn read_metadata<T: DeserializeOwned>(metadata: &mut Command) -> io::
 
 /// What a project's own manifest does not settle. `.cargo/config.toml` files
 /// and the environment have a say in where its builds go.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 pub(crate) struct Workspace {
     #[serde(rename = "workspace_root")]
     pub(crate) root: PathBuf,
@@ -93,7 +93,7 @@ impl Workspace {
     }
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 pub(crate) struct Package {
     /// The name that Cargo's messages have for it.
     pub(crate) id: String,
@@ -107,7 +107,7 @@ pub(crate) struct Package {
     metadata: Option<Value>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 pub(crate) struct Target {
     kind: Vec<String>,
     crate_types: Vec<String>,
@@ -123,7 +123,7 @@ impl Target {
     }
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 pub(crate) struct Dependency {
     pub(crate) name: String,
     pub(crate) rename: Option<String>,

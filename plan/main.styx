@@ -7077,12 +7077,22 @@ children (
                 id cli.dev-manifest-names
                 title "Follow names that change in Cargo.toml while frosh dev runs"
                 kind @fix
+                implements {
+                    main ([spec:frosh:req:cli.dev-names])
+                }
                 log (
                     {
                         at 2026-12-24T15:29:51.215624Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "DevSession makes its BuildPlan once, at the start, with the paths of the server and of the WASM file. To reproduce: frosh init shop, frosh dev, and while it runs set `[[bin]] name = \"server\"` in Cargo.toml and change the title in src/routes/index.rs. Cargo builds target/debug/server, but frosh dev goes on running target/debug/shop with the old title, and prints no error. With `[lib] name = \"web\"`, and `use web::` in src/main.rs, an edit to an island does not reach the browser: Cargo makes web.wasm, and frosh dev looks at shop.wasm. Restarting frosh dev helps in both cases. Read from the code and not tried: a changed `target-dir` in .cargo/config.toml and a changed `default-run` have the same effect."
+                    }
+
+                    {
+                        at 2026-12-24T15:55:04.865504Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
                     }
                 )
             }

@@ -81,7 +81,8 @@ mod tests {
     use serde_json::json;
 
     use crate::build::{BuildConfig, CommandRunner, CommandSpec, run_build};
-    use crate::dev::{DevConfig, DevSession, ServerProcess};
+    use crate::dev::{DevConfig, DevSession};
+    use crate::server_process::ServerProcess;
 
     /// Puts the server where a build target in its configuration would have it.
     struct CargoWithTarget {

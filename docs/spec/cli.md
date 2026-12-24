@@ -154,6 +154,12 @@
 > not build MUST be reported and MUST leave the running server and its
 > assets in place, and the next edit that does build MUST make up for it.
 
+> [spec:frosh:req:cli.dev-names]
+> `frosh dev` MUST go by the names and directories that the manifests of the
+> app and Cargo's configuration have when it builds, also when they have
+> changed since it started. When such a build fails, the running server MUST
+> stay as it is.
+
 > [spec:frosh:req:cli.dev-outputs]
 > What a build writes to the output directory, or to the target and build
 > directories that Cargo's configuration names, MUST NOT count as an edit

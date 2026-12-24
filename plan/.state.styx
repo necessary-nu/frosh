@@ -43,6 +43,7 @@ rule_versions (
     {id frosh:req:cli.app-package, version 0}
     {id frosh:req:cli.build-helper, version 0}
     {id frosh:req:cli.client-name, version 0}
+    {id frosh:req:cli.dev-names, version 0}
     {id frosh:req:cli.dev-outputs, version 0}
     {id frosh:req:cli.dev-shutdown, version 1}
     {id frosh:req:cli.dual-target-build, version 2}
@@ -896,6 +897,13 @@ impl_evidence (
         {impl_name main, rule frosh:req:cli.live-reload}
     ), rule_versions_seen (
         {id frosh:req:cli.live-reload, version 0}
+    )}
+    {id cli.dev-manifest-names, covered_rules (
+        frosh:req:cli.dev-names
+    ), covered_claims (
+        {impl_name main, rule frosh:req:cli.dev-names}
+    ), rule_versions_seen (
+        {id frosh:req:cli.dev-names, version 0}
     )}
     {id cli.dev-signal-shutdown, covered_rules (
         frosh:req:cli.dev-shutdown

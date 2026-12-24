@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
+use std::mem;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Mutex, MutexGuard};
 use std::thread;
@@ -17,8 +17,8 @@ use crate::build::{
 };
 use crate::cargo_messages::{CargoMessage, compile_server, run_cargo};
 use crate::js_inputs::config_files;
-use crate::metadata::Package;
-use crate::runner::start_error;
+use crate::metadata::{Package, Workspace, cargo_metadata, read_metadata};
+use crate::server_process::ServerProcess;
 use crate::watch::{ChangeKind, Snapshot, classify, is_byproduct};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,53 +27,6 @@ pub enum DevReaction {
     ReloadedStatic,
     RestartedServer,
     RebuiltClient,
-}
-
-pub trait ServerProcess {
-    fn start(&mut self, spec: &CommandSpec) -> io::Result<()>;
-    fn stop(&mut self) -> io::Result<()>;
-}
-
-#[derive(Default)]
-pub struct ChildServerProcess {
-    child: Option<Child>,
-    #[cfg(windows)]
-    job: Option<crate::job::Job>,
-}
-
-impl ServerProcess for ChildServerProcess {
-    fn start(&mut self, spec: &CommandSpec) -> io::Result<()> {
-        let child = Command::new(&spec.program)
-            .args(&spec.args)
-            .current_dir(&spec.cwd)
-            .envs(&spec.env)
-            .spawn()
-            .map_err(|err| start_error(&spec.program, &spec.cwd, err))?;
-        #[cfg(windows)]
-        match crate::job::Job::holding(&child) {
-            Ok(job) => self.job = Some(job),
-            Err(err) => eprintln!("warning: the server may outlive frosh dev: {err}"),
-        }
-        self.child = Some(child);
-        Ok(())
-    }
-
-    fn stop(&mut self) -> io::Result<()> {
-        if let Some(mut child) = self.child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-        // Ends what the server has started, too.
-        #[cfg(windows)]
-        drop(self.job.take());
-        Ok(())
-    }
-}
-
-impl Drop for ChildServerProcess {
-    fn drop(&mut self) {
-        let _ = self.stop();
-    }
 }
 
 #[derive(Clone, Debug)]
@@ -264,6 +217,8 @@ pub struct DevSession<'a, P: ServerProcess> {
     build: BuildConfig,
     plan: BuildPlan,
     server_binary: PathBuf,
+    /// The directories that builds write to, and those they did before.
+    outputs: BTreeSet<PathBuf>,
     runner: &'a dyn CommandRunner,
     server: P,
     pages: OpenPages,
@@ -286,16 +241,7 @@ impl<'a, P: ServerProcess> DevSession<'a, P> {
         }
         .absolute()?;
         check_out_dir(&build)?;
-        let plan = plan_build_commands(&build, None)?;
-        let server_binary = plan.server_binary.clone().ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::NotFound,
-                format!(
-                    "the app in {} has no binary to run. Add src/main.rs, which starts the server",
-                    build.project_dir.display()
-                ),
-            )
-        })?;
+        let (plan, server_binary) = plan_server(&build)?;
         Ok(Self {
             pages: OpenPages {
                 project_dir: build.project_dir.clone(),
@@ -305,6 +251,7 @@ impl<'a, P: ServerProcess> DevSession<'a, P> {
             },
             script_runs: SeenRuns::default(),
             poll_interval: config.poll_interval,
+            outputs: outputs_of(&build, &plan),
             build,
             plan,
             server_binary,
@@ -425,13 +372,27 @@ impl<'a, P: ServerProcess> DevSession<'a, P> {
         &self.build.project_dir
     }
 
-    /// The directories that builds write to.
-    // [spec:frosh:req:cli.dev-outputs]
-    pub(crate) fn outputs(&self) -> Vec<&Path> {
-        let workspace = &self.plan.workspace;
-        let outputs = [&workspace.target_dir, &self.build.out_dir];
-        let outputs = outputs.into_iter().chain(&workspace.build_dir);
-        outputs.map(PathBuf::as_path).collect()
+    pub(crate) fn outputs(&self) -> &BTreeSet<PathBuf> {
+        &self.outputs
+    }
+
+    /// Builds with the names and places that the manifests and Cargo's configuration
+    /// have by now. A build that fails leaves those of the server that is running.
+    // [spec:frosh:req:cli.dev-names]
+    fn rebuild_as_configured(&mut self) -> io::Result<DevReaction> {
+        let workspace: Workspace = read_metadata(&mut cargo_metadata(&self.build.project_dir))?;
+        if workspace == self.plan.workspace {
+            return self.rebuild();
+        }
+        let (plan, server_binary) = plan_server(&self.build)?;
+        self.outputs.extend(outputs_of(&self.build, &plan));
+        let plan = mem::replace(&mut self.plan, plan);
+        let server_binary = mem::replace(&mut self.server_binary, server_binary);
+        let rebuilt = self.rebuild();
+        if rebuilt.is_err() {
+            (self.plan, self.server_binary) = (plan, server_binary);
+        }
+        rebuilt
     }
 
     // [spec:frosh:req:cli.smart-dev-watcher+12]
@@ -446,10 +407,10 @@ impl<'a, P: ServerProcess> DevSession<'a, P> {
         self.pages.edited.extend(edited);
         let rebuilt = match kinds.max() {
             None | Some(ChangeKind::Static) => Ok(DevReaction::Noop),
-            Some(ChangeKind::Cargo) => self.rebuild(),
+            Some(ChangeKind::Cargo) => self.rebuild_as_configured(),
             Some(ChangeKind::Other) => {
                 self.packaged_wasm = None;
-                self.rebuild()
+                self.rebuild_as_configured()
             }
         };
         if matches!(
@@ -466,6 +427,32 @@ impl<'a, P: ServerProcess> DevSession<'a, P> {
         self.pages.show(static_files)?;
         rebuilt.map(|_| DevReaction::ReloadedStatic)
     }
+}
+
+/// Plans to build an app that `frosh dev` can run.
+fn plan_server(build: &BuildConfig) -> io::Result<(BuildPlan, PathBuf)> {
+    let plan = plan_build_commands(build, None)?;
+    let server_binary = plan.server_binary.clone().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            format!(
+                "the app in {} has no binary to run. Add src/main.rs, which starts the server",
+                build.project_dir.display()
+            ),
+        )
+    })?;
+    Ok((plan, server_binary))
+}
+
+// [spec:frosh:req:cli.dev-outputs]
+fn outputs_of(build: &BuildConfig, plan: &BuildPlan) -> BTreeSet<PathBuf> {
+    let workspace = &plan.workspace;
+    let outputs = [&workspace.target_dir, &build.out_dir];
+    outputs
+        .into_iter()
+        .chain(&workspace.build_dir)
+        .cloned()
+        .collect()
 }
 
 fn modified_at(file: &Path) -> Option<SystemTime> {
@@ -487,11 +474,12 @@ mod tests {
     use frosh_server::PAGE_VERSION_FILE_ENV;
     use serde_json::json;
 
-    use super::{ChildServerProcess, DevConfig, DevReaction, DevSession, ServerProcess};
+    use super::{DevConfig, DevReaction, DevSession};
     use crate::build::{BuildConfig, BuildManifest, CommandRunner, CommandSpec, run_build};
     use crate::client_sources::ClientSources;
     use crate::dev_loop::run_dev_loop;
     use crate::metadata::{Workspace, cargo_metadata, read_metadata};
+    use crate::server_process::{ChildServerProcess, ServerProcess};
 
     static DEV_TMP_SEQ: AtomicUsize = AtomicUsize::new(0);
 
@@ -1228,8 +1216,6 @@ mod tests {
         use std::io::{BufRead, BufReader};
         use std::process::{Command, Stdio};
         use std::sync::mpsc;
-
-        use super::ChildServerProcess;
 
         const TEST: &str = "dev::tests::servers_end_with_a_killed_frosh_dev";
         const ROLE: &str = "FROSH_TEST_ROLE";

@@ -1,15 +1,18 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
 const HIDE_NAVIGATION_API =
   "delete window.NavigationPrecommitController; Object.defineProperty(window, 'navigation', { value: undefined });";
 
-async function walk(cdp, baseUrl, askedOtherSite) {
+async function walk(cdp, baseUrl, askedOtherSite, downloads) {
   const click = (selector) => cdp.eval(`document.querySelector(${JSON.stringify(selector)}).click()`);
-  const start = async (path = "/nav") => {
-    await cdp.send("Page.navigate", { url: baseUrl + path });
+  const start = async (route = "/nav") => {
+    await cdp.send("Page.navigate", { url: baseUrl + route });
     await cdp.waitFor(
-      `location.pathname === ${JSON.stringify(path)} && document.readyState === "complete"`,
-      `load of ${path}`,
+      `location.pathname === ${JSON.stringify(route)} && document.readyState === "complete"`,
+      `load of ${route}`,
     );
     await cdp.eval("window.sameDocument = true");
   };
@@ -228,6 +231,22 @@ async function walk(cdp, baseUrl, askedOtherSite) {
     assert.equal(await inPlace(), clientNav === "true");
   }
 
+  // Nor may it end a download.
+  if (hasApi) {
+    await start("/nav/once");
+    await click("#to-fast");
+    await arrived("/nav/fast", "fast", "a page to go back from");
+    await cdp.eval("history.back()");
+    await cdp.waitFor("location.pathname === '/nav/once'", "the address of the page gone back to");
+    downloads.length = 0;
+    await click("#to-report");
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    assert.deepEqual(downloads, ["completed"], "the report arrives");
+    assert.equal(await inPlace(), true, "nothing tells that it has, so there is no reload");
+    await click("#to-slow");
+    await arrived("/nav/slow", "slow", "the next navigation puts it right");
+  }
+
   // The slow page answers after the fast one it was given up for.
   await start();
   await click("#to-slow");
@@ -246,11 +265,17 @@ export async function checkNavigation(cdp, baseUrl) {
     askedOtherSite.push(`${type} ${request.method} ${pathname}${search}`);
   });
   await cdp.send("Network.enable");
-  await walk(cdp, baseUrl, askedOtherSite);
+  const downloads = [];
+  cdp.on("Browser.downloadProgress", ({ state }) => state !== "inProgress" && downloads.push(state));
+  const downloadPath = fs.mkdtempSync(path.join(os.tmpdir(), "frosh-downloads-"));
+  await cdp.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath, eventsEnabled: true });
+  await walk(cdp, baseUrl, askedOtherSite, downloads);
   const { identifier } = await cdp.send("Page.addScriptToEvaluateOnNewDocument", {
     source: HIDE_NAVIGATION_API,
   });
-  await walk(cdp, baseUrl, askedOtherSite);
+  await walk(cdp, baseUrl, askedOtherSite, downloads);
+  await cdp.send("Browser.setDownloadBehavior", { behavior: "default" });
+  fs.rmSync(downloadPath, { recursive: true, force: true });
   await cdp.send("Network.disable");
   await cdp.send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
 

@@ -91,12 +91,15 @@
 > file. With no answer, or an empty one (`204`), the page stays as it
 > is.
 
-> [spec:frosh:req:partials.navigation-order+1]
+> [spec:frosh:req:partials.navigation-order+2]
 > Starting a navigation MUST cancel the one in progress, and a response
 > that arrives after a newer navigation has taken its place MUST NOT
 > change the page or the address. A page gone back to that has to be
 > reloaded MUST NOT be while a newer navigation may still bring another
-> one. The loading state MUST last until no request is in flight.
+> one, or a file: the reload would end either. Browsers do not tell when a
+> link has led to a file or to nothing, so after such a link the page MAY
+> stay as it is until the next navigation. The loading state MUST last
+> until no request is in flight.
 
 > [spec:frosh:req:partials.form-submission+1]
 > Client navigation MUST send a form as the browser would: a GET form's

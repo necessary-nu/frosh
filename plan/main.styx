@@ -3932,12 +3932,34 @@ children (
                 id partials.reload-after-download
                 title "Reload the page gone back to after a download"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T04:40:45.330573Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Going back to a page that needs a reload, and then following a link that ends in a 204 or a download: Chrome does not tell when a navigation of its own ends that way, so the page gone back to is not reloaded until the next navigation (restorePage in js/client_nav.js)."
+                    }
+
+                    {
+                        at 2026-12-24T04:49:03.701547Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-24T04:51:11.34408Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "It cannot be known. In Chrome 159, with listeners for every event of window, document and navigation and every PerformanceObserver type, a followed link that ends in a 204 or an attachment gives click, navigate and beforeunload at its start and nothing at its end; the navigate event's signal is not aborted. A matrix of links and reloads (0, 100 and 500 ms after the click) showed what a wrong guess costs: a reload before the server has answered always ends the request, so the page or the file is lost. A bounded wait would do that to every answer slower than the bound, and after a long one it would take a page away that someone is using. A HEAD request of our own tells the kind of answer, but not whether the browser has had its own yet. So the page stays until the next navigation, which docs/concepts/partials.md now says. The matrix also showed a defect, fixed here: links with a `download` attribute were not counted, and the reload lost their files."
+                    }
+
+                    {
+                        at 2026-12-24T04:51:21.056955Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

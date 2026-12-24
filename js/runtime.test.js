@@ -921,7 +921,7 @@ async function postIsSentOnce(navigationApi, t) {
   detach();
 }
 
-// [spec:frosh:req:partials.navigation-order+1/test]
+// [spec:frosh:req:partials.navigation-order+2/test]
 async function lateResponseIsIgnored(navigationApi) {
   const { doc, frame, link: slowLink } = createInnerFrameDoc();
   const fastLink = el("a", { href: "/fast" });
@@ -970,7 +970,7 @@ async function lateResponseIsIgnored(navigationApi) {
   detach();
 }
 
-// [spec:frosh:req:partials.navigation-order+1/test]
+// [spec:frosh:req:partials.navigation-order+2/test]
 async function reloadWaitsForNewerNavigation(navigationApi) {
   const loadsAfter = async (newer) => {
     const { doc, frame, link } = createInnerFrameDoc();

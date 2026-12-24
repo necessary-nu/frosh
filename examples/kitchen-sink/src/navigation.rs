@@ -19,6 +19,7 @@ fn page(title: &str, body: Element) -> Element {
             a { id: "to-notes", href: "/nav/notes.txt", "Notes" }
             a { id: "to-bare", href: "/nav/bare", "Bare" }
             a { id: "to-slow", href: "/nav/slow", "Slow" }
+            a { id: "to-report", href: "/nav/report", download: "report.csv", "Report" }
             a { id: "to-once", href: "/nav/again#total", "Once again" }
             a { id: "to-partner", href: "/nav/partner", "Partner" }
             a { id: "to-named", href: "/nav/named", "Named fields" }
@@ -269,6 +270,13 @@ pub fn add_navigation_routes(app: App<AppState>) -> App<AppState> {
     .get("/nav/results", |ctx| async move {
         let query = ctx.url().query().unwrap_or_default().to_owned();
         ctx.render(page("Results", rsx! { h1 { "results {query}" } }))
+    })
+    .get("/nav/report", |_ctx| async {
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        Response::builder()
+            .content_type("text/csv")
+            .header("content-disposition", "attachment; filename=report.csv")
+            .body("a,b")
     })
     .get("/nav/slow", |ctx| async move {
         tokio::time::sleep(Duration::from_millis(400)).await;
@@ -589,6 +597,7 @@ mod tests {
             fetched: String,
             loaded: String,
             waited: Duration,
+            report_type: Option<String>,
         }
 
         async fn produce() -> Report {
@@ -604,11 +613,14 @@ mod tests {
                 bodies.push(response.into_body().into_string().await.unwrap());
             }
             let [receipt, fetched, loaded] = bodies.try_into().unwrap();
+            let waited = began.elapsed();
+            let report = client.get("/nav/report").send().await.0;
             Report {
                 receipt,
                 fetched,
                 loaded,
-                waited: began.elapsed(),
+                waited,
+                report_type: report.content_type().map(str::to_owned),
             }
         }
 
@@ -618,6 +630,7 @@ mod tests {
                 fetched,
                 loaded,
                 waited,
+                report_type,
             }: Report,
         ) -> Result<(), String> {
             if receipt.contains("frosh-") || !receipt.contains("<style>") {
@@ -628,6 +641,9 @@ mod tests {
             }
             if waited < Duration::from_millis(150) {
                 return Err("nobody can click a link before the answer".to_owned());
+            }
+            if report_type.as_deref() != Some("text/csv") {
+                return Err(format!("the report is no file: {report_type:?}"));
             }
             if !loaded.contains("<h1>once</h1>") {
                 return Err(format!("a load shows no page: {loaded}"));

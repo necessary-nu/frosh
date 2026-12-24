@@ -94,6 +94,8 @@ A redirect to another site, such as a payment page, works too. JavaScript cannot
 
 Back and forward request the entry's URL and show what the server answers. A region in `Append` or `Prepend` mode is replaced then, so going back over "Load more" links shows the items of the page in the address and not everything gathered so far.
 
+If the answer has no region that the page has, such as a login page once the session is over, the browser reloads the entry instead. A visitor who follows a link before that goes where the link leads, and there is no reload. When the link leads to a file, the page they followed it from stays on screen until the next navigation: browsers do not tell a page that a download has begun, and a reload could end it.
+
 ### Scrolling and Focus
 
 A new page scrolls to the address's `#fragment`, or to the top, and going back returns to where you were. Focus starts over as it does on a page load, on the first `autofocus` element if there is one. A field outside the swapped regions keeps focus, so a search form can submit itself on every `input` event while the reader types.

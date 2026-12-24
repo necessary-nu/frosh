@@ -91,7 +91,7 @@ rule_versions (
     {id frosh:req:partials.kept-island-props, version 0}
     {id frosh:req:partials.landing, version 1}
     {id frosh:req:partials.layout-regions, version 0}
-    {id frosh:req:partials.navigation-order, version 1}
+    {id frosh:req:partials.navigation-order, version 2}
     {id frosh:req:partials.redirected-post-method, version 0}
     {id frosh:req:partials.response-parts, version 0}
     {id frosh:req:partials.scroll-and-focus, version 0}
@@ -538,6 +538,7 @@ assertions (
     {id partials.left-page-scripts, kind @complete, author "brendan@necessary.nu", at 2026-12-24T01:32:04.258049Z}
     {id partials.name-validation, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:48:46.199206Z}
     {id partials.navigation-before-boot, kind @complete, author "brendan@necessary.nu", at 2026-12-23T17:46:43.003489Z}
+    {id partials.reload-after-download, kind @complete, author "brendan@necessary.nu", at 2026-12-24T04:51:21.056955Z}
     {id partials.reload-cancels-newer, kind @complete, author "brendan@necessary.nu", at 2026-12-24T04:17:15.10789Z}
     {id partials.replaced-fragment-scripts, kind @complete, author "brendan@necessary.nu", at 2026-12-24T02:17:26.036945Z}
     {id partials.slot-active-links, kind @complete, author "brendan@necessary.nu", at 2026-12-23T21:29:15.279544Z}
@@ -911,7 +912,7 @@ impl_evidence (
     ), covered_claims (
         {impl_name main, rule frosh:req:islands.js-bundle}
     ), rule_versions_seen (
-        {id frosh:req:islands.js-bundle, version 0}
+        {id frosh:req:islands.js-bundle, version 1}
     )}
     {id islands.js-fallback-cleanup, covered_rules (
         frosh:req:islands.js-fallback

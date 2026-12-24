@@ -194,7 +194,7 @@ async function openResponse(env, request, page) {
 // Answers the page to show in place, or null when there is none: the browser
 // has taken over, or `request.signal` was aborted by a newer navigation.
 // [spec:frosh:req:partials.landing+1]
-// [spec:frosh:req:partials.navigation-order+1]
+// [spec:frosh:req:partials.navigation-order+2]
 async function requestNavigation(env, request) {
   try {
     const page = await requestPage(env, request);
@@ -412,10 +412,12 @@ export function installClientNav(env = globalThis) {
     return end;
   };
 
-  // The browser's own navigations count as well, where it tells of them.
+  // The browser's own navigations count as well, where it tells of them. So do
+  // downloads, which a reload ends too. Nothing tells when either has begun to
+  // arrive as a file, so the page gone back to is not reloaded after one.
   const { navigation } = env;
-  const onAnyNavigate = ({ destination, downloadRequest, signal }) => {
-    if (destination.sameDocument || downloadRequest !== null) return;
+  const onAnyNavigate = ({ destination, signal }) => {
+    if (destination.sameDocument) return;
     signal.addEventListener("abort", beginNavigation());
   };
   navigation?.addEventListener("navigate", onAnyNavigate);

@@ -57,7 +57,7 @@ fn use_in_step<T: 'static>(copy: Signal<T>) -> Arc<AtomicBool> {
 }
 
 /// Sets the island's copy, also when a panic has left it borrowed.
-// [spec:frosh:req:islands.later-panics+2]
+// [spec:frosh:req:islands.later-panics+3]
 fn replace_value<T: 'static>(mut copy: Signal<T>, value: T, followers: &Followers) {
     if !copy.is_borrowed() {
         copy.set(value);
@@ -471,7 +471,7 @@ mod tests {
     }
 
     /// Leaking a guard stands for a panic in the browser, which does not unwind.
-    // [spec:frosh:req:islands.later-panics+2/test]
+    // [spec:frosh:req:islands.later-panics+3/test]
     #[test]
     fn a_panic_leaves_shared_signals_whole() -> Result<(), String> {
         type Copy = Signal<Vec<i32>>;

@@ -130,10 +130,10 @@ fn Lever(onpull: EventHandler<MouseEvent>) -> Element {
     rsx! { button { class: "child", onclick: move |event| onpull.call(event), "Pull" } }
 }
 
-/// Works until its buttons break it: in a render, in a task, in an effect, or
-/// for a moment in an event handler, its own or one it gave to a child.
+/// Works until its buttons break it: in a render, in a task, in an effect, or in
+/// an event handler, its own or one it gave to a child.
 #[island]
-pub fn Fuse(load: IslandSignal<i32>) -> Element {
+pub fn Fuse(place: String, load: IslandSignal<i32>, #[props(default)] help: Slot) -> Element {
     let mut load = load.bind_signal();
     let mut is_blown = use_signal(|| false);
     let mut presses = use_signal(|| 0);
@@ -160,12 +160,20 @@ pub fn Fuse(load: IslandSignal<i32>) -> Element {
             panic!("stuck at {load}");
         }
     };
+    let while_writing_own = move |_| {
+        let mut presses = presses.write();
+        *presses = 99;
+        if IS_BROWSER {
+            panic!("stuck for good");
+        }
+    };
     let in_task = move |_| {
         spawn(async { panic!("melted") });
     };
     let mut is_worn = use_signal(|| false);
     use_effect(move || assert!(!is_worn(), "worn out"));
     rsx! {
+        Head { meta { name: "fuse-{place}", content: "{presses}" } }
         button { class: "press", onclick: move |_| presses += 1, "{presses} presses" }
         button { class: "load", onclick: move |_| load += 1, "load {load}" }
         button { class: "render", onclick: move |_| is_blown.set(true), "Overload" }
@@ -173,11 +181,13 @@ pub fn Fuse(load: IslandSignal<i32>) -> Element {
         Lever { onpull: in_child }
         button { class: "writing", onclick: while_writing, "Turn up" }
         button { class: "reading", onclick: while_reading, "Measure" }
+        button { class: "own", onclick: while_writing_own, "Force" }
         button { class: "task", onclick: in_task, "Melt" }
         button { class: "effect", onclick: move |_| is_worn.set(true), "Wear out" }
         if is_blown() {
             Panics {}
         }
+        SlotView { slot: help }
     }
 }
 
@@ -333,7 +343,9 @@ mod tests {
             let render = frosh::island::collect_islands(|| {
                 let host = HostsWidget(HostsWidgetProps { frosh_key: None });
                 let fuse = Fuse(FuseProps {
+                    place: "test".to_owned(),
                     load: IslandSignal::named("fuse_test", 2),
+                    help: Slot::default(),
                     frosh_key: None,
                 });
                 frosh::render_element(rsx! {

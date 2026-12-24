@@ -217,7 +217,8 @@ export async function checkKeptIslands(cdp, base) {
   await waitForText(cdp, `${cart} p`, "details 3", "a slot of the third page");
   await cdp.waitFor(`document.querySelector("[data-frosh-hydrated=failed]") !== null`, "an island that breaks");
   const reported = cdp.errors.splice(0).filter((error) => error.includes("frosh:"));
-  assert.equal(reported.length, 2, reported.join("\n"));
+  assert.equal(reported.length, 3, reported.join("\n"));
+  assert.ok(reported.some((error) => /`Fragile` failed to start again/.test(error)), reported.join("\n"));
   assert.ok(reported.some((error) => /`Progress` .*keeps its old props: 101 is no percentage/.test(error)));
   assert.ok(reported.some((error) => /`Fragile` failed to take its new props: .*level 3/s.test(error)));
   await click(cdp, "[data-frosh-key=progress] button");
@@ -297,53 +298,84 @@ export async function checkFailingIslands(cdp, base) {
 export async function checkLaterPanics(cdp, base) {
   await open(cdp, `${base}/lab/fuses`);
   const fuse = (place, button) => `[data-frosh-key=${place}] .${button}`;
-  const isBroken = (place) => `document.querySelector("[data-frosh-key=${place}]").dataset.froshHydrated === "failed"`;
+  const state = (place) => cdp.eval(`document.querySelector("[data-frosh-key=${place}]").dataset.froshHydrated`);
+  const headOf = (place) => cdp.eval(`${all(`meta[name=fuse-${place}]`)}.map((meta) => meta.content)`);
+  const trigger = "[data-frosh-island=SignalTrigger] button";
+  const pressIn = async (place, count) => {
+    await click(cdp, fuse(place, "press"));
+    await waitForText(cdp, fuse(place, "press"), `${count} presses`, `an island that handles events: ${place}`);
+  };
 
   await click(cdp, fuse("handler", "handler"));
   await click(cdp, fuse("handler", "child"));
-  await click(cdp, fuse("handler", "press"));
-  await waitForText(cdp, fuse("handler", "press"), "1 presses", "an island whose event handlers panicked");
+  await pressIn("handler", 1);
   await click(cdp, fuse("handler", "child"));
   await waitForText(cdp, fuse("handler", "load"), "load 2", "a child's handler that panicked before");
 
   await click(cdp, fuse("handler", "writing"));
   await waitForText(cdp, fuse("handler", "press"), "2 presses", "a handler that panicked while it wrote a shared signal");
   assert.equal(await textOf(cdp, fuse("handler", "load")), "load 2", "the last whole value");
-  await click(cdp, "[data-frosh-island=SignalTrigger] button");
+  await click(cdp, trigger);
   await waitForText(cdp, fuse("handler", "load"), "load 3", "a signal that was being written");
   await click(cdp, fuse("handler", "reading"));
   await click(cdp, fuse("handler", "load"));
-  await waitForText(cdp, "[data-frosh-island=SignalTrigger]", "Bump (4)", "a signal that was being read");
-  for (const place of ["render", "task", "effect"]) {
-    await click(cdp, fuse(place, place));
-    await cdp.waitFor(isBroken(place), `the end of an island that panicked: ${place}`);
+  await waitForText(cdp, trigger, "Bump (4)", "a signal that was being read");
+  await pressIn("handler", 3);
+
+  // Each breaks the island, which starts again with what is not its own.
+  const breaks = { render: "render", task: "task", effect: "effect", handler: "own" };
+  for (const [place, button] of Object.entries(breaks)) {
+    if (place !== "handler") await pressIn(place, 1);
+    const counter = `[data-frosh-key=${place}] [data-frosh-island=Counter] button`;
+    await click(cdp, counter);
+    await waitForText(cdp, counter, "Count: 6", `an island in a slot of one that works: ${place}`);
+    await click(cdp, fuse(place, button));
+    await waitForText(cdp, fuse(place, "press"), "0 presses", `an island that starts again: ${place}`);
+    assert.equal(await textOf(cdp, fuse(place, "load")), "load 4", "with the shared value of now");
+    assert.equal(await state(place), "1");
+    await cdp.waitFor(`document.querySelector("meta[name=fuse-${place}]")?.content === "0"`, "its head");
+    assert.equal(await textOf(cdp, counter), "Count: 6", "the island in its slot has not changed");
+    await click(cdp, counter);
+    await waitForText(cdp, counter, "Count: 7", `the island in its slot: ${place}`);
+    await pressIn(place, 1);
+    await cdp.waitFor(`document.querySelector("meta[name=fuse-${place}]").content === "1"`, "its head after an event");
+    assert.deepEqual(await headOf(place), ["1"], "nothing is left of its former head");
+  }
+  await click(cdp, trigger);
+  for (const place of Object.keys(breaks)) {
+    await waitForText(cdp, fuse(place, "load"), "load 5", `a signal shared with an island that started again: ${place}`);
   }
 
-  await click(cdp, "[data-frosh-island=SignalTrigger] button");
-  await waitForText(cdp, fuse("handler", "load"), "load 5", "a signal shared with islands that panicked");
-  await click(cdp, "[data-frosh-island=Counter] button");
-  await waitForText(cdp, "[data-frosh-island=Counter]", "Count: 2", "an island beside those that panicked");
-  for (const place of ["render", "task", "effect"]) {
-    await click(cdp, fuse(place, "press"));
-    assert.equal(await textOf(cdp, fuse(place, "press")), "0 presses", "an island that panicked handles no events");
-    assert.equal(await textOf(cdp, fuse(place, "load")), "load 4", "and shows what it did");
+  for (const time of [2, 3]) {
+    await click(cdp, fuse("render", "render"));
+    await waitForText(cdp, fuse("render", "press"), "0 presses", `break ${time} within a minute`);
+    await pressIn("render", 1);
   }
+  await click(cdp, fuse("render", "render"));
+  await cdp.waitFor(`document.querySelector("[data-frosh-key=render]").dataset.froshHydrated === "failed"`, "the end of an island that breaks again and again");
+  await click(cdp, fuse("render", "press"));
+  await click(cdp, trigger);
+  await waitForText(cdp, fuse("task", "load"), "load 6", "a signal shared with an island that ended");
+  assert.equal(await textOf(cdp, fuse("render", "press")), "1 presses", "an island that ended handles no events");
+  assert.equal(await textOf(cdp, fuse("render", "load")), "load 5", "and shows what it did");
+  await click(cdp, "[data-frosh-key=render] [data-frosh-island=Counter] button");
+  await waitForText(cdp, "[data-frosh-key=render] [data-frosh-island=Counter] button", "Count: 8", "the island in its slot");
 
   const keys = "[data-frosh-island=Shortcuts] b";
   const resizes = "[data-frosh-island=Shortcuts] i";
   const press = (key) =>
     cdp.eval(`dispatchEvent(new KeyboardEvent("keydown", { key: "${key}", cancelable: true }))`);
   assert.equal(await press("a"), true);
-  await waitForText(cdp, keys, "keys: a, load 5", "a key pressed outside the island");
+  await waitForText(cdp, keys, "keys: a, load 6", "a key pressed outside the island");
   assert.equal(await press("F1"), false, "a handler can prevent what the browser does");
   await cdp.eval(`dispatchEvent(new Event("keydown"))`);
   await press("Escape");
-  await waitForText(cdp, keys, "keys: aF1, load 5", "a listener that panicked");
+  await waitForText(cdp, keys, "keys: aF1, load 6", "a listener that panicked");
   await cdp.eval("new Promise((resolve) => setTimeout(resolve, 50))");
   await press("b");
-  await waitForText(cdp, keys, "keys: aF1b, load 5", "the key after the one that broke it");
+  await waitForText(cdp, keys, "keys: aF1b, load 6", "the key after the one that broke it");
   await click(cdp, "[data-frosh-island=SignalTrigger] button");
-  await waitForText(cdp, keys, "keys: aF1b, load 6", "a signal that the listener was writing");
+  await waitForText(cdp, keys, "keys: aF1b, load 7", "a signal that the listener was writing");
   await cdp.eval(`dispatchEvent(new Event("resize"))`);
   await waitForText(cdp, resizes, "1 resizes", "an event of the window");
   await cdp.eval(`document.dispatchEvent(new Event("visibilitychange"))`);
@@ -355,16 +387,22 @@ export async function checkLaterPanics(cdp, base) {
   await waitForText(cdp, resizes, "1 resizes", "one listener for each component");
 
   const reported = cdp.errors.splice(0).filter((error) => error.includes("frosh:"));
+  const restarts = reported.filter((error) => error.includes("has started again"));
+  assert.equal(restarts.length, 6, reported.join("\n"));
+  const failed = "island `Fuse` failed to handle an event: ";
+  const stopped = "island `Fuse` stopped working: ";
   assert.deepEqual(
-    reported.map((error) => error.match(/frosh: (.*?)panicked at .*\n(.*)/).slice(1, 3)),
+    reported.filter((error) => !restarts.includes(error)).map((error) => error.match(/frosh: (.*?)panicked at .*\n(.*)/).slice(1, 3)),
     [
-      ["island `Fuse` failed to handle an event: ", "short circuit"],
-      ["island `Fuse` failed to handle an event: ", "jammed"],
-      ["island `Fuse` failed to handle an event: ", "stuck"],
-      ["island `Fuse` failed to handle an event: ", "stuck at 3"],
-      ["island `Fuse` stopped working: ", "out of order"],
-      ["island `Fuse` stopped working: ", "melted"],
-      ["island `Fuse` stopped working: ", "worn out"],
+      [failed, "short circuit"],
+      [failed, "jammed"],
+      [failed, "stuck"],
+      [failed, "stuck at 3"],
+      [stopped, "out of order"],
+      [stopped, "melted"],
+      [stopped, "worn out"],
+      [failed, "stuck for good"],
+      ...Array(3).fill([stopped, "out of order"]),
       ["island `Shortcuts` failed to handle an event: ", "no way out"],
     ],
   );

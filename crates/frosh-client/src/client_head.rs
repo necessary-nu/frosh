@@ -7,7 +7,7 @@
 
 use std::any::Any;
 use std::cell::RefCell;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use dioxus::prelude::MountedData;
 use frosh_core::head::{HeadHost, compute_head_dedup_key};
@@ -81,7 +81,22 @@ extern "C" {
     fn put_above(node: &Element, below: Option<&Element>);
 }
 
-pub(crate) struct DocumentHead;
+/// The head of one island.
+#[derive(Default)]
+pub(crate) struct DocumentHead {
+    attached: RefCell<Vec<Weak<AttachedHead>>>,
+}
+
+impl DocumentHead {
+    /// Takes the island's elements out of the head. One that was lost to a panic
+    /// never does so itself.
+    pub(crate) fn release(&self) {
+        let attached = self.attached.take();
+        for attached in attached.iter().filter_map(Weak::upgrade) {
+            attached.release();
+        }
+    }
+}
 
 // [spec:frosh:req:islands.client-head+2]
 impl HeadHost for DocumentHead {
@@ -114,11 +129,15 @@ impl HeadHost for DocumentHead {
         changes.set_attributes(true);
         changes.set_character_data(true);
         observer.observe_with_options(&container, &changes).ok()?;
-        Some(Box::new(AttachedHead {
+        let attached = Rc::new(AttachedHead {
             mirror,
             observer,
             _on_change: on_change,
-        }))
+        });
+        let mut all = self.attached.borrow_mut();
+        all.retain(|attached| attached.strong_count() > 0);
+        all.push(Rc::downgrade(&attached));
+        Some(Box::new(attached))
     }
 }
 
@@ -128,10 +147,16 @@ struct AttachedHead {
     _on_change: Closure<dyn Fn()>,
 }
 
-impl Drop for AttachedHead {
-    fn drop(&mut self) {
+impl AttachedHead {
+    fn release(&self) {
         self.observer.disconnect();
         self.mirror.borrow_mut().release_all();
+    }
+}
+
+impl Drop for AttachedHead {
+    fn drop(&mut self) {
+        self.release();
     }
 }
 
@@ -378,7 +403,8 @@ mod wasm_tests {
             let template = document.create_element("template").unwrap();
             template.append_child(&container).unwrap();
             document.body().unwrap().append_child(&template).unwrap();
-            let attached = DocumentHead.attach(&MountedData::new(Container(container.clone())));
+            let attached =
+                DocumentHead::default().attach(&MountedData::new(Container(container.clone())));
             let still_in_page = container.is_connected();
             drop(attached);
             Report {
@@ -439,7 +465,8 @@ mod wasm_tests {
                 let container = document.create_element("div").unwrap();
                 let template = island.first_element_child().unwrap();
                 template.append_child(&container).unwrap();
-                let attached = DocumentHead.attach(&MountedData::new(Container(container)));
+                let attached =
+                    DocumentHead::default().attach(&MountedData::new(Container(container)));
                 (island, attached.unwrap())
             };
             let is_stopped = |is_page_left: bool, others: usize| {

@@ -356,7 +356,7 @@ pub(crate) fn write_hub_signal_value(id: &str, mut json_val: Value) {
 /// Nothing unwinds in the browser, so what the code that panicked had borrowed
 /// of a signal stays borrowed. The hub has the last whole value of each. Call
 /// this from the panic hook, before anything else can run.
-// [spec:frosh:req:islands.later-panics+2]
+// [spec:frosh:req:islands.later-panics+3]
 pub fn restore_signals() {
     let signals = SIGNAL_HUB.with(|cell| {
         let hub = cell.try_borrow().ok()?;

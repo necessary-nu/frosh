@@ -16,6 +16,7 @@ use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{Document, Element, HtmlTemplateElement, Node, NodeList};
 
 use crate::own_markup::{find_all, is_own, mark_node, mark_own};
+use crate::restart::Former;
 
 #[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
 export function unmount_islands(root) {
@@ -51,7 +52,7 @@ export function hydrate_js_islands(root, state_json) {
 }
 "#)]
 extern "C" {
-    fn unmount_islands(root: &Element);
+    pub(crate) fn unmount_islands(root: &Element);
     fn replace_nodes(target: &Element, content: &Node);
     fn mark_links(content: &Node);
     fn hydrate_js_islands(root: &Element, state_json: &str);
@@ -144,15 +145,26 @@ fn find_templates(templates: impl Iterator<Item = Node>) -> SlotTemplates {
 pub(crate) struct IslandSlots {
     source: RefCell<Rc<IslandSource>>,
     signals: RefCell<SignalHold>,
+    /// What the island showed before it started again, until it has.
+    former: RefCell<Option<Rc<Former>>>,
 }
 
 impl IslandSlots {
-    pub(crate) fn new(source: &Rc<IslandSource>) -> Self {
+    pub(crate) fn new(source: &Rc<IslandSource>, former: Option<Rc<Former>>) -> Self {
         let signals = SignalHold::new(source.state().signals.keys());
         Self {
             source: RefCell::new(Rc::clone(source)),
             signals: RefCell::new(signals),
+            former: RefCell::new(former),
         }
+    }
+
+    pub(crate) fn source(&self) -> Rc<IslandSource> {
+        Rc::clone(&self.source.borrow())
+    }
+
+    pub(crate) fn take_former(&self) -> Option<Rc<Former>> {
+        self.former.take()
     }
 
     /// Goes with the island's props to another response, and answers which one
@@ -202,7 +214,11 @@ impl SlotHost for IslandSlots {
             return;
         };
         mark_node(target);
-        if target.has_child_nodes() {
+        let former = self.former.borrow();
+        let is_filled = former
+            .as_ref()
+            .is_some_and(|former| former.fill(slot.id(), target));
+        if is_filled || target.has_child_nodes() {
             return;
         }
         let Some((source, content)) = slot_content(slot) else {
@@ -284,7 +300,7 @@ mod wasm_tests {
                 "<img name=\"querySelectorAll\"><template data-frosh-slot=\"3\"><p>mine</p></template>",
             );
             let source = IslandSource::read(&document, FroshPageState::default());
-            let slots = IslandSlots::new(&source);
+            let slots = IslandSlots::new(&source, None);
             let slot = slot_of(&source, 3);
             set_server_html(
                 &holder,
@@ -343,7 +359,7 @@ mod wasm_tests {
                 );
                 IslandSource::read(&document, FroshPageState::default())
             });
-            let slots = IslandSlots::new(&sources[0]);
+            let slots = IslandSlots::new(&sources[0], None);
             let element = document.create_element("div").unwrap();
             let target = MountedData::new(Target(element.clone()));
             slots.fill(&slot_of(&sources[0], 0), &target);
@@ -391,7 +407,7 @@ mod wasm_tests {
                 ),
             );
             let source = IslandSource::read(&document, FroshPageState::default());
-            let slots = IslandSlots::new(&source);
+            let slots = IslandSlots::new(&source, None);
             let element = document.create_element("div").unwrap();
             let target = MountedData::new(Target(element.clone()));
             let mut shown = Vec::new();
@@ -445,7 +461,7 @@ mod wasm_tests {
             frosh_core::seed_signals_from_state(&state);
 
             let source = IslandSource::read(&document, state);
-            let slots = IslandSlots::new(&source);
+            let slots = IslandSlots::new(&source, None);
             let element = document.create_element("div").unwrap();
             slots.fill(&slot_of(&source, 0), &MountedData::new(Target(element)));
             frosh_core::replace_signals_from_state(&FroshPageState::default());
@@ -504,7 +520,7 @@ mod wasm_tests {
             });
             source.extend(&document, state);
 
-            let slots = IslandSlots::new(&source);
+            let slots = IslandSlots::new(&source, None);
             let filled = [0, 1].map(|id| {
                 let element = document.create_element("div").unwrap();
                 slots.fill(

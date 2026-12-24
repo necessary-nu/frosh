@@ -69,6 +69,7 @@ rule_versions (
     {id frosh:req:islands.outermost-nesting, version 0}
     {id frosh:req:islands.page-events, version 0}
     {id frosh:req:islands.real-hydration, version 0}
+    {id frosh:req:islands.restart, version 0}
     {id frosh:req:islands.signal-isolation, version 0}
     {id frosh:req:islands.signal-lifetime, version 2}
     {id frosh:req:islands.signal-references, version 1}
@@ -611,6 +612,7 @@ assertions (
     {id ssr.unwind-safe-tls-and-expects, kind @complete, author "brendan@necessary.nu", at 2026-12-21T20:04:23.019074Z}
     {id ssr.zero-alloc-active-links, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:49:47.012044Z}
     {id ssr.zero-copy-noop-passes, kind @complete, author "brendan@necessary.nu", at 2026-12-21T19:56:26.685611Z}
+    {id dioxus.borrowed-values, kind @complete, author "brendan@necessary.nu", at 2026-12-24T13:47:13.446155Z}
 )
 
 impl_evidence (
@@ -977,6 +979,13 @@ impl_evidence (
         {impl_name main, rule frosh:req:islands.unserializable-props}
     ), rule_versions_seen (
         {id frosh:req:islands.unserializable-props, version 0}
+    )}
+    {id islands.restart, covered_rules (
+        frosh:req:islands.restart
+    ), covered_claims (
+        {impl_name main, rule frosh:req:islands.restart}
+    ), rule_versions_seen (
+        {id frosh:req:islands.restart, version 0}
     )}
     {id islands.signal-hub-growth, covered_rules (
         frosh:req:islands.signal-lifetime

@@ -8,6 +8,8 @@ mod own_markup;
 mod page_events;
 pub mod registry;
 #[cfg(target_arch = "wasm32")]
+mod restart;
+#[cfg(target_arch = "wasm32")]
 mod signal_bridge;
 #[cfg(target_arch = "wasm32")]
 mod slot_reviver;

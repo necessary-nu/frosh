@@ -73,19 +73,30 @@
 > element whose component or module differs from the state entry with its
 > id belongs to another response, and MUST be skipped.
 
-> [spec:frosh:req:islands.later-panics+2]
-> A Rust island that panics after it hydrated, in a render, a task or an
-> effect, MUST NOT keep others from working. The client MUST leave on the
-> page what it showed, and the island MUST NOT handle any more events. One
-> that panics in an event handler of its elements, or in a handler or a
-> callback that this one calls, MUST go on. In all these cases the client
-> MUST log an error that names the island.
+> [spec:frosh:req:islands.later-panics+3]
+> A Rust island that panics after it hydrated MUST NOT keep others from
+> working, and the client MUST log an error that names it. One that panics in
+> an event handler of its elements, or in a handler or a callback that this
+> one calls, MUST go on, unless a signal that only this island has stays
+> borrowed. It then MUST start again, as after a panic in a render, a task or
+> an effect (see `islands.restart`).
 >
 > An `IslandSignal` that the code was reading or writing when it panicked
 > MUST return to the last value that the islands shared, and MUST go on
-> working in every island that has it. A signal that only this island has may
-> be half changed then, with no other value to return to, so the island may
-> end in the same way when a render reads it.
+> working in every island that has it.
+
+> [spec:frosh:req:islands.restart]
+> An island that starts again MUST render in the same place, with its current
+> props and the current values of its `IslandSignal`s, and with everything
+> else as at first. Nothing of the former one may go on: no task, listener or
+> element in the document's head. A slot that the former one had open MUST
+> keep its content, with the state of the islands in it, if the new one opens
+> it in its first render. The client MUST log that the island started again.
+>
+> If the new one panics in its first render, or if the island breaks for the
+> fourth time within a minute, it ends: the client MUST leave on the page what
+> it last showed, and it MUST NOT handle any more events. The islands in its
+> slots MUST go on.
 
 > [spec:frosh:req:islands.page-events]
 > `use_window_event` and `use_document_event` MUST call their handler, the one

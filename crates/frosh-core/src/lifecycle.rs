@@ -20,13 +20,19 @@ impl IslandLifecycle {
     /// Call this before the island's first render. That render has to repeat
     /// the values in the server's HTML, whatever the signals hold by then.
     pub fn hydrate(vdom: &mut VirtualDom) -> Self {
-        let lifecycle = Self::default();
+        let lifecycle = Self::start(vdom);
         lifecycle.is_hydrating.set(true);
-        vdom.insert_any_root_context(Box::new(lifecycle.clone()));
         let is_hydrating = Rc::clone(&lifecycle.is_hydrating);
         vdom.in_scope(ScopeId::ROOT, || {
             dioxus::dioxus_vdom::queue_effect(move || is_hydrating.set(false));
         });
+        lifecycle
+    }
+
+    /// For an island whose first render makes its elements.
+    pub fn start(vdom: &mut VirtualDom) -> Self {
+        let lifecycle = Self::default();
+        vdom.insert_any_root_context(Box::new(lifecycle.clone()));
         lifecycle
     }
 

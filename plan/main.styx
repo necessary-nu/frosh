@@ -2939,6 +2939,9 @@ children (
                 id islands.restart
                 title "Start an island again after a panic has ended it"
                 kind @feat
+                implements {
+                    main ([spec:frosh:req:islands.restart])
+                }
                 deps (islands.window-events dioxus.borrowed-values)
                 log (
                     {
@@ -7518,6 +7521,22 @@ children (
                 id dioxus.borrowed-values
                 title "Tell whether a root has values that a panic left borrowed"
                 kind @feat
+                sealed true
+                log (
+                    {
+                        at 2026-12-24T13:39:27.080958Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan worktree)"
+                    }
+
+                    {
+                        at 2026-12-24T13:47:13.446155Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
+                    }
+                )
             }
         )
     }

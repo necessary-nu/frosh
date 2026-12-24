@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 
 use dioxus::prelude::*;
+use frosh_core::{Slot, SlotView};
 use serde_json::json;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_test::wasm_bindgen_test as test;
@@ -33,7 +34,7 @@ fn clickable(name: &'static str) -> Element {
             input { name }
         }
         button { r#type: "button", onclick: log, onmouseenter: log, "Press" }
-        div { "data-frosh-slot-target": "0" }
+        SlotView { slot: Slot::placeholder(0) }
     }
 }
 
@@ -42,7 +43,7 @@ fn clickable_html(tag: &str, name: &str, id: usize, slot: &str) -> String {
     format!(
         "<{tag} data-frosh-island=\"{name}\" data-frosh-id=\"{id}\">{}\
          <button type=\"button\">Press</button>\
-         <div data-frosh-slot-target=\"0\">{slot}</div></{tag}>",
+         <div style=\"display:contents\" data-frosh-slot-target=\"0\">{slot}</div></{tag}>",
         fields.concat()
     )
 }
@@ -73,6 +74,11 @@ async fn mount(
         .map(|(id, name)| json!({ "id": id, "name": name, "props": {} }))
         .collect();
     hydrate_root_with_json(&region, &json!({ "islands": islands }).to_string()).unwrap();
+    next_task().await;
+    region
+}
+
+async fn next_task() {
     let next_task = web_sys::js_sys::Promise::new(&mut |resolve, _| {
         let window = web_sys::window().unwrap();
         window.set_timeout_with_callback(&resolve).expect("a timer");
@@ -80,7 +86,6 @@ async fn mount(
     wasm_bindgen_futures::JsFuture::from(next_task)
         .await
         .unwrap();
-    region
 }
 
 fn use_button(island: &web_sys::Element) -> Vec<&'static str> {
@@ -94,14 +99,18 @@ fn use_button(island: &web_sys::Element) -> Vec<&'static str> {
 }
 
 // [spec:frosh:req:islands.slot-events+1/test]
-// [spec:frosh:req:islands.later-panics+2/test]
+// [spec:frosh:req:islands.restart/test]
 #[test]
-async fn an_island_that_failed_handles_no_events() -> Result<(), String> {
+async fn an_island_that_breaks_starts_again() -> Result<(), String> {
+    struct Run {
+        handled: Vec<&'static str>,
+        handled_in_slot: Vec<&'static str>,
+        html: String,
+    }
+
     struct Report {
-        before: Vec<&'static str>,
-        after: Vec<&'static str>,
-        in_slot: Vec<&'static str>,
-        shown: [String; 2],
+        /// Before the island breaks, and after each time it has.
+        runs: Vec<Run>,
     }
 
     /// They only tell Dioxus where its handlers are.
@@ -122,36 +131,52 @@ async fn an_island_that_failed_handles_no_events() -> Result<(), String> {
         let outer = region.first_element_child().unwrap();
         let inner = region.query_selector("div[data-frosh-island]");
         let inner = inner.unwrap().unwrap();
-        let before = use_button(&outer);
-        let shown = outer.inner_html();
-        let id = mount_id_of(&outer).unwrap();
-        ISLANDS.with_borrow(|islands| islands[&id].has_panicked.set(true));
-        resume_after_panic();
-        let shown_after = outer.inner_html();
-        Report {
-            before,
-            after: use_button(&outer),
-            in_slot: use_button(&inner),
-            shown: [shown, shown_after].map(without_ids),
+        let mut runs = Vec::new();
+        for _ in 0..=super::MOST_RESTARTS + 1 {
+            runs.push(Run {
+                handled: use_button(&outer),
+                handled_in_slot: use_button(&inner),
+                html: without_ids(outer.inner_html()),
+            });
+            if let Some(id) = mount_id_of(&outer) {
+                ISLANDS.with_borrow(|islands| {
+                    islands
+                        .get(&id)
+                        .inspect(|island| island.has_panicked.set(true));
+                });
+            }
+            resume_after_panic();
+            next_task().await;
         }
+        Report { runs }
     }
 
-    fn assert_report(
-        Report {
-            before,
-            after,
-            in_slot,
-            shown: [shown, shown_after],
-        }: Report,
-    ) -> Result<(), String> {
-        if before != ["outer", "outer"] || in_slot != ["inner", "inner"] {
-            return Err(format!("sound islands handled {before:?} and {in_slot:?}"));
+    fn assert_report(Report { runs }: Report) -> Result<(), String> {
+        let Some((last, working)) = runs.split_last() else {
+            return Err("the island never ran".to_owned());
+        };
+        for (breaks, run) in working.iter().enumerate() {
+            if run.handled != ["outer", "outer"] {
+                return Err(format!(
+                    "after {breaks} breaks it handled {:?}",
+                    run.handled
+                ));
+            }
         }
-        if !after.is_empty() {
-            return Err(format!("the failed island handled {after:?}"));
+        if !last.handled.is_empty() {
+            return Err(format!("an ended island handled {:?}", last.handled));
         }
-        if shown != shown_after {
-            return Err(format!("it showed {shown}\nand then {shown_after}"));
+        for (breaks, run) in runs.iter().enumerate() {
+            if run.handled_in_slot != ["inner", "inner"] {
+                let handled = &run.handled_in_slot;
+                return Err(format!(
+                    "after {breaks} breaks its slot handled {handled:?}"
+                ));
+            }
+            if run.html != runs[0].html {
+                let first = &runs[0].html;
+                return Err(format!("it showed {first}\nand then {}", run.html));
+            }
         }
         Ok(())
     }

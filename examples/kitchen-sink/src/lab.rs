@@ -258,9 +258,15 @@ fn failures_page() -> Element {
 
 fn fuses_page() -> Element {
     let load = IslandSignal::named("lab_load", 1i32);
+    let counter = || Slot::from_element(rsx! { Counter { initial: 5 } });
     rsx! {
         for place in ["render", "handler", "task", "effect"] {
-            Fuse { load: load.clone(), frosh_key: place }
+            Fuse {
+                place,
+                load: load.clone(),
+                help: counter(),
+                frosh_key: place,
+            }
         }
         Shortcuts { load: load.clone() }
         SignalTrigger { shared: load }

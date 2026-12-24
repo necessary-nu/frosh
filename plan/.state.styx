@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-24T03:39:32.197763Z
+last_sync_at 2026-12-24T03:42:22.201968Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -53,7 +53,7 @@ rule_versions (
     {id frosh:req:cli.output-dir, version 0}
     {id frosh:req:cli.output-dir-guard, version 0}
     {id frosh:req:cli.single-binary-output, version 1}
-    {id frosh:req:cli.smart-dev-watcher, version 6}
+    {id frosh:req:cli.smart-dev-watcher, version 7}
     {id frosh:req:cli.staged-output, version 0}
     {id frosh:req:cli.stale-assets-warning, version 2}
     {id frosh:req:cli.wasm-release-profile, version 0}
@@ -559,6 +559,7 @@ assertions (
     {id partials.document-named-elements, kind @doing, author "brendan@necessary.nu", at 2026-12-24T03:24:49.804108Z}
     {id islands.form-wrapper-names, kind @doing, author "brendan@necessary.nu", at 2026-12-24T03:33:09.352932Z}
     {id cli.workspace-resolver, kind @doing, author "brendan@necessary.nu", at 2026-12-24T03:38:19.291685Z}
+    {id cli.dev-watch-outside-import-maps, kind @doing, author "brendan@necessary.nu", at 2026-12-24T03:39:54.883458Z}
 )
 
 impl_evidence (

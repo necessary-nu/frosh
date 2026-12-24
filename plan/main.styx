@@ -5947,6 +5947,13 @@ children (
                         kind @note
                         text "An import map or deno.json outside the project directory decides what a JS island imports, but frosh dev does not watch the file itself (crates/frosh-cli/src/js_inputs.rs)."
                     }
+
+                    {
+                        at 2026-12-24T03:39:54.883458Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
                 )
             }
 

@@ -14,6 +14,7 @@ use crate::build::{
     detect_package_name, package_client, plan_build_commands, scripts_of, sources_of,
     sync_generated_routes_module,
 };
+use crate::js_inputs::config_files;
 use crate::watch::{ChangeKind, Snapshot, SourceWatch, classify, is_byproduct};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -123,7 +124,7 @@ impl OpenPages {
 
     /// Shows edits to static files until `is_over` hangs up, except for those
     /// that `is_built` says the build at hand makes.
-    // [spec:frosh:req:cli.smart-dev-watcher+6]
+    // [spec:frosh:req:cli.smart-dev-watcher+7]
     fn follow_static_edits(
         &mut self,
         interval: Duration,
@@ -275,7 +276,7 @@ impl<'a, P: ServerProcess> DevSession<'a, P> {
 
     /// What the last builds read from anywhere, except for packages of a
     /// registry or a repository.
-    // [spec:frosh:req:cli.smart-dev-watcher+6]
+    // [spec:frosh:req:cli.smart-dev-watcher+7]
     fn outside_sources(&self) -> BTreeSet<PathBuf> {
         let artifacts = [&self.plan.server_binary, &self.plan.wasm];
         let compiled = artifacts.map(|artifact| sources_of(artifact).unwrap_or_default());
@@ -294,10 +295,11 @@ impl<'a, P: ServerProcess> DevSession<'a, P> {
         let scripts = frosh_build::js_island_sources(&self.build.project_dir);
         sources.extend(scripts.unwrap_or_default());
         sources.extend(self.scripts.iter().cloned());
+        sources.extend(config_files(&self.scripts));
         sources
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+6]
+    // [spec:frosh:req:cli.smart-dev-watcher+7]
     pub fn handle_changes(&mut self, changed_paths: &[PathBuf]) -> io::Result<DevReaction> {
         let project_dir = &self.build.project_dir;
         let kinds = changed_paths
@@ -426,7 +428,7 @@ mod tests {
         }
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+6/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+7/test]
     #[test]
     fn sessions_run_only_the_steps_an_edit_needs() -> Result<(), String> {
         struct Report {
@@ -643,7 +645,7 @@ mod tests {
         }
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+6/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+7/test]
     #[test]
     fn edits_reach_every_crate_they_are_compiled_into() -> Result<(), String> {
         struct Step {
@@ -819,7 +821,7 @@ mod tests {
         }
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+6/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+7/test]
     #[test]
     fn static_edits_during_a_build_show_at_once() -> Result<(), String> {
         /// What is edited, what is written while that builds, and whether the
@@ -1029,7 +1031,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+6/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+7/test]
     #[test]
     fn sessions_know_their_sources_elsewhere() -> Result<(), String> {
         struct Report {
@@ -1045,6 +1047,7 @@ mod tests {
                 ("shared lib/macros/Cargo.toml", ""),
                 ("shared lib/macros/src/lib.rs", ""),
                 ("ui/word.js", ""),
+                ("ui/package.json", ""),
                 ("app/js_islands/Hello.js", "import '../../ui/word.js'"),
             ] {
                 let file = root.join(file);
@@ -1061,7 +1064,10 @@ mod tests {
             let dep_info = format!("/target/app: {}\n", libs.join(" "));
             fs::write(root.join("target/app.d"), dep_info).unwrap();
             let sources = session.outside_sources();
-            let sources = sources.iter().map(|file| file.strip_prefix(&root).unwrap());
+            // The machine may have a config above its folder for temporary files.
+            let sources = sources
+                .iter()
+                .filter_map(|file| file.strip_prefix(&root).ok());
             let sources = sources.map(|file| file.display().to_string()).collect();
             let _ = fs::remove_dir_all(&cargo.root);
             Report { sources }
@@ -1077,6 +1083,7 @@ mod tests {
                 "shared lib/macros/src/lib.rs",
                 "shared lib/src/lib.rs",
                 "ui/mapped.js",
+                "ui/package.json",
                 "ui/word.js",
             ];
             if sources != expected {
@@ -1132,7 +1139,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+6/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+7/test]
     #[test]
     fn invalid_routes_are_reported_until_they_are_fixed() -> Result<(), String> {
         struct Report {

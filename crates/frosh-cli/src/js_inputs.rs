@@ -14,7 +14,7 @@ use crate::js_bundle::{JsBundler, detect_deno_config, import_specifier, resolve_
 /// The scripts that the JavaScript islands are built from, except for installed
 /// packages. A bundler that is too old to list them leaves those that islands
 /// import by a relative path.
-// [spec:frosh:req:cli.smart-dev-watcher+6]
+// [spec:frosh:req:cli.smart-dev-watcher+7]
 pub(crate) fn js_sources(
     project_dir: &Path,
     work_dir: &Path,
@@ -51,6 +51,54 @@ pub(crate) fn js_sources(
         read.filter(|file| file.is_file() && !file.iter().any(|dir| dir == "node_modules")),
     );
     Ok(sources)
+}
+
+/// The files from which a bundler knows where the imports in `scripts` lead.
+// [spec:frosh:req:cli.smart-dev-watcher+7]
+pub(crate) fn config_files(scripts: &BTreeSet<PathBuf>) -> BTreeSet<PathBuf> {
+    const KINDS: [&[&str]; 4] = [
+        &["deno.json", "deno.jsonc"],
+        &["package.json"],
+        &["tsconfig.json"],
+        &["jsconfig.json"],
+    ];
+    let dirs: BTreeSet<&Path> = scripts.iter().filter_map(|file| file.parent()).collect();
+    let mut pending = Vec::new();
+    for (dir, names) in dirs.iter().flat_map(|dir| KINDS.map(|names| (dir, names))) {
+        let candidates = dir
+            .ancestors()
+            .flat_map(|dir| names.iter().map(|name| dir.join(name)));
+        let mut found = candidates.filter(|file| file.is_file());
+        pending.extend(found.next());
+        // The root of a workspace has a say as well.
+        pending.extend(found.filter(|file| {
+            fs::read_to_string(file).is_ok_and(|text| text.contains("\"workspace"))
+        }));
+    }
+    let mut configs = BTreeSet::new();
+    while let Some(file) = pending.pop() {
+        let Ok(file) = fs::canonicalize(file) else {
+            continue;
+        };
+        let text = fs::read_to_string(&file).unwrap_or_default();
+        let dir = file.parent().map(Path::to_path_buf).unwrap_or_default();
+        if !configs.insert(file) {
+            continue;
+        }
+        // It may name an import map, or a file that it extends.
+        let named = text.split('"').map(|text| dir.join(text));
+        pending.extend(named.flat_map(|file| {
+            let is_config = file
+                .extension()
+                .is_some_and(|ext| ext == "json" || ext == "jsonc");
+            let complete = PathBuf::from(format!("{}.json", file.display()));
+            [is_config.then_some(file), Some(complete)]
+                .into_iter()
+                .flatten()
+                .filter(|file| file.is_file())
+        }));
+    }
+    configs
 }
 
 fn output_of(command: &mut Command) -> io::Result<Vec<u8>> {
@@ -136,10 +184,82 @@ mod tests {
     use std::io;
     use std::path::PathBuf;
 
-    use super::js_sources;
+    use super::{config_files, js_sources};
     use crate::js_bundle::{JsBundler, tool_is_available};
 
-    // [spec:frosh:req:cli.smart-dev-watcher+6/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+7/test]
+    #[test]
+    fn configs_are_found_around_the_scripts() -> Result<(), String> {
+        const FILES: [(&str, &str); 13] = [
+            ("deno.json", "{ \"workspace\": [\"./web/app\"] }"),
+            ("web/deno.json", "{ \"tasks\": {} }"),
+            (
+                "web/app/deno.jsonc",
+                "{ // Shared.\n \"importMap\": \"../maps/imports.json\" }",
+            ),
+            (
+                "web/maps/imports.json",
+                "{ \"imports\": { \"a\": \"./a.ts\" } }",
+            ),
+            ("web/maps/other.json", "{}"),
+            ("web/app/js_islands/One.ts", ""),
+            (
+                "web/tsconfig.json",
+                "{ \"extends\": [\"../base\", \"@tsconfig/x.json\"] }",
+            ),
+            ("base.json", "{ \"extends\": \"./base.json\" }"),
+            ("web/package.json", "{ \"workspaces\": [\"app\"] }"),
+            ("web/app/package.json", "{}"),
+            ("ui/package.json", "{}"),
+            ("ui/jsconfig.json", "{}"),
+            ("ui/src/index.js", ""),
+        ];
+
+        struct Report {
+            configs: Vec<String>,
+        }
+
+        fn produce() -> Report {
+            let root = std::env::temp_dir().join(format!("frosh-configs-{}", std::process::id()));
+            for (file, text) in FILES {
+                let file = root.join(file);
+                fs::create_dir_all(file.parent().unwrap()).unwrap();
+                fs::write(file, text).unwrap();
+            }
+            let root = fs::canonicalize(root).unwrap();
+            let scripts = ["web/app/js_islands/One.ts", "ui/src/index.js"];
+            let configs = config_files(&scripts.map(|file| root.join(file)).into());
+            // The machine may have some above its folder for temporary files.
+            let configs = configs
+                .iter()
+                .filter_map(|file| file.strip_prefix(&root).ok());
+            let configs = configs.map(|file| file.display().to_string()).collect();
+            let _ = fs::remove_dir_all(&root);
+            Report { configs }
+        }
+
+        fn assert_report(Report { configs }: Report) -> Result<(), String> {
+            let expected = [
+                "base.json",
+                "deno.json",
+                "ui/jsconfig.json",
+                "ui/package.json",
+                "web/app/deno.jsonc",
+                "web/app/package.json",
+                "web/maps/imports.json",
+                "web/package.json",
+                "web/tsconfig.json",
+            ];
+            if configs != expected {
+                return Err(format!("the configs are {configs:?}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:cli.smart-dev-watcher+7/test]
     #[test]
     fn bundlers_list_mapped_and_linked_scripts() -> Result<(), String> {
         const FILES: [(&str, &str); 10] = [

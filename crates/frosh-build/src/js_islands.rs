@@ -117,7 +117,7 @@ pub fn discover_js_islands(project_root: &Path) -> io::Result<Vec<DiscoveredJsIs
 
 /// The files of all JavaScript islands and those they import by a relative path,
 /// directly or not. Bundlers do not agree on a way to ask them.
-// [spec:frosh:req:cli.smart-dev-watcher+6]
+// [spec:frosh:req:cli.smart-dev-watcher+7]
 pub fn js_island_sources(project_root: &Path) -> io::Result<BTreeSet<PathBuf>> {
     let islands = discover_js_islands(project_root)?;
     let mut pending: Vec<PathBuf> = islands.into_iter().map(|i| i.source_file).collect();
@@ -498,7 +498,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+6/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+7/test]
     #[test]
     fn js_sources_include_what_islands_import() -> Result<(), String> {
         struct Report {

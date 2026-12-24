@@ -18,7 +18,7 @@ frosh dev
 | `**/*.rs`, `Cargo.toml`, `Cargo.lock` | Re-sync `routes/mod.rs`, compile the server and the WASM, and restart the server. Cargo knows which of the two a file belongs to, so an edit to a route leaves the client assets alone. |
 | Anything else (`js_islands/**`, `assets/**/*.scss`, ...) | As above, and rebuild the client assets: `wasm-bindgen`, JS/TS islands and SCSS |
 
-That includes files outside the project: those of the crates your app uses by path, such as others in its workspace, and the scripts of your JS/TS islands, also when an import map or a linked package in `node_modules` leads to them. Installed packages are not watched. Deno, esbuild and current versions of Bun can tell what they read; with an older Bun, only scripts that are imported by a relative path are.
+That includes files outside the project: those of the crates your app uses by path, such as others in its workspace, and the scripts of your JS/TS islands, also when an import map or a linked package in `node_modules` leads to them. The import map itself, and a `deno.json`, `tsconfig.json` or `package.json` in a folder above, count as well. Installed packages are not watched. Deno, esbuild and current versions of Bun can tell what they read; with an older Bun, only scripts that are imported by a relative path are.
 
 Files that git ignores are left out, except in the source directories (`src/`, `assets/`, `static/`, ...) and `.env*` files. Have git ignore what your app writes into the project, such as a SQLite database: `frosh dev` would otherwise take every write for an edit, and restart the app for it.
 

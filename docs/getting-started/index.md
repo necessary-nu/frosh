@@ -127,6 +127,20 @@ frosh-build = { git = "https://github.com/necessary-nu/frosh", rev = "<commit>" 
 
 Replace `<commit>` with a full commit hash of [Frosh](https://github.com/necessary-nu/frosh/commits/main), the same in both places. Without `rev`, Cargo builds whatever was pushed last.
 
+The first build generates the grammars that Markdown code blocks are highlighted with. Cargo does not optimize code that runs during a build, which here can double the time it takes. Have it optimize the two crates that do the work:
+
+```toml
+[profile.dev.package]
+tree-sitter-generate = { opt-level = 2 }
+smallbitvec = { opt-level = 2 }
+
+[profile.release.package]
+tree-sitter-generate = { opt-level = 2 }
+smallbitvec = { opt-level = 2 }
+```
+
+In a workspace, Cargo reads profiles only from the `Cargo.toml` of the workspace root.
+
 Dioxus comes with `frosh`: reach it through `frosh::prelude::*` or `frosh::dioxus`. Frosh builds on a fork of Dioxus, so a direct `dioxus` dependency would link a second, incompatible copy.
 
 ### `build.rs`

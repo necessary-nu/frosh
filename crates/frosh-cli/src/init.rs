@@ -152,6 +152,7 @@ fn dependency(frosh: &FroshSource, crate_name: &str) -> String {
 }
 
 // [spec:frosh:req:app.test-client]
+// [spec:frosh:req:cli.init-first-build]
 fn render_cargo_toml(package_name: &str, lib_ident: &str, frosh: &FroshSource) -> String {
     let frosh_dep = dependency(frosh, "frosh");
     let frosh_build_dep = dependency(frosh, "frosh-build");
@@ -183,6 +184,17 @@ opt-level = "z"
 lto = true
 codegen-units = 1
 panic = "abort"
+
+# These generate the grammars for syntax highlighting in the first build, which
+# can take twice as long without this. Remove the lines if you turn off frosh's
+# `markdown` feature: nothing else needs them.
+[profile.dev.package]
+tree-sitter-generate = {{ opt-level = 2 }}
+smallbitvec = {{ opt-level = 2 }}
+
+[profile.release.package]
+tree-sitter-generate = {{ opt-level = 2 }}
+smallbitvec = {{ opt-level = 2 }}
 
 [dependencies]
 frosh = {frosh_dep}
@@ -1373,6 +1385,53 @@ mod tests {
                 return Err(format!(
                     "a state with a JsBridge or a database pool would not compile for WASM: {lib}"
                 ));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:cli.init-first-build/test]
+    #[test]
+    fn scaffold_optimizes_the_grammar_generator() -> Result<(), String> {
+        struct Report {
+            optimized: Vec<(&'static str, Vec<String>)>,
+            locked: String,
+        }
+
+        fn produce() -> Report {
+            let manifest = render_cargo_toml("app", "app", &FroshSource::Checkout(PathBuf::new()));
+            let manifest: toml_edit::DocumentMut = manifest.parse().unwrap();
+            let optimized = ["dev", "release"].map(|profile| {
+                let packages = manifest
+                    .get("profile")
+                    .and_then(|profiles| profiles.get(profile)?.get("package")?.as_table())
+                    .into_iter()
+                    .flat_map(|packages| packages.iter())
+                    .filter(|(_, settings)| settings["opt-level"].as_integer() >= Some(2))
+                    .map(|(name, _)| name.to_owned());
+                (profile, packages.collect())
+            });
+            Report {
+                optimized: optimized.to_vec(),
+                locked: fs::read_to_string("../../Cargo.lock").unwrap(),
+            }
+        }
+
+        fn assert_report(Report { optimized, locked }: Report) -> Result<(), String> {
+            for (profile, packages) in optimized {
+                if !packages.iter().any(|name| name == "tree-sitter-generate") {
+                    return Err(format!(
+                        "the {profile} profile runs it slowly: {packages:?}"
+                    ));
+                }
+                for name in packages {
+                    // Cargo warns in every build about a crate that is not there.
+                    if !locked.contains(&format!("\nname = \"{name}\"\n")) {
+                        return Err(format!("frosh no longer depends on {name}"));
+                    }
+                }
             }
             Ok(())
         }

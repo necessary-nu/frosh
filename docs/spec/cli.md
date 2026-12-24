@@ -119,6 +119,14 @@
 > neither a published commit nor such a checkout, `frosh init` MUST write
 > nothing and ask for `--frosh-path`.
 
+> [spec:frosh:req:cli.init-first-build]
+> The `Cargo.toml` that `frosh init` writes MUST have Cargo optimize the
+> crates that generate the highlighting grammars, in debug and in release
+> builds, since running them unoptimized can double the time of the first
+> build. It MUST NOT name a crate that a new app does not depend on, and
+> MUST NOT optimize every build script and procedural macro, which takes
+> more CPU time than it saves.
+
 > [spec:frosh:req:cli.init-loopback]
 > A scaffolded server MUST listen on `127.0.0.1` unless the `HOST`
 > environment variable names another address, and MUST log the address it

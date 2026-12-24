@@ -6037,12 +6037,27 @@ children (
                 id dioxus.owner-unwind-safety
                 title "Restore the owner and render flag after a panic"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T00:50:12.529848Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "with_owner (packages/vdom/src/generational_box.rs:16) sets a thread-local owner, runs the closure and puts the old one back, with no guard. After a panic the owner stays: later signals on that thread go to it and leak, and the process can abort when the thread ends ('cannot access a Thread Local Storage value during or after destruction', seen with frosh). while_rendering and while_not_rendering (runtime.rs:169, 177) have the same shape. with_scope_on_stack next to them already uses a drop guard and has a test for it."
+                    }
+
+                    {
+                        at 2026-12-24T03:01:47.942855Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Fixed in the fork by 21767a1dc, pushed to necessary-nu/dioxus optimisations at 773c4433e."
+                    }
+
+                    {
+                        at 2026-12-24T03:01:48.003589Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Done (nplan complete)"
                     }
                 )
             }
@@ -6051,12 +6066,27 @@ children (
                 id dioxus.reactive-context-unwind-safety
                 title "Restore the reactive context after a panic"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T00:50:12.863483Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "ReactiveContext::run_in (packages/vdom/src/reactive_context.rs) pushes itself onto CURRENT and pops it after the closure, with no guard, so a panic leaves it there and later reads on that thread subscribe the wrong context."
+                    }
+
+                    {
+                        at 2026-12-24T03:01:48.08375Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Fixed in the fork by d3bb4150b, pushed to necessary-nu/dioxus optimisations at 773c4433e."
+                    }
+
+                    {
+                        at 2026-12-24T03:01:48.151273Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Done (nplan complete)"
                     }
                 )
             }
@@ -6065,12 +6095,27 @@ children (
                 id dioxus.nested-root-events
                 title "Keep events of a nested root out of the outer one"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T00:50:13.215501Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Each Dioxus root numbers its elements from zero, and walk_element_for_id (packages/web/src/dom.rs) takes the first data-dioxus-id above the event's target without checking whose it is. With one root inside another, as islands in a slot are, a click in the inner one runs whichever handler of the outer one has that number. frosh wraps addEventListener on every island to get around it (retarget_slot_events in crates/frosh-client/src/slot_reviver.rs)."
+                    }
+
+                    {
+                        at 2026-12-24T03:01:48.232016Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Fixed in the fork by ce131db22, pushed to necessary-nu/dioxus optimisations at 773c4433e."
+                    }
+
+                    {
+                        at 2026-12-24T03:01:48.295349Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Done (nplan complete)"
                     }
                 )
             }
@@ -6079,12 +6124,27 @@ children (
                 id dioxus.hydration-mismatch-error
                 title "Report a failed hydration instead of panicking"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T00:50:13.516586Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "packages/web/src/lib.rs calls websys_dom.rehydrate(..).unwrap(). WASM cannot catch a panic, so markup that does not match leaves the task and its state broken, and one island takes down the queue that all roots share. frosh restarts the queue and forgets the mount handle (report_panics, resume_after_panic in crates/frosh-client/src/registry.rs). Return the error through the mount handle, or render the root anew."
+                    }
+
+                    {
+                        at 2026-12-24T03:01:48.375455Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Fixed in the fork by 16ba9a716, pushed to necessary-nu/dioxus optimisations at 773c4433e."
+                    }
+
+                    {
+                        at 2026-12-24T03:01:48.439711Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Done (nplan complete)"
                     }
                 )
             }
@@ -6093,12 +6153,27 @@ children (
                 id dioxus.ssr-error-boundary
                 title "Render an ErrorBoundary's fallback in dioxus-ssr"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T00:50:13.840509Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Reproduced: after rebuild_in_place an ErrorBoundary whose child failed renders as nothing, and only another render pass shows its fallback. dioxus_ssr::render_element and the other helpers in packages/ssr/src/renderer.rs (83, 263, 289, 306) render once, so they send the gap."
+                    }
+
+                    {
+                        at 2026-12-24T03:01:48.526303Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Fixed in the fork by a0e358260, pushed to necessary-nu/dioxus optimisations at 773c4433e."
+                    }
+
+                    {
+                        at 2026-12-24T03:01:48.591671Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Done (nplan complete)"
                     }
                 )
             }
@@ -6107,12 +6182,27 @@ children (
                 id dioxus.closure-outside-component
                 title "Explain a closure that stands outside a component"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T00:50:14.194021Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "rsx! with an event handler or a closure prop panics when it is evaluated outside a component, as in a request handler. The message (packages/vdom/src/runtime.rs:117) only explains web-sys closures and never says to move the markup into a component. frosh recognises the text and logs a hint of its own (crates/frosh-server/src/panics.rs)."
+                    }
+
+                    {
+                        at 2026-12-24T03:01:48.683073Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Fixed in the fork by d7207bd14, pushed to necessary-nu/dioxus optimisations at 773c4433e."
+                    }
+
+                    {
+                        at 2026-12-24T03:01:48.749769Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Done (nplan complete)"
                     }
                 )
             }
@@ -6149,12 +6239,27 @@ children (
                 id dioxus.failed-element-in-rsx
                 title "Report an Element with an error inside rsx!"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T01:48:41.122784Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "rsx! shows an Element that holds an error as nothing (packages/vdom/src/nodes.rs:709), so a plain helper called as {helper()} that fails leaves a gap: no boundary takes the error and nothing logs it. On frosh pages the status stays 200."
+                    }
+
+                    {
+                        at 2026-12-24T03:01:48.831005Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Fixed in the fork by 960eb662d, pushed to necessary-nu/dioxus optimisations at 773c4433e."
+                    }
+
+                    {
+                        at 2026-12-24T03:01:48.894307Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Done (nplan complete)"
                     }
                 )
             }
@@ -6163,12 +6268,27 @@ children (
                 id dioxus.failing-fallback-loop
                 title "Give a failing fallback's error to the next boundary"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T01:48:41.351685Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "A fallback that returns an error throws it into its own ErrorBoundary (packages/vdom/src/runtime.rs:747, handle_element_return in scope_arena.rs), which renders it again. render_immediate never ended for such a tree when frosh tried it; in the browser it looks endless too, from reading only. Bounded in frosh by MAX_ATTEMPTS in crates/frosh-core/src/error_boundary.rs."
+                    }
+
+                    {
+                        at 2026-12-24T03:01:48.975563Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Fixed in the fork by 7b33f8f3e, pushed to necessary-nu/dioxus optimisations at 773c4433e."
+                    }
+
+                    {
+                        at 2026-12-24T03:01:49.038843Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Done (nplan complete)"
                     }
                 )
             }
@@ -6177,12 +6297,27 @@ children (
                 id dioxus.hook-unwind-safety
                 title "Restore hook, transport and store state after a panic"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T02:17:18.697225Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Three more places in the fork set state, run user code and restore it without a guard: packages/hooks/src/use_effect.rs:34, packages/fullstack-core/src/transport.rs:85, packages/stores/src/subscriptions.rs:359. Same shape as dioxus.owner-unwind-safety."
+                    }
+
+                    {
+                        at 2026-12-24T03:01:49.121594Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Fixed in the fork by 15a6a6cd5, pushed to necessary-nu/dioxus optimisations at 773c4433e."
+                    }
+
+                    {
+                        at 2026-12-24T03:01:49.186899Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Done (nplan complete)"
                     }
                 )
             }
@@ -6191,12 +6326,27 @@ children (
                 id dioxus.error-context-order
                 title "Keep the first error of an ErrorBoundary"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T02:17:18.922445Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "ErrorContext in packages/vdom/src/error_boundary.rs:145 keeps the last error that was thrown; its documentation promises the first. A later error is often a consequence of the first, which is then lost."
+                    }
+
+                    {
+                        at 2026-12-24T03:01:49.269067Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Fixed in the fork by 3414a9761, pushed to necessary-nu/dioxus optimisations at 773c4433e."
+                    }
+
+                    {
+                        at 2026-12-24T03:01:49.331405Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Done (nplan complete)"
                     }
                 )
             }
@@ -6205,12 +6355,27 @@ children (
                 id dioxus.streamed-hydration-mismatch
                 title "Handle a mismatch in a streamed suspense boundary"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T02:17:19.134227Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "When the HTML of a streamed suspense boundary does not match its components, packages/web/src/hydration/hydrate.rs:73 only logs it and leaves the boundary unbound: it shows, but nothing in it reacts. dioxus.hydration-mismatch-error reports the same thing for a whole root."
+                    }
+
+                    {
+                        at 2026-12-24T03:01:49.410734Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Fixed in the fork by 7f32543ff, pushed to necessary-nu/dioxus optimisations at 773c4433e."
+                    }
+
+                    {
+                        at 2026-12-24T03:01:49.472701Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Done (nplan complete)"
                     }
                 )
             }
@@ -6219,12 +6384,56 @@ children (
                 id dioxus.nested-root-stop-propagation
                 title "Let a nested root stop an event"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T02:17:19.344689Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "stop_propagation in a handler of a nested Dioxus root does not keep the handlers of the root around it from running (packages/web/src/dom.rs), because each root listens for itself. In one root it does."
+                    }
+
+                    {
+                        at 2026-12-24T03:01:49.560546Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Fixed in the fork by 05a81b5b0, pushed to necessary-nu/dioxus optimisations at 773c4433e."
+                    }
+
+                    {
+                        at 2026-12-24T03:01:49.630177Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Done (nplan complete)"
+                    }
+                )
+            }
+
+            {
+                id dioxus.event-converter-poison
+                title "Accept a new event converter after a panic"
+                kind @fix
+                sealed true
+                log (
+                    {
+                        at 2026-12-24T03:01:47.879587Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "A panic in the closure given to update_event_converter (packages/html/src/events/mod.rs) poisoned the lock around the converter, and every later event, and every attempt to install another converter, panicked too."
+                    }
+
+                    {
+                        at 2026-12-24T03:01:49.71781Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Fixed in the fork by 773c4433e, pushed to necessary-nu/dioxus optimisations at 773c4433e."
+                    }
+
+                    {
+                        at 2026-12-24T03:01:49.78658Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Done (nplan complete)"
                     }
                 )
             }

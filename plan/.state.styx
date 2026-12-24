@@ -220,6 +220,7 @@ derived_priorities (
     {id dioxus-fork, priority 1, derived_at 2026-12-12T02:33:55.74686Z}
     {id dioxus.closure-outside-component, priority 0, derived_at 2026-12-24T00:50:28.233374Z}
     {id dioxus.error-context-order, priority 0, derived_at 2026-12-24T02:17:30.167581Z}
+    {id dioxus.event-converter-poison, priority 0, derived_at 2026-12-24T03:02:04.859092Z}
     {id dioxus.failed-element-in-rsx, priority 0, derived_at 2026-12-24T01:48:58.794098Z}
     {id dioxus.failing-fallback-loop, priority 0, derived_at 2026-12-24T01:48:58.794098Z}
     {id dioxus.frosh-upgrade, priority 1, derived_at 2026-12-24T00:50:28.233374Z}
@@ -525,6 +526,19 @@ assertions (
     {id ssr.unwind-safe-tls-and-expects, kind @complete, author "brendan@necessary.nu", at 2026-12-21T20:04:23.019074Z}
     {id ssr.zero-alloc-active-links, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:49:47.012044Z}
     {id ssr.zero-copy-noop-passes, kind @complete, author "brendan@necessary.nu", at 2026-12-21T19:56:26.685611Z}
+    {id dioxus.owner-unwind-safety, kind @complete, author "brendan@necessary.nu", at 2026-12-24T03:01:48.003589Z}
+    {id dioxus.reactive-context-unwind-safety, kind @complete, author "brendan@necessary.nu", at 2026-12-24T03:01:48.151273Z}
+    {id dioxus.nested-root-events, kind @complete, author "brendan@necessary.nu", at 2026-12-24T03:01:48.295349Z}
+    {id dioxus.hydration-mismatch-error, kind @complete, author "brendan@necessary.nu", at 2026-12-24T03:01:48.439711Z}
+    {id dioxus.ssr-error-boundary, kind @complete, author "brendan@necessary.nu", at 2026-12-24T03:01:48.591671Z}
+    {id dioxus.closure-outside-component, kind @complete, author "brendan@necessary.nu", at 2026-12-24T03:01:48.749769Z}
+    {id dioxus.failed-element-in-rsx, kind @complete, author "brendan@necessary.nu", at 2026-12-24T03:01:48.894307Z}
+    {id dioxus.failing-fallback-loop, kind @complete, author "brendan@necessary.nu", at 2026-12-24T03:01:49.038843Z}
+    {id dioxus.hook-unwind-safety, kind @complete, author "brendan@necessary.nu", at 2026-12-24T03:01:49.186899Z}
+    {id dioxus.error-context-order, kind @complete, author "brendan@necessary.nu", at 2026-12-24T03:01:49.331405Z}
+    {id dioxus.streamed-hydration-mismatch, kind @complete, author "brendan@necessary.nu", at 2026-12-24T03:01:49.472701Z}
+    {id dioxus.nested-root-stop-propagation, kind @complete, author "brendan@necessary.nu", at 2026-12-24T03:01:49.630177Z}
+    {id dioxus.event-converter-poison, kind @complete, author "brendan@necessary.nu", at 2026-12-24T03:01:49.78658Z}
 )
 
 impl_evidence (

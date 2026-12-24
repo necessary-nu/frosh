@@ -161,6 +161,7 @@ derived_priorities (
     {id app.response-compression, priority 0, derived_at 2026-12-10T11:15:22.815358Z}
     {id app.test-client-feature, priority 0, derived_at 2026-12-23T17:39:03.126388Z}
     {id app.trailing-slashes, priority 6, derived_at 2026-12-06T19:25:38.471705Z}
+    {id assets.case-insensitive-mounts, priority 0, derived_at 2026-12-24T00:46:07.9262Z}
     {id assets.directory-index, priority 0, derived_at 2026-12-10T11:00:30.872821Z}
     {id assets.disk-hash-cache, priority 2, derived_at 2026-12-21T16:05:56.056638Z}
     {id assets.disk-serving-limits, priority 0, derived_at 2026-12-23T17:39:03.126388Z}
@@ -190,8 +191,11 @@ derived_priorities (
     {id cli.dev-island-reload, priority 8, derived_at 2026-12-23T16:17:08.871631Z}
     {id cli.dev-live-reload, priority 1, derived_at 2026-12-23T16:58:23.46441Z}
     {id cli.dev-os-watcher, priority 7, derived_at 2026-12-21T16:05:56.056638Z}
+    {id cli.dev-shutdown-windows, priority 0, derived_at 2026-12-24T00:46:07.9262Z}
     {id cli.dev-signal-shutdown, priority 0, derived_at 2026-12-23T19:17:26.70334Z}
+    {id cli.dev-static-during-build, priority 0, derived_at 2026-12-24T00:46:07.9262Z}
     {id cli.dev-static-urls, priority 0, derived_at 2026-12-23T16:58:23.46441Z}
+    {id cli.dev-watch-mapped-scripts, priority 0, derived_at 2026-12-24T00:46:07.9262Z}
     {id cli.dev-watch-scope, priority 0, derived_at 2026-12-23T19:17:26.70334Z}
     {id cli.dev-workspace-target, priority 7, derived_at 2026-12-23T16:17:08.871631Z}
     {id cli.embed-module, priority 0, derived_at 2026-12-10T10:59:16.223633Z}
@@ -209,6 +213,7 @@ derived_priorities (
     {id cli.release-toolchain, priority 1, derived_at 2026-12-23T17:43:28.207715Z}
     {id cli.scaffold-build-speed, priority 0, derived_at 2026-12-23T22:29:50.805759Z}
     {id cli.staged-client-assets, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
+    {id cli.stale-assets-other-crates, priority 0, derived_at 2026-12-24T00:46:07.9262Z}
     {id cli.target-dir-from-cargo, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
     {id deps-alignment, priority 0, derived_at 2026-12-08T11:30:32.723058161Z}
     {id dioxus-fork, priority 1, derived_at 2026-12-12T02:33:55.74686Z}
@@ -241,6 +246,7 @@ derived_priorities (
     {id islands.one-line-attribute, priority 0, derived_at 2026-12-23T20:54:14.23726Z}
     {id islands.prop-serialize-errors, priority 0, derived_at 2026-12-23T17:39:03.126388Z}
     {id islands.propless-macro, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
+    {id islands.react-new-props, priority 0, derived_at 2026-12-24T00:46:07.9262Z}
     {id islands.signal-and-slot-clones, priority 7, derived_at 2026-12-21T19:52:36.487104Z}
     {id islands.signal-hub-growth, priority 0, derived_at 2026-12-23T18:30:00.619737Z}
     {id islands.signal-request-isolation, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
@@ -258,6 +264,7 @@ derived_priorities (
     {id islands.wrapper-tag-names, priority 0, derived_at 2026-12-23T17:39:03.126388Z}
     {id islands.zero-clone-wire-props, priority 3, derived_at 2026-12-21T18:58:04.27038Z}
     {id kitchen-sink.browser-e2e, priority 8, derived_at 2026-12-06T18:40:22.968512Z}
+    {id kitchen-sink.media-seek-flake, priority 0, derived_at 2026-12-24T00:46:07.9262Z}
     {id kitchen-sink.runtime-tests-in-checks, priority 0, derived_at 2026-12-23T18:10:40.833428Z}
     {id kitchen-sink.suite, priority 7, derived_at 2026-12-06T16:43:30.950911Z}
     {id partials.ancestor-aria-current, priority 0, derived_at 2026-12-10T11:01:04.00757Z}
@@ -265,6 +272,7 @@ derived_priorities (
     {id partials.client-head-dedupe, priority 1, derived_at 2026-12-23T18:10:40.833428Z}
     {id partials.client-runtime-hardening, priority 0, derived_at 2026-12-22T01:05:24.773192Z}
     {id partials.client-runtime-perf, priority 7, derived_at 2026-12-21T16:05:56.056638Z}
+    {id partials.cross-site-kept-method, priority 0, derived_at 2026-12-24T00:46:07.9262Z}
     {id partials.cross-site-post-redirect, priority 0, derived_at 2026-12-23T18:30:00.619737Z}
     {id partials.form-submission, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
     {id partials.head-delta, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
@@ -274,6 +282,7 @@ derived_priorities (
     {id partials.keyed-islands, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
     {id partials.landing, priority 5, derived_at 2026-12-23T18:25:06.47783476Z}
     {id partials.layout-regions, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
+    {id partials.left-page-scripts, priority 0, derived_at 2026-12-24T00:46:07.9262Z}
     {id partials.name-validation, priority 0, derived_at 2026-12-23T17:39:03.126388Z}
     {id partials.navigation-before-boot, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
     {id partials.navigation-order, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
@@ -284,6 +293,7 @@ derived_priorities (
     {id partials.slot-active-links, priority 0, derived_at 2026-12-23T21:21:08.244765Z}
     {id partials.slot-templates, priority 0, derived_at 2026-12-23T16:58:23.46441Z}
     {id partials.state-precision, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
+    {id partials.streamed-nav-head, priority 0, derived_at 2026-12-24T00:46:07.9262Z}
     {id partials.traversal-swap, priority 5, derived_at 2026-12-10T06:41:28.995377557Z}
     {id partials.trusted-protocol-data, priority 0, derived_at 2026-12-23T17:39:03.126388Z}
     {id partials.unswappable-responses, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
@@ -324,14 +334,18 @@ derived_priorities (
     {id security.csrf-token-masking, priority 0, derived_at 2026-12-23T17:39:03.126388Z}
     {id security.forwarded-header-lines, priority 0, derived_at 2026-12-23T16:58:23.46441Z}
     {id security.ip-filter-mapped-v4, priority 0, derived_at 2026-12-23T16:58:23.46441Z}
+    {id security.island-inserted-html, priority 0, derived_at 2026-12-24T00:46:07.9262Z}
     {id security.middleware, priority 2, derived_at 2026-12-06T16:43:30.950911Z}
     {id security.nested-csp-nonces, priority 0, derived_at 2026-12-23T18:48:42.558282Z}
     {id security.open-redirect-hardening, priority 0, derived_at 2026-12-22T01:05:24.773192Z}
     {id security.proxy-header-spoofing, priority 0, derived_at 2026-12-22T01:05:24.773192Z}
+    {id security.string-layout-html, priority 0, derived_at 2026-12-24T00:46:07.9262Z}
     {id security.trailing-slash-mounts, priority 0, derived_at 2026-12-23T16:58:23.46441Z}
     {id security.trailing-slash-routes, priority 1, derived_at 2026-12-23T17:43:28.207715Z}
     {id security.trusted-proxies, priority 2, derived_at 2026-12-23T18:48:42.558282Z}
     {id ssr.context-layouts, priority 5, derived_at 2026-12-06T19:25:38.471705Z}
+    {id ssr.dioxus-panic-cleanup, priority 0, derived_at 2026-12-24T00:46:07.9262Z}
+    {id ssr.error-boundary, priority 0, derived_at 2026-12-24T00:46:07.9262Z}
     {id ssr.head, priority 2, derived_at 2026-12-06T16:43:30.950911Z}
     {id ssr.html-scanning, priority 0, derived_at 2026-12-23T17:39:03.126388Z}
     {id ssr.markdown, priority 2, derived_at 2026-12-06T19:25:38.471705Z}
@@ -346,6 +360,7 @@ derived_priorities (
     {id ssr.script-escaping-and-stream-nonce, priority 0, derived_at 2026-12-22T01:05:24.773192Z}
     {id ssr.shared-layout-chains, priority 6, derived_at 2026-12-21T18:48:03.993628Z}
     {id ssr.single-pass-html, priority 4, derived_at 2026-12-21T16:05:56.056638Z}
+    {id ssr.streamed-partial-layout-panic, priority 0, derived_at 2026-12-24T00:46:07.9262Z}
     {id ssr.streaming, priority 2, derived_at 2026-12-06T16:43:30.950911Z}
     {id ssr.streaming-fast-path-and-cancel, priority 3, derived_at 2026-12-21T18:04:17.039519Z}
     {id ssr.streaming-hydration, priority 7, derived_at 2026-12-23T15:53:32.182942Z}

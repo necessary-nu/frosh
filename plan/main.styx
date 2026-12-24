@@ -1080,6 +1080,48 @@ children (
                     }
                 )
             }
+
+            {
+                id ssr.error-boundary
+                title "Show an ErrorBoundary's fallback on the server"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T00:45:50.364671Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "High. When a component inside Dioxus's ErrorBoundary fails on the server, the fallback is never rendered, so the page goes out with a gap and status 200. ssr.failed-components leaves such errors to the boundary, so nothing reports them either. See render_vdom in crates/frosh-core/src/island.rs. Seen by the agent that did app.panicking-handlers; reproduce first."
+                    }
+                )
+            }
+
+            {
+                id ssr.streamed-partial-layout-panic
+                title "Answer 500 when a layout panics in a streamed partial"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T00:45:50.675228Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Medium. render_streamed_partial_response (crates/frosh-server/src/streaming.rs) applies the string layouts inside the response body, after the status is sent, so a layout that panics there cuts the response off. The client only swaps a complete response, so nothing needs the early status: render first, then answer."
+                    }
+                )
+            }
+
+            {
+                id ssr.dioxus-panic-cleanup
+                title "Make the Dioxus fork clean up after a panic"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T00:46:02.028616Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Medium. In necessary-nu/dioxus, with_owner (vdom/src/generational_box.rs:14) and ReactiveContext::run_in (reactive_context.rs:205) do not restore their state when something unwinds through them. A closure or signal prop outside a component leaves a stale owner behind, later signals leak, and the process can abort when the thread ends. frosh works around it (drop_stale_owner in crates/frosh-server/src/panics.rs, render_vdom in frosh-core). Fix it in the fork, bump the rev in frosh and markdawn together, then remove the workaround."
+                    }
+                )
+            }
         )
     }
 
@@ -2559,6 +2601,20 @@ children (
                     }
                 )
             }
+
+            {
+                id islands.react-new-props
+                title "Test new props for a real React island in Chrome"
+                kind @test
+                log (
+                    {
+                        at 2026-12-24T00:45:52.339759Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Low. partials.kept-island-props was proven in Chrome with Preact, in an app that is not in the repo. The React shim was only tested against stand-in modules. Test both adapters with the real packages, or say why the checks cannot have them."
+                    }
+                )
+            }
         )
     }
 
@@ -3348,6 +3404,48 @@ children (
                 }
                 deps (partials.client)
             }
+
+            {
+                id partials.cross-site-kept-method
+                title "Send a form on to another site after a 307 or 308"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T00:45:51.417411Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Low. With client navigation a form whose answer is a 307 or 308 to another site is not followed: the page stays and the console says to set f-client-nav=false. A browser would send the form on. The server could name the target and the method, and the runtime submit a real form there; the visitor's data then goes to the other site, as it would without frosh."
+                    }
+                )
+            }
+
+            {
+                id partials.streamed-nav-head
+                title "Follow the head when a boundary enables navigation"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T00:45:52.928037Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Low. If only a streamed boundary turns on client navigation, the head elements of the first page stay after a navigation, because the marks around them are not written. js/page_head.js, crates/frosh-server/src/boot.rs. Reported by an agent; reproduce first."
+                    }
+                )
+            }
+
+            {
+                id partials.left-page-scripts
+                title "Drop a left page's script that is still loading"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T00:45:53.23324Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Low. A script file in a page's Head that is still loading when the visitor navigates on runs anyway, on the next page. Under 'strict-dynamic', files allowed only by an integrity hash are also left out after a navigation. js/page_head.js. Reported by an agent."
+                    }
+                )
+            }
         )
     }
 
@@ -3822,6 +3920,20 @@ children (
                         author "brendan@necessary.nu"
                         kind @status
                         text "Todo → Done (nplan complete)"
+                    }
+                )
+            }
+
+            {
+                id assets.case-insensitive-mounts
+                title "Check a file name's case on every platform"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T00:45:53.51415Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Low. A static file must have one path, but the check for upper and lower case runs only on macOS and Windows (crates/frosh-server/src/disk_files.rs), so on a case-insensitive mount under Linux /PRIVATE/key.txt still gets past a middleware that guards /private/. Not tested on Windows."
                     }
                 )
             }
@@ -4314,6 +4426,34 @@ children (
                         author "brendan@necessary.nu"
                         kind @status
                         text "Todo → Doing (nplan worktree)"
+                    }
+                )
+            }
+
+            {
+                id security.island-inserted-html
+                title "Disarm frosh's markup in HTML an island inserts"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T00:45:50.918167Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Medium. The server renames data-frosh-* attributes and comments in raw HTML, but HTML that an island puts into the page in the browser is not checked, so markup copied from frosh can pose as an island or a region at the next navigation. Documented in docs/advanced/security.md as the app's job. Decide whether the client can tell its own markup apart cheaply; if not, close this with the reason."
+                    }
+                )
+            }
+
+            {
+                id security.string-layout-html
+                title "Disarm frosh's markup in user HTML in string layouts"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T00:45:51.1716Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Low. Strings given to app_wrapper, layout and render_html count as the app's own markup, so user HTML in them can pose as frosh's. Documented, with rsx_app_wrapper and rsx_layout as the safe way. Only the inserted page content could be told apart from the string around it."
                     }
                 )
             }
@@ -5267,6 +5407,62 @@ children (
                     }
                 )
             }
+
+            {
+                id cli.dev-watch-mapped-scripts
+                title "Watch scripts that come through import maps"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T00:45:51.68798Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Low. frosh dev watches what a JS island imports by a relative path, but not scripts reached through an import map or a linked package in node_modules, so an edit there does not rebuild. Documented in docs/getting-started/running-locally.md. A bundler's own metafile would list every input."
+                    }
+                )
+            }
+
+            {
+                id cli.dev-shutdown-windows
+                title "Stop the server with frosh dev on Windows"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T00:45:51.984844Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Low. The rule cli.dev-shutdown covers Unix only. On Windows the server keeps running and holds its port when frosh dev is ended. A job object that kills its processes on close would do it. Nobody has run frosh on Windows."
+                    }
+                )
+            }
+
+            {
+                id cli.stale-assets-other-crates
+                title "Warn about stale assets when another crate changed"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T00:45:53.768569Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Low. The stale-assets warning compares the files of the app's own crate, so an edit to a shared crate of the workspace that islands use is missed, and possibly modules used through _islands folders beside routes (from reading only). docs/getting-started/running-locally.md says so for other crates."
+                    }
+                )
+            }
+
+            {
+                id cli.dev-static-during-build
+                title "Reload for static edits while Cargo is building"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T00:45:54.018528Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Low. frosh dev handles one change at a time, so an edit under static/ waits for a running Cargo build, though it needs none."
+                    }
+                )
+            }
         )
     }
 
@@ -5364,6 +5560,20 @@ children (
                         author "brendan@necessary.nu"
                         kind @status
                         text "Doing → Done (nplan complete)"
+                    }
+                )
+            }
+
+            {
+                id kitchen-sink.media-seek-flake
+                title "Find out why the media seek test failed once"
+                kind @test
+                log (
+                    {
+                        at 2026-12-24T00:45:52.645996Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Low. The media check at the end of browser_e2e.mjs failed once with 'the seek never ended' after 10 s, at a load of 30 to 55, and has passed in every full run since. Load is the suspected cause, not a proven one. Run it repeatedly under load, and fix the byte range code or the test."
                     }
                 )
             }

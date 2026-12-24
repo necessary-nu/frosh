@@ -111,10 +111,16 @@ fn Panics() -> Element {
 
 /// Breaks hydration: the browser cannot take the panic to the boundary.
 #[island]
-pub fn Unsound() -> Element {
+pub fn Unsound(#[props(default)] help: Slot) -> Element {
     rsx! {
         "Machine: "
-        ErrorBoundary { handle_error: |_| rsx! { i { "out of order" } }, Panics {} }
+        ErrorBoundary {
+            handle_error: move |_| rsx! {
+                i { "out of order" }
+                SlotView { slot: help.clone() }
+            },
+            Panics {}
+        }
         "."
     }
 }
@@ -138,7 +144,10 @@ mod tests {
                     item: "Shoes".to_owned(),
                     frosh_key: None,
                 });
-                let machine = Unsound(UnsoundProps { frosh_key: None });
+                let machine = Unsound(UnsoundProps {
+                    help: Slot::default(),
+                    frosh_key: None,
+                });
                 frosh::render_element(rsx! { {stock} {machine} })
             });
             Report {
@@ -166,10 +175,10 @@ mod tests {
             }
             let marked = |text: &str| format!("<!--frosh-fallback-->{text}<!--/frosh-fallback-->");
             let stock = marked("unknown <button>Ask again</button>");
-            let machine = marked("<i>out of order</i>");
             for part in [
                 format!("Shoes: {stock} today"),
-                format!("Machine: {machine}."),
+                "Machine: <!--frosh-fallback--><i>out of order</i><div ".to_owned(),
+                "</div><!--/frosh-fallback-->.".to_owned(),
             ] {
                 if !html.contains(&part) {
                     return Err(format!("{part} is missing: {html}"));
@@ -181,7 +190,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:ssr.error-boundaries/test]
+    // [spec:frosh:req:ssr.error-boundaries+1/test]
     #[test]
     fn a_head_holds_the_fallback_of_its_boundary() -> Result<(), String> {
         struct Report {

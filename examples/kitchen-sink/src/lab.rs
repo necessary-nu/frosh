@@ -242,7 +242,14 @@ fn boundaries_page(suspense: &SuspenseCollector) -> Element {
             Disclosure { start_open: false, body: Slot::from_element(rsx! { Stock { item: "Hats" } }) }
         }
         section { id: "streamed", {late} }
-        section { id: "unsound", Unsound {} }
+        section { id: "unsound",
+            Unsound {
+                help: Slot::from_element(rsx! {
+                    Counter { initial: 30 }
+                    JsIsland { module: "/lab/widget.js", props: json!({ "label": "help" }) }
+                }),
+            }
+        }
     }
 }
 
@@ -611,7 +618,8 @@ mod tests {
             if texts != [expected.clone(), expected].concat() {
                 return Err(format!("the pages hold {texts:?}"));
             }
-            if islands != [4, 4] {
+            // Six with the one in a slot, which the page and its template hold.
+            if islands != [6, 6] {
                 return Err(format!("the pages have {islands:?} counters"));
             }
             Ok(())

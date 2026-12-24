@@ -239,7 +239,7 @@ export async function checkFailingIslands(cdp, base) {
 
 export async function checkErrorBoundaries(cdp, base) {
   await cdp.send("Page.navigate", { url: `${base}/lab/boundaries` });
-  await cdp.waitFor(`document.querySelectorAll("[data-frosh-hydrated='1']").length === 7`, "islands of the page", 15000);
+  await cdp.waitFor(`document.querySelectorAll("[data-frosh-hydrated='1']").length === 8`, "islands of the page", 15000);
   for (const [section, initial] of [["on-page", 10], ["streamed", 20]]) {
     const counters = `${all(`#${section} [data-frosh-island=Counter] button`)}.map((e) => e.textContent)`;
     assert.equal(await textOf(cdp, `#${section} p`), "Not in stock");
@@ -257,7 +257,9 @@ export async function checkErrorBoundaries(cdp, base) {
   }
 
   await cdp.waitFor(`document.querySelector("#unsound [data-frosh-hydrated=failed]") !== null`, "an island that panics");
-  assert.equal(await textOf(cdp, "#unsound"), "Machine: out of order.", "the server's fallback must stay");
+  await waitForText(cdp, "#unsound [data-frosh-js-island]", "help: 0", "a JS island in the server's fallback");
+  await click(cdp, "#unsound [data-frosh-island=Counter] button");
+  await waitForText(cdp, "#unsound", "Machine: out of orderCount: 31help: 0.", "an island in the server's fallback");
   const reported = cdp.errors.splice(0).filter((error) => error.includes("frosh:"));
   assert.equal(reported.length, 1, reported.join("\n"));
   assert.match(reported[0], /Unsound/);

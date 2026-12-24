@@ -118,7 +118,7 @@ pub(crate) enum Outcome {
 }
 
 impl TakenErrors {
-    // [spec:frosh:req:ssr.error-boundaries]
+    // [spec:frosh:req:ssr.error-boundaries+1]
     pub(crate) fn rebuild(&mut self, vdom: &mut VirtualDom) -> Outcome {
         let attempt = Rc::new(RefCell::new(Attempt {
             taken: std::mem::take(&mut self.by_path),
@@ -176,7 +176,7 @@ impl TakenErrors {
 /// Renders an island with a mark at each end of its fallbacks. In the browser
 /// the island hydrates without them, since a boundary there shows its fallback
 /// only when it renders again.
-// [spec:frosh:req:ssr.error-boundaries]
+// [spec:frosh:req:ssr.error-boundaries+1]
 pub(crate) fn render_with_marks(vdom: &VirtualDom) -> String {
     let mut renderer = dioxus_ssr::Renderer::new();
     renderer.set_render_components(|renderer, out, vdom, scope| {
@@ -286,7 +286,7 @@ mod tests {
 
     type Pages = Vec<(&'static str, String)>;
 
-    // [spec:frosh:req:ssr.error-boundaries/test]
+    // [spec:frosh:req:ssr.error-boundaries+1/test]
     #[test]
     fn a_boundary_shows_its_fallback_in_the_page() -> Result<(), String> {
         struct Report {
@@ -329,7 +329,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:ssr.error-boundaries/test]
+    // [spec:frosh:req:ssr.error-boundaries+1/test]
     #[test]
     fn a_failing_fallback_goes_to_the_outer_boundary() -> Result<(), String> {
         struct Report {
@@ -368,7 +368,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:ssr.error-boundaries/test]
+    // [spec:frosh:req:ssr.error-boundaries+1/test]
     #[test]
     fn a_boundary_takes_errors_of_islands_and_slots() -> Result<(), String> {
         struct Report {
@@ -426,7 +426,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:ssr.error-boundaries/test]
+    // [spec:frosh:req:ssr.error-boundaries+1/test]
     #[test]
     fn islands_and_slots_pass_on_their_errors() -> Result<(), String> {
         struct Report {
@@ -467,6 +467,13 @@ mod tests {
                     ),
                     (
                         "failed: x",
+                        outcome(|| {
+                            let panels = json!([{ "title": "a" }, { "body": slot() }]);
+                            chart(json!({ "tabs": { "panels": panels } }), rsx! {})
+                        }),
+                    ),
+                    (
+                        "failed: x",
                         outcome(|| SlotView(SlotViewProps { slot: slot() })),
                     ),
                 ],
@@ -483,7 +490,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:ssr.error-boundaries/test]
+    // [spec:frosh:req:ssr.error-boundaries+1/test]
     #[test]
     fn nothing_of_what_failed_reaches_the_browser() -> Result<(), String> {
         struct Report {
@@ -559,7 +566,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:ssr.error-boundaries/test]
+    // [spec:frosh:req:ssr.error-boundaries+1/test]
     #[test]
     fn fallbacks_have_marks_only_inside_islands() -> Result<(), String> {
         struct Report {

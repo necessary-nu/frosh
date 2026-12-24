@@ -22,7 +22,7 @@ use crate::live_props::LiveProps;
 #[cfg(target_arch = "wasm32")]
 use crate::own_markup::{is_own, mark_page};
 #[cfg(target_arch = "wasm32")]
-use crate::slot_reviver::{IslandSlots, IslandSource, retarget_slot_events};
+use crate::slot_reviver::{IslandSlots, IslandSource, hydrate_islands_in, retarget_slot_events};
 
 #[cfg(target_arch = "wasm32")]
 type IslandMounter = Box<dyn Fn(Value, web_sys::Element, &Rc<IslandSource>) -> Result<(), String>>;
@@ -130,12 +130,14 @@ function put_back({ parent, before, offset, nodes }) {
     for (const node of nodes) parent.insertBefore(node, after);
 }
 
+// Answers whether something is back on the page that no island was mounted in.
 export function abandon_island(el, fallbacks) {
     fallbacks?.reverse().forEach(put_back);
     el.__froshCleanup = null;
     el.__froshAbandoned = true;
     // Not to be tried again when a later part of the page arrives.
     el.setAttribute("data-frosh-hydrated", "failed");
+    return fallbacks?.length > 0 && el.isConnected;
 }
 "#)]
 extern "C" {
@@ -147,7 +149,7 @@ extern "C" {
     fn report_error(message: &str);
     fn report_panic(message: &str);
     fn take_fallbacks(root: &web_sys::Element) -> wasm_bindgen::JsValue;
-    fn abandon_island(el: &web_sys::Element, fallbacks: &wasm_bindgen::JsValue);
+    fn abandon_island(el: &web_sys::Element, fallbacks: &wasm_bindgen::JsValue) -> bool;
 }
 
 /// An island that renders what a response sent for it. A panic in that cannot
@@ -162,6 +164,7 @@ struct Rendering {
     abandoned: Rc<Cell<bool>>,
     /// What `take_fallbacks` took from the island for this render.
     fallbacks: wasm_bindgen::JsValue,
+    source: Rc<IslandSource>,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -215,7 +218,9 @@ fn resume_after_panic() {
     for rendering in PANICKED.take() {
         rendering.abandoned.set(true);
         unmount_island_by_id(rendering.mount_id);
-        abandon_island(&rendering.element, &rendering.fallbacks);
+        if abandon_island(&rendering.element, &rendering.fallbacks) {
+            hydrate_islands_in(&rendering.element, &rendering.source);
+        }
     }
     wasm_bindgen_futures::spawn_local(async {});
 }
@@ -297,6 +302,7 @@ impl IslandRegistry {
                     mount_id,
                     abandoned: Rc::clone(&abandoned),
                     fallbacks: take_fallbacks(&root_el),
+                    source: Rc::clone(source),
                 };
                 let mount_handle = queue_render(rendering.clone(), || {
                     dioxus_web::launch::launch_virtual_dom_mounted(vdom, cfg)
@@ -567,11 +573,10 @@ pub fn hydrate_root_with_json(root: &web_sys::Node, state_json: &str) -> Result<
     })
 }
 
-/// Mounts the islands in a slot's content that an open island just put on the
-/// page.
+/// Mounts the Rust islands in what the client itself just put on the page.
 // [spec:frosh:req:islands.slot-reviver+2]
 #[cfg(target_arch = "wasm32")]
-pub(crate) fn hydrate_slot(target: &web_sys::Element, source: &Rc<IslandSource>) {
+pub(crate) fn mount_islands_in(target: &web_sys::Element, source: &Rc<IslandSource>) {
     frosh_core::seed_signals_from_state(&source.state());
     GLOBAL_REGISTRY.with(|cell| {
         if let Some(reg) = cell.borrow().as_ref() {
@@ -995,8 +1000,9 @@ mod wasm_tests {
     use wasm_bindgen_test::wasm_bindgen_test as test;
 
     use super::{
-        IslandRegistry, PAGE_SOURCE, hydrate_document_global, hydrate_root_with_json, hydrate_slot,
-        install_global_registry, parse_frosh_state, store_island_lifecycle, unmount_island_by_id,
+        IslandRegistry, PAGE_SOURCE, hydrate_document_global, hydrate_root_with_json,
+        install_global_registry, mount_islands_in, parse_frosh_state, store_island_lifecycle,
+        unmount_island_by_id,
     };
     use crate::own_markup::set_server_html;
     use crate::slot_reviver::IslandSource;
@@ -1148,7 +1154,7 @@ mod wasm_tests {
             let slot = document.create_element("div").unwrap();
             set_server_html(&slot, &html);
             install_global_registry(registry());
-            hydrate_slot(&slot, &IslandSource::read(&document, state.clone()));
+            mount_islands_in(&slot, &IslandSource::read(&document, state.clone()));
             let mounted_in_slot = slot.query_selector_all("[data-frosh-hydrated]").unwrap();
             let sound = slot.query_selector("[data-frosh-island=Dummy]").unwrap();
             Report {
@@ -1247,12 +1253,13 @@ mod wasm_tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:ssr.error-boundaries/test]
+    // [spec:frosh:req:ssr.error-boundaries+1/test]
     #[test]
     fn fallbacks_leave_an_island_until_it_fails() -> Result<(), String> {
         const SERVER: &str = concat!(
             "a<!--frosh-fallback-->x<!--frosh-fallback--><i>y</i><!--/frosh-fallback-->",
-            "<!--/frosh-fallback-->b<p><!--frosh-fallback--><i>z</i><!--/frosh-fallback--></p>",
+            "<!--/frosh-fallback-->b<p><!--frosh-fallback-->",
+            "<i data-frosh-island=\"Dummy\" data-frosh-id=\"1\"></i><!--/frosh-fallback--></p>",
             "<div data-frosh-island=\"Inner\"><!--frosh-fallback-->w<!--/frosh-fallback--></div>",
         );
 
@@ -1273,22 +1280,27 @@ mod wasm_tests {
                     &region,
                     &format!("<div data-frosh-island=\"Dummy\" data-frosh-id=\"0\">{SERVER}</div>"),
                 );
+                document.body().unwrap().append_child(&region).unwrap();
                 (region.first_element_child().unwrap(), region)
             };
             let (island, region) = new_region();
-            let state = json!({ "islands": [{ "id": 0, "name": "Dummy", "props": {} }] });
-            hydrate_root_with_json(&region, &state.to_string()).unwrap();
+            let instance = |id| json!({ "id": id, "name": "Dummy", "props": {} });
+            let state = json!({ "islands": [instance(0), instance(1)] }).to_string();
+            hydrate_root_with_json(&region, &state).unwrap();
+            region.remove();
 
-            let (failing, _) = new_region();
+            let (failing, region) = new_region();
             let rendering = super::Rendering {
                 failure: String::new(),
                 element: failing.clone(),
                 mount_id: 0,
                 abandoned: Rc::default(),
                 fallbacks: super::take_fallbacks(&failing),
+                source: IslandSource::read(&document, parse_frosh_state(&state).unwrap()),
             };
             super::PANICKED.with(|cell| cell.borrow_mut().push(rendering));
             super::resume_after_panic();
+            region.remove();
             Report {
                 hydrating: island.inner_html(),
                 nodes: island.child_nodes().length(),
@@ -1308,8 +1320,10 @@ mod wasm_tests {
             if hydrating != expected || nodes != 3 {
                 return Err(format!("{nodes} nodes hydrate: {hydrating}"));
             }
-            if after_failure != SERVER {
-                return Err(format!("expected {SERVER}\n     got {after_failure}"));
+            let id = "data-frosh-id=\"1\"";
+            let mounted = SERVER.replace(id, &format!("{id} data-frosh-hydrated=\"pending\""));
+            if after_failure != mounted {
+                return Err(format!("expected {mounted}\n     got {after_failure}"));
             }
             Ok(())
         }

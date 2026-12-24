@@ -118,7 +118,7 @@
 > handlers and is logged. If the component is in a boundary of a streamed
 > page, the boundary MUST fail.
 
-> [spec:frosh:req:ssr.error-boundaries]
+> [spec:frosh:req:ssr.error-boundaries+1]
 > When a component in an `ErrorBoundary` fails on the server, the boundary's
 > fallback MUST be in the HTML in place of the children, on a page, in a slot
 > and in a boundary of a streamed page. The status MUST stay as it was and
@@ -127,7 +127,8 @@
 > around it, and without one MUST fail the page. Nothing that belongs only to
 > the replaced children MUST reach the browser, and islands in the fallback
 > MUST hydrate. An island with such a boundary inside MUST hydrate too and
-> show the fallback; one that cannot hydrate MUST keep the server's.
+> show the fallback; one that cannot hydrate MUST keep the server's, whose
+> islands MUST hydrate.
 
 ## Context-Aware RSX Layouts & Handler-Page Pairing
 

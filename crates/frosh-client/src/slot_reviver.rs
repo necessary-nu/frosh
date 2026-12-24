@@ -221,14 +221,21 @@ impl IslandSlots {
     }
 
     fn hydrate(&self, target: &Element, source: &Rc<IslandSource>) {
-        crate::registry::hydrate_slot(target, source);
+        hydrate_islands_in(target, source);
         // A boundary may have brought more signals since the last time.
         self.hold_signals();
-        if let Ok(Some(_)) = target.query_selector("[data-frosh-js-island]")
-            && let Ok(state) = frosh_core::serde_json::to_string(&with_live_values(&source.state()))
-        {
-            hydrate_js_islands(target, &state);
-        }
+    }
+}
+
+/// Hydrates what the client itself just put on the page.
+// [spec:frosh:req:islands.slot-reviver+2]
+// [spec:frosh:req:ssr.error-boundaries+1]
+pub(crate) fn hydrate_islands_in(target: &Element, source: &Rc<IslandSource>) {
+    crate::registry::mount_islands_in(target, source);
+    if let Ok(Some(_)) = target.query_selector("[data-frosh-js-island]")
+        && let Ok(state) = frosh_core::serde_json::to_string(&with_live_values(&source.state()))
+    {
+        hydrate_js_islands(target, &state);
     }
 }
 

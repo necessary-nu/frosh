@@ -545,7 +545,7 @@ mod tests {
         }
     }
 
-    // [spec:frosh:req:ssr.error-boundaries/test]
+    // [spec:frosh:req:ssr.error-boundaries+1/test]
     #[tokio::test]
     async fn errors_that_boundaries_take_are_logged() -> Result<(), String> {
         struct Report {

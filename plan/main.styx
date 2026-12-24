@@ -2672,12 +2672,27 @@ children (
                 id islands.panicked-fallback-slots
                 title "Hydrate the slots of a restored fallback"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T01:48:42.342184Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "When an island panics in the browser its server HTML is restored, and islands in the slots of that fallback stay without hydration (crates/frosh-client/src/registry.rs). From reading only; reproduce first."
+                    }
+
+                    {
+                        at 2026-12-24T02:26:33.859608Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-24T02:28:26.602462Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

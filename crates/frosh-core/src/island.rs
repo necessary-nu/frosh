@@ -167,7 +167,7 @@ mod ssr_support {
     /// an error shows its fallback, and returns the error that none took. A
     /// component that suspends inside an island carries on in the browser.
     // [spec:frosh:req:ssr.failed-components]
-    // [spec:frosh:req:ssr.error-boundaries]
+    // [spec:frosh:req:ssr.error-boundaries+1]
     fn render_vdom(build: impl Fn() -> VirtualDom) -> (String, Option<CapturedError>) {
         let start = with_collector(|collector| collector.checkpoint());
         let mut taken = TakenErrors::default();
@@ -269,7 +269,7 @@ mod ssr_support {
 
         /// Forgets what came after `start`, so that nothing of a component that
         /// a fallback replaced reaches the browser.
-        // [spec:frosh:req:ssr.error-boundaries]
+        // [spec:frosh:req:ssr.error-boundaries+1]
         fn return_to(&mut self, start: &Checkpoint) {
             self.next = start.next;
             self.state.islands.truncate(start.islands);
@@ -311,7 +311,7 @@ mod ssr_support {
 
     /// Why the content of a slot failed. Inside an island nothing may fail for
     /// it, since the island would not fail in the browser.
-    // [spec:frosh:req:ssr.error-boundaries]
+    // [spec:frosh:req:ssr.error-boundaries+1]
     pub(crate) fn slot_error(id: usize) -> Option<CapturedError> {
         with_collector(|collector| match collector.depth {
             0 => collector.report_slot(id),
@@ -432,7 +432,7 @@ mod ssr_support {
     }
 
     /// Fails when a slot in the props failed, as a component that shows it does.
-    // [spec:frosh:req:ssr.error-boundaries]
+    // [spec:frosh:req:ssr.error-boundaries+1]
     fn prepare_props(props: &mut Value) -> Result<(), CapturedError> {
         let failed_slot = with_collector(|collector| {
             collector.extract_signal_values(props);

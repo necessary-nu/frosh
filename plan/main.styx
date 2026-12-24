@@ -5968,6 +5968,13 @@ children (
                         kind @note
                         text "A Bun that does not know --metafile makes frosh dev fall back to relative imports, so mapped scripts are not watched (crates/frosh-cli/src/js_inputs.rs). Find another way to list the inputs, or name the version that is needed."
                     }
+
+                    {
+                        at 2026-12-24T03:43:29.575064Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
                 )
             }
 

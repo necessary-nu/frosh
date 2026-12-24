@@ -12,8 +12,8 @@ use serde::Deserialize;
 use crate::js_bundle::{JsBundler, detect_deno_config, import_specifier, resolve_js_bundler};
 
 /// The scripts that the JavaScript islands are built from, except for installed
-/// packages. A bundler that is too old to list them leaves those that islands
-/// import by a relative path.
+/// packages. A bundler that cannot list them leaves those that islands import by
+/// a relative path.
 // [spec:frosh:req:cli.smart-dev-watcher+7]
 pub(crate) fn js_sources(
     project_dir: &Path,
@@ -28,20 +28,8 @@ pub(crate) fn js_sources(
     }
     let read = match resolve_js_bundler(preferred_bundler) {
         JsBundler::Deno => read_by_deno(project_dir, work_dir, &entries),
-        JsBundler::Bun => read_by(
-            "bun",
-            &["build", "--target=browser"],
-            project_dir,
-            work_dir,
-            &entries,
-        ),
-        JsBundler::Esbuild => read_by(
-            "esbuild",
-            &["--bundle", "--platform=browser"],
-            project_dir,
-            work_dir,
-            &entries,
-        ),
+        JsBundler::Bun => read_by_bun(project_dir, work_dir, &entries),
+        JsBundler::Esbuild => read_by_esbuild(project_dir, work_dir, &entries),
         JsBundler::CopyEsm | JsBundler::Auto => Ok(Vec::new()),
     };
     let read = read.unwrap_or_default().into_iter();
@@ -116,10 +104,34 @@ struct Metafile {
     inputs: BTreeMap<String, serde::de::IgnoredAny>,
 }
 
-/// Bun and esbuild write the same file about a build.
-fn read_by(
-    program: &str,
-    args: &[&str],
+/// Asks through a plugin, which every Bun since 1.0 has, unlike `--metafile`. A
+/// build that fails has read some of the scripts, too.
+const LIST_BUN_INPUTS: &str = r#"
+const inputs = [];
+const list = {
+  name: "list",
+  setup: (build) => void build.onLoad({ filter: /.*/ }, ({ path }) => void inputs.push(path)),
+};
+const entrypoints = process.argv.slice(2);
+await Bun.build({ entrypoints, target: "browser", plugins: [list] }).catch(() => {});
+console.log(JSON.stringify(inputs));
+"#;
+
+fn read_by_bun(
+    project_dir: &Path,
+    work_dir: &Path,
+    entries: &[PathBuf],
+) -> io::Result<Vec<PathBuf>> {
+    let script = work_dir.join("js-inputs.mjs");
+    fs::write(&script, LIST_BUN_INPUTS)?;
+    let mut command = Command::new("bun");
+    command.current_dir(project_dir).arg(&script).args(entries);
+    let inputs = output_of(&mut command)?;
+    fs::remove_file(script)?;
+    serde_json::from_slice(&inputs).map_err(io::Error::other)
+}
+
+fn read_by_esbuild(
     project_dir: &Path,
     work_dir: &Path,
     entries: &[PathBuf],
@@ -127,9 +139,14 @@ fn read_by(
     let out_dir = work_dir.join("js-inputs");
     let metafile = out_dir.join("meta.json");
     fs::create_dir_all(&out_dir)?;
-    let mut command = Command::new(program);
-    command.current_dir(project_dir).args(args).args(entries);
-    command.args(["--format=esm", "--splitting"]);
+    let mut command = Command::new("esbuild");
+    command.current_dir(project_dir).args(entries);
+    command.args([
+        "--bundle",
+        "--platform=browser",
+        "--format=esm",
+        "--splitting",
+    ]);
     for (flag, path) in [("outdir", &out_dir), ("metafile", &metafile)] {
         command.arg(format!("--{flag}={}", path.display()));
     }
@@ -288,16 +305,18 @@ mod tests {
                 "{\"dependencies\":{\"ui\":\"file:../ui\",\"old\":\"1.0.0\"}}",
             ),
             ("app/node_modules/old/index.js", "export const old = 1;"),
-            ("shared/icon.ts", "export const icon: string = 'i';"),
+            ("shared/icon.ts", ""),
             ("ui/index.js", "export * from './word.js';"),
             ("ui/word.js", "export const word = 'w';"),
         ];
 
         struct Report {
             listed: Vec<(JsBundler, io::Result<Vec<String>>)>,
+            /// By those that can tell, when a script does not build.
+            listed_broken: Vec<(JsBundler, io::Result<Vec<String>>)>,
         }
 
-        fn list(bundler: JsBundler) -> io::Result<Vec<String>> {
+        fn list(bundler: JsBundler, icon: &str) -> io::Result<Vec<String>> {
             let name = format!("frosh inputs {bundler:?} {}", std::process::id());
             let root = std::env::temp_dir().join(name);
             for (file, text) in FILES {
@@ -305,6 +324,7 @@ mod tests {
                 fs::create_dir_all(file.parent().unwrap())?;
                 fs::write(file, text)?;
             }
+            fs::write(root.join("shared/icon.ts"), icon)?;
             for (dir, name) in [("ui", "ui"), ("app/node_modules/old", "old")] {
                 let package = format!(
                     "{{\"name\":\"{name}\",\"version\":\"1.0.0\",\"type\":\"module\",\"main\":\"index.js\"}}"
@@ -335,15 +355,34 @@ mod tests {
             let tools = tools
                 .into_iter()
                 .filter(|(program, _)| tool_is_available(program));
-            let tools = tools
-                .map(|(_, bundler)| bundler)
-                .chain([JsBundler::CopyEsm]);
+            let tools: Vec<_> = tools.map(|(_, bundler)| bundler).collect();
+            let sound = |bundler| (bundler, list(bundler, "export const icon: string = 'i';"));
+            let broken = |bundler| (bundler, list(bundler, "import './gone.ts';"));
+            let listed_broken = tools.iter().filter(|it| **it != JsBundler::Esbuild);
             Report {
-                listed: tools.map(|bundler| (bundler, list(bundler))).collect(),
+                listed_broken: listed_broken.copied().map(broken).collect(),
+                listed: tools
+                    .into_iter()
+                    .chain([JsBundler::CopyEsm])
+                    .map(sound)
+                    .collect(),
             }
         }
 
-        fn assert_report(Report { listed }: Report) -> Result<(), String> {
+        fn assert_report(
+            Report {
+                listed,
+                listed_broken,
+            }: Report,
+        ) -> Result<(), String> {
+            for (bundler, sources) in listed_broken {
+                let sources = sources.map_err(|err| format!("{bundler:?}: {err}"))?;
+                if !sources.contains(&"shared/icon.ts".to_owned()) {
+                    return Err(format!(
+                        "{bundler:?} leaves out the broken one: {sources:?}"
+                    ));
+                }
+            }
             let islands = [
                 "app/js_islands/Hello.ts",
                 "app/js_islands/Two.js",

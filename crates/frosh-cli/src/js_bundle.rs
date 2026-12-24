@@ -23,7 +23,7 @@ pub enum JsBundler {
     CopyEsm,
 }
 
-fn tool_is_available(program: &str) -> bool {
+pub(crate) fn tool_is_available(program: &str) -> bool {
     Command::new(program)
         .arg("--version")
         .stdout(std::process::Stdio::null())
@@ -50,7 +50,7 @@ pub fn resolve_js_bundler(preferred: JsBundler) -> JsBundler {
     }
 }
 
-fn detect_deno_config(project_dir: &Path) -> Option<PathBuf> {
+pub(crate) fn detect_deno_config(project_dir: &Path) -> Option<PathBuf> {
     for candidate in ["deno.json", "deno.jsonc"] {
         let path = project_dir.join(candidate);
         if path.is_file() {
@@ -222,7 +222,7 @@ pub fn plan_js_split_bundle_command(
 /// How the module written for `bundler` imports `file`: Deno reads the import
 /// as a URL, and the other bundlers read it as a path and know no `file:` URLs.
 // [spec:frosh:req:cli.generated-names]
-fn import_specifier(file: &Path, bundler: JsBundler) -> io::Result<String> {
+pub(crate) fn import_specifier(file: &Path, bundler: JsBundler) -> io::Result<String> {
     let path = fs::canonicalize(file)?;
     let path = path.to_string_lossy().replace(MAIN_SEPARATOR, "/");
     if bundler != JsBundler::Deno {

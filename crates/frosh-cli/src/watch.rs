@@ -145,7 +145,7 @@ impl SourceWatch {
 
     /// Also finds edits to `outside`. A build that began at `since` read these
     /// files, so one that is newer has been edited.
-    // [spec:frosh:req:cli.smart-dev-watcher+4]
+    // [spec:frosh:req:cli.smart-dev-watcher+5]
     pub(crate) fn follow(&mut self, outside: BTreeSet<PathBuf>, since: SystemTime) {
         let outside: BTreeSet<PathBuf> = outside
             .into_iter()
@@ -170,7 +170,7 @@ impl SourceWatch {
         self.watching = start_watching(&self.project, &self.outside);
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+4]
+    // [spec:frosh:req:cli.smart-dev-watcher+5]
     pub(crate) fn next_changes(&mut self) -> Vec<PathBuf> {
         loop {
             if self.seen == self.capture() {
@@ -312,7 +312,7 @@ mod tests {
         fs::canonicalize(root).unwrap()
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+4/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+5/test]
     #[test]
     fn watches_find_edits_made_before_they_are_asked() -> Result<(), String> {
         struct Report {
@@ -367,7 +367,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+4/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+5/test]
     #[test]
     fn every_source_is_watched_and_no_output() -> Result<(), String> {
         struct Report {
@@ -381,7 +381,12 @@ mod tests {
             let root = temp_project();
             let app = root.join("app");
             let shared = root.join("shared/src/lib.rs");
-            for file in ["app/src/lib.rs", "shared/src/lib.rs", "shared/notes.md"] {
+            for file in [
+                "app/src/lib.rs",
+                "shared/src/lib.rs",
+                "shared/icon.ts",
+                "shared/notes.md",
+            ] {
                 write(&root.join(file), "");
             }
             let outputs = [app.join("build"), app.join("dist")];
@@ -389,6 +394,7 @@ mod tests {
             let mut watch = SourceWatch::start(&app, &outputs, DEBOUNCE).unwrap();
             let read = [
                 shared.clone(),
+                root.join("shared/icon.ts"),
                 app.join("src/lib.rs"),
                 app.join("build/generated.rs"),
                 root.join("shared/gone.rs"),
@@ -400,6 +406,7 @@ mod tests {
                 "app/tools/target/output",
                 "app/src/node_modules/x.js",
                 "shared/notes.md",
+                "shared/icon.ts",
                 "app/Cargo.lock",
                 "app/src/routes/dist/index.rs",
                 "app/static/target/vendor.css",
@@ -432,6 +439,7 @@ mod tests {
             }: Report,
         ) -> Result<(), String> {
             let expected = [
+                (root.join("shared/icon.ts"), ChangeKind::Other),
                 (root.join("shared/src/lib.rs"), ChangeKind::Cargo),
                 ("Cargo.lock".into(), ChangeKind::Cargo),
                 ("src/routes/dist/index.rs".into(), ChangeKind::Cargo),
@@ -450,7 +458,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+4/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+5/test]
     #[test]
     fn files_the_app_writes_are_no_edits() -> Result<(), String> {
         struct Report {

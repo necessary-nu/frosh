@@ -6,6 +6,7 @@ mod client_sources;
 pub mod dev;
 pub mod init;
 pub mod js_bundle;
+mod js_inputs;
 mod precompress;
 mod runner;
 mod scaffold;

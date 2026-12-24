@@ -5728,12 +5728,27 @@ children (
                 id cli.dev-watch-mapped-scripts
                 title "Watch scripts that come through import maps"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T00:50:09.154942Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "frosh dev watches what a JS island imports by a relative path, but not scripts reached through an import map or a linked package in node_modules, so an edit there does not rebuild. A bundler's own metafile would list every input. docs/getting-started/running-locally.md describes today's behaviour."
+                    }
+
+                    {
+                        at 2026-12-24T02:32:19.776848Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan worktree)"
+                    }
+
+                    {
+                        at 2026-12-24T02:38:02.797686Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -11,6 +11,7 @@ use toml_edit::DocumentMut;
 
 use crate::client_sources::client_sources;
 use crate::js_bundle::{JsBundler, bundle_js_islands_detailed};
+use crate::js_inputs::js_sources;
 pub use crate::precompress::generate_embedded_module;
 use crate::precompress::precompress_assets;
 pub use crate::runner::{CommandRunner, CommandSpec, SystemRunner};
@@ -462,6 +463,7 @@ pub(crate) fn sync_generated_routes_module(project_dir: &Path) -> io::Result<()>
 pub(crate) struct PackagedClient {
     pub(crate) manifest: BuildManifest,
     pub(crate) is_missing_wasm_opt: bool,
+    pub(crate) scripts: BTreeSet<PathBuf>,
 }
 
 /// Expects `plan.compile_wasm` to have run.
@@ -593,7 +595,17 @@ pub(crate) fn package_client(
     Ok(PackagedClient {
         manifest,
         is_missing_wasm_opt,
+        scripts: scripts_of(config)?,
     })
+}
+
+/// What the JavaScript islands are built from.
+pub(crate) fn scripts_of(config: &BuildConfig) -> io::Result<BTreeSet<PathBuf>> {
+    js_sources(
+        &config.project_dir,
+        &work_dir(&config.out_dir),
+        config.js_bundler,
+    )
 }
 
 fn write_manifest(config: &BuildConfig, manifest: &BuildManifest) -> io::Result<()> {
@@ -637,6 +649,7 @@ pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result
     let PackagedClient {
         manifest,
         is_missing_wasm_opt,
+        ..
     } = package_client(config, &plan, runner)?;
 
     let assets_dir = config.out_dir.join(ASSETS_DIR);

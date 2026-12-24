@@ -9,7 +9,7 @@ use frosh_server::PAGE_VERSION_FILE_ENV;
 
 use crate::build::{
     BuildConfig, BuildPlan, CommandRunner, CommandSpec, check_out_dir, confirm_client,
-    detect_package_name, package_client, plan_build_commands, sources_of,
+    detect_package_name, package_client, plan_build_commands, scripts_of, sources_of,
     sync_generated_routes_module,
 };
 use crate::watch::{ChangeKind, Snapshot, SourceWatch, classify};
@@ -106,6 +106,8 @@ pub struct DevSession<'a, P: ServerProcess> {
     /// built from. `None` is out of date whatever Cargo says.
     running_server: Option<SystemTime>,
     packaged_wasm: Option<SystemTime>,
+    /// What the JavaScript islands were built from.
+    scripts: BTreeSet<PathBuf>,
 }
 
 impl<'a, P: ServerProcess> DevSession<'a, P> {
@@ -130,6 +132,7 @@ impl<'a, P: ServerProcess> DevSession<'a, P> {
             shown_static_files: Default::default(),
             running_server: None,
             packaged_wasm: None,
+            scripts: BTreeSet::new(),
         })
     }
 
@@ -169,7 +172,14 @@ impl<'a, P: ServerProcess> DevSession<'a, P> {
         let is_packaged = wasm.is_some() && wasm == self.packaged_wasm;
         // The second fails when the output directory has been deleted.
         if !is_packaged || confirm_client(&self.build, &self.plan).is_err() {
-            package_client(&self.build, &self.plan, self.runner)?;
+            self.scripts = match package_client(&self.build, &self.plan, self.runner) {
+                Ok(client) => client.scripts,
+                Err(err) => {
+                    // The next edit may be to a script that broke this build.
+                    self.scripts.extend(scripts_of(&self.build)?);
+                    return Err(err);
+                }
+            };
             self.packaged_wasm = wasm;
             return Ok(DevReaction::RebuiltClient);
         }
@@ -182,7 +192,7 @@ impl<'a, P: ServerProcess> DevSession<'a, P> {
 
     /// What the last builds read from anywhere, except for packages of a
     /// registry or a repository.
-    // [spec:frosh:req:cli.smart-dev-watcher+4]
+    // [spec:frosh:req:cli.smart-dev-watcher+5]
     fn outside_sources(&self) -> BTreeSet<PathBuf> {
         let artifacts = [&self.plan.server_binary, &self.plan.wasm];
         let compiled = artifacts.map(|artifact| sources_of(artifact).unwrap_or_default());
@@ -200,10 +210,11 @@ impl<'a, P: ServerProcess> DevSession<'a, P> {
         sources.extend(["Cargo.toml", "Cargo.lock"].map(|name| workspace.join(name)));
         let scripts = frosh_build::js_island_sources(&self.build.project_dir);
         sources.extend(scripts.unwrap_or_default());
+        sources.extend(self.scripts.iter().cloned());
         sources
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+4]
+    // [spec:frosh:req:cli.smart-dev-watcher+5]
     pub fn handle_changes(&mut self, changed_paths: &[PathBuf]) -> io::Result<DevReaction> {
         let project_dir = &self.build.project_dir;
         let kinds = changed_paths
@@ -266,6 +277,7 @@ pub fn run_dev_loop(config: DevConfig, runner: &dyn CommandRunner) -> io::Result
 #[cfg(test)]
 mod tests {
     use std::cell::{Cell, RefCell};
+    use std::collections::BTreeSet;
     use std::fs;
     use std::io;
     use std::path::{Path, PathBuf};
@@ -334,7 +346,7 @@ mod tests {
         }
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+4/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+5/test]
     #[test]
     fn sessions_run_only_the_steps_an_edit_needs() -> Result<(), String> {
         struct Report {
@@ -551,7 +563,7 @@ mod tests {
         }
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+4/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+5/test]
     #[test]
     fn edits_reach_every_crate_they_are_compiled_into() -> Result<(), String> {
         struct Step {
@@ -787,7 +799,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+4/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+5/test]
     #[test]
     fn sessions_know_their_sources_elsewhere() -> Result<(), String> {
         struct Report {
@@ -809,6 +821,8 @@ mod tests {
             }
             let mut session = cargo.start();
             session.build.project_dir = root.join("app");
+            // As the bundler listed it.
+            session.scripts = [root.join("ui/mapped.js")].into();
             session.plan.workspace.root = root.clone();
             let lib = root.join("shared lib/src/lib.rs");
             let lib = lib.to_str().unwrap().replace(' ', "\\ ");
@@ -827,6 +841,7 @@ mod tests {
                 "app/js_islands/Hello.js",
                 "shared lib/Cargo.toml",
                 "shared lib/src/lib.rs",
+                "ui/mapped.js",
                 "ui/word.js",
             ];
             if sources != expected {
@@ -843,6 +858,7 @@ mod tests {
         struct Report {
             built: BuildManifest,
             developed: BuildManifest,
+            scripts: BTreeSet<PathBuf>,
         }
 
         fn produce() -> Report {
@@ -852,16 +868,26 @@ mod tests {
                 ..BuildConfig::for_project(&cargo.root)
             };
             let built = run_build(&config, &cargo).unwrap().manifest;
-            cargo.start();
+            let scripts = cargo.start().scripts;
             let developed = fs::read(cargo.root.join("dist/frosh-assets.json")).unwrap();
             let _ = fs::remove_dir_all(&cargo.root);
             Report {
                 built,
                 developed: serde_json::from_slice(&developed).unwrap(),
+                scripts,
             }
         }
 
-        fn assert_report(Report { built, developed }: Report) -> Result<(), String> {
+        fn assert_report(
+            Report {
+                built,
+                developed,
+                scripts,
+            }: Report,
+        ) -> Result<(), String> {
+            if !scripts.is_empty() {
+                return Err(format!("an app without scripts watches {scripts:?}"));
+            }
             if !built.entries.contains_key("/_frosh/live_demo_bg.wasm") || built != developed {
                 return Err(format!("built {built:?}, but developed {developed:?}"));
             }
@@ -871,7 +897,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+4/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+5/test]
     #[test]
     fn invalid_routes_are_reported_until_they_are_fixed() -> Result<(), String> {
         struct Report {

@@ -6896,12 +6896,27 @@ children (
                 id cli.embed-test-target-dir
                 title "Let the embed test pass with CARGO_TARGET_DIR set"
                 kind @test
+                sealed true
                 log (
                     {
                         at 2026-12-24T14:59:15.940219Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "embed_warns_when_the_app_ignores_it fails when CARGO_TARGET_DIR is set, since its stand-in for Cargo always writes to target/debug. To reproduce: CARGO_TARGET_DIR=/tmp/x cargo test -p frosh-cli --lib embed_warns."
+                    }
+
+                    {
+                        at 2026-12-24T15:16:49.630192Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-24T15:22:22.789002Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

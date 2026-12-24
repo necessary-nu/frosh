@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-24T15:17:33.919119Z
+last_sync_at 2026-12-24T15:22:22.924495Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -485,6 +485,7 @@ assertions (
     {id cli.dev-watch-scope, kind @complete, author "brendan@necessary.nu", at 2026-12-23T21:41:03.717946Z}
     {id cli.dev-workspace-target, kind @complete, author "brendan@necessary.nu", at 2026-12-23T16:16:37.68812Z}
     {id cli.embed-scaffold, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:10:23.209533Z}
+    {id cli.embed-test-target-dir, kind @complete, author "brendan@necessary.nu", at 2026-12-24T15:22:22.789002Z}
     {id cli.exit-status-text, kind @complete, author "brendan@necessary.nu", at 2026-12-24T14:58:24.950473Z}
     {id cli.guard-shared-sources, kind @complete, author "brendan@necessary.nu", at 2026-12-23T21:57:38.975303Z}
     {id cli.init-overwrites, kind @complete, author "brendan@necessary.nu", at 2026-12-23T17:58:10.381433Z}

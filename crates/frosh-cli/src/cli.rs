@@ -301,6 +301,7 @@ mod tests {
 
     use super::{CliCommand, dispatch, parse_args};
     use crate::build::{CommandRunner, CommandSpec, sync_generated_routes_module};
+    use crate::metadata::{Workspace, cargo_metadata, read_metadata};
 
     struct NoopRunner;
     impl CommandRunner for NoopRunner {
@@ -582,24 +583,28 @@ mod tests {
     #[test]
     fn embed_warns_when_the_app_ignores_it() -> Result<(), String> {
         /// Leaves the dependency list that Cargo writes beside a binary, naming
-        /// the module or not.
+        /// the module or not. `None` takes it away again.
         struct CargoRunner {
             includes_module: Option<bool>,
         }
 
         impl CommandRunner for CargoRunner {
             fn run(&self, spec: &CommandSpec) -> std::io::Result<()> {
-                let module = spec.env.get("FROSH_EMBEDDED_ASSETS");
-                let (Some(module), Some(includes_module)) = (module, self.includes_module) else {
+                let Some(module) = spec.env.get("FROSH_EMBEDDED_ASSETS") else {
                     return Ok(());
                 };
-                let target = spec.cwd.join("target/debug");
-                std::fs::create_dir_all(&target)?;
-                let mut dep_info = "/app/target/debug/demo: /app/src/main.rs".to_owned();
+                // The environment may name a target directory that others share.
+                let workspace: Workspace = read_metadata(&mut cargo_metadata(&spec.cwd))?;
+                let file = workspace.target_dir.join("debug/embed-demo.d");
+                let Some(includes_module) = self.includes_module else {
+                    return std::fs::remove_file(file);
+                };
+                std::fs::create_dir_all(file.parent().unwrap())?;
+                let mut dep_info = "/app/target/debug/embed-demo: /app/src/main.rs".to_owned();
                 if includes_module {
                     dep_info.push_str(&format!(" {}", module.replace(' ', "\\ ")));
                 }
-                std::fs::write(target.join("demo.d"), dep_info + "\n")
+                std::fs::write(file, dep_info + "\n")
             }
         }
 
@@ -615,7 +620,7 @@ mod tests {
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(dir.join("src")).unwrap();
             std::fs::write(dir.join("src/main.rs"), "fn main() {}\n").unwrap();
-            std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"demo\"\n").unwrap();
+            std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"embed-demo\"\n").unwrap();
             let build = |embed: bool, includes_module: Option<bool>| {
                 let command = CliCommand::Build {
                     project_dir: dir.clone(),
@@ -626,10 +631,10 @@ mod tests {
                 dispatch(command, &CargoRunner { includes_module }).unwrap()
             };
             let report = Report {
-                unknown: build(true, None),
                 ignored: build(true, Some(false)),
                 included: build(true, Some(true)),
                 not_embedded: build(false, Some(false)),
+                unknown: build(true, None),
             };
             let _ = std::fs::remove_dir_all(&dir);
             report

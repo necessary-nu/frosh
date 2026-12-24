@@ -374,7 +374,7 @@ async fn heads_say_what_text_they_drop() -> Result<(), String> {
     assert_report(produce().await)
 }
 
-// [spec:frosh:req:ssr.shell-head/test]
+// [spec:frosh:req:ssr.shell-head+1/test]
 #[tokio::test]
 async fn an_app_head_with_a_div_stays_whole() -> Result<(), String> {
     struct Report {
@@ -390,8 +390,9 @@ async fn an_app_head_with_a_div_stays_whole() -> Result<(), String> {
         let client = App::<()>::new()
             .app_wrapper(|inner| {
                 format!(
-                    "<html><head><title>App</title><div id=a></div>loose<?no text?><![if IE]>\
-                     <!-- a --><img src=b><img src=b><style>c</style>\n</head><body>{inner}</body></html>"
+                    "<html><head><!-- a --><title>App</title><div id=a></div>loose<?no text?>\
+                     <![if IE]><!-- b --><img src=b><img src=b><style>c</style>\n<!-- c -->\
+                     </head><body>{inner}</body></html>"
                 )
             })
             .get("/", |ctx| async move {
@@ -419,12 +420,13 @@ async fn an_app_head_with_a_div_stays_whole() -> Result<(), String> {
             errors,
         }: Report,
     ) -> Result<(), String> {
-        let head = "<head><style>c</style><title>Page</title><style>d</style>\
+        let head = "<head><!-- a --><!-- b --><style>c</style><!-- c -->\
+                    <title>Page</title><style>d</style>\
                     <div id=a></div><img src=b><img src=b></head>";
         if !page.contains(head) {
             return Err(format!("expected {head} in {page}"));
         }
-        if !plain.contains("<title>App</title><div id=a></div>loose<?no text?>") {
+        if !plain.contains("<!-- a --><title>App</title><div id=a></div>loose<?no text?>") {
             return Err(format!("a page without a Head keeps the app's: {plain}"));
         }
         let of = |what| {

@@ -161,10 +161,15 @@ pub fn compute_head_dedup_key(raw_element: &str) -> Option<String> {
     None
 }
 
-/// What stands at the top level of a head, besides space and comments.
+enum PartKind<'a> {
+    Comment,
+    Element(Tag<'a>),
+    Text,
+}
+
+/// What stands at the top level of a head, besides space.
 struct HeadPart<'a> {
-    /// There is none for text.
-    tag: Option<Tag<'a>>,
+    kind: PartKind<'a>,
     raw: &'a str,
 }
 
@@ -188,6 +193,10 @@ fn find_text(mut passed: &str) -> Option<&str> {
 /// a browser.
 // [spec:frosh:req:ssr.html-scanning]
 fn split_head(fragment: &str) -> Vec<HeadPart<'_>> {
+    let as_text = |raw| HeadPart {
+        kind: PartKind::Text,
+        raw,
+    };
     let mut parts = Vec::new();
     let mut tokens = Tokens::new(fragment);
     let mut read = 0;
@@ -201,18 +210,17 @@ fn split_head(fragment: &str) -> Vec<HeadPart<'_>> {
             Token::Comment { span, .. } => span.clone(),
             Token::Doctype { end } => read..*end,
         };
-        let as_text = |raw| HeadPart { tag: None, raw };
         parts.extend(find_text(&fragment[read..span.start]).map(as_text));
         read = span.end;
-        if let Token::Open(tag) = token {
-            parts.push(HeadPart {
-                tag: Some(tag),
-                raw: &fragment[span],
-            });
-        }
+        let kind = match token {
+            Token::Open(tag) => PartKind::Element(tag),
+            Token::Comment { .. } => PartKind::Comment,
+            Token::Close(_) | Token::Doctype { .. } => continue,
+        };
+        let raw = &fragment[span];
+        parts.push(HeadPart { kind, raw });
     }
-    let rest = find_text(&fragment[read..]);
-    parts.extend(rest.map(|raw| HeadPart { tag: None, raw }));
+    parts.extend(find_text(&fragment[read..]).map(as_text));
     parts
 }
 
@@ -229,7 +237,7 @@ impl HeadElement {
 /// The elements at the top level of `fragment`.
 pub fn split_head_elements(fragment: &str) -> Vec<HeadElement> {
     let parts = split_head(fragment).into_iter();
-    let elements = parts.filter(|part| part.tag.is_some());
+    let elements = parts.filter(|part| matches!(part.kind, PartKind::Element(_)));
     elements
         .map(|part| HeadElement::new(part.raw, false))
         .collect()
@@ -244,8 +252,11 @@ const HEAD_ELEMENTS: [&str; 11] = [
 
 impl HeadPart<'_> {
     fn is_kept(&self) -> bool {
-        let is_known = |tag: &Tag<'_>| HEAD_ELEMENTS.iter().any(|name| tag.is(name));
-        self.tag.as_ref().is_some_and(is_known)
+        match &self.kind {
+            PartKind::Comment => true,
+            PartKind::Element(tag) => HEAD_ELEMENTS.iter().any(|name| tag.is(name)),
+            PartKind::Text => false,
+        }
     }
 }
 
@@ -259,22 +270,26 @@ const LONGEST_QUOTE: usize = 40;
 pub(crate) fn collect_head(content: &str, is_in_island: bool) -> Vec<HeadElement> {
     let mut elements = Vec::new();
     for part in split_head(content) {
-        if part.is_kept() {
-            elements.push(HeadElement::new(part.raw, is_in_island));
-        } else if let Some(tag) = part.tag {
-            tracing::error!(
+        match &part.kind {
+            PartKind::Comment => {}
+            PartKind::Element(_) if part.is_kept() => {
+                elements.push(HeadElement::new(part.raw, is_in_island));
+            }
+            PartKind::Element(tag) => tracing::error!(
                 target: "frosh::head",
                 "a <head> cannot hold <{}>, so the page goes without this element of a Head",
                 tag.name
-            );
-        } else {
-            let text = decode_attr(part.raw);
-            let quote: String = text.chars().take(LONGEST_QUOTE).collect();
-            let more = if quote.len() < text.len() { "..." } else { "" };
-            tracing::error!(
-                target: "frosh::head",
-                "a <head> cannot hold text, so the page goes without this of a Head: {quote:?}{more}"
-            );
+            ),
+            PartKind::Text => {
+                let text = decode_attr(part.raw);
+                let quote: String = text.chars().take(LONGEST_QUOTE).collect();
+                let more = if quote.len() < text.len() { "..." } else { "" };
+                tracing::error!(
+                    target: "frosh::head",
+                    "a <head> cannot hold text, so the page goes without this of a Head: \
+                     {quote:?}{more}"
+                );
+            }
         }
     }
     elements
@@ -385,8 +400,11 @@ pub fn inject_page_head(html: String, collected: Vec<HeadElement>) -> PageHead {
 /// Says what in the `<head>` that the app wrote itself makes a browser end it.
 #[cfg(not(target_arch = "wasm32"))]
 fn report_misplaced(parts: &[HeadPart<'_>]) {
-    for HeadPart { tag, .. } in parts {
-        let what = tag.map_or("text".to_owned(), |tag| format!("<{}>", tag.name));
+    for part in parts {
+        let what = match &part.kind {
+            PartKind::Element(tag) => format!("<{}>", tag.name),
+            PartKind::Comment | PartKind::Text => "text".to_owned(),
+        };
         tracing::error!(
             target: "frosh::head",
             "the app's own <head> cannot hold {what}, at which a browser ends it"
@@ -398,7 +416,7 @@ fn report_misplaced(parts: &[HeadPart<'_>]) {
 /// ends the head once everything else is in it, and shows the element where it
 /// would have anyway, at the start of the body.
 // [spec:frosh:req:ssr.head-dedup+1]
-// [spec:frosh:req:ssr.shell-head]
+// [spec:frosh:req:ssr.shell-head+1]
 fn inject_head(page: String, collected: Vec<HeadElement>, [start, end]: [&str; 2]) -> PageHead {
     let mut replaced = String::new();
     let place = find_head_place(&page);
@@ -413,10 +431,18 @@ fn inject_head(page: String, collected: Vec<HeadElement>, [start, end]: [&str; 2
         };
     }
 
-    let kept = kept.iter().map(|part| HeadElement::new(part.raw, false));
-    let mut elements: Vec<_> = kept.collect();
+    let mut elements = Vec::new();
+    // Each with the number of elements that come before it.
+    let mut comments = Vec::new();
+    for part in kept {
+        match part.kind {
+            PartKind::Comment => comments.push((elements.len(), part.raw)),
+            _ => elements.push(HeadElement::new(part.raw, false)),
+        }
+    }
     let shell_count = elements.len();
     elements.extend(collected);
+    let mut comments = comments.into_iter().peekable();
     let winners = find_winners(&elements);
     let mut edits = Edits::new(&page);
     let head = edits.replace(place.inner);
@@ -424,6 +450,9 @@ fn inject_head(page: String, collected: Vec<HeadElement>, [start, end]: [&str; 2
         head.push_str("<head>");
     }
     for (index, element) in elements.iter().enumerate() {
+        while let Some((_, comment)) = comments.next_if(|(before, _)| *before <= index) {
+            head.push_str(comment);
+        }
         if index == shell_count {
             head.push_str(start);
         }
@@ -442,8 +471,10 @@ fn inject_head(page: String, collected: Vec<HeadElement>, [start, end]: [&str; 2
         }
     }
     head.push_str(end);
-    for element in misplaced.iter().filter(|part| part.tag.is_some()) {
-        head.push_str(element.raw);
+    for part in misplaced {
+        if let PartKind::Element(_) = part.kind {
+            head.push_str(part.raw);
+        }
     }
     if place.needs_element {
         head.push_str("</head>");
@@ -595,6 +626,31 @@ mod tests {
             }
             if page.replaced != "<title>Shell</title>" {
                 return Err(format!("the page replaced only a title: {}", page.replaced));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:ssr.html-scanning/test]
+    #[test]
+    fn only_elements_of_a_head_are_split_off() -> Result<(), String> {
+        struct Report {
+            elements: Vec<String>,
+        }
+
+        fn produce() -> Report {
+            let head = "<!-- <meta name=a> --><title>b</title> c <link rel=d></p><!-- e -->";
+            let elements = split_head_elements(head).into_iter();
+            Report {
+                elements: elements.map(|element| element.raw).collect(),
+            }
+        }
+
+        fn assert_report(Report { elements }: Report) -> Result<(), String> {
+            if elements != ["<title>b</title>", "<link rel=d>"] {
+                return Err(format!("the head has two elements, not {elements:?}"));
             }
             Ok(())
         }

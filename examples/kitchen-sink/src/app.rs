@@ -920,7 +920,7 @@ mod tests {
         assert_report(produce().await)
     }
 
-    // [spec:frosh:req:ssr.shell-head/test]
+    // [spec:frosh:req:ssr.shell-head+1/test]
     #[tokio::test]
     async fn tabs_keep_their_head_whole() -> Result<(), String> {
         struct Report {

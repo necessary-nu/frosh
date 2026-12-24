@@ -1204,7 +1204,7 @@ children (
                 title "Say when an app's own head holds what ends it"
                 kind @fix
                 implements {
-                    main ([spec:frosh:req:ssr.shell-head])
+                    main ([spec:frosh:req:ssr.shell-head+1])
                 }
                 log (
                     {
@@ -1234,12 +1234,27 @@ children (
                 id ssr.shell-head-comments
                 title "Keep the comments in an app's own head"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T17:37:01.654095Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "When a page has a `Head`, Frosh rebuilds the head that the app wrote itself and drops the comments in it, without a log. To reproduce, put `<!-- a -->` into the head of an app wrapper and request a page with a `Head`. A page without a `Head` keeps them."
+                    }
+
+                    {
+                        at 2026-12-24T18:25:29.10102Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan worktree)"
+                    }
+
+                    {
+                        at 2026-12-24T18:28:36.575507Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

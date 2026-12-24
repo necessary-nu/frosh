@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-24T02:17:25.871775Z
+last_sync_at 2026-12-24T02:19:34.33735Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -84,7 +84,7 @@ rule_versions (
     {id frosh:req:partials.cross-site-redirects, version 1}
     {id frosh:req:partials.f-partial-and-transitions, version 0}
     {id frosh:req:partials.f-partial-without-address, version 0}
-    {id frosh:req:partials.form-submission, version 0}
+    {id frosh:req:partials.form-submission, version 1}
     {id frosh:req:partials.history-entries, version 2}
     {id frosh:req:partials.indicator-and-active-links, version 2}
     {id frosh:req:partials.island-reconciliation, version 2}
@@ -456,6 +456,7 @@ assertions (
     {id islands.wasm-unit-tests, kind @complete, author "brendan@necessary.nu", at 2026-12-23T20:14:11.833997Z}
     {id islands.zero-clone-wire-props, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:57:58.272559Z}
     {id kitchen-sink.runtime-tests-in-checks, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:53:06.846567Z}
+    {id partials.accept-charset, kind @complete, author "brendan@necessary.nu", at 2026-12-24T02:19:34.515842Z}
     {id partials.client-head-dedupe, kind @complete, author "brendan@necessary.nu", at 2026-12-23T20:31:10.240138Z}
     {id partials.client-runtime-hardening, kind @complete, author "brendan@necessary.nu", at 2026-12-22T01:33:19.86847Z}
     {id partials.client-runtime-perf, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:19:25.058402Z}

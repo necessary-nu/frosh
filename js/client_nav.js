@@ -290,16 +290,30 @@ function urlEncoded(formData) {
   return new URLSearchParams([...formData].map(([name, value]) => [encode(name), encode(value)]));
 }
 
+// A script has no other encoder. UTF-16 is never used for a form.
+function isSentInUtf8(form, doc) {
+  const charsets = form.getAttribute("accept-charset")?.trim() || doc.characterSet;
+  for (const label of charsets?.split(/\s+/) ?? []) {
+    try {
+      return new TextDecoder(label).encoding.startsWith("utf-");
+    } catch {
+      // The browser passes over a name that it does not know.
+    }
+  }
+  return true;
+}
+
 const opensElsewhere = (target) => Boolean(target) && target.toLowerCase() !== "_self";
 
 // The request behind a link or form, or null when the browser is to make it.
-// [spec:frosh:req:partials.form-submission]
+// [spec:frosh:req:partials.form-submission+1]
 function navigationRequest(env, source, targetUrl, formData = null) {
   const submitted = submission(source);
   const enabled = isClientNavEnabled(source) && isClientNavEnabled(submitted?.form ?? source);
   if (!enabled || !localUrl(targetUrl, env)) return null;
   const attr = submitted?.attr ?? ((name) => source.getAttribute(name));
   if (opensElsewhere(attr("target"))) return null;
+  if (submitted && !isSentInUtf8(submitted.form, env.document)) return null;
 
   const partial = submitted ? submitted.partial : source.getAttribute("f-partial");
   let partialUrl = partial ? localUrl(partial, env) : undefined;

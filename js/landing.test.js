@@ -19,7 +19,7 @@ async function pageKeepsItsOwnHistory(navigationApi) {
   assert.deepEqual(browser.requests, []);
 }
 
-// [spec:frosh:req:partials.form-submission/test]
+// [spec:frosh:req:partials.form-submission+1/test]
 async function otherClicksAreTheBrowsers(navigationApi) {
   const browser = openPage(navigationApi, assert.fail);
   installClientNav(browser.env);
@@ -37,6 +37,16 @@ async function otherClicksAreTheBrowsers(navigationApi) {
   await browser.submit(element("FORM", { ...clientNav, method: "dialog" }));
   assert.deepEqual(browser.requests, []);
   assert.deepEqual(browser.pageLoads, ["/file", "/file"]);
+
+  // A script can only encode UTF-8.
+  const inCharset = async (charset, method) => {
+    const attrs = { ...clientNav, action: "/find", method, "accept-charset": charset };
+    await browser.submit(element("FORM", attrs));
+  };
+  for (const charset of ["windows-1252", "\nnone latin1 utf-8"]) await inCharset(charset, "post");
+  await inCharset("Shift_JIS", "get");
+  assert.deepEqual(browser.requests, []);
+  assert.deepEqual(browser.pageLoads.slice(2), ["/find", "/find", "/find"]);
 }
 
 // A document that can take the page's place, and what took it.

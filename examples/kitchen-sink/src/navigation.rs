@@ -71,6 +71,11 @@ pub fn add_navigation_routes(app: App<AppState>) -> App<AppState> {
                     input { name: "who", value: "Ada & co" }
                     button { id: "greet", name: "how", value: "warmly", "Greet" }
                 }
+                for charset in ["windows-1252", "utf8"] {
+                    form { method: "post", action: "/nav/encoded", "accept-charset": charset,
+                        button { id: "send-{charset}", name: "name", value: "Bjørn", "Send in {charset}" }
+                    }
+                }
                 form { method: "post", action: "/nav/save",
                     button { id: "save", "Save" }
                 }
@@ -130,6 +135,10 @@ pub fn add_navigation_routes(app: App<AppState>) -> App<AppState> {
         let Form(fields) =
             Form::<BTreeMap<String, String>>::from_request(ctx.req(), &mut body).await?;
         RouteResult::Ok(ctx.render(page("Greeting", rsx! { h1 { "greet {fields:?}" } })))
+    })
+    .post("/nav/encoded", |mut ctx| async move {
+        let body = ctx.req_mut().take_body().into_string().await?;
+        frosh::poem::Result::Ok(ctx.render(page("Encoded", rsx! { h1 { "got {body}" } })))
     })
     .post("/nav/save", |ctx| async move {
         ctx.redirect("/nav/fast", StatusCode::SEE_OTHER)
@@ -246,6 +255,37 @@ mod tests {
         fn assert_report(Report { html }: Report) -> Result<(), String> {
             if !html.contains("Ada &#38; co") {
                 return Err(format!("the form's fields were lost: {html}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    #[tokio::test]
+    async fn encoded_forms_show_what_arrived() -> Result<(), String> {
+        struct Report {
+            start: String,
+            html: String,
+        }
+
+        async fn produce() -> Report {
+            let client = build_kitchen_sink_app(Path::new("static"), None, None).test_client();
+            let start = client.get("/nav").send().await.0;
+            let request = client.post("/nav/encoded").body("name=Bj%F8rn");
+            let response = request.send().await.0;
+            Report {
+                start: start.into_body().into_string().await.unwrap(),
+                html: response.into_body().into_string().await.unwrap(),
+            }
+        }
+
+        fn assert_report(Report { start, html }: Report) -> Result<(), String> {
+            if !start.contains("accept-charset=\"windows-1252\"") {
+                return Err(format!("no form asks for another encoding: {start}"));
+            }
+            if !html.contains("got name=Bj%F8rn") {
+                return Err(format!("the page hides the bytes: {html}"));
             }
             Ok(())
         }

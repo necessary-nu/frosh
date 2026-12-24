@@ -68,6 +68,12 @@ async function walk(cdp, baseUrl, askedOtherSite) {
   await start();
   await click("#greet");
   await arrived("/nav/greet", 'greet {"how": "warmly", "who": "Ada & co"}', "a urlencoded POST");
+  for (const [charset, body] of [["windows-1252", "got name=Bj%F8rn"], ["utf8", "got name=Bj%C3%B8rn"]]) {
+    await start();
+    await click(`#send-${charset}`);
+    await arrived("/nav/encoded", body, `a form in ${charset}`);
+    assert.equal(await inPlace(), charset === "utf8", "the browser itself sends other encodings");
+  }
   await start();
   await click("#search");
   await arrived("/nav/search?q=rust+islands", "results view=list&q=rust+islands", "a GET form's f-partial");

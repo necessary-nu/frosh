@@ -3598,12 +3598,27 @@ children (
                 id partials.accept-charset
                 title "Honour a form's accept-charset"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T01:48:41.839959Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Client navigation always sends a form in UTF-8 and ignores accept-charset (navigationRequest in js/client_nav.js). From reading only; reproduce first."
+                    }
+
+                    {
+                        at 2026-12-24T02:17:57.334384Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-24T02:19:34.515842Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

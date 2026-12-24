@@ -142,7 +142,7 @@ form { action: "/search", "f-client-nav": "true", "f-partial": "/partials/result
 }
 ```
 
-Forms with a `target`, `method="dialog"` or `enctype="text/plain"`, and submissions your own script has prevented, are left to the browser. So are links with a `target` or `download` attribute.
+Forms with a `target`, `method="dialog"`, `enctype="text/plain"` or an `accept-charset` other than UTF-8, and submissions your own script has prevented, are left to the browser. So are links with a `target` or `download` attribute.
 
 ## Detecting Partial Requests on the Server
 

@@ -1105,7 +1105,7 @@ async function lateResponseIsIgnored(navigationApi) {
   detach();
 }
 
-// [spec:frosh:req:partials.form-submission/test]
+// [spec:frosh:req:partials.form-submission+1/test]
 async function formIsSentAsTheBrowserWould(navigationApi) {
   const { doc, frame, link } = createInnerFrameDoc();
   const button = el("button", { name: "act", value: "save" });

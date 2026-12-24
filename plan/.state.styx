@@ -229,6 +229,7 @@ derived_priorities (
     {id cli.workspace-resolver, priority 0, derived_at 2026-12-24T03:16:15.839277Z}
     {id deps-alignment, priority 0, derived_at 2026-12-08T11:30:32.723058161Z}
     {id dioxus-fork, priority 1, derived_at 2026-12-12T02:33:55.74686Z}
+    {id dioxus.borrowed-values, priority 0, derived_at 2026-12-24T13:20:49.504612Z}
     {id dioxus.callback-panic, priority 0, derived_at 2026-12-24T05:14:43.66509Z}
     {id dioxus.closure-outside-component, priority 0, derived_at 2026-12-24T00:50:28.233374Z}
     {id dioxus.dev-pages-named-elements, priority 0, derived_at 2026-12-24T04:22:04.673683Z}
@@ -285,6 +286,7 @@ derived_priorities (
     {id islands.propless-macro, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
     {id islands.react-detection, priority 0, derived_at 2026-12-24T04:40:46.861136Z}
     {id islands.react-new-props, priority 0, derived_at 2026-12-24T00:50:28.233374Z}
+    {id islands.restart, priority 3, derived_at 2026-12-24T13:20:49.504612Z}
     {id islands.shim-bundler-warning, priority 0, derived_at 2026-12-24T04:12:04.15491Z}
     {id islands.signal-and-slot-clones, priority 7, derived_at 2026-12-21T19:52:36.487104Z}
     {id islands.signal-hub-growth, priority 0, derived_at 2026-12-23T18:30:00.619737Z}

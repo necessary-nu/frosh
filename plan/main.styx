@@ -2934,6 +2934,21 @@ children (
                     }
                 )
             }
+
+            {
+                id islands.restart
+                title "Start an island again after a panic has ended it"
+                kind @feat
+                deps (islands.window-events dioxus.borrowed-values)
+                log (
+                    {
+                        at 2026-12-24T13:20:48.064075Z
+                        author "brendan@necessary.nu"
+                        kind @decision
+                        text "The operator chose this over building the client with panic = \"unwind\", which makes it 15 to 25% larger and needs a pinned nightly. An island that a panic ends, or whose own signal a panic left borrowed, is thrown away and rendered from scratch in the same place, with its current props and shared signals and with its first local state. It gets a copy of the wrapper element, because the listeners of the lost Dioxus root cannot be taken off the old one. The content of open slots moves over as it is, so islands in it keep their state. If the first render of the new island fails, the old content goes back. More than three breaks within a minute end the island for good."
+                    }
+                )
+            }
         )
     }
 
@@ -7497,6 +7512,12 @@ children (
                         text "Doing → Done (nplan complete)"
                     }
                 )
+            }
+
+            {
+                id dioxus.borrowed-values
+                title "Tell whether a root has values that a panic left borrowed"
+                kind @feat
             }
         )
     }

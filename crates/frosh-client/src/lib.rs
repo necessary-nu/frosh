@@ -1,6 +1,8 @@
 #[cfg(target_arch = "wasm32")]
 mod client_head;
 #[cfg(target_arch = "wasm32")]
+mod island_parts;
+#[cfg(target_arch = "wasm32")]
 mod json_bridge;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod live_props;

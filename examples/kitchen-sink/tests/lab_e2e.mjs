@@ -644,3 +644,32 @@ export async function checkHeadScripts(cdp, base) {
   const kept = cdp.errors.filter((error) => !error.includes("Content Security Policy"));
   cdp.errors.splice(0, cdp.errors.length, ...kept);
 }
+
+// Which islands a page has loaded code for.
+const loadedParts = (cdp) =>
+  cdp.eval(`performance.getEntriesByType("resource")
+    .map((entry) => entry.name.match(/_frosh\\/islands\\/(\\w+)\\./)?.[1]).filter(Boolean).sort()`);
+
+export async function checkIslandParts(cdp, base) {
+  await open(cdp, `${base}/lab/fuses`);
+  assert.deepEqual(await loadedParts(cdp), ["Fuse", "Shortcuts"], "a page loads the code of its own islands, once");
+
+  await cdp.send("Network.enable");
+  await cdp.send("Network.setBlockedURLs", { urls: ["*islands/Fuse.*"] });
+  await cdp.send("Page.navigate", { url: `${base}/lab/fuses` });
+  const states = (name) => cdp.eval(`${all(`[data-frosh-island=${name}]`)}.map((e) => e.dataset.froshHydrated)`);
+  await cdp.waitFor(
+    `document.querySelector("[data-frosh-island=Shortcuts]")?.dataset.froshHydrated === "1" &&
+     document.querySelectorAll("[data-frosh-hydrated=failed]").length === 4`,
+    "a page with an island whose code does not load",
+  );
+  assert.deepEqual(await states("Fuse"), Array(4).fill("failed"));
+  assert.equal(await textOf(cdp, "[data-frosh-key=task] .press"), "0 presses", "it keeps its server HTML");
+  await click(cdp, "[data-frosh-island=SignalTrigger] button");
+  await waitForText(cdp, "[data-frosh-island=SignalTrigger] button", "Bump (2)", "an island beside one without code");
+  const reported = cdp.errors.splice(0).filter((error) => error.includes("frosh:"));
+  assert.equal(reported.length, 4, reported.join("\n"));
+  assert.match(reported[0], /the code of island `Fuse` \(\d+\) failed to load: TypeError/);
+  await cdp.send("Network.setBlockedURLs", { urls: [] });
+  await cdp.send("Network.disable");
+}

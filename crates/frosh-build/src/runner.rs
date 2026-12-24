@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 pub const FROSH_CLI_ENV: &str = "FROSH_CLI";
 /// Set by `frosh build --embed` to the generated `embedded_assets.rs` module.
 pub const FROSH_EMBEDDED_ASSETS_ENV: &str = "FROSH_EMBEDDED_ASSETS";
+/// Tells the build script that `frosh build` will cut the client into parts.
+pub const FROSH_ISLAND_PARTS_ENV: &str = "FROSH_ISLAND_PARTS";
 
 use crate::island_folders::island_folders;
 use crate::islands::{
@@ -39,6 +41,7 @@ pub struct Builder {
     require_frosh_cli: bool,
     frosh_cli_override: Option<Option<String>>,
     embedded_assets_override: Option<Option<String>>,
+    island_parts_override: Option<bool>,
     parent_args_override: Option<Vec<String>>,
 }
 
@@ -61,6 +64,7 @@ impl Builder {
             require_frosh_cli: true,
             frosh_cli_override: None,
             embedded_assets_override: None,
+            island_parts_override: None,
             parent_args_override: None,
         }
     }
@@ -113,6 +117,12 @@ impl Builder {
 
     pub fn embedded_assets_env(mut self, value: Option<impl Into<String>>) -> Self {
         self.embedded_assets_override = Some(value.map(Into::into));
+        self
+    }
+
+    #[doc(hidden)]
+    pub fn island_parts_override(mut self, in_parts: bool) -> Self {
+        self.island_parts_override = Some(in_parts);
         self
     }
 
@@ -234,7 +244,19 @@ impl Builder {
             }
         }
 
-        let island_registry_src = generate_island_registry(&islands);
+        directives.push(format!(
+            "cargo::rerun-if-env-changed={FROSH_ISLAND_PARTS_ENV}"
+        ));
+        let in_parts = is_browser
+            && match self.island_parts_override {
+                Some(in_parts) => in_parts,
+                None => env::var_os(FROSH_ISLAND_PARTS_ENV).is_some(),
+            };
+        if in_parts {
+            // They tell which function calls which.
+            directives.push("cargo::rustc-link-arg-cdylib=--emit-relocs".to_owned());
+        }
+        let island_registry_src = generate_island_registry(&islands, in_parts);
         let islands_manifest_src = generate_islands_manifest(&islands);
         fs::write(out_dir.join("island_registry.rs"), &island_registry_src)?;
         fs::write(out_dir.join("islands_manifest.rs"), &islands_manifest_src)?;

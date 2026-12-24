@@ -16,6 +16,7 @@ mod error;
 pub mod fingerprint;
 mod fs_routes;
 mod info;
+mod island_preloads;
 pub mod js_bridge;
 mod layout;
 mod layout_export;

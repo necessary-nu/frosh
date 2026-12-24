@@ -10,9 +10,10 @@ import * as labChecks from "./lab_e2e.mjs";
 import { checkNavigation } from "./navigation.mjs";
 import { checkWasmTests } from "./wasm_tests.mjs";
 
-const [BASE_URL, BASE_PATH_URL, ...WASM_TESTED] = process.argv.slice(2);
+const [BASE_URL, BASE_PATH_URL, DEBUG_URL, ...WASM_TESTED] = process.argv.slice(2);
 assert.ok(
   BASE_PATH_URL,
+  DEBUG_URL,
   "usage: node browser_e2e.mjs <url> <url with a base path> [<crate with WASM tests> ...]",
 );
 
@@ -734,10 +735,19 @@ try {
   assert.equal(await post(earlier), 200);
   assert.equal(await post(earlier.replace(/^./, (c) => (c === "0" ? "1" : "0"))), 403);
 
-  // 20. Below a base path, a page still finds its scripts, stylesheet and islands.
-  // The scripts there are minified as in a release
-  await cdp.send("Page.navigate", { url: BASE_PATH_URL });
+  // 19. The islands of a debug build work, with all of them in one module
   const heroCounter = '[data-frosh-key="hero-counter"]';
+  await cdp.send("Page.navigate", { url: DEBUG_URL });
+  await cdp.waitFor(
+    `document.querySelector('${heroCounter}[data-frosh-hydrated="1"]') !== null`,
+    "island hydration in a debug build",
+    15000,
+  );
+  await click(`${heroCounter} button`);
+  await waitForText(`${heroCounter} button`, "Count: 4", "an island of a debug build");
+
+  // 20. Below a base path, a page still finds its scripts, stylesheet and islands
+  await cdp.send("Page.navigate", { url: BASE_PATH_URL });
   await cdp.waitFor(
     `document.querySelector('${heroCounter}[data-frosh-hydrated="1"]') !== null`,
     "island hydration below a base path",

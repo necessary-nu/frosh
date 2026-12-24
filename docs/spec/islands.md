@@ -206,6 +206,22 @@
 
 ## Client Bootstrap & Partial Hydration Bridge
 
+> [spec:frosh:req:islands.load-on-use]
+> A release of an app with several Rust islands MUST NOT send a page the code
+> that only islands of other pages use. It MAY do so with an island whose own
+> code is small. Every part MUST be loaded once at most, from an address that
+> changes with its content. The page MUST name the code of the islands that it
+> shows, for the browser to fetch early. An island whose code arrives after it
+> has left the page MUST NOT be hydrated.
+>
+> When the code of an island does not load, its server HTML MUST stay in place
+> and the error MUST name the island. Other islands MUST work, and a later
+> page with that island MUST ask for the code again.
+>
+> The build MUST keep all islands in one module when the app sets
+> `split-islands = false`, and when `wasm-opt` is not installed, which MUST be
+> said.
+
 > [spec:frosh:req:islands.client-boot]
 > `frosh-build` MUST generate a `wasm32` island registry bootstrap and
 > `wasm-bindgen` entrypoints that hydrate the initial document and expose

@@ -4,7 +4,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use frosh_build::{FROSH_EMBEDDED_ASSETS_ENV, JsFrameworkAdapter};
+use frosh_build::{FROSH_EMBEDDED_ASSETS_ENV, FROSH_ISLAND_PARTS_ENV, JsFrameworkAdapter};
 use frosh_server::{CLIENT_NAME, client_runtime_js, content_hash};
 use serde::{Deserialize, Serialize};
 
@@ -13,12 +13,14 @@ use crate::client_js::minify_client_js;
 use crate::client_sources::client_sources;
 use crate::client_toolchain::{ChosenToolchain, ClientToolchain, choose_client_toolchain};
 use crate::dist_dir::elsewhere_note;
+use crate::island_parts::{IslandFiles, PARTS_DIR, add_loader, cut_out_islands, splits_islands};
 use crate::js_bundle::{JsBundler, bundle_js_islands_detailed};
 use crate::js_inputs::js_sources;
 use crate::metadata::{Workspace, cargo_metadata, read_metadata};
 pub use crate::precompress::generate_embedded_module;
 use crate::precompress::precompress_assets;
 pub use crate::runner::{CommandRunner, CommandSpec, SystemRunner};
+use crate::wasm_opt::optimize_wasm;
 
 const ASSETS_DIR: &str = "assets";
 const MANIFEST_FILE: &str = "frosh-assets.json";
@@ -119,7 +121,10 @@ pub struct BuildPlan {
     pub package_wasm: CommandSpec,
     /// The script that `package_wasm` makes to start the module.
     pub glue: PathBuf,
-    pub optimize_wasm: Option<CommandSpec>,
+    /// The module that `package_wasm` makes.
+    pub packaged_wasm: PathBuf,
+    /// Whether it is then cut into parts.
+    pub splits_islands: bool,
     pub compile_server: CommandSpec,
     /// Where the server is, unless Cargo says otherwise when it compiles it. `None`
     /// for an app that leaves its server to another crate.
@@ -206,7 +211,17 @@ pub fn plan_build_commands(
         cwd: config.project_dir.clone(),
         env: BTreeMap::new(),
     });
-    let compile_wasm = plan_wasm_command(config, wasm_args, nightly.as_deref());
+    let splits_islands = splits_islands(config, package)?;
+    if splits_islands {
+        // The functions are told apart by their names.
+        wasm_args.push("--config".to_owned());
+        wasm_args.push("profile.wasm-release.strip=false".to_owned());
+    }
+    let mut compile_wasm = plan_wasm_command(config, wasm_args, nightly.as_deref());
+    if splits_islands {
+        let in_parts = (FROSH_ISLAND_PARTS_ENV.to_owned(), "1".to_owned());
+        compile_wasm.env.extend([in_parts]);
+    }
     let mut bindgen_args = vec![
         wasm_input.to_string_lossy().into_owned(),
         "--target".to_owned(),
@@ -217,7 +232,11 @@ pub fn plan_build_commands(
         CLIENT_NAME.to_owned(),
         "--no-typescript".to_owned(),
     ];
-    if config.release {
+    if splits_islands {
+        // wasm-opt removes all of this in the end.
+        let kept = ["--keep-lld-exports", "--keep-debug", "--no-demangle"];
+        bindgen_args.extend(kept.map(str::to_owned));
+    } else if config.release {
         // Not `strip = true` in the Cargo profile: that also removes the list
         // of WebAssembly features, by which wasm-bindgen decides what to write.
         bindgen_args.push("--remove-name-section".to_owned());
@@ -230,29 +249,7 @@ pub fn plan_build_commands(
         env: BTreeMap::new(),
     };
 
-    let optimize_wasm = config.release.then(|| {
-        let bg_wasm = pkg_dir.join(format!("{CLIENT_NAME}_bg.wasm"));
-        CommandSpec {
-            program: "wasm-opt".to_owned(),
-            args: vec![
-                "-Oz".to_owned(),
-                "--enable-bulk-memory".to_owned(),
-                "--enable-nontrapping-float-to-int".to_owned(),
-                "--enable-sign-ext".to_owned(),
-                "--enable-mutable-globals".to_owned(),
-                "--enable-multivalue".to_owned(),
-                "--enable-reference-types".to_owned(),
-                "--strip-debug".to_owned(),
-                "--strip-producers".to_owned(),
-                bg_wasm.to_string_lossy().into_owned(),
-                "-o".to_owned(),
-                bg_wasm.to_string_lossy().into_owned(),
-            ],
-            cwd: config.project_dir.clone(),
-            env: BTreeMap::new(),
-        }
-    });
-
+    let packaged_wasm = pkg_dir.join(format!("{CLIENT_NAME}_bg.wasm"));
     let mut native_args = vec!["build".to_owned()];
     if workspace.leaves_out(package) {
         native_args.extend(name_app);
@@ -283,7 +280,8 @@ pub fn plan_build_commands(
         wasm: wasm_input,
         package_wasm,
         glue: pkg_dir.join(format!("{CLIENT_NAME}.js")),
-        optimize_wasm,
+        packaged_wasm,
+        splits_islands,
         compile_server,
         server_binary: server.map(|file| workspace.target_dir.join(profile).join(file)),
         notes: note.into_iter().collect(),
@@ -524,8 +522,18 @@ pub(crate) fn stage_client(
     }
     let mut notes = Vec::new();
     runner.run(&plan.package_wasm)?;
-    if let Some(command) = &plan.optimize_wasm {
-        notes.extend(optimize_wasm(command, runner)?);
+    if config.release {
+        let islands = match plan.splits_islands {
+            true => cut_out_islands(&plan.wasm, &plan.packaged_wasm)?,
+            false => IslandFiles::new(),
+        };
+        let files: BTreeSet<_> = islands.values().flatten().collect();
+        for module in [&plan.packaged_wasm].into_iter().chain(files) {
+            notes.extend(optimize_wasm(module, runner)?);
+        }
+        if !islands.is_empty() {
+            add_loader(&plan.glue, &islands)?;
+        }
     }
     if config.release
         && let Err(err) = minify_client_js(&runtime, &plan.glue, config.js_bundler, runner)
@@ -553,7 +561,9 @@ pub(crate) fn stage_client(
             .to_string_lossy()
             .replace('\\', "/");
         let bytes = fs::read(&file)?;
-        let preserve = rel.starts_with("snippets/");
+        let preserve = ["snippets", PARTS_DIR]
+            .iter()
+            .any(|dir| rel.split_once('/').is_some_and(|(first, _)| first == *dir));
         write_asset(
             &staged_dir,
             &format!("/_frosh/{rel}"),
@@ -630,18 +640,6 @@ pub(crate) fn stage_client(
         notes,
         scripts,
     })
-}
-
-/// Answers what to tell people when `wasm-opt` is not there.
-fn optimize_wasm(command: &CommandSpec, runner: &dyn CommandRunner) -> io::Result<Option<String>> {
-    match runner.run(command) {
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(Some(
-            "wasm-opt is not installed, so the WASM bundle is larger than it has to be. It\n\
-             comes with Binaryen, for example `brew install binaryen`"
-                .to_owned(),
-        )),
-        outcome => outcome.map(|()| None),
-    }
 }
 
 /// What the JavaScript islands are built from.
@@ -1012,7 +1010,7 @@ mod tests {
         );
 
         let dev_plan = plan_build_commands(&BuildConfig::for_project(&root), None).unwrap();
-        assert!(dev_plan.optimize_wasm.is_none());
+        assert!(!dev_plan.splits_islands);
 
         let _ = fs::remove_dir_all(&root);
     }

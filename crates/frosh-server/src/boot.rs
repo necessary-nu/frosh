@@ -8,6 +8,7 @@ use frosh_core::serde_json::Value;
 
 use crate::base_path::BasePath;
 use crate::fingerprint::AssetManifest;
+use crate::island_preloads::{island_part_name, preload_fetch_link};
 use crate::request_path::escape_path;
 
 /// What `wasm-bindgen` calls the files that it writes for an app, whatever the app
@@ -33,6 +34,8 @@ pub struct ClientBootConfig {
     pub runtime_js: String,
     pub wasm_js: Option<String>,
     pub wasm_bg: Option<String>,
+    /// The code of each Rust island that is not in `wasm_bg`, by its name.
+    pub islands: BTreeMap<String, String>,
     pub js_islands: BTreeMap<String, String>,
 }
 
@@ -145,12 +148,13 @@ pub(crate) enum ScriptTiming {
 /// What the boot scripts, `js/runtime.js` and the WASM module share. All of
 /// them read a name as unset until one of them sets it, but an element with
 /// that id is a property of the window too, until the window has its own.
-const WINDOW_HANDLES: [&str; 16] = [
+const WINDOW_HANDLES: [&str; 17] = [
     "__froshHeadRecords",
     "__froshHeldSignals",
     "__froshHydrateJsRoot",
     "__froshHydrateRoot",
     "__froshJsManifest",
+    "__froshLoadIsland",
     "__froshLoadWasm",
     "__froshMarkLinks",
     "__froshOwnNodes",
@@ -194,7 +198,7 @@ fn module_script(body: &str, csp_nonce: Option<&str>, timing: ScriptTiming) -> O
     ))
 }
 
-fn escape_html_attr(value: &str) -> String {
+pub(crate) fn escape_html_attr(value: &str) -> String {
     if !value.contains(['&', '"', '<', '>']) {
         return value.to_owned();
     }
@@ -245,6 +249,10 @@ impl ClientBootConfig {
             runtime_js: runtime_js.unwrap_or_else(|| assets.asset(RUNTIME_URL)),
             wasm_js,
             wasm_bg: find(&wasm_url()),
+            islands: (assets.iter())
+                .filter_map(|(key, hash)| Some((island_part_name(key, hash)?, key)))
+                .map(|(name, url)| (name.to_owned(), url.clone()))
+                .collect(),
             js_islands,
         })
     }
@@ -256,6 +264,9 @@ impl ClientBootConfig {
             runtime_js: add_to(self.runtime_js),
             wasm_js: self.wasm_js.map(add_to),
             wasm_bg: self.wasm_bg.map(add_to),
+            islands: (self.islands.into_iter())
+                .map(|(name, url)| (name, add_to(url)))
+                .collect(),
             js_islands: self
                 .js_islands
                 .into_iter()
@@ -285,6 +296,12 @@ impl ClientBootConfig {
             runtime_js: find(RUNTIME_URL).unwrap_or_else(|| RUNTIME_URL.to_owned()),
             wasm_js: find(&glue_url()),
             wasm_bg: find(&wasm_url()),
+            islands: (entries.iter())
+                .filter_map(|(url, entry)| {
+                    let hash = text(entry, "hash")?;
+                    Some((island_part_name(url, &hash)?.to_owned(), url.clone()))
+                })
+                .collect(),
             js_islands: js_islands.collect(),
         })
     }
@@ -337,10 +354,7 @@ impl ClientBootConfig {
                 ));
             }
             if let Some(ref wasm_bg) = self.wasm_bg {
-                out.push_str(&format!(
-                    "<link rel=\"preload\" href=\"{}\" as=\"fetch\" crossorigin>",
-                    escape_html_attr(wasm_bg)
-                ));
+                out.push_str(&preload_fetch_link(wasm_bg));
             }
         }
         if has_js_islands {
@@ -480,6 +494,8 @@ impl ClientBootConfig {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::{ClientBootConfig, PreparedClientBoot};
     use crate::AssetManifest;
 
@@ -781,12 +797,14 @@ mod tests {
     // [spec:frosh:req:cli.client-name/test]
     #[test]
     fn only_the_client_itself_is_started() -> Result<(), String> {
-        const FILES: [&str; 8] = [
+        const FILES: [&str; 10] = [
             "/_frosh/a_bg.wasm",
             "/_frosh/client.js",
             "/_frosh/client_bg.wasm",
+            "/_frosh/islands/Counter.h1.wasm",
             "/_frosh/islands/client.js",
             "/_frosh/islands/client_bg.wasm",
+            "/_frosh/islands/shared-0.h1.wasm",
             "/_frosh/runtime.js",
             "/_frosh/z.js",
             "/_frosh/z_bg.wasm",
@@ -821,6 +839,9 @@ mod tests {
                 runtime_js: format!("/_frosh/runtime.js{suffix}"),
                 wasm_js: Some(format!("/_frosh/client.js{suffix}")),
                 wasm_bg: Some(format!("/_frosh/client_bg.wasm{suffix}")),
+                islands: [("Counter", "/_frosh/islands/Counter.h1.wasm")]
+                    .map(|(name, url)| (name.to_owned(), url.to_owned()))
+                    .into(),
                 js_islands: Default::default(),
             };
             if built != expected("") || embedded != expected("?__frosh=h1") {
@@ -835,8 +856,6 @@ mod tests {
     // [spec:frosh:req:islands.js-asset-urls/test]
     #[test]
     fn js_islands_are_found_under_any_name() -> Result<(), String> {
-        use std::collections::BTreeMap;
-
         struct Report {
             built: BTreeMap<String, String>,
             embedded: BTreeMap<String, String>,
@@ -921,6 +940,7 @@ mod tests {
                 runtime_js: "/_frosh/rt\"</script>.js".to_owned(),
                 wasm_js: Some("/_frosh/app\"</script>.js".to_owned()),
                 wasm_bg: Some("/_frosh/app\"</script>_bg.wasm".to_owned()),
+                islands: BTreeMap::new(),
                 js_islands,
             };
             let mut state = frosh_core::island::FroshPageState::default();

@@ -3041,6 +3041,10 @@ children (
                 id islands.load-on-use
                 title "Load only the code of the islands that a page uses"
                 kind @feat
+                implements {
+                    main ([spec:frosh:req:islands.load-on-use])
+                    runtime ([spec:frosh:req:islands.load-on-use])
+                }
                 deps (cli.minified-client-js cli.std-for-size dioxus.wasm-split-libraries)
                 log (
                     {
@@ -3048,6 +3052,13 @@ children (
                         author "brendan@necessary.nu"
                         kind @note
                         text "Every page loads the code of every island. The kitchen sink's client is 288 KB gzipped and a fresh app's 184 KB, so 105 KB is islands, most of which a page does not have. The Dioxus fork has packages/wasm-split, which splits one linked module into a main one and parts that are loaded on demand and share its memory."
+                    }
+
+                    {
+                        at 2026-12-24T15:21:15.138498Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan worktree)"
                     }
                 )
             }

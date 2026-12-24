@@ -124,7 +124,7 @@ Pages refer to a Rust island by the name of its component, so the build fails if
 ### How SSR & Hydration Work
 
 1. **Server render:** `#[island]` wraps the rendered HTML in `<frosh-island data-frosh-island="Counter" data-frosh-id="0" style="display:contents">...</frosh-island>` and records its serialized JSON props in `<script id="__FROSH_STATE__" type="application/json">`.
-2. **Conditional boot script:** If a page has zero Rust islands, Frosh injects **no WASM boot script at all**. When Rust islands are present, Frosh injects a tiny `<script type="module">` that loads the hashed WASM bundle and calls `frosh_hydrate_document()`.
+2. **Conditional boot script:** If a page has zero Rust islands, Frosh injects **no WASM boot script at all**. When Rust islands are present, Frosh injects a tiny `<script type="module">` that loads the hashed WASM bundle and calls `frosh_hydrate_document()`. In a release, larger islands are files of their own, and a page [loads only those that it has](../advanced/cli-and-deployment.md#islands-that-load-on-use).
 3. **In-place hydration:** `frosh-client` deserializes props from `__FROSH_STATE__`, syncs any SSR `<textarea value>` / `<select value>` DOM properties, and hydrates each `<frosh-island>` in place with `dioxus-web`, marking `data-frosh-hydrated="1"`.
 
 Props must serialize to JSON. If an island's props fail to, for example because they contain a map whose keys are tuples, the page still shows the island's HTML, but the island is not interactive and the server logs an error that names it.

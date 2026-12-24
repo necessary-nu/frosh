@@ -292,8 +292,10 @@ impl ComposedPage {
                 timing,
             )
         });
-        let preload_links =
-            boot.and_then(|boot| boot.render_preload_links(&self.state, self.has_client_nav));
+        let preload_links = boot.and_then(|boot| {
+            let links = boot.render_preload_links(&self.state, self.has_client_nav)?;
+            Some(links + &boot.config.render_island_preloads(&self.html))
+        });
         finalize_page_html(
             self.html,
             preload_links.as_deref(),

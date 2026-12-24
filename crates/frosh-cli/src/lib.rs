@@ -11,6 +11,7 @@ mod dev_loop;
 mod dist_dir;
 mod enclosing_workspace;
 pub mod init;
+mod island_parts;
 #[cfg(windows)]
 mod job;
 pub mod js_bundle;
@@ -21,6 +22,7 @@ mod precompress;
 mod runner;
 mod scaffold;
 mod server_process;
+mod wasm_opt;
 mod watch;
 
 pub use build::{

@@ -17,7 +17,24 @@
 - It compiles the [standard library for size](#the-nightly-toolchain) too, if the nightly toolchain for that is installed.
 - It runs `wasm-opt -Oz --strip-debug --strip-producers` with the WebAssembly 2.0 features on, if `wasm-opt` is installed.
 
+- It puts the code of larger islands into [files of their own](#islands-that-load-on-use), so that a page does not load the islands of others. This needs `wasm-opt`.
+
 Without one of the two tools, the build prints a note and goes on.
+
+### Islands That Load on Use
+
+Pages of a release load the main module, `/_frosh/client_bg.wasm`, and the code of the islands that they have, from `/_frosh/islands/`. The main module holds what all islands need: Frosh, Dioxus and the standard library. Code that only some islands use, such as a Markdown parser, stays out of it too. Each file is loaded once, also when the visitor goes on to other pages with client navigation. The HTML names the files, so the browser fetches them together with the main module.
+
+There is nothing to write for this. An island with less than 4 KB of code of its own, before compression, stays in the main module, because a request would cost more. So does the island of an app that has only one, and debug builds have no files for islands at all.
+
+If the code of an island fails to load, the island keeps its server HTML without handling events, and the console says so. The other islands work, and the next page with that island tries again. This can happen to a page that was opened before a deploy, when it navigates to an island that it has not loaded yet: its file is no longer on the server under the old name. Keep the files of the last release for a while, for example on a CDN, if your visitors leave pages open for long.
+
+To have all islands in one file, set this in `Cargo.toml`:
+
+```toml
+[package.metadata.frosh]
+split-islands = false
+```
 
 ### The `wasm-release` Profile
 

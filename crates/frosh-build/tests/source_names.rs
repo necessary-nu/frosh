@@ -31,7 +31,7 @@ impl Project {
     }
 
     fn registry(&self) -> io::Result<String> {
-        Ok(generate_island_registry(&discover_islands(&self.0)?))
+        Ok(generate_island_registry(&discover_islands(&self.0)?, false))
     }
 
     fn routes_module(&self) -> io::Result<String> {

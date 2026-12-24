@@ -21,6 +21,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 toml_edit = { workspace = true }
 walkdir = { workspace = true }
+wasm-split-cli = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true }

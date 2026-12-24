@@ -189,7 +189,7 @@ impl Examples {
         }
         match frosh_build::discover_islands(&app) {
             Ok(islands) => {
-                let registry = frosh_build::generate_island_registry(&islands);
+                let registry = frosh_build::generate_island_registry(&islands, false);
                 write(&app.join("src/generated.rs"), &registry)?;
             }
             Err(err) => self.problems.push(format!("{}: {err}", page.path)),

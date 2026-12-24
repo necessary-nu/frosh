@@ -11,8 +11,8 @@ use frosh::poem::listener::{Acceptor, Listener, TcpListener};
 use frosh::serde_json::Value;
 use frosh_build::JsFrameworkAdapter;
 use frosh_cli::{
-    BuildConfig, BuildOutput, JsBundler, SystemRunner, bundle_js_islands, minify_client_js,
-    run_build,
+    BuildConfig, BuildOutput, CommandRunner, CommandSpec, JsBundler, SystemRunner,
+    bundle_js_islands, run_build,
 };
 use kitchen_sink::app::{AppState, build_kitchen_sink_app};
 use tokio::task::JoinHandle;
@@ -113,26 +113,30 @@ fn bundle_components(out_dir: &Path) {
     fs::remove_dir_all(bundles).unwrap();
 }
 
-/// Copies `build` to `dist_dir`, with the scripts that a release would serve.
-fn copy_with_minified_scripts(build: &BuildOutput, dist_dir: &Path) {
-    let runtime = build.pkg_dir.with_file_name("runtime.js");
-    let glue = build.pkg_dir.join("client.js");
-    minify_client_js(&runtime, &glue, JsBundler::Deno, &SystemRunner)
-        .expect("this test needs Deno to minify the scripts");
-    for (url, entry) in &build.manifest.entries {
-        let served = Path::new("assets").join(&entry.hashed_path[1..]);
-        let file = match url.as_str() {
-            "/_frosh/runtime.js" => &runtime,
-            "/_frosh/client.js" => &glue,
-            url if url.starts_with("/_frosh/snippets/") => continue,
-            _ => &build.manifest_path.with_file_name(&served),
-        };
-        let copy = dist_dir.join(served);
-        fs::create_dir_all(copy.parent().unwrap()).unwrap();
-        fs::copy(file, copy).unwrap();
+/// Builds the client only, since the test is the server itself.
+struct ClientRunner;
+
+impl CommandRunner for ClientRunner {
+    fn run(&self, spec: &CommandSpec) -> std::io::Result<()> {
+        let is_for_browser = spec.args.iter().any(|arg| arg == "wasm32-unknown-unknown");
+        if spec.program == "cargo" && !is_for_browser {
+            return Ok(());
+        }
+        SystemRunner.run(spec)
     }
-    let manifest = build.manifest_path.file_name().unwrap();
-    fs::copy(&build.manifest_path, dist_dir.join(manifest)).unwrap();
+}
+
+fn build_client(out_dir: &Path, release: bool) -> BuildOutput {
+    let _ = fs::remove_dir_all(out_dir);
+    let mut config = BuildConfig::for_project(manifest_dir());
+    config.out_dir = out_dir.to_owned();
+    config.release = release;
+    let built = run_build(&config, &ClientRunner).expect("real frosh build must succeed");
+    for url in ["client_bg.wasm", "client.js", "runtime.js"] {
+        let url = format!("/_frosh/{url}");
+        assert!(built.manifest.entries.contains_key(&url), "no {url}");
+    }
+    built
 }
 
 async fn serve(app: App<AppState>) -> (SocketAddr, JoinHandle<()>) {
@@ -158,41 +162,27 @@ async fn live_frosh_build_and_headless_chrome_e2e() {
         "Chrome binary not found at {chrome}; set CHROME_BIN to run browser E2E"
     );
 
-    let project = manifest_dir();
+    // Apps are used as a release, so that gets all checks.
     let dist_dir = std::env::temp_dir().join(format!("frosh_e2e_dist_{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dist_dir);
-
-    let mut cfg = BuildConfig::for_project(&project);
-    cfg.out_dir = dist_dir.clone();
-    cfg.release = false;
-    cfg.embed = false;
-
-    let build_out = run_build(&cfg, &SystemRunner).expect("real frosh build must succeed");
-    assert!(build_out.manifest_path.is_file());
+    let release = build_client(&dist_dir, true);
+    let mut urls = release.manifest.entries.keys();
     assert!(
-        build_out
-            .manifest
-            .entries
-            .contains_key("/_frosh/client_bg.wasm")
+        urls.any(|url| url.starts_with("/_frosh/islands/")),
+        "this test needs wasm-opt to load each island on use"
     );
-    assert!(build_out.manifest.entries.contains_key("/_frosh/client.js"));
-    assert!(
-        build_out
-            .manifest
-            .entries
-            .contains_key("/_frosh/runtime.js")
-    );
+    let debug_dir = dist_dir.with_extension("debug");
+    build_client(&debug_dir, false);
 
-    let minified_dir = dist_dir.with_extension("minified");
-    copy_with_minified_scripts(&build_out, &minified_dir);
     write_silent_wav(&dist_dir.join("assets/silence.wav")).unwrap();
     build_wasm_tests(&dist_dir.join("assets/wasm-tests"));
     bundle_components(&dist_dir.join("assets/components"));
 
+    let project = manifest_dir();
     let static_dir = project.join("static");
     let app = |dist_dir| build_kitchen_sink_app(&static_dir, Some(dist_dir), None);
     let (at_root, root_server) = serve(app(&dist_dir)).await;
-    let (below_base_path, base_path_server) = serve(app(&minified_dir).base_path("/app")).await;
+    let (below_base_path, base_path_server) = serve(app(&dist_dir).base_path("/app")).await;
+    let (debug, debug_server) = serve(app(&debug_dir)).await;
 
     let script = project.join("tests/browser_e2e.mjs");
     let output = tokio::task::spawn_blocking(move || {
@@ -200,6 +190,7 @@ async fn live_frosh_build_and_headless_chrome_e2e() {
             .arg(&script)
             .arg(format!("http://{at_root}"))
             .arg(format!("http://{below_base_path}/app"))
+            .arg(format!("http://{debug}"))
             .args(WASM_TESTED)
             .env("DEV_APP_BIN", std::env::current_exe().unwrap())
             .output()
@@ -210,7 +201,8 @@ async fn live_frosh_build_and_headless_chrome_e2e() {
 
     root_server.abort();
     base_path_server.abort();
-    for dir in [dist_dir, minified_dir] {
+    debug_server.abort();
+    for dir in [dist_dir, debug_dir] {
         let _ = fs::remove_dir_all(dir);
     }
 

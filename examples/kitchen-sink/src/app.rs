@@ -45,7 +45,7 @@ fn user_html(page: i32) -> String {
                __froshHydrateRoot __froshHydrateJsRoot __froshSignals __froshSignalValues \
                __froshHeldSignals __froshWasmWriteSignal __froshWasmReplaceSignals \
                __froshUnmountWasmIsland __froshJsManifest __froshReplaceNodes __froshShellHead \
-               __froshMarkLinks __froshOwnNodes __froshHeadRecords"
+               __froshMarkLinks __froshOwnNodes __froshHeadRecords __froshLoadIsland"
         .split_whitespace()
         .map(|id| format!("<a id=\"{id}\" href=\"mailto:<img class=forged src=x>\">{id}</a>"))
         .collect::<String>();
@@ -698,6 +698,7 @@ mod tests {
                     runtime_js: "/_frosh/runtime.js".to_owned(),
                     wasm_js: None,
                     wasm_bg: None,
+                    islands: BTreeMap::new(),
                     js_islands: BTreeMap::new(),
                 })
                 .test_client();

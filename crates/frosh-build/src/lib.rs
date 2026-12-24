@@ -27,7 +27,8 @@ pub use routes::{
     write_routes_module,
 };
 pub use runner::{
-    BuildReport, Builder, FROSH_CLI_ENV, FROSH_EMBEDDED_ASSETS_ENV, build, extract_cargo_subcommand,
+    BuildReport, Builder, FROSH_CLI_ENV, FROSH_EMBEDDED_ASSETS_ENV, FROSH_ISLAND_PARTS_ENV, build,
+    extract_cargo_subcommand,
 };
 pub use script_outputs::files_written_by;
 pub use scss::{

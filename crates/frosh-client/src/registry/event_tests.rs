@@ -60,10 +60,10 @@ fn inner_island(_props: DummyProps) -> Element {
 async fn mount(
     html: &str,
     names: &[&str],
-    register: impl FnOnce(&mut IslandRegistry),
+    register: impl FnOnce(&IslandRegistry),
 ) -> web_sys::Element {
-    let mut reg = IslandRegistry::default();
-    register(&mut reg);
+    let reg = IslandRegistry::default();
+    register(&reg);
     install_global_registry(reg);
     let document = web_sys::window().unwrap().document().unwrap();
     let region = document.create_element("div").unwrap();

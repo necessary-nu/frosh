@@ -173,17 +173,14 @@ pub fn generate_islands_manifest(islands: &[DiscoveredIsland]) -> String {
 
 // [spec:frosh:req:islands.client-boot]
 // [spec:frosh:req:cli.generated-cfgs]
-pub fn generate_island_registry(islands: &[DiscoveredIsland]) -> String {
-    let binding = if islands.is_empty() {
-        "let registry"
-    } else {
-        "let mut registry"
-    };
-    let mut out = format!(
-        "#[cfg(browser)]\n\
-         pub fn build_island_registry() -> ::frosh::IslandRegistry {{\n\
-             {binding} = ::frosh::IslandRegistry::default();\n"
-    );
+///
+/// With `in_parts`, the code of each island can be cut out of the WASM module.
+/// `frosh build` does so by the names of the functions here, which are those that
+/// `wasm-split-cli` looks for.
+// [spec:frosh:req:islands.load-on-use]
+pub fn generate_island_registry(islands: &[DiscoveredIsland], in_parts: bool) -> String {
+    let mut parts = String::new();
+    let mut added = String::new();
     for island in islands {
         let prefix = if island.module_path.is_empty() {
             "crate".to_owned()
@@ -191,18 +188,60 @@ pub fn generate_island_registry(islands: &[DiscoveredIsland]) -> String {
             format!("crate::{}", island.module_path)
         };
         let name = &island.component;
-        out.push_str(&format!(
-            "    registry.register(\n\
-                 \"{}\",\n\
+        let register = format!(
+            "registry.register(\n\
+                 \"{name}\",\n\
                  {prefix}::__frosh_hydrate_{name},\n\
                  {prefix}::__frosh_inner_{name},\n\
-             );\n",
-            name
+             );\n"
+        );
+        if !in_parts {
+            added.push_str(&register);
+            continue;
+        }
+        let (export, import) = ["export", "import"]
+            .map(|kind| format!("__wasm_split_00___{name}___00_{kind}_0_{name}"))
+            .into();
+        added.push_str(&format!("\"{name}\" => unsafe {{ {import}(registry) }},\n"));
+        parts.push_str(&format!(
+            "#[cfg(browser)]\n\
+             #[unsafe(no_mangle)]\n\
+             #[allow(improper_ctypes_definitions, non_snake_case)]\n\
+             pub extern \"C\" fn {export}(registry: &::frosh::IslandRegistry) {{\n\
+                 {register}\
+             }}\n\n\
+             #[cfg(browser)]\n\
+             #[link(wasm_import_module = \"./snippets/frosh_islands.js\")]\n\
+             #[allow(improper_ctypes)]\n\
+             unsafe extern \"C\" {{\n\
+                 fn {import}(registry: &::frosh::IslandRegistry);\n\
+             }}\n\n"
         ));
     }
+    let registry = if in_parts {
+        let names: Vec<_> = islands.iter().map(|island| &island.component).collect();
+        format!(
+            "::frosh::IslandRegistry::in_parts(&{names:?}, |name, registry| match name {{\n\
+                 {added}\
+                 _ => {{}}\n\
+             }})\n"
+        )
+    } else {
+        format!(
+            "let registry = ::frosh::IslandRegistry::default();\n\
+             {added}\
+             registry\n"
+        )
+    };
+    let mut out = format!(
+        "{parts}\
+         #[cfg(browser)]\n\
+         pub fn build_island_registry() -> ::frosh::IslandRegistry {{\n\
+             {registry}\
+         }}\n\n"
+    );
     out.push_str(
-        "    registry\n\
-         }\n\n\
+        "\
          #[cfg(browser)]\n\
          #[::frosh::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = ::frosh::wasm_bindgen)]\n\
          pub fn frosh_hydrate_document() -> ::core::result::Result<usize, ::frosh::wasm_bindgen::JsValue> {\n\
@@ -227,7 +266,9 @@ mod tests {
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    use super::{discover_islands, generate_island_registry, generate_islands_manifest};
+    use super::{
+        DiscoveredIsland, discover_islands, generate_island_registry, generate_islands_manifest,
+    };
 
     // [spec:frosh:req:islands.discovery+1/test]
     // [spec:frosh:req:cli.generated-cfgs/test]
@@ -267,7 +308,7 @@ mod tests {
         assert!(manifest.contains("name: \"ThemeToggle\""));
         assert!(manifest.contains("name: \"counter_box\""));
 
-        let registry_src = generate_island_registry(&found);
+        let registry_src = generate_island_registry(&found, false);
         assert!(registry_src.contains("crate::islands::counter_box::__frosh_hydrate_counter_box"));
         assert!(registry_src.contains("pub fn frosh_hydrate_document()"));
         assert!(registry_src.contains("pub fn frosh_hydrate_root("));
@@ -393,9 +434,46 @@ mod tests {
     // [spec:frosh:req:islands.client-boot/test]
     #[test]
     fn island_less_apps_get_a_warning_free_registry() {
-        let registry_src = generate_island_registry(&[]);
+        let registry_src = generate_island_registry(&[], false);
         assert!(registry_src.contains("let registry = ::frosh::IslandRegistry::default();"));
         assert!(!registry_src.contains("let mut registry"));
         assert!(!registry_src.contains("registry.register("));
+    }
+
+    // [spec:frosh:req:islands.load-on-use/test]
+    #[test]
+    fn each_island_can_be_cut_out() -> Result<(), String> {
+        struct Report {
+            in_parts: String,
+        }
+
+        fn produce() -> Report {
+            let island = |name: &str| DiscoveredIsland {
+                component: name.to_owned(),
+                module_path: "islands".to_owned(),
+                source_file: "src/islands/mod.rs".into(),
+            };
+            Report {
+                in_parts: generate_island_registry(&[island("Cart"), island("tabs")], true),
+            }
+        }
+
+        fn assert_report(Report { in_parts }: Report) -> Result<(), String> {
+            if !in_parts.contains("IslandRegistry::in_parts(&[\"Cart\", \"tabs\"], ") {
+                return Err(format!("the client cannot tell its parts: {in_parts}"));
+            }
+            for name in ["Cart", "tabs"] {
+                let [export, import] = ["export", "import"]
+                    .map(|kind| format!("fn __wasm_split_00___{name}___00_{kind}_0_{name}("));
+                let register = format!("__frosh_hydrate_{name},");
+                let has_once = |text: &str| in_parts.matches(text).count() == 1;
+                if ![export, import, register].iter().all(|text| has_once(text)) {
+                    return Err(format!("{name} cannot be cut out: {in_parts}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 }

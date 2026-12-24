@@ -79,6 +79,7 @@ rule_versions (
     {id frosh:req:islands.js-fallback, version 0}
     {id frosh:req:islands.js-island, version 0}
     {id frosh:req:islands.js-server-bridge, version 0}
+    {id frosh:req:islands.load-on-use, version 0}
     {id frosh:req:islands.outermost-nesting, version 0}
     {id frosh:req:islands.page-events, version 0}
     {id frosh:req:islands.real-hydration, version 0}
@@ -1089,6 +1090,11 @@ impl_evidence (
         {impl_name main, rule frosh:req:islands.js-server-bridge}
     ), rule_versions_seen (
         {id frosh:req:islands.js-server-bridge, version 0}
+    )}
+    {id islands.load-on-use, covered_claims (
+        {impl_name main, rule frosh:req:islands.load-on-use}
+    ), rule_versions_seen (
+        {id frosh:req:islands.load-on-use, version 0}
     )}
     {id islands.macro-ssr, covered_rules (
         frosh:def:islands.attribute

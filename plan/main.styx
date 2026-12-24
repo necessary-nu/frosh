@@ -6920,6 +6920,104 @@ children (
                     }
                 )
             }
+
+            {
+                id cli.build-target-config
+                title "Find the server when the configuration names a build target"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T15:29:51.131498Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "With `[build] target = \"...\"` in .cargo/config.toml, or with CARGO_BUILD_TARGET, Cargo puts the server into target/<triple>/debug/. The CLI looks for it in target/debug/. `frosh dev` then fails with \"cannot start .../target/debug/shop\", or starts an older server if one is left there. To reproduce: frosh init shop, frosh build, change the title in src/routes/index.rs, then CARGO_BUILD_TARGET=<triple of this machine> frosh dev. The page has the old title. Without the first build, it fails. `frosh build` succeeds, but BuildOutput::server_binary is a path where nothing is. Read from the code and not tried: the warning that --embed had no effect is then missing, because it reads the .d file beside that path. The WASM step names its target itself and is not affected."
+                    }
+                )
+            }
+
+            {
+                id cli.dev-manifest-names
+                title "Follow names that change in Cargo.toml while frosh dev runs"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T15:29:51.215624Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "DevSession makes its BuildPlan once, at the start, with the paths of the server and of the WASM file. To reproduce: frosh init shop, frosh dev, and while it runs set `[[bin]] name = \"server\"` in Cargo.toml and change the title in src/routes/index.rs. Cargo builds target/debug/server, but frosh dev goes on running target/debug/shop with the old title, and prints no error. With `[lib] name = \"web\"`, and `use web::` in src/main.rs, an edit to an island does not reach the browser: Cargo makes web.wasm, and frosh dev looks at shop.wasm. Restarting frosh dev helps in both cases. Read from the code and not tried: a changed `target-dir` in .cargo/config.toml and a changed `default-run` have the same effect."
+                    }
+                )
+            }
+
+            {
+                id cli.default-members
+                title "Build a root package that default-members leaves out"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T15:29:51.286189Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Both commands run plain `cargo build` in the app's directory. When the app is the root package of a workspace whose `default-members` leave it out, Cargo builds the other members instead. To reproduce: frosh init shop, add a crate `tool` with only a src/main.rs, and add `[workspace]` with `members = [\"tool\"]` and `default-members = [\"tool\"]` to the app's Cargo.toml. `frosh build` and `frosh dev` end with \"no library targets found in package `tool`\". Without the `default-members` line both work, and so does an app that is a member of a virtual workspace."
+                    }
+                )
+            }
+
+            {
+                id cli.required-features
+                title "Say why a server with required-features is not built"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T15:29:51.356005Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "`cargo build` skips a binary whose `required-features` are not on, without a word. To reproduce: frosh init shop, add `[features]` with `serve = []` and `required-features = [\"serve\"]` under `[[bin]]`, and run frosh dev. It ends with \"cannot start .../target/debug/shop: No such file or directory\", which does not tell why the file is missing. If an older server is left at that path, frosh dev would start that one, which was not tried. `cargo metadata` lists `required-features` with each target."
+                    }
+                )
+            }
+
+            {
+                id cli.dev-build-dir
+                title "Do not take Cargo's build-dir for edits"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T15:29:51.434012Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "run_dev_loop tells the watcher to leave out the target directory and the output directory, but not Cargo's build directory. If `build-dir` is inside the project and git does not ignore it, what Cargo writes there counts as an edit. To reproduce: frosh init shop, git init, put `[build]`, `target-dir = \"out/cargo\"` and `build-dir = \"out/build\"` into .cargo/config.toml, run frosh dev and edit src/routes/index.rs once. Cargo's \"Finished\" appears 6 times, and 4 times with only `target-dir` set: two for the start and two for the edit. It does not go on without end. `cargo metadata` has the path as `build_directory`."
+                    }
+                )
+            }
+
+            {
+                id cli.out-dir-app
+                title "Start the islands of an app built with --out-dir"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T15:29:51.513473Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "`frosh build --out-dir X` writes the client to X, but an app made by frosh init reads only dist/, as the guide's examples do. To reproduce: frosh init shop, frosh build --out-dir out, and start target/debug/shop in the project directory, without a dist/ from before. The page has no script for its islands. The app warns that dist/frosh-assets.json does not exist and says to build with frosh build, which is what was done. With a dist/ left from an earlier build, the app would serve that one, which was not tried. The guide does not say that an app has to be changed for --out-dir."
+                    }
+                )
+            }
+
+            {
+                id cli.missing-cdylib
+                title "Say that a library without cdylib makes no WASM file"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T15:29:51.583989Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Cargo makes a .wasm file only for a library with `cdylib` in its `crate-type`. To reproduce: frosh init shop, remove the `crate-type` line under `[lib]`, delete target/wasm32-unknown-unknown/debug/shop.wasm if it is there, and run frosh build. wasm-bindgen fails to read the file with \"No such file or directory\", and nothing mentions `crate-type`. This can happen to people who add Frosh to a crate they have. With a .wasm file left from before, the build would package that old one, which was not tried. `cargo metadata` lists the crate types of each target."
+                    }
+                )
+            }
         )
     }
 

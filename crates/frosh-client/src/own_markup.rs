@@ -60,7 +60,7 @@ export function is_own(node) {
     return window.__froshOwnNodes?.has(node) === true;
 }
 "#)]
-// [spec:frosh:req:security.inserted-html]
+// [spec:frosh:req:security.inserted-html+1]
 // [spec:frosh:req:partials.form-field-names+2]
 extern "C" {
     pub(crate) fn find_all(root: &Node, selector: &str) -> NodeList;

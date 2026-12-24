@@ -105,7 +105,7 @@ impl IslandSource {
 
 const SLOT_TEMPLATES: &str = "template[data-frosh-slot]";
 
-// [spec:frosh:req:security.inserted-html]
+// [spec:frosh:req:security.inserted-html+1]
 fn templates_on(document: &Document) -> SlotTemplates {
     let templates = find_all(document, SLOT_TEMPLATES);
     find_templates(list(Ok(templates)).filter(is_own))

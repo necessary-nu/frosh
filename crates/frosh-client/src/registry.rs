@@ -412,7 +412,7 @@ impl IslandRegistry {
     /// kept their new props. One that fails is reported and left as it is.
     // [spec:frosh:req:islands.hydration-isolation]
     // [spec:frosh:req:partials.kept-island-props]
-    // [spec:frosh:req:security.inserted-html]
+    // [spec:frosh:req:security.inserted-html+1]
     // [spec:frosh:req:partials.form-field-names+2]
     #[cfg(target_arch = "wasm32")]
     fn mount_islands(&self, root: &web_sys::Node, source: &Rc<IslandSource>) -> usize {
@@ -1138,7 +1138,7 @@ mod wasm_tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:security.inserted-html/test]
+    // [spec:frosh:req:security.inserted-html+1/test]
     #[test]
     fn copies_of_islands_and_slots_stay_dead() -> Result<(), String> {
         struct Report {

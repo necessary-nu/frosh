@@ -28,7 +28,7 @@ export function commentsIn(doc, root) {
 // The nodes are in a set, because HTML can give an element any attribute, and a
 // form any property. frosh-client and the script that puts a streamed boundary
 // in its place use the same one. A copy of a node is not in it.
-// [spec:frosh:req:security.inserted-html]
+// [spec:frosh:req:security.inserted-html+1]
 export function markOwn(doc, root) {
   const own = (globalThis.__froshOwnNodes ??= new WeakSet());
   for (const node of [...callDom(root, "querySelectorAll", OWN_ELEMENTS), ...commentsIn(doc, root)]) own.add(node);

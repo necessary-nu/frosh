@@ -302,7 +302,7 @@ fn split_before_body_close(mut html: String) -> (String, String) {
 }
 
 // [spec:frosh:req:ssr.streaming-late-content]
-// [spec:frosh:req:security.inserted-html]
+// [spec:frosh:req:security.inserted-html+1]
 fn format_boundary_chunk(name: &str, resolved_html: &str, csp_nonce: Option<&str>) -> String {
     let nonce_attr = match csp_nonce {
         Some(n) if !n.is_empty() => {

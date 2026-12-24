@@ -785,7 +785,7 @@ mod tests {
         assert_report(produce().await)
     }
 
-    // [spec:frosh:req:security.inserted-html/test]
+    // [spec:frosh:req:security.inserted-html+1/test]
     #[tokio::test]
     async fn notes_copy_what_stands_beside_them() -> Result<(), String> {
         struct Report {

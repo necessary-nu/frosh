@@ -362,7 +362,7 @@ function incomingIsland(component, key, children = []) {
   return el("frosh-island", { "data-frosh-island": component, "data-frosh-key": key }, children);
 }
 
-// [spec:frosh:req:security.inserted-html/test]
+// [spec:frosh:req:security.inserted-html+1/test]
 test("a copy of the server's markup stands in for nothing", async () => {
   const doc = createMockDoc();
   const live = liveIsland("Counter", "count", []);

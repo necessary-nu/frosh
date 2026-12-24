@@ -2781,6 +2781,13 @@ children (
                         kind @note
                         text "An island that panics in a render of its own, after a click or a signal and not from new props, is not given up: it keeps its listeners and its mark, on broken state (report_panics and queue_render in crates/frosh-client/src/registry.rs). From reading only; reproduce first."
                     }
+
+                    {
+                        at 2026-12-24T04:34:44.252451Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan worktree)"
+                    }
                 )
             }
 
@@ -5002,12 +5009,27 @@ children (
                 id security.inserted-html-rule
                 title "Drop the fallback from the rule on inserted HTML"
                 kind @docs
+                sealed true
                 log (
                     {
                         at 2026-12-24T04:34:37.32514Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "The rule security.inserted-html still names a fallback among what the client looks for on the page. Since the move to the fixed Dioxus fork frosh no longer looks for one."
+                    }
+
+                    {
+                        at 2026-12-24T04:49:07.66755Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-24T04:49:15.679427Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

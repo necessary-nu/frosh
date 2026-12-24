@@ -46,6 +46,11 @@ impl Package {
         targets.find(|target| !target.kind.iter().any(is_other))
     }
 
+    /// The name in the names of the library's files, where it has no hyphen.
+    pub(crate) fn library_name(&self) -> Option<&str> {
+        Some(&self.library()?.name)
+    }
+
     pub(crate) fn build_script(&self) -> Option<&Path> {
         let is_script = |target: &&Target| target.kind.iter().any(|kind| kind == "custom-build");
         Some(&self.targets.iter().find(is_script)?.src_path)

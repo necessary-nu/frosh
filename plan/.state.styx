@@ -50,6 +50,7 @@ rule_versions (
     {id frosh:req:cli.init, version 1}
     {id frosh:req:cli.init-loopback, version 0}
     {id frosh:req:cli.init-pinned-source, version 0}
+    {id frosh:req:cli.lib-name, version 0}
     {id frosh:req:cli.live-reload, version 0}
     {id frosh:req:cli.minified-client-js, version 0}
     {id frosh:req:cli.output-dir, version 0}
@@ -889,6 +890,13 @@ impl_evidence (
     ), rule_versions_seen (
         {id frosh:req:cli.init-loopback, version 0}
         {id frosh:req:cli.init-pinned-source, version 0}
+    )}
+    {id cli.lib-name, covered_rules (
+        frosh:req:cli.lib-name
+    ), covered_claims (
+        {impl_name main, rule frosh:req:cli.lib-name}
+    ), rule_versions_seen (
+        {id frosh:req:cli.lib-name, version 0}
     )}
     {id cli.minified-client-js, covered_rules (
         frosh:req:cli.minified-client-js

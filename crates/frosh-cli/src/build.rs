@@ -216,6 +216,7 @@ pub(crate) fn sources_of(artifact: &Path) -> io::Result<Vec<PathBuf>> {
 
 // [spec:frosh:req:cli.dual-target-build+2]
 // [spec:frosh:req:cli.wasm-release-profile+1]
+// [spec:frosh:req:cli.lib-name]
 pub fn plan_build_commands(
     config: &BuildConfig,
     package_name: &str,
@@ -226,8 +227,10 @@ pub fn plan_build_commands(
     } else {
         "debug"
     };
-    let lib_name = package_name.replace('-', "_");
     let workspace: Workspace = read_metadata(&mut cargo_metadata(&config.project_dir))?;
+    let package = workspace.package_in(&config.project_dir);
+    let lib_name = package.and_then(Package::library_name);
+    let lib_name = lib_name.unwrap_or(package_name).replace('-', "_");
     let wasm_input = workspace
         .target_dir
         .join("wasm32-unknown-unknown")
@@ -262,7 +265,6 @@ pub fn plan_build_commands(
         true => &config.client_toolchain,
         false => &ClientToolchain::Project,
     };
-    let package = workspace.package_in(&config.project_dir);
     let ChosenToolchain { nightly, note } = choose_client_toolchain(toolchain, package)?;
     let lock_packages = nightly.is_some().then(|| CommandSpec {
         program: "cargo".to_owned(),
@@ -1447,6 +1449,43 @@ mod tests {
             }
             if !leftovers.is_empty() {
                 return Err(format!("a repaired build left {leftovers:?} behind"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:cli.lib-name/test]
+    #[test]
+    fn libraries_may_have_names_of_their_own() -> Result<(), String> {
+        struct Report {
+            /// What `wasm-bindgen` reads, by what the manifest says of the library.
+            packaged: Vec<(&'static str, PathBuf)>,
+        }
+
+        const LIBRARIES: [&str; 3] = ["", "[lib]\n", "[lib]\nname = \"web\"\n"];
+
+        fn produce() -> Report {
+            let root = temp_project("my-app");
+            let manifest = fs::read_to_string(root.join("Cargo.toml")).unwrap();
+            let packaged = LIBRARIES.map(|library| {
+                fs::write(root.join("Cargo.toml"), format!("{manifest}{library}")).unwrap();
+                let config = BuildConfig::for_project(&root);
+                let plan = plan_build_commands(&config, "my-app", None).unwrap();
+                (library, PathBuf::from(&plan.package_wasm.args[0]))
+            });
+            let _ = fs::remove_dir_all(&root);
+            Report {
+                packaged: packaged.into(),
+            }
+        }
+
+        fn assert_report(Report { packaged }: Report) -> Result<(), String> {
+            for ((library, wasm), expected) in packaged.iter().zip(["my_app", "my_app", "web"]) {
+                if !wasm.ends_with(format!("debug/{expected}.wasm")) {
+                    return Err(format!("with {library:?}, the module is {wasm:?}"));
+                }
             }
             Ok(())
         }

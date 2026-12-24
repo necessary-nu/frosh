@@ -6766,12 +6766,22 @@ children (
                 id cli.lib-name
                 title "Build an app whose library has another name than its package"
                 kind @fix
+                implements {
+                    main ([spec:frosh:req:cli.lib-name])
+                }
                 log (
                     {
                         at 2026-12-24T14:45:49.522807Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "The CLI derives the name of the WASM file from the package. To reproduce: frosh init named, set [lib] name = \"web\", change use named:: to use web:: in src/main.rs, frosh build. wasm-bindgen then cannot read named.wasm. cargo metadata names the library target."
+                    }
+
+                    {
+                        at 2026-12-24T14:55:14.443828Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
                     }
                 )
             }

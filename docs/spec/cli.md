@@ -45,6 +45,10 @@
 > as they were written and say so. Every other build MUST serve them as they
 > were written.
 
+> [spec:frosh:req:cli.lib-name]
+> `frosh build` and `frosh dev` MUST build an app whose library has another
+> name than its package.
+
 > [spec:frosh:req:cli.client-name]
 > The script that starts an app's WASM module and the module itself MUST be
 > `/_frosh/client.js` and `/_frosh/client_bg.wasm` in the manifest and in the

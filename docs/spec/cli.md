@@ -154,6 +154,11 @@
 > not build MUST be reported and MUST leave the running server and its
 > assets in place, and the next edit that does build MUST make up for it.
 
+> [spec:frosh:req:cli.dev-outputs]
+> What a build writes to the output directory, or to the target and build
+> directories that Cargo's configuration names, MUST NOT count as an edit
+> under `frosh dev`, wherever these are.
+
 > [spec:frosh:req:cli.dev-shutdown+1]
 > The server that `frosh dev` runs MUST end when `frosh dev` does, whatever
 > ends it, including a signal sent to `frosh dev` alone and, on Windows,

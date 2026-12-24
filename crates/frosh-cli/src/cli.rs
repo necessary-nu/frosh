@@ -3,7 +3,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use crate::build::{BuildConfig, CommandRunner, run_build};
-use crate::dev::{DevConfig, run_dev_loop};
+use crate::dev::DevConfig;
+use crate::dev_loop::run_dev_loop;
 use crate::init::{FroshSource, InitConfig, run_init};
 use crate::precompress::unused_embed_warning;
 

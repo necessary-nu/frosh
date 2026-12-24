@@ -45,6 +45,10 @@ pub(crate) struct Workspace {
     pub(crate) root: PathBuf,
     #[serde(rename = "target_directory")]
     pub(crate) target_dir: PathBuf,
+    /// Where Cargo keeps what only it needs. Older versions have no name for it, and
+    /// use the target directory.
+    #[serde(rename = "build_directory")]
+    pub(crate) build_dir: Option<PathBuf>,
     pub(crate) packages: Vec<Package>,
     /// The ids of what Cargo builds in the root when no package is named.
     #[serde(rename = "workspace_default_members")]

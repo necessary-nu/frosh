@@ -43,6 +43,7 @@ rule_versions (
     {id frosh:req:cli.app-package, version 0}
     {id frosh:req:cli.build-helper, version 0}
     {id frosh:req:cli.client-name, version 0}
+    {id frosh:req:cli.dev-outputs, version 0}
     {id frosh:req:cli.dev-shutdown, version 1}
     {id frosh:req:cli.dual-target-build, version 2}
     {id frosh:req:cli.embedded-assets-cfg, version 0}
@@ -881,6 +882,13 @@ impl_evidence (
         {impl_name main, rule frosh:req:cli.server-binary}
     ), rule_versions_seen (
         {id frosh:req:cli.server-binary, version 1}
+    )}
+    {id cli.dev-build-dir, covered_rules (
+        frosh:req:cli.dev-outputs
+    ), covered_claims (
+        {impl_name main, rule frosh:req:cli.dev-outputs}
+    ), rule_versions_seen (
+        {id frosh:req:cli.dev-outputs, version 0}
     )}
     {id cli.dev-live-reload, covered_rules (
         frosh:req:cli.live-reload

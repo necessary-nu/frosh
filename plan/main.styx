@@ -7139,12 +7139,22 @@ children (
                 id cli.dev-build-dir
                 title "Do not take Cargo's build-dir for edits"
                 kind @fix
+                implements {
+                    main ([spec:frosh:req:cli.dev-outputs])
+                }
                 log (
                     {
                         at 2026-12-24T15:29:51.434012Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "run_dev_loop tells the watcher to leave out the target directory and the output directory, but not Cargo's build directory. If `build-dir` is inside the project and git does not ignore it, what Cargo writes there counts as an edit. To reproduce: frosh init shop, git init, put `[build]`, `target-dir = \"out/cargo\"` and `build-dir = \"out/build\"` into .cargo/config.toml, run frosh dev and edit src/routes/index.rs once. Cargo's \"Finished\" appears 6 times, and 4 times with only `target-dir` set: two for the start and two for the edit. It does not go on without end. `cargo metadata` has the path as `build_directory`."
+                    }
+
+                    {
+                        at 2026-12-24T15:46:57.911932Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
                     }
                 )
             }

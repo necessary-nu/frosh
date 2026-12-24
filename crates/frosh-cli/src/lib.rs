@@ -7,6 +7,7 @@ mod client_js;
 mod client_sources;
 mod client_toolchain;
 pub mod dev;
+mod dev_loop;
 mod enclosing_workspace;
 pub mod init;
 #[cfg(windows)]
@@ -26,9 +27,8 @@ pub use build::{
 };
 pub use client_js::minify_client_js;
 pub use client_toolchain::ClientToolchain;
-pub use dev::{
-    ChildServerProcess, DevConfig, DevReaction, DevSession, ServerProcess, run_dev_loop,
-};
+pub use dev::{ChildServerProcess, DevConfig, DevReaction, DevSession, ServerProcess};
+pub use dev_loop::run_dev_loop;
 pub use enclosing_workspace::EnclosingWorkspace;
 pub use init::{FroshSource, InitConfig, InitOutput, run_init, sanitize_package_name};
 pub use js_bundle::{

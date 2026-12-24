@@ -19,7 +19,7 @@ use crate::cargo_messages::{CargoMessage, compile_server, run_cargo};
 use crate::js_inputs::config_files;
 use crate::metadata::Package;
 use crate::runner::start_error;
-use crate::watch::{ChangeKind, Snapshot, SourceWatch, classify, is_byproduct};
+use crate::watch::{ChangeKind, Snapshot, classify, is_byproduct};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DevReaction {
@@ -399,7 +399,7 @@ impl<'a, P: ServerProcess> DevSession<'a, P> {
     /// What the last builds read from anywhere, except for packages of a
     /// registry or a repository.
     // [spec:frosh:req:cli.smart-dev-watcher+12]
-    fn outside_sources(&self) -> BTreeSet<PathBuf> {
+    pub(crate) fn outside_sources(&self) -> BTreeSet<PathBuf> {
         let artifacts = [&self.server_binary, &self.plan.wasm];
         let compiled = artifacts.map(|artifact| sources_of(artifact).unwrap_or_default());
         let mut sources: BTreeSet<PathBuf> = compiled.into_iter().flatten().collect();
@@ -419,6 +419,19 @@ impl<'a, P: ServerProcess> DevSession<'a, P> {
         sources.extend(self.scripts.iter().cloned());
         sources.extend(config_files(&self.scripts));
         sources
+    }
+
+    pub(crate) fn project_dir(&self) -> &Path {
+        &self.build.project_dir
+    }
+
+    /// The directories that builds write to.
+    // [spec:frosh:req:cli.dev-outputs]
+    pub(crate) fn outputs(&self) -> Vec<&Path> {
+        let workspace = &self.plan.workspace;
+        let outputs = [&workspace.target_dir, &self.build.out_dir];
+        let outputs = outputs.into_iter().chain(&workspace.build_dir);
+        outputs.map(PathBuf::as_path).collect()
     }
 
     // [spec:frosh:req:cli.smart-dev-watcher+12]
@@ -459,27 +472,6 @@ fn modified_at(file: &Path) -> Option<SystemTime> {
     fs::metadata(file).and_then(|meta| meta.modified()).ok()
 }
 
-pub fn run_dev_loop(config: DevConfig, runner: &dyn CommandRunner) -> io::Result<()> {
-    let interval = config.poll_interval;
-    let mut session = DevSession::new(config, runner, ChildServerProcess::default())?;
-    let outputs = [
-        session.plan.workspace.target_dir.as_path(),
-        &session.build.out_dir,
-    ];
-    // Before the build, which takes long enough to make edits in.
-    let mut watch = SourceWatch::start(&session.build.project_dir, &outputs, interval)?;
-    let mut build_began = SystemTime::now();
-    session.initial_start()?;
-    loop {
-        watch.follow(session.outside_sources(), build_began);
-        let changed = watch.next_changes();
-        build_began = SystemTime::now();
-        if let Err(err) = session.handle_changes(&changed) {
-            eprintln!("error: {err}");
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::cell::{Cell, RefCell};
@@ -495,11 +487,10 @@ mod tests {
     use frosh_server::PAGE_VERSION_FILE_ENV;
     use serde_json::json;
 
-    use super::{
-        ChildServerProcess, DevConfig, DevReaction, DevSession, ServerProcess, run_dev_loop,
-    };
+    use super::{ChildServerProcess, DevConfig, DevReaction, DevSession, ServerProcess};
     use crate::build::{BuildConfig, BuildManifest, CommandRunner, CommandSpec, run_build};
     use crate::client_sources::ClientSources;
+    use crate::dev_loop::run_dev_loop;
     use crate::metadata::{Workspace, cargo_metadata, read_metadata};
 
     static DEV_TMP_SEQ: AtomicUsize = AtomicUsize::new(0);

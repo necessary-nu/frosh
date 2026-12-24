@@ -50,6 +50,7 @@ rule_versions (
     {id frosh:req:cli.init-loopback, version 0}
     {id frosh:req:cli.init-pinned-source, version 0}
     {id frosh:req:cli.live-reload, version 0}
+    {id frosh:req:cli.minified-client-js, version 0}
     {id frosh:req:cli.output-dir, version 0}
     {id frosh:req:cli.output-dir-guard, version 0}
     {id frosh:req:cli.single-binary-output, version 1}
@@ -486,6 +487,7 @@ assertions (
     {id cli.workspace-resolver, kind @complete, author "brendan@necessary.nu", at 2026-12-24T04:11:38.172059Z}
     {id deps-alignment, kind @complete, author "brendan@necessary.nu", at 2026-12-12T02:29:34.068345Z}
     {id dioxus-fork, kind @complete, author "brendan@necessary.nu", at 2026-12-24T00:25:19.403078Z}
+    {id dioxus.borrowed-values, kind @complete, author "brendan@necessary.nu", at 2026-12-24T13:47:13.446155Z}
     {id dioxus.callback-panic, kind @complete, author "brendan@necessary.nu", at 2026-12-24T05:45:45.7863Z}
     {id dioxus.closure-outside-component, kind @complete, author "brendan@necessary.nu", at 2026-12-24T03:01:48.749769Z}
     {id dioxus.dev-pages-named-elements, kind @complete, author "brendan@necessary.nu", at 2026-12-24T04:34:36.816823Z}
@@ -618,7 +620,6 @@ assertions (
     {id ssr.unwind-safe-tls-and-expects, kind @complete, author "brendan@necessary.nu", at 2026-12-21T20:04:23.019074Z}
     {id ssr.zero-alloc-active-links, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:49:47.012044Z}
     {id ssr.zero-copy-noop-passes, kind @complete, author "brendan@necessary.nu", at 2026-12-21T19:56:26.685611Z}
-    {id dioxus.borrowed-values, kind @complete, author "brendan@necessary.nu", at 2026-12-24T13:47:13.446155Z}
 )
 
 impl_evidence (
@@ -876,6 +877,13 @@ impl_evidence (
     ), rule_versions_seen (
         {id frosh:req:cli.init-loopback, version 0}
         {id frosh:req:cli.init-pinned-source, version 0}
+    )}
+    {id cli.minified-client-js, covered_rules (
+        frosh:req:cli.minified-client-js
+    ), covered_claims (
+        {impl_name main, rule frosh:req:cli.minified-client-js}
+    ), rule_versions_seen (
+        {id frosh:req:cli.minified-client-js, version 0}
     )}
     {id cli.relative-out-dir, covered_rules (
         frosh:req:cli.output-dir

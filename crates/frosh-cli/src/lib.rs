@@ -2,6 +2,7 @@ pub mod build;
 #[cfg(test)]
 mod build_script;
 pub mod cli;
+mod client_js;
 mod client_sources;
 pub mod dev;
 mod enclosing_workspace;
@@ -20,6 +21,7 @@ pub use build::{
     BuildConfig, BuildManifest, BuildOutput, BuildPlan, CommandRunner, CommandSpec, ManifestEntry,
     SystemRunner, detect_package_name, generate_embedded_module, plan_build_commands, run_build,
 };
+pub use client_js::minify_client_js;
 pub use dev::{
     ChildServerProcess, DevConfig, DevReaction, DevSession, ServerProcess, run_dev_loop,
 };

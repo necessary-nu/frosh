@@ -287,11 +287,8 @@ pub fn dispatch(command: CliCommand, runner: &dyn CommandRunner) -> io::Result<S
             if let Some(warning) = unused_embed_warning(&output) {
                 summary.push_str(&format!("\n\n{warning}"));
             }
-            if output.is_missing_wasm_opt {
-                summary.push_str(
-                    "\n\nnote: wasm-opt is not installed, so the WASM bundle is larger than it \
-                     has to be. It\ncomes with Binaryen, for example `brew install binaryen`",
-                );
+            for note in &output.notes {
+                summary.push_str(&format!("\n\nnote: {note}"));
             }
             Ok(summary)
         }
@@ -661,8 +658,9 @@ mod tests {
     }
 
     // [spec:frosh:req:cli.dual-target-build+1/test]
+    // [spec:frosh:req:cli.minified-client-js/test]
     #[test]
-    fn releases_do_without_wasm_opt_only() -> Result<(), String> {
+    fn releases_do_without_the_tools_that_shrink_them() -> Result<(), String> {
         /// Has every program but one.
         struct ToolboxRunner {
             missing: &'static str,
@@ -714,15 +712,22 @@ mod tests {
                 debug_without_wasm_opt,
             }: Report,
         ) -> Result<(), String> {
-            if !without_wasm_opt?.contains("note: wasm-opt is not installed") {
-                return Err("nothing says that wasm-opt was left out".to_owned());
+            // The stand-ins for the bundlers write nothing either.
+            let summary = without_wasm_opt?;
+            for note in [
+                "wasm-opt is not installed",
+                "the client's JavaScript is larger",
+            ] {
+                if !summary.contains(&format!("\n\nnote: {note}")) {
+                    return Err(format!("nothing says that {note}: {summary}"));
+                }
             }
             if without_wasm_bindgen.is_ok() {
                 return Err("a build without wasm-bindgen succeeded".to_owned());
             }
             let debug = debug_without_wasm_opt?;
-            if debug.contains("wasm-opt") {
-                return Err(format!("a debug build misses wasm-opt: {debug}"));
+            if debug.contains("note:") {
+                return Err(format!("a debug build misses a tool: {debug}"));
             }
             Ok(())
         }

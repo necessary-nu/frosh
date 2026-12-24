@@ -16,7 +16,7 @@ Use the version of `wasm-bindgen-cli` that `Cargo.lock` names for `wasm-bindgen`
 Optional tools for production builds and JS/TS interop:
 
 - **`wasm-opt`** (from [Binaryen](https://github.com/WebAssembly/binaryen), e.g. `brew install binaryen`) — shrinks the WASM bundle further in `frosh build --release`, which goes on without it if it is not installed.
-- **`deno`** (or **`bun`** / **`esbuild`**) — bundles `js_islands/` modules and powers server-side `JsBridge` calls when interoperating with npm/JSR packages.
+- **`deno`** (or **`bun`** / **`esbuild`**) — minifies the JavaScript that starts the islands in `frosh build --release`, which goes on without it if none is installed, bundles `js_islands/` modules, and powers server-side `JsBridge` calls when interoperating with npm/JSR packages.
 
 ## Creating a Project (`frosh init`)
 

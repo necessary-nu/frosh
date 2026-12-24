@@ -10,7 +10,10 @@ use frosh::poem::Server;
 use frosh::poem::listener::{Acceptor, Listener, TcpListener};
 use frosh::serde_json::Value;
 use frosh_build::JsFrameworkAdapter;
-use frosh_cli::{BuildConfig, JsBundler, SystemRunner, bundle_js_islands, run_build};
+use frosh_cli::{
+    BuildConfig, BuildOutput, JsBundler, SystemRunner, bundle_js_islands, minify_client_js,
+    run_build,
+};
 use kitchen_sink::app::{AppState, build_kitchen_sink_app};
 use tokio::task::JoinHandle;
 
@@ -110,6 +113,28 @@ fn bundle_components(out_dir: &Path) {
     fs::remove_dir_all(bundles).unwrap();
 }
 
+/// Copies `build` to `dist_dir`, with the scripts that a release would serve.
+fn copy_with_minified_scripts(build: &BuildOutput, dist_dir: &Path) {
+    let runtime = build.pkg_dir.with_file_name("runtime.js");
+    let glue = build.pkg_dir.join("kitchen_sink.js");
+    minify_client_js(&runtime, &glue, JsBundler::Deno, &SystemRunner)
+        .expect("this test needs Deno to minify the scripts");
+    for (url, entry) in &build.manifest.entries {
+        let served = Path::new("assets").join(&entry.hashed_path[1..]);
+        let file = match url.as_str() {
+            "/_frosh/runtime.js" => &runtime,
+            "/_frosh/kitchen_sink.js" => &glue,
+            url if url.starts_with("/_frosh/snippets/") => continue,
+            _ => &build.manifest_path.with_file_name(&served),
+        };
+        let copy = dist_dir.join(served);
+        fs::create_dir_all(copy.parent().unwrap()).unwrap();
+        fs::copy(file, copy).unwrap();
+    }
+    let manifest = build.manifest_path.file_name().unwrap();
+    fs::copy(&build.manifest_path, dist_dir.join(manifest)).unwrap();
+}
+
 async fn serve(app: App<AppState>) -> (SocketAddr, JoinHandle<()>) {
     let acceptor = TcpListener::bind("127.0.0.1:0")
         .into_acceptor()
@@ -163,14 +188,16 @@ async fn live_frosh_build_and_headless_chrome_e2e() {
             .contains_key("/_frosh/runtime.js")
     );
 
+    let minified_dir = dist_dir.with_extension("minified");
+    copy_with_minified_scripts(&build_out, &minified_dir);
     write_silent_wav(&dist_dir.join("assets/silence.wav")).unwrap();
     build_wasm_tests(&dist_dir.join("assets/wasm-tests"));
     bundle_components(&dist_dir.join("assets/components"));
 
     let static_dir = project.join("static");
-    let app = || build_kitchen_sink_app(&static_dir, Some(&dist_dir), None);
-    let (at_root, root_server) = serve(app()).await;
-    let (below_base_path, base_path_server) = serve(app().base_path("/app")).await;
+    let app = |dist_dir| build_kitchen_sink_app(&static_dir, Some(dist_dir), None);
+    let (at_root, root_server) = serve(app(&dist_dir)).await;
+    let (below_base_path, base_path_server) = serve(app(&minified_dir).base_path("/app")).await;
 
     let script = project.join("tests/browser_e2e.mjs");
     let output = tokio::task::spawn_blocking(move || {
@@ -188,7 +215,9 @@ async fn live_frosh_build_and_headless_chrome_e2e() {
 
     root_server.abort();
     base_path_server.abort();
-    let _ = fs::remove_dir_all(&dist_dir);
+    for dir in [dist_dir, minified_dir] {
+        let _ = fs::remove_dir_all(dir);
+    }
 
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);

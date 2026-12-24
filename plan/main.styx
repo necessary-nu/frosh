@@ -6694,12 +6694,22 @@ children (
                 id cli.minified-client-js
                 title "Bundle and minify the JavaScript of the client in release builds"
                 kind @perf
+                implements {
+                    main ([spec:frosh:req:cli.minified-client-js])
+                }
                 log (
                     {
                         at 2026-12-24T14:09:08.975996Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Measured on a fresh app in release, gzipped. The glue that wasm-bindgen writes and its 12 snippets are 13 files and 17.7 KB, and one file of 10.9 KB when bun bundles and minifies them. js/runtime.js, as served with own_markup.js, page_head.js and client_nav.js, is 20.8 KB, and 11.4 KB minified. All comments are served today. The CLI already finds deno, bun or esbuild for JS islands (JsBundler::Auto); a build where none is installed must still work."
+                    }
+
+                    {
+                        at 2026-12-24T14:09:35.121946Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan worktree)"
                     }
                 )
             }

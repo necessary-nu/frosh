@@ -18,6 +18,16 @@
 > profile that `frosh init` writes, MUST leave in the module what
 > `wasm-bindgen` reads from it.
 
+> [spec:frosh:req:cli.minified-client-js]
+> `frosh build --release` MUST serve the runtime and what `wasm-bindgen`
+> wrote to start the module minified, the latter as one file. It MUST do so
+> with the bundler that it would take for JavaScript islands. What a script
+> imports from outside of what `wasm-bindgen` wrote MUST stay an import, and
+> a snippet that uses `import.meta` MUST stay a file of its own. When there
+> is no bundler, or it fails at this, the build MUST finish with the scripts
+> as they were written and say so. Every other build MUST serve them as they
+> were written.
+
 > [spec:frosh:req:cli.output-dir]
 > `frosh build` MUST resolve a relative output directory against the
 > directory it was invoked from, for every build step, whatever

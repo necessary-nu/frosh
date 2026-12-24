@@ -7,7 +7,7 @@
 | `frosh init [dir] [--name <pkg>] [--force] [--frosh-path <path>]` | Scaffold a ready-to-develop Frosh project (`Cargo.toml`, `build.rs`, starter routes + generated `src/routes/mod.rs`, `Counter` island, SCSS, static favicon, and tests). |
 | `frosh gen [--project-dir <dir>]` | Scan `routes/` or `src/routes/` and write a portable `routes/mod.rs` with relative `#[path]` imports, typed param structs, and `build_fs_router()`. |
 | `frosh dev [--project-dir <dir>] [--poll-ms <ms>]` | Build and run the app, rebuild it after each edit, and reload the browser. |
-| `frosh build [--release] [--embed] [--project-dir <dir>] [--out-dir <dir>]` | Build WASM (`wasm-bindgen` + `wasm-opt -Oz` in `--release`), bundle `js_islands/`, compile SCSS, hash `static/` into `dist/assets/`, write `dist/frosh-assets.json`, and compile the native server binary. A build replaces `assets/` in the output directory once it has succeeded, so it refuses one that overlaps the project's own files. |
+| `frosh build [--release] [--embed] [--project-dir <dir>] [--out-dir <dir>]` | Build WASM (`wasm-bindgen` + `wasm-opt -Oz` in `--release`), minify the scripts that start it in `--release`, bundle `js_islands/`, compile SCSS, hash `static/` into `dist/assets/`, write `dist/frosh-assets.json`, and compile the native server binary. A build replaces `assets/` in the output directory once it has succeeded, so it refuses one that overlaps the project's own files. |
 
 ## WASM Release Size Optimization
 
@@ -25,6 +25,12 @@ panic = "abort"
 ```
 
 Leave out `strip = true`, which also removes the information `wasm-bindgen` needs to use newer WebAssembly features. `frosh build --release` strips the finished module.
+
+## Minified Scripts
+
+`frosh build --release` also minifies the JavaScript that every page with islands or client navigation loads: the Frosh runtime, and the script that `wasm-bindgen` writes to start the WASM module, which becomes one file. Compressed, the two get about 40% smaller. It needs a bundler for this and takes the first of `deno`, `bun` and `esbuild` that is installed. Without one, the build prints a note and serves the scripts as they were written, in about a dozen files. `frosh dev` and debug builds always serve them that way.
+
+The JavaScript of a `#[wasm_bindgen(module = "...")]` or `inline_js` import becomes part of that file too. What it imports from another site or by an absolute path stays an import. If it uses `import.meta`, for example to start a worker from a file beside it, it has to keep its own address: the build then prints a note, and minifies only the runtime.
 
 ## Single-Binary Deployment (`--embed`)
 

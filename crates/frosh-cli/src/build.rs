@@ -11,6 +11,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use toml_edit::DocumentMut;
 
+use crate::client_js::minify_client_js;
 use crate::client_sources::client_sources;
 use crate::js_bundle::{JsBundler, bundle_js_islands_detailed};
 use crate::js_inputs::js_sources;
@@ -98,8 +99,8 @@ pub struct BuildOutput {
     pub manifest: BuildManifest,
     pub embedded_module_path: Option<PathBuf>,
     pub server_binary: PathBuf,
-    /// A release build was left larger than `wasm-opt` would have made it.
-    pub is_missing_wasm_opt: bool,
+    /// What kept a release larger than it has to be, each for people to read.
+    pub notes: Vec<String>,
 }
 
 pub fn detect_package_name(project_dir: &Path) -> io::Result<String> {
@@ -181,6 +182,8 @@ pub struct BuildPlan {
     /// What `compile_wasm` makes, for `package_wasm` to work on.
     pub wasm: PathBuf,
     pub package_wasm: CommandSpec,
+    /// The script that `package_wasm` makes to start the module.
+    pub glue: PathBuf,
     pub optimize_wasm: Option<CommandSpec>,
     pub compile_server: CommandSpec,
     pub server_binary: PathBuf,
@@ -321,6 +324,7 @@ pub fn plan_build_commands(
         compile_wasm,
         wasm: wasm_input,
         package_wasm,
+        glue: pkg_dir.join(format!("{lib_name}.js")),
         optimize_wasm,
         compile_server,
         server_binary: workspace
@@ -345,7 +349,7 @@ fn hashed_rel_path(rel_url: &str, hash: &str) -> String {
     }
 }
 
-fn collect_dir_files(current: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
+pub(crate) fn collect_dir_files(current: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
     if !current.is_dir() {
         return Ok(());
     }
@@ -476,7 +480,7 @@ pub(crate) fn sync_generated_routes_module(project_dir: &Path) -> io::Result<()>
 /// A client that is complete, while a server may be serving the one before it.
 pub(crate) struct StagedClient {
     pub(crate) manifest: BuildManifest,
-    pub(crate) is_missing_wasm_opt: bool,
+    pub(crate) notes: Vec<String>,
     pub(crate) scripts: BTreeSet<PathBuf>,
 }
 
@@ -507,26 +511,29 @@ pub(crate) fn stage_client(
     remove_dir_if_present(&work_dir)?;
     fs::create_dir_all(&pkg_dir)?;
     fs::create_dir_all(&staged_dir)?;
+    let runtime = work_dir.join("runtime.js");
+    match &config.runtime_js {
+        Some(path) => fs::write(&runtime, fs::read(path)?)?,
+        None => fs::write(&runtime, client_runtime_js())?,
+    }
+    let mut notes = Vec::new();
     runner.run(&plan.package_wasm)?;
-    let optimized = match &plan.optimize_wasm {
-        Some(spec) => runner.run(spec),
-        None => Ok(()),
-    };
-    let is_missing_wasm_opt = match optimized {
-        Err(err) if err.kind() == io::ErrorKind::NotFound => true,
-        outcome => outcome.map(|()| false)?,
-    };
+    if let Some(command) = &plan.optimize_wasm {
+        notes.extend(optimize_wasm(command, runner)?);
+    }
+    if config.release
+        && let Err(err) = minify_client_js(&runtime, &plan.glue, config.js_bundler, runner)
+    {
+        notes.push(format!(
+            "the client's JavaScript is larger than it has to be: {err}"
+        ));
+    }
 
     let mut manifest = BuildManifest::default();
-
-    let runtime_bytes = match &config.runtime_js {
-        Some(path) => fs::read(path)?,
-        None => client_runtime_js().into_bytes(),
-    };
     write_asset(
         &staged_dir,
         "/_frosh/runtime.js",
-        &runtime_bytes,
+        &fs::read(&runtime)?,
         false,
         &mut manifest,
     )?;
@@ -614,9 +621,21 @@ pub(crate) fn stage_client(
     manifest.sources = client_sources(config, plan, &scripts)?;
     Ok(StagedClient {
         manifest,
-        is_missing_wasm_opt,
+        notes,
         scripts,
     })
+}
+
+/// Answers what to tell people when `wasm-opt` is not there.
+fn optimize_wasm(command: &CommandSpec, runner: &dyn CommandRunner) -> io::Result<Option<String>> {
+    match runner.run(command) {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(Some(
+            "wasm-opt is not installed, so the WASM bundle is larger than it has to be. It\n\
+             comes with Binaryen, for example `brew install binaryen`"
+                .to_owned(),
+        )),
+        outcome => outcome.map(|()| None),
+    }
 }
 
 /// What the JavaScript islands are built from.
@@ -673,9 +692,7 @@ pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result
     let client = stage_client(config, &plan, runner)?;
     client.publish(config)?;
     let StagedClient {
-        manifest,
-        is_missing_wasm_opt,
-        ..
+        manifest, notes, ..
     } = client;
 
     let assets_dir = config.out_dir.join(ASSETS_DIR);
@@ -693,7 +710,7 @@ pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result
         manifest,
         embedded_module_path,
         server_binary: plan.server_binary,
-        is_missing_wasm_opt,
+        notes,
     })
 }
 
@@ -709,6 +726,7 @@ mod tests {
         BuildConfig, BuildManifest, CommandRunner, CommandSpec, Workspace, cargo_metadata,
         detect_package_name, plan_build_commands, read_metadata, run_build,
     };
+    use crate::js_bundle::JsBundler;
 
     static TEMP_SEQ: AtomicUsize = AtomicUsize::new(0);
 
@@ -760,6 +778,10 @@ mod tests {
                 fs::write(out_dir.join("demo_app.js"), b"export default function() {}")?;
                 fs::write(out_dir.join("demo_app_bg.wasm"), b"\0asm\x01\0\0\0")?;
             }
+            let mut args = spec.args.iter();
+            if let Some(file) = args.find_map(|arg| arg.strip_prefix("--outfile=")) {
+                fs::write(file, "/* minified */")?;
+            }
             Ok(())
         }
     }
@@ -772,11 +794,13 @@ mod tests {
 
         let mut cfg = BuildConfig::for_project(&root);
         cfg.release = true;
+        cfg.js_bundler = JsBundler::Esbuild;
         let runner = StubRunner::new();
         let output = run_build(&cfg, &runner).unwrap();
+        assert!(output.notes.is_empty());
 
         let cmds = runner.recorded.borrow();
-        assert_eq!(cmds.len(), 4);
+        assert_eq!(cmds.len(), 6);
         assert_eq!(cmds[0].program, "cargo");
         assert_eq!(
             cmds[0].env.get("FROSH_CLI").map(String::as_str),
@@ -796,12 +820,13 @@ mod tests {
         assert_eq!(cmds[2].program, "wasm-opt");
         assert_eq!(cmds[2].args[0], "-Oz");
         assert!(cmds[2].args.contains(&"--enable-bulk-memory".to_owned()));
-        assert_eq!(cmds[3].program, "cargo");
+        assert_eq!([&cmds[3].program, &cmds[4].program], ["esbuild"; 2]);
+        assert_eq!(cmds[5].program, "cargo");
         assert_eq!(
-            cmds[3].env.get("FROSH_CLI").map(String::as_str),
+            cmds[5].env.get("FROSH_CLI").map(String::as_str),
             Some("build")
         );
-        assert_eq!(cmds[3].args, vec!["build", "--release"]);
+        assert_eq!(cmds[5].args, vec!["build", "--release"]);
 
         assert!(output.manifest_path.is_file());
         assert!(output.manifest.entries.contains_key("/_frosh/runtime.js"));
@@ -822,6 +847,52 @@ mod tests {
         }
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    // [spec:frosh:req:cli.minified-client-js/test]
+    #[test]
+    fn only_releases_serve_minified_scripts() -> Result<(), String> {
+        const SCRIPTS: [&str; 2] = ["/_frosh/runtime.js", "/_frosh/demo_app.js"];
+
+        struct Report {
+            release: Vec<String>,
+            debug: Vec<String>,
+        }
+
+        fn produce() -> Report {
+            let root = temp_project("demo-app");
+            let scripts = |release| {
+                let config = BuildConfig {
+                    release,
+                    js_bundler: JsBundler::Esbuild,
+                    ..BuildConfig::for_project(&root)
+                };
+                let output = run_build(&config, &StubRunner::new()).unwrap();
+                let files = SCRIPTS.map(|url| &output.manifest.entries[url].hashed_path[1..]);
+                let texts = files.map(|file| fs::read_to_string(output.assets_dir.join(file)));
+                texts.into_iter().map(Result::unwrap).collect()
+            };
+            let report = Report {
+                release: scripts(true),
+                debug: scripts(false),
+            };
+            let _ = fs::remove_dir_all(&root);
+            report
+        }
+
+        fn assert_report(Report { release, debug }: Report) -> Result<(), String> {
+            if release != ["/* minified */"; 2] {
+                return Err(format!("a release serves {release:?}"));
+            }
+            if !debug[0].contains("export function installClientNav(")
+                || debug[1] != "export default function() {}"
+            {
+                return Err(format!("a debug build serves {debug:?}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 
     // [spec:frosh:req:assets.precompressed/test]
@@ -1005,7 +1076,7 @@ mod tests {
         .unwrap();
 
         let mut cfg = BuildConfig::for_project(&root);
-        cfg.js_bundler = crate::js_bundle::JsBundler::CopyEsm;
+        cfg.js_bundler = JsBundler::CopyEsm;
         let runner = StubRunner::new();
         let output = run_build(&cfg, &runner).unwrap();
 
@@ -1216,7 +1287,7 @@ mod tests {
             )
             .unwrap();
             let mut cfg = BuildConfig::for_project(&root);
-            cfg.js_bundler = crate::js_bundle::JsBundler::CopyEsm;
+            cfg.js_bundler = JsBundler::CopyEsm;
             run_build(&cfg, &StubRunner::new()).unwrap();
 
             // Without a bundler TSX cannot be built, which only comes to

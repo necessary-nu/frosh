@@ -734,7 +734,8 @@ try {
   assert.equal(await post(earlier), 200);
   assert.equal(await post(earlier.replace(/^./, (c) => (c === "0" ? "1" : "0"))), 403);
 
-  // 20. Below a base path, a page still finds its scripts, stylesheet and islands
+  // 20. Below a base path, a page still finds its scripts, stylesheet and islands.
+  // The scripts there are minified as in a release
   await cdp.send("Page.navigate", { url: BASE_PATH_URL });
   const heroCounter = '[data-frosh-key="hero-counter"]';
   await cdp.waitFor(

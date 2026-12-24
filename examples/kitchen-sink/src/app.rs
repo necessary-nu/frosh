@@ -85,12 +85,16 @@ fn build_admin_subapp() -> App<AppState> {
         })
 }
 
+/// Its head begins with an element that is misplaced there.
 fn build_tabs_subapp() -> App<AppState> {
     App::<AppState>::new()
         .rsx_app_wrapper(|_ctx, children| {
             rsx! {
                 Document { lang: "en",
-                    head { link { rel: "icon", href: "/logo.svg" } }
+                    head {
+                        div { id: "misplaced", hidden: true }
+                        link { rel: "icon", href: "/logo.svg" }
+                    }
                     body { {children} }
                 }
             }
@@ -110,7 +114,10 @@ fn build_tabs_subapp() -> App<AppState> {
         })
         .page("/one", |_ctx| async {
             rsx! {
-                Head { title { "Tab one" } }
+                Head {
+                    title { "Tab one" }
+                    style { "#tab {{ color: rgb(1, 2, 3) }}" }
+                }
                 p { id: "tab", "First tab" }
             }
         })
@@ -906,6 +913,35 @@ mod tests {
             }
             if !page.contains("title=\"a > b <img src=/none>\" data-current=\"true\"") {
                 return Err(format!("the link's title was cut: {page}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    // [spec:frosh:req:ssr.shell-head/test]
+    #[tokio::test]
+    async fn tabs_keep_their_head_whole() -> Result<(), String> {
+        struct Report {
+            page: String,
+        }
+
+        async fn produce() -> Report {
+            let client = build_kitchen_sink_app(Path::new("static"), None, None).test_client();
+            let response = client.get("/tabs/one").send().await;
+            Report {
+                page: response.0.into_body().into_string().await.unwrap(),
+            }
+        }
+
+        fn assert_report(Report { page }: Report) -> Result<(), String> {
+            let (head, _) = page.split_once("</head>").unwrap_or_default();
+            let (counted, _) = head.split_once("<div id=\"misplaced\"").unwrap_or_default();
+            for part in ["rel=\"icon\"", "<title>Tab one</title>", "#tab { color"] {
+                if !counted.contains(part) {
+                    return Err(format!("a browser ends the head before {part}: {page}"));
+                }
             }
             Ok(())
         }

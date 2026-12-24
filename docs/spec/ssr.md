@@ -53,6 +53,14 @@
 > quotes the text. The rest of the head MUST be sent. An island that has the
 > element in its `<Head>` MUST hydrate, and MAY add it in the browser.
 
+> [spec:frosh:req:ssr.shell-head]
+> The `<head>` that an app writes itself can also hold an element or text at
+> which a browser ends it. The server MUST log an error that names it. When
+> the page has a `<Head>`, the server MUST put such an element behind
+> everything else in that head, and MUST leave the text out. Then the other
+> head elements of the app and all of the `<Head>`s count, on a page that is
+> loaded and after a client navigation.
+
 ## Reading Rendered HTML
 
 > [spec:frosh:req:ssr.html-scanning]

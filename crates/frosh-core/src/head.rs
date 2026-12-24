@@ -237,11 +237,17 @@ pub fn split_head_elements(fragment: &str) -> Vec<HeadElement> {
 
 /// What the parser of a browser keeps in a head. It ends the head at any other
 /// element, and the rest of the head lands in the body.
-#[cfg(not(target_arch = "wasm32"))]
 const HEAD_ELEMENTS: [&str; 11] = [
     "base", "basefont", "bgsound", "link", "meta", "noframes", "noscript", "script", "style",
     "template", "title",
 ];
+
+impl HeadPart<'_> {
+    fn is_kept(&self) -> bool {
+        let is_known = |tag: &Tag<'_>| HEAD_ELEMENTS.iter().any(|name| tag.is(name));
+        self.tag.as_ref().is_some_and(is_known)
+    }
+}
 
 /// The most characters of an app's text that go to the log.
 #[cfg(not(target_arch = "wasm32"))]
@@ -252,24 +258,22 @@ const LONGEST_QUOTE: usize = 40;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn collect_head(content: &str, is_in_island: bool) -> Vec<HeadElement> {
     let mut elements = Vec::new();
-    for HeadPart { tag, raw } in split_head(content) {
-        let Some(tag) = tag else {
-            let text = decode_attr(raw);
+    for part in split_head(content) {
+        if part.is_kept() {
+            elements.push(HeadElement::new(part.raw, is_in_island));
+        } else if let Some(tag) = part.tag {
+            tracing::error!(
+                target: "frosh::head",
+                "a <head> cannot hold <{}>, so the page goes without this element of a Head",
+                tag.name
+            );
+        } else {
+            let text = decode_attr(part.raw);
             let quote: String = text.chars().take(LONGEST_QUOTE).collect();
             let more = if quote.len() < text.len() { "..." } else { "" };
             tracing::error!(
                 target: "frosh::head",
                 "a <head> cannot hold text, so the page goes without this of a Head: {quote:?}{more}"
-            );
-            continue;
-        };
-        if HEAD_ELEMENTS.iter().any(|name| tag.is(name)) {
-            elements.push(HeadElement::new(raw, is_in_island));
-        } else {
-            tracing::error!(
-                target: "frosh::head",
-                "a <head> cannot hold <{}>, so the page goes without this element of a Head",
-                tag.name
             );
         }
     }
@@ -378,9 +382,30 @@ pub fn inject_page_head(html: String, collected: Vec<HeadElement>) -> PageHead {
     inject_head(html, collected, ["<!--frosh-head-->", "<!--/frosh-head-->"])
 }
 
+/// Says what in the `<head>` that the app wrote itself makes a browser end it.
+#[cfg(not(target_arch = "wasm32"))]
+fn report_misplaced(parts: &[HeadPart<'_>]) {
+    for HeadPart { tag, .. } in parts {
+        let what = tag.map_or("text".to_owned(), |tag| format!("<{}>", tag.name));
+        tracing::error!(
+            target: "frosh::head",
+            "the app's own <head> cannot hold {what}, at which a browser ends it"
+        );
+    }
+}
+
+/// What the app misplaced in its head goes behind the rest. There the browser
+/// ends the head once everything else is in it, and shows the element where it
+/// would have anyway, at the start of the body.
 // [spec:frosh:req:ssr.head-dedup+1]
+// [spec:frosh:req:ssr.shell-head]
 fn inject_head(page: String, collected: Vec<HeadElement>, [start, end]: [&str; 2]) -> PageHead {
     let mut replaced = String::new();
+    let place = find_head_place(&page);
+    let parts = split_head(&page[place.inner.clone()]).into_iter();
+    let (kept, misplaced): (Vec<_>, Vec<_>) = parts.partition(HeadPart::is_kept);
+    #[cfg(not(target_arch = "wasm32"))]
+    report_misplaced(&misplaced);
     if collected.is_empty() {
         return PageHead {
             html: page,
@@ -388,8 +413,8 @@ fn inject_head(page: String, collected: Vec<HeadElement>, [start, end]: [&str; 2
         };
     }
 
-    let place = find_head_place(&page);
-    let mut elements = split_head_elements(&page[place.inner.clone()]);
+    let kept = kept.iter().map(|part| HeadElement::new(part.raw, false));
+    let mut elements: Vec<_> = kept.collect();
     let shell_count = elements.len();
     elements.extend(collected);
     let winners = find_winners(&elements);
@@ -417,6 +442,9 @@ fn inject_head(page: String, collected: Vec<HeadElement>, [start, end]: [&str; 2
         }
     }
     head.push_str(end);
+    for element in misplaced.iter().filter(|part| part.tag.is_some()) {
+        head.push_str(element.raw);
+    }
     if place.needs_element {
         head.push_str("</head>");
     }

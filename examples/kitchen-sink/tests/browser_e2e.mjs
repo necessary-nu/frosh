@@ -667,14 +667,19 @@ try {
   const currentTabs = () =>
     cdp.eval(`[...document.querySelectorAll('nav [aria-current="page"]')].map((link) => link.id)`);
   assert.deepEqual(await currentTabs(), ["tab-one"], "the server must mark the full path");
-  for (const [tab, text, title] of [
-    ["two", "Second tab", "Tabs"],
-    ["one", "First tab", "Tab one"],
+  const inBody = `[...document.querySelectorAll("body > *")].map((el) => el.id || el.rel || el.localName)`;
+  const left = (await cdp.eval(inBody)).filter((name) => /^(misplaced|icon|stylesheet|title|style)$/.test(name));
+  assert.deepEqual(left, ["misplaced"], "only the element that the head cannot hold is out of it");
+  for (const [tab, text, title, color] of [
+    ["two", "Second tab", "Tabs", "rgb(0, 0, 0)"],
+    ["one", "First tab", "Tab one", "rgb(1, 2, 3)"],
   ]) {
     await click(`#tab-${tab}`);
     await waitForText("#tab", text, `tab ${tab}`);
     assert.equal(await cdp.eval(`location.pathname`), `/tabs/${tab}`);
     assert.equal(await cdp.eval(`document.title`), title);
+    const style = `getComputedStyle(document.querySelector("#tab")).color`;
+    assert.equal(await cdp.eval(style), color, "the styles of the tab, and of no other");
     assert.deepEqual(await currentTabs(), [`tab-${tab}`]);
   }
   assert.equal(

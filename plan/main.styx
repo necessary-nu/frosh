@@ -1203,12 +1203,29 @@ children (
                 id ssr.shell-head-contents
                 title "Say when an app's own head holds what ends it"
                 kind @fix
+                implements {
+                    main ([spec:frosh:req:ssr.shell-head])
+                }
                 log (
                     {
                         at 2026-12-24T16:33:59.02166Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "From reading the code, not tried: an element such as a <div> in the <head> that the app writes itself in _app.rs is not checked. The browser ends the head there, and what Frosh puts after it lands in the body. ssr.head-contents covers only the Head component."
+                    }
+
+                    {
+                        at 2026-12-24T17:26:48.26141Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-24T17:30:58.598646Z
+                        author "brendan@necessary.nu"
+                        kind @decision
+                        text "Logging alone is not enough. Reproduced in Chrome with a div in the app's head: the canonical link and the styles of a Head land in the body, where the runtime does not look for them, so that after a client navigation the styles of the first page still win and there are two canonical links. The server logs an error, and on a page with a Head it puts the misplaced element behind the rest of the head. It rebuilds that head anyway to take out what the page replaces. The browser shows the element at the start of the body either way, and all other elements keep their order. To put the tags of Frosh before the element would leave the app's markup alone, but the app's later styles would then win over those of the page. To leave the element out, as with one in a Head, would take something visible from the app. The preload links stay behind it, since browsers honour them in the body. A page without a Head keeps the app's markup as it is and only gets the log."
                     }
                 )
             }

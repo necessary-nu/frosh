@@ -374,6 +374,72 @@ async fn heads_say_what_text_they_drop() -> Result<(), String> {
     assert_report(produce().await)
 }
 
+// [spec:frosh:req:ssr.shell-head/test]
+#[tokio::test]
+async fn an_app_head_with_a_div_stays_whole() -> Result<(), String> {
+    struct Report {
+        page: String,
+        plain: String,
+        errors: Vec<String>,
+    }
+
+    async fn produce() -> Report {
+        let recorder = Recorder::default();
+        let messages = Arc::clone(&recorder.messages);
+        let _guard = tracing::subscriber::set_default(recorder);
+        let client = App::<()>::new()
+            .app_wrapper(|inner| {
+                format!(
+                    "<html><head><title>App</title><div id=a></div>loose<?no text?><![if IE]>\
+                     <!-- a --><img src=b><img src=b><style>c</style>\n</head><body>{inner}</body></html>"
+                )
+            })
+            .get("/", |ctx| async move {
+                ctx.render(rsx! {
+                    Head { title { "Page" } style { "d" } }
+                })
+            })
+            .get("/plain", |ctx| async move { ctx.render(rsx! { p {} }) })
+            .test_client();
+        let page = client.get("/").send().await.0;
+        let plain = client.get("/plain").send().await.0;
+        let mut errors = std::mem::take(&mut *messages.lock().unwrap());
+        errors.retain(|message| message.starts_with("ERROR"));
+        Report {
+            page: page.into_body().into_string().await.unwrap(),
+            plain: plain.into_body().into_string().await.unwrap(),
+            errors,
+        }
+    }
+
+    fn assert_report(
+        Report {
+            page,
+            plain,
+            errors,
+        }: Report,
+    ) -> Result<(), String> {
+        let head = "<head><style>c</style><title>Page</title><style>d</style>\
+                    <div id=a></div><img src=b><img src=b></head>";
+        if !page.contains(head) {
+            return Err(format!("expected {head} in {page}"));
+        }
+        if !plain.contains("<title>App</title><div id=a></div>loose<?no text?>") {
+            return Err(format!("a page without a Head keeps the app's: {plain}"));
+        }
+        let of = |what| {
+            format!("ERROR: the app's own <head> cannot hold {what}, at which a browser ends it")
+        };
+        let expected = ["<div>", "text", "<img>", "<img>"].map(of);
+        if errors != [expected.clone(), expected].concat() {
+            return Err(format!("each page has the same four: {errors:?}"));
+        }
+        Ok(())
+    }
+
+    assert_report(produce().await)
+}
+
 // [spec:frosh:req:islands.ssr-boundary+1/test]
 #[tokio::test]
 async fn island_renders_boundary_wrapper_and_state_payload() {

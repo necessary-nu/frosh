@@ -57,6 +57,8 @@ The tags go into the page's own `<head>`. If the page has none, Frosh adds one a
 
 A browser keeps `<title>`, `<meta>`, `<link>`, `<style>`, `<script>`, `<base>`, `<template>` and `<noscript>` in the head. At any other element, such as a `<div>` or an `<img>`, it ends the head, and the tags after it would land in the body, where a search engine ignores a canonical link. So the server leaves such an element out of the page and logs an error that names it. Text directly in a `<Head>` would do the same, and is left out and logged too. Move both into the page's own markup.
 
+The `<head>` in your `_app.rs` is yours, so Frosh leaves no element out of it. It logs the same kind of error, and moves the element behind the rest of the head if the page also has a `<Head>`. A browser shows it at the top of the page then, and all head tags still count. Move it into the `<body>` yourself, above all if a script in your head looks for it: that script now runs before the element is there.
+
 ## Client-Side `<Head>` in Islands & Partials
 
 - **Partials:** A client navigation applies the same deduplication rules to `document.head`, and takes the tags of the earlier page's `<Head>`s out again. See [What Happens to `<head>`](partials.md#what-happens-to-head).

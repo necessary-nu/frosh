@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-24T17:26:14.011087Z
+last_sync_at 2026-12-24T17:34:32.529211Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -150,6 +150,7 @@ rule_versions (
     {id frosh:req:ssr.nested-boundaries, version 1}
     {id frosh:req:ssr.render-html, version 1}
     {id frosh:req:ssr.shell-and-layouts, version 0}
+    {id frosh:req:ssr.shell-head, version 0}
     {id frosh:req:ssr.streaming-islands, version 0}
     {id frosh:req:ssr.streaming-late-content, version 0}
     {id frosh:req:ssr.streaming-pipeline, version 0}
@@ -1546,6 +1547,13 @@ impl_evidence (
         {id frosh:def:ssr.http-errors, version 0}
         {id frosh:req:ssr.render-html, version 1}
         {id frosh:req:ssr.shell-and-layouts, version 0}
+    )}
+    {id ssr.shell-head-contents, covered_rules (
+        frosh:req:ssr.shell-head
+    ), covered_claims (
+        {impl_name main, rule frosh:req:ssr.shell-head}
+    ), rule_versions_seen (
+        {id frosh:req:ssr.shell-head, version 0}
     )}
     {id ssr.streaming, covered_rules (
         frosh:req:ssr.async-pages

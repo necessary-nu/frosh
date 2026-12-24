@@ -6010,6 +6010,13 @@ children (
                         kind @note
                         text "If an app's own build script writes a static file, other than CSS from SCSS, the page now reloads once more during the build (crates/frosh-cli/src/dev.rs)."
                     }
+
+                    {
+                        at 2026-12-24T03:51:25.604165Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
                 )
             }
 

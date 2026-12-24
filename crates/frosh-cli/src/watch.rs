@@ -145,7 +145,7 @@ impl SourceWatch {
 
     /// Also finds edits to `outside`. A build that began at `since` read these
     /// files, so one that is newer has been edited.
-    // [spec:frosh:req:cli.smart-dev-watcher+8]
+    // [spec:frosh:req:cli.smart-dev-watcher+9]
     pub(crate) fn follow(&mut self, outside: BTreeSet<PathBuf>, since: SystemTime) {
         let outside: BTreeSet<PathBuf> = outside
             .into_iter()
@@ -170,7 +170,7 @@ impl SourceWatch {
         self.watching = start_watching(&self.project, &self.outside);
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+8]
+    // [spec:frosh:req:cli.smart-dev-watcher+9]
     pub(crate) fn next_changes(&mut self) -> Vec<PathBuf> {
         loop {
             if self.seen == self.capture() {
@@ -312,7 +312,7 @@ mod tests {
         fs::canonicalize(root).unwrap()
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+8/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+9/test]
     #[test]
     fn watches_find_edits_made_before_they_are_asked() -> Result<(), String> {
         struct Report {
@@ -367,7 +367,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+8/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+9/test]
     #[test]
     fn every_source_is_watched_and_no_output() -> Result<(), String> {
         struct Report {
@@ -423,7 +423,8 @@ mod tests {
             let late = root.join("late.rs");
             let build_began = SystemTime::now() - Duration::from_secs(1);
             write(&late, "");
-            watch.follow(BTreeSet::from([shared, late]), build_began);
+            watch.follow(BTreeSet::from([shared.clone(), late]), build_began);
+            fs::remove_file(shared).unwrap();
             write(&root.join("shared/icon.ts"), "no longer a source");
             let edited_while_building = watch.next_changes();
             let _ = fs::remove_dir_all(&root);
@@ -455,7 +456,7 @@ mod tests {
             if found != expected {
                 return Err(format!("the edits are {found:?}"));
             }
-            if edited_while_building != [root.join("late.rs")] {
+            if edited_while_building != [root.join("late.rs"), root.join("shared/src/lib.rs")] {
                 return Err(format!("after a build: {edited_while_building:?}"));
             }
             Ok(())
@@ -464,7 +465,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+8/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+9/test]
     #[test]
     fn files_the_app_writes_are_no_edits() -> Result<(), String> {
         struct Report {

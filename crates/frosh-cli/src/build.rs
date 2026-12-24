@@ -154,9 +154,25 @@ pub(crate) struct Workspace {
     pub(crate) root: PathBuf,
     #[serde(rename = "target_directory")]
     pub(crate) target_dir: PathBuf,
+    packages: Vec<WorkspacePackage>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct WorkspacePackage {
+    id: String,
+    manifest_path: PathBuf,
 }
 
 impl Workspace {
+    /// The name that Cargo's messages have for the package in `project_dir`.
+    pub(crate) fn package_id(&self, project_dir: &Path) -> Option<&str> {
+        let manifest = fs::canonicalize(project_dir.join("Cargo.toml")).ok()?;
+        let is_there = |package: &&WorkspacePackage| {
+            fs::canonicalize(&package.manifest_path).is_ok_and(|path| path == manifest)
+        };
+        Some(&self.packages.iter().find(is_there)?.id)
+    }
+
     /// Cargo ignores the profiles of every other manifest.
     fn has_wasm_release_profile(&self) -> bool {
         let manifest = fs::read_to_string(self.root.join("Cargo.toml")).unwrap_or_default();

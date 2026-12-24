@@ -4,10 +4,12 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::{Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use frosh_server::PAGE_VERSION_FILE_ENV;
+use serde::Deserialize;
 
 use crate::build::{
     BuildConfig, BuildPlan, CommandRunner, CommandSpec, check_out_dir, confirm_client,
@@ -102,9 +104,11 @@ struct OpenPages {
     shown: Option<[Snapshot; 2]>,
 }
 
+const STATIC_DIRS: [&str; 2] = ["static", "public"];
+
 impl OpenPages {
     fn static_files(&self) -> [Snapshot; 2] {
-        ["static", "public"].map(|dir| {
+        STATIC_DIRS.map(|dir| {
             let is_kept = |file: &Path| !is_byproduct(&Path::new(dir).join(file));
             Snapshot::below(&self.project_dir.join(dir), is_kept)
         })
@@ -139,7 +143,7 @@ impl OpenPages {
     }
 
     /// Shows them until `is_over` hangs up.
-    // [spec:frosh:req:cli.smart-dev-watcher+8]
+    // [spec:frosh:req:cli.smart-dev-watcher+9]
     fn follow_static_edits(
         &mut self,
         interval: Duration,
@@ -156,10 +160,11 @@ impl OpenPages {
             let Some(shown) = &self.shown else {
                 return;
             };
-            let mut edited = shown
-                .iter()
-                .zip(&found)
-                .flat_map(|(shown, found)| shown.differences(found));
+            let mut edited = (0..STATIC_DIRS.len()).flat_map(|index| {
+                let dir = self.project_dir.join(STATIC_DIRS[index]);
+                let files = shown[index].differences(&found[index]).into_iter();
+                files.map(move |file| dir.join(file))
+            });
             let is_news = edited.any(|file| !is_built(&file));
             // An editor saves several files one after another.
             let is_settled = previous.as_ref() == Some(&found);
@@ -169,6 +174,79 @@ impl OpenPages {
                 let _ = self.show(found);
             }
         }
+    }
+}
+
+/// Tells what the app's build script writes from what is edited.
+struct ScriptRuns<'a> {
+    package_id: Option<&'a str>,
+    seen: Mutex<SeenRuns>,
+}
+
+#[derive(Default)]
+struct SeenRuns {
+    /// From when to when it ran, once for each time Cargo compiled.
+    over: Vec<(SystemTime, SystemTime)>,
+    may_run_now: bool,
+}
+
+/// What Cargo says when the script is done, or did not have to run again.
+#[derive(Deserialize)]
+struct ScriptMessage {
+    reason: String,
+    package_id: String,
+    out_dir: PathBuf,
+}
+
+impl ScriptMessage {
+    /// Cargo writes a file when it starts a script. It is not documented, and its
+    /// place depends on the version.
+    fn started_at(&self) -> Option<SystemTime> {
+        let places = ["../invoked.timestamp", "../run/invoked.timestamp"];
+        let mut found = places.iter().map(|place| self.out_dir.join(place));
+        found.find_map(|file| modified_at(&file))
+    }
+}
+
+impl ScriptRuns<'_> {
+    fn seen(&self) -> MutexGuard<'_, SeenRuns> {
+        self.seen.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// `started` is `None` if that is not known, but not before `earliest`.
+    fn note_end(&self, earliest: SystemTime, started: Option<SystemTime>) {
+        let mut seen = self.seen();
+        seen.may_run_now = false;
+        let started = started.unwrap_or(earliest);
+        if started >= earliest {
+            seen.over.push((started, SystemTime::now()));
+        }
+    }
+
+    fn compile(&self, runner: &dyn CommandRunner, spec: &CommandSpec) -> io::Result<()> {
+        let began = SystemTime::now();
+        self.seen().may_run_now = true;
+        let compiled = runner.run_reading(spec, &mut |line| {
+            if let Ok(message) = serde_json::from_str::<ScriptMessage>(line)
+                && message.reason == "build-script-executed"
+                && Some(message.package_id.as_str()) == self.package_id
+            {
+                self.note_end(began, message.started_at());
+            }
+        });
+        if self.seen().may_run_now {
+            self.note_end(began, None);
+        }
+        compiled
+    }
+
+    fn may_have_written(&self, file: &Path) -> bool {
+        let seen = self.seen();
+        let written = modified_at(file);
+        let is_during = |&(started, ended): &(SystemTime, SystemTime)| {
+            written.is_some_and(|written| (started..=ended).contains(&written))
+        };
+        seen.may_run_now || seen.over.iter().any(is_during)
     }
 }
 
@@ -199,7 +277,12 @@ impl<'a, P: ServerProcess> DevSession<'a, P> {
         }
         .absolute()?;
         check_out_dir(&build)?;
-        let plan = plan_build_commands(&build, &package_name, None)?;
+        let mut plan = plan_build_commands(&build, &package_name, None)?;
+        // Messages for `ScriptRuns`. People get to see what they always do.
+        for command in [&mut plan.compile_server, &mut plan.compile_wasm] {
+            let format = "--message-format=json-render-diagnostics";
+            command.args.push(format.to_owned());
+        }
         Ok(Self {
             pages: OpenPages {
                 project_dir: build.project_dir.clone(),
@@ -218,7 +301,7 @@ impl<'a, P: ServerProcess> DevSession<'a, P> {
     }
 
     pub fn initial_start(&mut self) -> io::Result<()> {
-        self.rebuild(&[])?;
+        self.rebuild()?;
         self.restart_server()
     }
 
@@ -242,20 +325,18 @@ impl<'a, P: ServerProcess> DevSession<'a, P> {
 
     /// Builds what is out of date. Cargo is asked rather than the edited paths,
     /// since an island may use any module of the app.
-    fn rebuild(&mut self, changed_paths: &[PathBuf]) -> io::Result<DevReaction> {
-        let is_scss = |path: &PathBuf| {
-            let extension = path.extension().and_then(|ext| ext.to_str());
-            matches!(extension, Some("scss" | "sass"))
-        };
-        let writes_css = changed_paths.iter().any(is_scss);
-        let is_built = move |file: &Path| writes_css && file.extension() == Some("css".as_ref());
-
+    fn rebuild(&mut self) -> io::Result<DevReaction> {
         let (build, plan, runner) = (&self.build, &self.plan, self.runner);
+        let script = ScriptRuns {
+            package_id: plan.workspace.package_id(&build.project_dir),
+            seen: Mutex::default(),
+        };
+        let is_built = |file: &Path| script.may_have_written(file);
         let (scripts, packaged_wasm) = (&self.scripts, self.packaged_wasm);
         sync_generated_routes_module(&build.project_dir)?;
         let built = self.pages.while_building(self.poll_interval, is_built, || {
-            runner.run(&plan.compile_server)?;
-            runner.run(&plan.compile_wasm)?;
+            script.compile(runner, &plan.compile_server)?;
+            script.compile(runner, &plan.compile_wasm)?;
             let wasm = modified_at(&plan.wasm);
             let is_packaged = wasm.is_some() && wasm == packaged_wasm;
             // The second fails when the output directory has been deleted.
@@ -288,7 +369,7 @@ impl<'a, P: ServerProcess> DevSession<'a, P> {
 
     /// What the last builds read from anywhere, except for packages of a
     /// registry or a repository.
-    // [spec:frosh:req:cli.smart-dev-watcher+8]
+    // [spec:frosh:req:cli.smart-dev-watcher+9]
     fn outside_sources(&self) -> BTreeSet<PathBuf> {
         let artifacts = [&self.plan.server_binary, &self.plan.wasm];
         let compiled = artifacts.map(|artifact| sources_of(artifact).unwrap_or_default());
@@ -311,7 +392,7 @@ impl<'a, P: ServerProcess> DevSession<'a, P> {
         sources
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+8]
+    // [spec:frosh:req:cli.smart-dev-watcher+9]
     pub fn handle_changes(&mut self, changed_paths: &[PathBuf]) -> io::Result<DevReaction> {
         let project_dir = &self.build.project_dir;
         let kinds = changed_paths
@@ -319,10 +400,10 @@ impl<'a, P: ServerProcess> DevSession<'a, P> {
             .map(|path| classify(path.strip_prefix(project_dir).unwrap_or(path)));
         let rebuilt = match kinds.max() {
             None | Some(ChangeKind::Static) => Ok(DevReaction::Noop),
-            Some(ChangeKind::Cargo) => self.rebuild(changed_paths),
+            Some(ChangeKind::Cargo) => self.rebuild(),
             Some(ChangeKind::Other) => {
                 self.packaged_wasm = None;
-                self.rebuild(changed_paths)
+                self.rebuild()
             }
         };
         if matches!(
@@ -379,6 +460,7 @@ mod tests {
     use std::time::{Duration, Instant, SystemTime};
 
     use frosh_server::PAGE_VERSION_FILE_ENV;
+    use serde_json::json;
 
     use super::{DevConfig, DevReaction, DevSession, ServerProcess, run_dev_loop};
     use crate::build::{
@@ -440,7 +522,7 @@ mod tests {
         }
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+8/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+9/test]
     #[test]
     fn sessions_run_only_the_steps_an_edit_needs() -> Result<(), String> {
         struct Report {
@@ -657,7 +739,7 @@ mod tests {
         }
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+8/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+9/test]
     #[test]
     fn edits_reach_every_crate_they_are_compiled_into() -> Result<(), String> {
         struct Step {
@@ -808,62 +890,123 @@ mod tests {
         assert_report(produce())
     }
 
-    /// Has someone, or the build itself, write a static file in the middle of a
-    /// build, and waits for the browser to be told.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum When {
+        BeforeTheScript,
+        ByTheScript,
+        AfterTheScript,
+        WhilePackaging,
+    }
+
+    /// Writes a static file in the middle of a build, and waits for the browser
+    /// to be told.
     struct BusyCargo {
         cargo: FakeCargo,
-        /// The program that runs when `written` is written.
-        during: Cell<&'static str>,
-        written: Cell<&'static str>,
+        package_id: String,
+        /// What to write in the next build.
+        write: Cell<Option<(When, &'static str)>>,
         version: PathBuf,
         reloaded: Cell<bool>,
+        /// Long if the browser is to be told, for a busy machine.
+        patience: Cell<Duration>,
+    }
+
+    impl BusyCargo {
+        fn write_if(&self, now: When) -> io::Result<()> {
+            // Files that are written one after another get different times.
+            thread::sleep(Duration::from_millis(10));
+            if let Some((when, file)) = self.write.get()
+                && when == now
+            {
+                fs::write(self.cargo.root.join(file), "new")?;
+                thread::sleep(Duration::from_millis(10));
+            }
+            Ok(())
+        }
+
+        fn watch(&self, shown: &[u8], patience: Duration) -> io::Result<()> {
+            let deadline = Instant::now() + patience;
+            while !self.reloaded.get() && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(20));
+                self.reloaded.set(fs::read(&self.version)? != shown);
+            }
+            Ok(())
+        }
     }
 
     impl CommandRunner for BusyCargo {
         fn run(&self, spec: &CommandSpec) -> io::Result<()> {
-            if spec.program == self.during.get() {
-                let written = self.written.take();
-                let version = fs::read(&self.version)?;
-                fs::write(self.cargo.root.join(written), "written during a build")?;
-                let deadline = Instant::now() + Duration::from_millis(1500);
-                while !self.reloaded.get() && Instant::now() < deadline {
-                    thread::sleep(Duration::from_millis(20));
-                    self.reloaded.set(fs::read(&self.version)? != version);
+            if self.write.get().is_some() {
+                let shown = fs::read(&self.version)?;
+                self.write_if(When::WhilePackaging)?;
+                self.watch(&shown, self.patience.get())?;
+            }
+            self.write.set(None);
+            self.cargo.run(spec)
+        }
+
+        fn run_reading(&self, spec: &CommandSpec, on_line: &mut dyn FnMut(&str)) -> io::Result<()> {
+            let out_dir = self.cargo.root.join("target/out");
+            let mut say_done = |package: &str| {
+                let message = json!({
+                    "reason": "build-script-executed", "package_id": package, "out_dir": out_dir,
+                });
+                on_line(&message.to_string());
+            };
+            // The script runs once, though Cargo compiles twice.
+            if self.write.get().is_some() && !spec.args.iter().any(|arg| arg.starts_with("wasm32"))
+            {
+                fs::create_dir_all(&out_dir)?;
+                let shown = fs::read(&self.version)?;
+                self.write_if(When::BeforeTheScript)?;
+                fs::write(out_dir.join("../invoked.timestamp"), "")?;
+                self.write_if(When::ByTheScript)?;
+                say_done("path+file:///elsewhere#other@1.0.0");
+                self.watch(&shown, Duration::from_millis(200))?;
+                if self.reloaded.get() {
+                    return Err(io::Error::other("told before the script was done"));
                 }
-                self.during.set("");
+                say_done(&self.package_id);
+                self.write_if(When::AfterTheScript)?;
+                if self
+                    .write
+                    .get()
+                    .is_some_and(|(when, _)| when != When::WhilePackaging)
+                {
+                    self.watch(&shown, self.patience.get())?;
+                }
+            } else {
+                say_done(&self.package_id);
             }
             self.cargo.run(spec)
         }
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+8/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+9/test]
     #[test]
     fn static_edits_during_a_build_show_at_once() -> Result<(), String> {
-        /// What is edited, what is written during which step of the build, and
-        /// whether the browser is told before that ends.
-        const BUILDS: [(&str, &str, &str, bool); 6] = [
-            ("src/route.rs", "cargo", "static/app.css", true),
-            ("src/route.rs", "cargo", "public/logo.svg", true),
-            ("src/route.rs", "cargo", "static/.app.css.swp", false),
-            ("assets/styles.scss", "cargo", "static/styles.css", false),
-            ("assets/styles.scss", "cargo", "static/logo.svg", true),
-            (
-                "assets/styles.scss",
-                "wasm-bindgen",
-                "static/icon.svg",
-                true,
-            ),
+        /// Whether the browser is told before the build ends.
+        const WRITES: [(When, &str, bool); 7] = [
+            (When::BeforeTheScript, "static/app.css", true),
+            (When::ByTheScript, "static/styles.css", false),
+            (When::ByTheScript, "public/routes.json", false),
+            (When::AfterTheScript, "public/logo.svg", true),
+            (When::AfterTheScript, "static/.app.css.swp", false),
+            (When::WhilePackaging, "static/icon.svg", true),
+            (When::WhilePackaging, "static/icon.svg~", false),
         ];
 
-        fn produce() -> [bool; 6] {
+        fn produce() -> [io::Result<bool>; 7] {
             let cargo = FakeCargo::new();
             fs::create_dir_all(cargo.root.join("public")).unwrap();
+            let workspace: Workspace = read_metadata(&mut cargo_metadata(&cargo.root)).unwrap();
             let runner = BusyCargo {
+                package_id: workspace.package_id(&cargo.root).unwrap().to_owned(),
                 version: cargo.root.join("dist/page-version"),
                 cargo,
-                during: Cell::default(),
-                written: Cell::default(),
+                write: Cell::default(),
                 reloaded: Cell::default(),
+                patience: Cell::default(),
             };
             let root = &runner.cargo.root;
             let config = DevConfig {
@@ -872,21 +1015,25 @@ mod tests {
             };
             let mut session = DevSession::new(config, &runner, FakeServer::default()).unwrap();
             session.initial_start().unwrap();
-            let reloaded = BUILDS.map(|(edited, during, written, _)| {
-                runner.during.set(during);
-                runner.written.set(written);
+            let told = WRITES.map(|(when, file, is_told)| {
+                let patience = if is_told { 10_000 } else { 400 };
+                runner.patience.set(Duration::from_millis(patience));
+                runner.write.set(Some((when, file)));
                 runner.reloaded.set(false);
-                session.handle_changes(&[root.join(edited)]).unwrap();
-                runner.reloaded.get()
+                let edited = root.join("assets/styles.scss");
+                let built = session.handle_changes(&[edited]);
+                built.map(|_| runner.reloaded.get())
             });
             let _ = fs::remove_dir_all(root);
-            reloaded
+            told
         }
 
-        fn assert_report(reloaded: [bool; 6]) -> Result<(), String> {
-            let expected = BUILDS.map(|(.., is_reload)| is_reload);
-            if reloaded != expected {
-                return Err(format!("{BUILDS:?} told the browser: {reloaded:?}"));
+        fn assert_report(told: [io::Result<bool>; 7]) -> Result<(), String> {
+            for ((when, file, expected), told) in WRITES.into_iter().zip(told) {
+                let told = told.map_err(|err| format!("{file} {when:?}: {err}"))?;
+                if told != expected {
+                    return Err(format!("{file} {when:?} told the browser: {told}"));
+                }
             }
             Ok(())
         }
@@ -1054,7 +1201,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+8/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+9/test]
     #[test]
     fn sessions_know_their_sources_elsewhere() -> Result<(), String> {
         struct Report {
@@ -1084,7 +1231,11 @@ mod tests {
             // As the bundler listed it.
             session.scripts = [root.join("ui/mapped.js")].into();
             session.plan.workspace.root = root.clone();
-            let libs = ["shared lib/src/lib.rs", "shared lib/macros/src/lib.rs"];
+            let libs = [
+                "shared lib/src/lib.rs",
+                "shared lib/macros/src/lib.rs",
+                "target/out/written.rs",
+            ];
             let libs = libs.map(|lib| root.join(lib).display().to_string().replace(' ', "\\ "));
             let dep_info = format!("/target/app: {}\n", libs.join(" "));
             fs::write(root.join("target/app.d"), dep_info).unwrap();
@@ -1108,6 +1259,7 @@ mod tests {
                 "shared lib/macros/Cargo.toml",
                 "shared lib/macros/src/lib.rs",
                 "shared lib/src/lib.rs",
+                "target/out/written.rs",
                 "ui/mapped.js",
                 "ui/package.json",
                 "ui/tsconfig.json",
@@ -1166,7 +1318,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+8/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+9/test]
     #[test]
     fn invalid_routes_are_reported_until_they_are_fixed() -> Result<(), String> {
         struct Report {

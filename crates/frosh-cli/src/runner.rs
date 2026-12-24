@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
-use std::io;
+use std::io::{self, BufRead, BufReader};
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
@@ -17,6 +17,12 @@ pub struct CommandSpec {
 pub trait CommandRunner {
     fn run(&self, spec: &CommandSpec) -> io::Result<()>;
 
+    /// As `run`, with each line that the command writes to standard output handed
+    /// over. A runner that cannot read them only runs the command.
+    fn run_reading(&self, spec: &CommandSpec, _on_line: &mut dyn FnMut(&str)) -> io::Result<()> {
+        self.run(spec)
+    }
+
     fn run_batch(&self, specs: &[CommandSpec]) -> io::Result<()> {
         for spec in specs {
             self.run(spec)?;
@@ -27,11 +33,15 @@ pub trait CommandRunner {
 
 pub struct SystemRunner;
 
-impl CommandRunner for SystemRunner {
-    fn run(&self, spec: &CommandSpec) -> io::Result<()> {
+impl SystemRunner {
+    fn run_to(
+        spec: &CommandSpec,
+        stdout: Stdio,
+        read: impl FnOnce(&mut Child) -> io::Result<()>,
+    ) -> io::Result<()> {
         let mut cmd = Command::new(&spec.program);
         cmd.args(&spec.args).current_dir(&spec.cwd).envs(&spec.env);
-        let status = cmd.status().map_err(|err| {
+        let mut child = cmd.stdout(stdout).spawn().map_err(|err| {
             let problem = match err.kind() {
                 io::ErrorKind::NotFound if spec.cwd.is_dir() => "it is not on the PATH".to_owned(),
                 _ => err.to_string(),
@@ -39,6 +49,9 @@ impl CommandRunner for SystemRunner {
             let problem = format!("cannot start `{}`: {problem}", spec.program);
             io::Error::new(err.kind(), problem)
         })?;
+        let was_read = read(&mut child);
+        let status = child.wait()?;
+        was_read?;
         if status.success() {
             Ok(())
         } else {
@@ -47,6 +60,22 @@ impl CommandRunner for SystemRunner {
                 spec.program
             )))
         }
+    }
+}
+
+impl CommandRunner for SystemRunner {
+    fn run(&self, spec: &CommandSpec) -> io::Result<()> {
+        Self::run_to(spec, Stdio::inherit(), |_| Ok(()))
+    }
+
+    fn run_reading(&self, spec: &CommandSpec, on_line: &mut dyn FnMut(&str)) -> io::Result<()> {
+        Self::run_to(spec, Stdio::piped(), |child| {
+            let stdout = child.stdout.take().into_iter();
+            for line in stdout.flat_map(|stdout| BufReader::new(stdout).split(b'\n')) {
+                on_line(&String::from_utf8_lossy(&line?));
+            }
+            Ok(())
+        })
     }
 
     fn run_batch(&self, specs: &[CommandSpec]) -> io::Result<()> {
@@ -105,6 +134,9 @@ mod tests {
             ok_batch: bool,
             err_batch: bool,
             missing_program: io::Error,
+            /// What a command that fails has written before.
+            read: Vec<String>,
+            read_failed: bool,
         }
 
         fn produce() -> Report {
@@ -121,7 +153,13 @@ mod tests {
                 program: "frosh-no-such-program".to_owned(),
                 ..make(&[])
             };
+            let mut read = Vec::new();
+            let failing = make(&["-c", "echo one; printf 'tw\\377o\\n'; exit 1"]);
+            let was_read =
+                SystemRunner.run_reading(&failing, &mut |line| read.push(line.to_owned()));
             Report {
+                read,
+                read_failed: was_read.is_err(),
                 ok_batch: SystemRunner.run_batch(&ok_specs).is_ok(),
                 err_batch: SystemRunner.run_batch(&err_specs).is_err(),
                 missing_program: SystemRunner.run(&missing).unwrap_err(),
@@ -133,6 +171,8 @@ mod tests {
                 ok_batch,
                 err_batch,
                 missing_program,
+                read,
+                read_failed,
             }: Report,
         ) -> Result<(), String> {
             if !ok_batch {
@@ -140,6 +180,9 @@ mod tests {
             }
             if !err_batch {
                 return Err("failing command batch should return error".to_owned());
+            }
+            if read != ["one", "tw\u{fffd}o"] || !read_failed {
+                return Err(format!("read {read:?}, failed: {read_failed}"));
             }
             if missing_program.kind() != io::ErrorKind::NotFound
                 || !missing_program

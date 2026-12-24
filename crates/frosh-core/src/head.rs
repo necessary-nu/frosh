@@ -122,7 +122,7 @@ pub fn decode_attr(value: &str) -> Cow<'_, str> {
 }
 
 /// The name under which an element stands in for another. `computeHeadKey` in
-/// `js/page_head.js` gives the same ones.
+/// `js/page_head.js` and `head_key` in `frosh-client` give the same ones.
 // [spec:frosh:req:ssr.head-dedup+1]
 pub fn compute_head_dedup_key(raw_element: &str) -> Option<String> {
     let tag = first_tag(raw_element)?;

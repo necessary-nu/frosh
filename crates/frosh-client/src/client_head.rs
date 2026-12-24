@@ -10,7 +10,7 @@ use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
 use dioxus::prelude::MountedData;
-use frosh_core::head::{HeadHost, compute_head_dedup_key};
+use frosh_core::head::HeadHost;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use web_sys::{
@@ -19,6 +19,31 @@ use web_sys::{
 };
 
 #[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
+// From the prototype, because the fields of a form hide what it has from the DOM.
+const read = (node, name) => Reflect.get(Object.getPrototypeOf(node), name, node);
+
+// The name under which an element stands in for another. On the server
+// `compute_head_dedup_key` in frosh-core gives the same names, and for a
+// navigation `computeHeadKey` in js/page_head.js.
+export function head_key(element) {
+    const attribute = (name) => read(element, "getAttribute").call(element, name);
+    const lowercase = (name) => attribute(name)?.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+    const tag = read(element, "localName");
+    if (tag === "title") return "title";
+    const key = attribute("data-frosh-key") || attribute("key");
+    if (key) return `key:${key}`;
+    const id = attribute("id");
+    if (id) return `id:${id}`;
+    if (tag === "meta") {
+        const kind = ["name", "property", "http-equiv"].find(attribute);
+        const value = kind && lowercase(kind);
+        // Every policy in the page applies, so one does not stand in for another.
+        const is_policy = kind === "http-equiv" && value === "content-security-policy";
+        if (kind && !is_policy) return `meta:${kind}:${value}`;
+    }
+    if (tag === "link" && lowercase("rel") === "canonical") return "link:canonical";
+}
+
 // `islandHead` in js/page_head.js tells what these records say. A navigation
 // reads and changes them.
 function record_of(node) {
@@ -73,6 +98,9 @@ export function put_above(node, below) {
 }
 "#)]
 extern "C" {
+    // [spec:frosh:req:ssr.head-dedup+1]
+    // [spec:frosh:req:partials.form-field-names+2]
+    fn head_key(element: &Element) -> Option<String>;
     fn count_users(node: &Element) -> u32;
     fn add_user(node: &Element);
     fn remove_user(node: &Element);
@@ -175,11 +203,6 @@ struct PlacedElement {
     node: Element,
 }
 
-fn dedup_key(element: &Element) -> Option<String> {
-    let shallow = element.clone_node().ok()?.dyn_into::<Element>().ok()?;
-    compute_head_dedup_key(&shallow.outer_html())
-}
-
 /// A nonce belongs to one response, and the browser hides it once it is in the
 /// page.
 fn is_same_element(a: &Element, b: &Element) -> bool {
@@ -220,7 +243,7 @@ impl HeadMirror {
     /// Takes over the elements that the server put in the head for the island.
     fn claim(&mut self, from_server: &HtmlCollection) {
         for element in list(from_server) {
-            let key = dedup_key(&element);
+            let key = head_key(&element);
             if let Some(node) = self.find_equal(&element, key.as_deref()) {
                 add_user(&node);
                 self.placed.push(PlacedElement {
@@ -235,7 +258,7 @@ impl HeadMirror {
     fn sync(&mut self) {
         let mut before = std::mem::take(&mut self.placed);
         for source in list(&self.container.children()) {
-            let key = dedup_key(&source);
+            let key = head_key(&source);
             let previous = find_previous(&before, &source, key.as_deref());
             let previous = previous.map(|index| before.remove(index));
             if let Some(node) = self.place(&source, key.as_deref(), previous) {
@@ -303,7 +326,7 @@ impl HeadMirror {
     /// A page's own elements come after the shell's, so the last one counts.
     fn find_keyed(&self, key: &str) -> Option<Element> {
         list(&self.head.children())
-            .filter(|node| dedup_key(node).as_deref() == Some(key))
+            .filter(|node| head_key(node).as_deref() == Some(key))
             .last()
     }
 
@@ -349,11 +372,11 @@ mod wasm_tests {
 
     use dioxus::html::RenderedElementBacking;
     use dioxus::prelude::MountedData;
-    use frosh_core::head::HeadHost;
+    use frosh_core::head::{HeadHost, compute_head_dedup_key};
     use wasm_bindgen_test::wasm_bindgen_test as test;
     use web_sys::Element;
 
-    use super::{DocumentHead, HeadMirror};
+    use super::{DocumentHead, HeadMirror, head_key};
 
     struct Container(Element);
 
@@ -373,6 +396,58 @@ mod wasm_tests {
             container,
             placed: Vec::new(),
         }
+    }
+
+    // [spec:frosh:req:ssr.head-dedup+1/test]
+    // [spec:frosh:req:partials.form-field-names+2/test]
+    #[test]
+    fn islands_name_head_elements_as_the_server_does() -> Result<(), String> {
+        const NAMES: &str = include_str!("../../../js/head_identity.json");
+        /// Where a browser and Rust could read or spell something in two ways.
+        const UNUSUAL: [&str; 6] = [
+            "<META NAME=\"\u{dc}BER \u{212a}\" CONTENT=\"x\">",
+            "<meta name='A &#38;lt; &quot;B&quot; &' content=\"x\">",
+            "<meta name=\"\" property=\"p\" http-equiv=\"refresh\">",
+            "<meta property=\"content-security-policy\">",
+            "<link data-frosh-key=\"\" key=\"\" id=\"\" rel=\"CANONICAL\">",
+            "<form id=\"f\"><input name=\"getAttribute\"><input name=\"localName\"></form>",
+        ];
+
+        struct Report {
+            names: Vec<(String, Option<String>, Option<String>)>,
+        }
+
+        fn produce() -> Report {
+            let document = web_sys::window().unwrap().document().unwrap();
+            let name_of = |html: &str| {
+                let holder = document.create_element("div").unwrap();
+                holder.set_inner_html(html);
+                head_key(&holder.first_element_child().unwrap())
+            };
+            let shared: Vec<(String, Option<String>)> = serde_json::from_str(NAMES).unwrap();
+            let unusual = UNUSUAL.map(|html| (html.to_owned(), compute_head_dedup_key(html)));
+            let names = shared.into_iter().chain(unusual).map(|(html, name)| {
+                let found = name_of(&html);
+                (html, name, found)
+            });
+            Report {
+                names: names.collect(),
+            }
+        }
+
+        fn assert_report(Report { names }: Report) -> Result<(), String> {
+            if names.len() < 20 {
+                return Err(format!("only {} elements were compared", names.len()));
+            }
+            for (html, name, found) in names {
+                if name != found {
+                    return Err(format!("expected {name:?} for {html}, got {found:?}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 
     // [spec:frosh:req:islands.client-head+2/test]

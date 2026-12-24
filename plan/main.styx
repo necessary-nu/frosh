@@ -2981,12 +2981,27 @@ children (
                 id islands.head-keys-in-dom
                 title "Compare the head elements of islands without an HTML parser in the client"
                 kind @perf
+                sealed true
                 log (
                     {
                         at 2026-12-24T14:09:09.237019Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "client_head.rs makes the dedup key of an element from its outer HTML with the server's scanner (compute_head_dedup_key, html_scan.rs), 7 KB before compression in one function. Stubbing it out takes up to 7 KB off a fresh app's client gzipped. The browser has the element already. js/page_head.js makes the same keys for client navigation, and js/head_identity.json holds the cases that both have to agree on."
+                    }
+
+                    {
+                        at 2026-12-24T15:06:59.000492Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-24T15:11:45.194154Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

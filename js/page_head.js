@@ -4,8 +4,8 @@
 import { callDom, readDom } from "./own_markup.js";
 
 // The name under which an element stands in for another. One without a name only
-// stands in for its equals. `compute_head_dedup_key` in frosh-core gives the
-// same names.
+// stands in for its equals. `compute_head_dedup_key` in frosh-core and `head_key`
+// in frosh-client give the same names.
 // [spec:frosh:req:ssr.head-dedup+1]
 export function computeHeadKey(el) {
   const tag = (el.tagName || "").toLowerCase();

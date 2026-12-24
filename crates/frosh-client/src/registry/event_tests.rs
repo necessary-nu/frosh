@@ -1,0 +1,238 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use dioxus::prelude::*;
+use serde_json::json;
+use wasm_bindgen::JsCast;
+use wasm_bindgen_test::wasm_bindgen_test as test;
+
+use super::{
+    IslandRegistry, PANICKED, Rendering, hydrate_root_with_json, install_global_registry,
+    mount_id_of, resume_after_panic,
+};
+use crate::own_markup::set_server_html;
+
+#[derive(Clone, PartialEq)]
+struct DummyProps;
+
+thread_local! {
+    static CLICKS: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
+}
+
+fn clickable(name: &'static str) -> Element {
+    let log = move |_: MouseEvent| CLICKS.with(|cell| cell.borrow_mut().push(name));
+    rsx! {
+        button { onclick: log, onmouseenter: log, "Press" }
+        div { "data-frosh-slot-target": "0" }
+    }
+}
+
+fn outer_island(_props: DummyProps) -> Element {
+    clickable("outer")
+}
+
+fn inner_island(_props: DummyProps) -> Element {
+    clickable("inner")
+}
+
+/// Islands render in a later task, so this waits for one.
+async fn mount(
+    html: &str,
+    names: &[&str],
+    register: impl FnOnce(&mut IslandRegistry),
+) -> web_sys::Element {
+    let mut reg = IslandRegistry::default();
+    register(&mut reg);
+    install_global_registry(reg);
+    let document = web_sys::window().unwrap().document().unwrap();
+    let region = document.create_element("div").unwrap();
+    set_server_html(&region, html);
+    document.body().unwrap().append_child(&region).unwrap();
+    let islands = names.iter().enumerate();
+    let islands: Vec<_> = islands
+        .map(|(id, name)| json!({ "id": id, "name": name, "props": {} }))
+        .collect();
+    hydrate_root_with_json(&region, &json!({ "islands": islands }).to_string()).unwrap();
+    let next_task = web_sys::js_sys::Promise::new(&mut |resolve, _| {
+        let window = web_sys::window().unwrap();
+        window.set_timeout_with_callback(&resolve).expect("a timer");
+    });
+    wasm_bindgen_futures::JsFuture::from(next_task)
+        .await
+        .unwrap();
+    region
+}
+
+fn use_button(island: &web_sys::Element) -> Vec<&'static str> {
+    let button = island.query_selector("button").unwrap().unwrap();
+    let button: web_sys::HtmlElement = button.unchecked_into();
+    button.click();
+    // Dioxus listens on the button itself for an event that does not bubble.
+    let enter = web_sys::MouseEvent::new("mouseenter").unwrap();
+    button.dispatch_event(&enter).unwrap();
+    CLICKS.take()
+}
+
+// [spec:frosh:req:islands.slot-events+1/test]
+#[test]
+async fn an_island_that_failed_handles_no_events() -> Result<(), String> {
+    struct Report {
+        before: Vec<&'static str>,
+        after: Vec<&'static str>,
+        in_slot: Vec<&'static str>,
+    }
+
+    async fn produce() -> Report {
+        let island = |name, id, slot| {
+            format!(
+                "<div data-frosh-island=\"{name}\" data-frosh-id=\"{id}\"><button>Press\
+                 </button><div data-frosh-slot-target=\"0\">{slot}</div></div>"
+            )
+        };
+        let html = island("Outer", 0, island("Inner", 1, String::new()));
+        let region = mount(&html, &["Outer", "Inner"], |reg| {
+            reg.register("Outer", |_| Ok(DummyProps), outer_island);
+            reg.register("Inner", |_| Ok(DummyProps), inner_island);
+        })
+        .await;
+        let outer = region.first_element_child().unwrap();
+        let inner = outer
+            .query_selector("[data-frosh-island]")
+            .unwrap()
+            .unwrap();
+        let before = use_button(&outer);
+        let panicked = Rendering {
+            failure: String::new(),
+            element: outer.clone(),
+            mount_id: mount_id_of(&outer).unwrap(),
+            abandoned: Rc::default(),
+        };
+        PANICKED.with(|cell| cell.borrow_mut().push(panicked));
+        resume_after_panic();
+        Report {
+            before,
+            after: use_button(&outer),
+            in_slot: use_button(&inner),
+        }
+    }
+
+    fn assert_report(
+        Report {
+            before,
+            after,
+            in_slot,
+        }: Report,
+    ) -> Result<(), String> {
+        if before != ["outer", "outer"] || in_slot != ["inner", "inner"] {
+            return Err(format!("sound islands handled {before:?} and {in_slot:?}"));
+        }
+        if !after.is_empty() {
+            return Err(format!("the failed island handled {after:?}"));
+        }
+        Ok(())
+    }
+
+    assert_report(produce().await)
+}
+
+// [spec:frosh:req:security.event-ids/test]
+#[test]
+async fn html_from_users_runs_no_handlers_of_others() -> Result<(), String> {
+    struct Report {
+        handled: Vec<Vec<&'static str>>,
+    }
+
+    fn user_html() -> String {
+        let forged = (0..8).map(|id| format!("<b data-dioxus-id=\"{id}\">x</b>"));
+        forged.collect()
+    }
+
+    fn comment_island(_props: DummyProps) -> Element {
+        let log = |name| move |_: MouseEvent| CLICKS.with(|cell| cell.borrow_mut().push(name));
+        rsx! {
+            div { onclick: log("around"),
+                button { onclick: log("beside"), "Delete" }
+                p { dangerous_inner_html: user_html() }
+            }
+        }
+    }
+
+    async fn produce() -> Report {
+        let html = format!(
+            "<div data-frosh-island=\"Comment\" data-frosh-id=\"0\"><div><button>Delete\
+             </button><p>{}</p></div></div>",
+            user_html()
+        );
+        let region = mount(&html, &["Comment"], |reg| {
+            reg.register("Comment", |_| Ok(DummyProps), comment_island);
+        })
+        .await;
+        let forged = region.query_selector_all("b").unwrap();
+        let click = |index| {
+            let element = forged.item(index).unwrap();
+            element.unchecked_into::<web_sys::HtmlElement>().click();
+            CLICKS.take()
+        };
+        Report {
+            handled: (0..forged.length()).map(click).collect(),
+        }
+    }
+
+    fn assert_report(Report { handled }: Report) -> Result<(), String> {
+        if handled.len() != 8 || handled.iter().any(|names| names != &["around"]) {
+            return Err(format!("clicks on a user's HTML ran {handled:?}"));
+        }
+        Ok(())
+    }
+
+    assert_report(produce().await)
+}
+
+// [spec:frosh:req:islands.hydration-isolation/test]
+#[test]
+async fn an_island_with_other_html_is_given_up() -> Result<(), String> {
+    struct Report {
+        marks: Vec<Option<String>>,
+        html: String,
+        handled: Vec<&'static str>,
+    }
+
+    async fn produce() -> Report {
+        let html = "<div data-frosh-island=\"Broken\" data-frosh-id=\"0\"><b>server</b></div>\
+                    <div data-frosh-island=\"Inner\" data-frosh-id=\"1\"><button>Press\
+                    </button><div data-frosh-slot-target=\"0\"></div></div>";
+        let region = mount(html, &["Broken", "Inner"], |reg| {
+            reg.register("Broken", |_| Ok(DummyProps), outer_island);
+            reg.register("Inner", |_| Ok(DummyProps), inner_island);
+        })
+        .await;
+        let broken = region.first_element_child().unwrap();
+        let sound = region.last_element_child().unwrap();
+        Report {
+            marks: [&broken, &sound]
+                .map(|island| island.get_attribute("data-frosh-hydrated"))
+                .to_vec(),
+            html: broken.inner_html(),
+            handled: use_button(&sound),
+        }
+    }
+
+    fn assert_report(
+        Report {
+            marks,
+            html,
+            handled,
+        }: Report,
+    ) -> Result<(), String> {
+        let marks: Vec<_> = marks.iter().map(Option::as_deref).collect();
+        if marks != [Some("failed"), Some("1")] || html != "<b>server</b>" {
+            return Err(format!("marked {marks:?}, and the HTML is {html}"));
+        }
+        if handled != ["inner", "inner"] {
+            return Err(format!("the island after it handled {handled:?}"));
+        }
+        Ok(())
+    }
+
+    assert_report(produce().await)
+}

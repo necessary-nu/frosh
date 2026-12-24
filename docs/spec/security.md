@@ -80,6 +80,11 @@
 > server counts as such: the page itself, streamed boundaries, responses to
 > client navigation, and what the client copied from their slots.
 
+> [spec:frosh:req:security.event-ids]
+> HTML from a user can also hold the attribute by which Dioxus finds the
+> handlers of an event. An event on such HTML in an island, or in a slot of
+> one, MUST run the handlers of the elements around it and no others.
+
 > [spec:frosh:req:security.trailing-slashes]
 > `trailing_slashes(TrailingSlash::Always | TrailingSlash::Never)` MUST
 > redirect non-conforming URL paths (preserving query strings and

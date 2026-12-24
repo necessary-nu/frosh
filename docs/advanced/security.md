@@ -54,6 +54,8 @@ This covers what a page, a layout or an island renders on the server, and the st
 
 It does not cover HTML that a script of yours inserts while the page is still loading, before Frosh has started. Remove `data-frosh-*` attributes and comments from it.
 
+A click or another event on such HTML in an island reaches only the handlers of the elements around it, whatever attributes the HTML has.
+
 ## CSRF Protection (`csrf`)
 
 Protects state-changing requests (every method but `GET`, `HEAD`, `OPTIONS` and `TRACE`) via `Origin` / `Sec-Fetch-Site` verification and optional double-submit tokens:

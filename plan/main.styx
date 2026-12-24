@@ -4887,6 +4887,7 @@ children (
                 title "Ignore data-dioxus-id in a user's HTML"
                 kind @fix
                 deps (dioxus.frosh-upgrade)
+                sealed true
                 log (
                     {
                         at 2026-12-24T02:32:04.077995Z
@@ -4900,6 +4901,13 @@ children (
                         author "brendan@necessary.nu"
                         kind @status
                         text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-24T04:24:36.480701Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

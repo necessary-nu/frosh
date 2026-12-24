@@ -2899,12 +2899,27 @@ children (
                 title "Share what an island writes to a signal right after a change from another"
                 kind @fix
                 deps (islands.locked-signal)
+                sealed true
                 log (
                     {
                         at 2026-12-24T11:32:25.817345Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Reproduced natively. An IslandSignal gets 5 from the hub, and the island sets it to 6 before its effects have run, for example because a script sets the signal and clicks the island's button in one go. The island shows 6 and the hub keeps 5, for good. In bind_signal (crates/frosh-core/src/signal.rs) the listener sets from_hub, and the one effect that runs after both writes takes the flag to mean that nothing was written here. Comparing the JSON instead would loop for types that serialize in another order each time, such as HashSet. A reactive context that is told of each write at once can clear the flag."
+                    }
+
+                    {
+                        at 2026-12-24T11:37:45.467281Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan worktree)"
+                    }
+
+                    {
+                        at 2026-12-24T11:40:01.286243Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

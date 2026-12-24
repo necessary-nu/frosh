@@ -606,6 +606,7 @@ assertions (
     {id dioxus.callback-panic, kind @complete, author "brendan@necessary.nu", at 2026-12-24T05:45:45.7863Z}
     {id dioxus.locked-signal, kind @complete, author "brendan@necessary.nu", at 2026-12-24T11:34:57.763995Z}
     {id islands.locked-signal, kind @complete, author "brendan@necessary.nu", at 2026-12-24T11:34:57.89994Z}
+    {id islands.write-after-sync, kind @complete, author "brendan@necessary.nu", at 2026-12-24T11:40:01.286243Z}
 )
 
 impl_evidence (

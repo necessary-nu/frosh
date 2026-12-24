@@ -1,8 +1,10 @@
 use std::cell::{Cell, RefCell};
+use std::panic::Location;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use dioxus::dioxus_vdom::{Runtime, Subscribers};
+use dioxus::dioxus_vdom::{ReactiveContext, Runtime, Subscribers, current_scope_id};
 use dioxus::prelude::*;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -39,6 +41,20 @@ impl Binding {
 /// Who reads the island's copy of a signal. A signal cannot tell while it is
 /// borrowed.
 type Followers = Rc<RefCell<Subscribers>>;
+
+/// Whether the island's copy has the hub's value, and nothing to share. Each
+/// write clears it at once, since the effect that shares the value runs once for
+/// all writes before it.
+fn use_in_step<T: 'static>(copy: Signal<T>) -> Arc<AtomicBool> {
+    use_hook(|| {
+        let in_step = Arc::new(AtomicBool::new(false));
+        let written = Arc::clone(&in_step);
+        let on_write = move || written.store(false, Ordering::Relaxed);
+        ReactiveContext::new_with_callback(on_write, current_scope_id(), Location::caller())
+            .run_in(|| drop(copy.read()));
+        in_step
+    })
+}
 
 /// Sets the island's copy, also when a panic has left it borrowed.
 // [spec:frosh:req:islands.later-panics+2]
@@ -138,7 +154,7 @@ impl<T: Clone + Serialize + DeserializeOwned + 'static> IslandSignal<T> {
             }
         });
         let followers: Followers = use_hook(|| Rc::new(RefCell::new(sig.subscribers())));
-        let from_hub = use_hook(|| Rc::new(Cell::new(false)));
+        let in_step = use_in_step(sig);
         let writing_from_effect = use_hook(|| Rc::new(Cell::new(false)));
         let binding = use_hook(|| Rc::new(RefCell::new(None::<Binding>)));
         let has_other_signal = binding.borrow().as_ref().is_none_or(|bound| {
@@ -150,7 +166,7 @@ impl<T: Clone + Serialize + DeserializeOwned + 'static> IslandSignal<T> {
         if has_other_signal {
             let id = Arc::clone(&self.id);
             let init_json = self.initial_json();
-            let sub_from_hub = Rc::clone(&from_hub);
+            let sub_in_step = Arc::clone(&in_step);
             let sub_writing = Rc::clone(&writing_from_effect);
             let runtime = dioxus::dioxus_vdom::Runtime::try_current();
             let is_kept = id.claim(|| init_json.clone());
@@ -164,8 +180,8 @@ impl<T: Clone + Serialize + DeserializeOwned + 'static> IslandSignal<T> {
                 }
                 if let Ok(parsed) = T::deserialize(val) {
                     let apply = || {
-                        sub_from_hub.set(true);
                         replace_value(sig, parsed, &followers);
+                        sub_in_step.store(true, Ordering::Relaxed);
                     };
                     if let Some(rt) = &runtime {
                         let _guard = dioxus::dioxus_vdom::RuntimeGuard::new(rt.clone());
@@ -193,8 +209,8 @@ impl<T: Clone + Serialize + DeserializeOwned + 'static> IslandSignal<T> {
                 let live = self.get();
                 let shown = serde_json::to_value(&*sig.peek()).ok();
                 if shown != serde_json::to_value(&live).ok() {
-                    from_hub.set(true);
                     sig.set(live);
+                    in_step.store(true, Ordering::Relaxed);
                 }
             }
         }
@@ -207,7 +223,7 @@ impl<T: Clone + Serialize + DeserializeOwned + 'static> IslandSignal<T> {
         use_effect(move || {
             let current_json = {
                 let current = sig.read();
-                if from_hub.replace(false) {
+                if in_step.swap(false, Ordering::Relaxed) {
                     is_hydrating.set(false);
                     return;
                 }
@@ -221,8 +237,8 @@ impl<T: Clone + Serialize + DeserializeOwned + 'static> IslandSignal<T> {
                 && let Some(live) = live_value_after(id.name(), &current_json)
                 && let Ok(live) = T::deserialize(live)
             {
-                from_hub.set(true);
                 sig.set(live);
+                in_step.store(true, Ordering::Relaxed);
                 return;
             }
             writing_from_effect.set(true);
@@ -404,6 +420,54 @@ mod tests {
     fn read_signal(mut wire: serde_json::Value) -> IslandSignal<i32> {
         from_wire(&mut wire);
         IslandSignal::deserialize(wire).unwrap()
+    }
+
+    // [spec:frosh:req:islands.signal-sync+1/test]
+    #[test]
+    fn writes_right_after_a_change_are_shared() -> Result<(), String> {
+        struct Report {
+            shown: String,
+            shared: Option<i32>,
+        }
+
+        /// The changes come before the island's effects have run.
+        fn produce(change: fn(Signal<i32>)) -> Report {
+            with_live_signals(|| {
+                let mut dom = VirtualDom::new(|| {
+                    let count = IslandSignal::named("count", 1).bind_signal();
+                    consume_context::<Rc<Cell<Option<Signal<i32>>>>>().set(Some(count));
+                    rsx! { "{count}" }
+                });
+                let made = Rc::new(Cell::new(None));
+                dom.insert_any_root_context(Box::new(Rc::clone(&made)));
+                let mut island = hydrate(dom);
+                island.settle();
+                change(made.take().unwrap());
+                for _ in 0..3 {
+                    island.settle();
+                }
+                Report {
+                    shown: island.settle(),
+                    shared: read_hub_signal("count"),
+                }
+            })
+        }
+
+        fn assert_report(Report { shown, shared }: Report) -> Result<(), String> {
+            if shown != "6" || shared != Some(6) {
+                return Err(format!("the island shows {shown}, others get {shared:?}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce(|mut own| {
+            write_hub_signal("count", &5);
+            own.set(6);
+        }))?;
+        assert_report(produce(|mut own| {
+            own.set(5);
+            write_hub_signal("count", &6);
+        }))
     }
 
     /// Leaking a guard stands for a panic in the browser, which does not unwind.

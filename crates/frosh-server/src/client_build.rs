@@ -11,7 +11,7 @@ use crate::assets::content_hash;
 /// Nothing else notices that a server came from plain `cargo build`: Cargo
 /// reuses the build script result of an earlier `cargo check` or `cargo test`,
 /// and with it the script's permission to go on.
-// [spec:frosh:req:cli.stale-assets-warning+2]
+// [spec:frosh:req:cli.stale-assets-warning+3]
 pub(crate) fn warn_unless_current(manifest: &Path) {
     let Some(problem) = client_build_problem(manifest) else {
         return;
@@ -171,7 +171,7 @@ mod tests {
         log.0.lock().unwrap().join("\n")
     }
 
-    // [spec:frosh:req:cli.stale-assets-warning+2/test]
+    // [spec:frosh:req:cli.stale-assets-warning+3/test]
     #[test]
     fn missing_or_old_client_assets_are_reported() -> Result<(), String> {
         struct Report {
@@ -181,12 +181,13 @@ mod tests {
 
         /// What happens to an app after its client was built, and what of it the
         /// warning has to name.
-        const EDITS: [(&str, &str, Option<&str>); 10] = [
+        const EDITS: [(&str, &str, Option<&str>); 11] = [
             ("src/islands/counter.rs", "fn a() {}\n", None),
             ("src/islands/counter.rs", "// New.\n  fn  a()\n{ }", None),
             ("src/islands/counter.rs", "fn b() {}", Some("edited")),
             ("src/shared.rs", "fn c() {}", Some("edited")),
             ("../words/src/lib.rs", "fn w() {}", Some("edited")),
+            ("../words/src/lib.rs", "// Shared.\nfn shared() {}", None),
             ("src/islands/server_side.rs", "fn d() {}", None),
             ("src/routes/blog/index.rs", "fn e() {}", None),
             ("src/routes/blog/_islands/like.rs", "", Some("added")),

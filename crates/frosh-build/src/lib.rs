@@ -2,6 +2,7 @@ mod island_folders;
 pub mod islands;
 pub mod js_islands;
 mod module_uses;
+mod root_names;
 mod route_exports;
 mod route_names;
 pub mod routes;

@@ -6031,6 +6031,13 @@ children (
                         kind @note
                         text "An item in the root of another crate connects only that lib.rs and not the modules its code uses, and a pub use in the app's own lib.rs is not followed, so an edit there gives no warning (crates/frosh-build/src/module_uses.rs)."
                     }
+
+                    {
+                        at 2026-12-24T04:00:47.131928Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
                 )
             }
         )

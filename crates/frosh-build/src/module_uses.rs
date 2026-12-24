@@ -1,12 +1,15 @@
 //! Finds the modules that a module uses, as far as its text tells.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
-use proc_macro2::{Delimiter, Ident, TokenStream, TokenTree};
-use syn::{Item, UseTree, Visibility};
+use proc_macro2::{Delimiter, TokenStream, TokenTree};
+use syn::Item;
 
+use crate::root_names::{behind, has_any};
 use crate::routes::GENERATED_ROUTES_HEADER;
 
 /// A crate that Cargo builds from disk, and not from a registry or a repository.
@@ -23,9 +26,9 @@ pub struct LocalCrate {
 /// `files` and the modules that they name, directly or not, in their own crate
 /// and in `crates`, whose paths have to be canonical. Tokens are enough to find a
 /// path, and unlike items they include what is in a macro such as `rsx!`. The
-/// root of the files' crate is left out: every module is below it, so an edit to
-/// it says nothing about any of them.
-// [spec:frosh:req:cli.stale-assets-warning+2]
+/// root of the project is left out: every module is below it, so an edit to it
+/// says nothing about any of them.
+// [spec:frosh:req:cli.stale-assets-warning+3]
 pub fn modules_used_by(
     project_root: &Path,
     files: Vec<PathBuf>,
@@ -34,6 +37,8 @@ pub fn modules_used_by(
     let modules = Modules {
         project_root,
         crates,
+        parsed: RefCell::default(),
+        asked: RefCell::default(),
     };
     let mut pending = files;
     let mut used = BTreeSet::new();
@@ -57,7 +62,7 @@ pub fn modules_used_by(
 }
 
 /// Collects every `a::b`, and from `a::{b, c::d}` both that it stands for.
-fn collect_paths(tokens: TokenStream, prefix: &[String], paths: &mut Vec<Vec<String>>) {
+pub(crate) fn collect_paths(tokens: TokenStream, prefix: &[String], paths: &mut Vec<Vec<String>>) {
     let mut path = prefix.to_vec();
     let mut colons = 0;
     let mut end = |path: &mut Vec<String>, colons| {
@@ -98,6 +103,9 @@ fn collect_paths(tokens: TokenStream, prefix: &[String], paths: &mut Vec<Vec<Str
 struct Modules<'a> {
     project_root: &'a Path,
     crates: &'a [LocalCrate],
+    parsed: RefCell<BTreeMap<PathBuf, Rc<Vec<Item>>>>,
+    /// The questions to `find_from_root` that wait for an answer.
+    asked: RefCell<BTreeSet<(PathBuf, Vec<String>)>>,
 }
 
 impl Modules<'_> {
@@ -111,9 +119,30 @@ impl Modules<'_> {
         crates.max_by_key(|local| local.dir.iter().count())
     }
 
+    fn root_of(&self, file: &Path) -> PathBuf {
+        let in_src = self.project_root.join("src/lib.rs");
+        match self.crate_of(file) {
+            Some(local) => local.root.clone(),
+            None if in_src.parent().is_some_and(Path::is_dir) => in_src,
+            None => self.project_root.join("lib.rs"),
+        }
+    }
+
+    fn items_of(&self, file: &Path) -> Rc<Vec<Item>> {
+        if let Some(items) = self.parsed.borrow().get(file) {
+            return Rc::clone(items);
+        }
+        let source = fs::read_to_string(file).unwrap_or_default();
+        let items = syn::parse_file(&source).map(|file| file.items);
+        let items = Rc::new(items.unwrap_or_default());
+        let mut parsed = self.parsed.borrow_mut();
+        parsed.insert(file.to_path_buf(), Rc::clone(&items));
+        items
+    }
+
     /// The modules that `path` leads to from the module in `file`.
     fn find(&self, file: &Path, path: &[String]) -> Vec<PathBuf> {
-        let Some((first, rest)) = path.split_first() else {
+        let Some(first) = path.first() else {
             return Vec::new();
         };
         let dir = file.parent().unwrap_or(file);
@@ -124,107 +153,79 @@ impl Modules<'_> {
             true => dir.to_path_buf(),
             false => file.with_extension(""),
         };
-        let module = match first.as_str() {
-            "crate" => {
-                let root = self.crate_of(file).and_then(|local| local.root.parent());
-                let roots = match root {
-                    Some(root) => vec![root.to_path_buf()],
-                    None => vec![
-                        self.project_root.join("src"),
-                        self.project_root.to_path_buf(),
-                    ],
-                };
-                roots.iter().find_map(|root| deepest_module(root, rest))
-            }
-            "self" => deepest_module(&children, rest),
+        let root = self.root_of(file);
+        let root_dir = root.parent().unwrap_or(&root);
+        match first.as_str() {
+            "crate" => self.find_from_root(&root, &path[1..]),
+            "self" => deepest_module(&children, &path[1..]).into_iter().collect(),
             "super" => {
                 let levels = path.iter().take_while(|name| *name == "super").count();
-                children.ancestors().nth(levels).and_then(|parent| {
-                    deepest_module(parent, &path[levels..]).or_else(|| module_file(parent))
-                })
+                let Some(parent) = children.ancestors().nth(levels) else {
+                    return Vec::new();
+                };
+                if parent == root_dir {
+                    return self.find_from_root(&root, &path[levels..]);
+                }
+                let module = deepest_module(parent, &path[levels..]);
+                module.or_else(|| module_file(parent)).into_iter().collect()
             }
-            _ => deepest_module(&children, path),
-        };
-        if let Some(module) = module {
-            return vec![module];
+            _ => match deepest_module(&children, path) {
+                Some(module) => vec![module],
+                None => self.find_in_dependency(&root, path),
+            },
         }
-        let dependencies = self.crate_of(file).map(|local| &local.dependencies);
+    }
+
+    fn find_in_dependency(&self, root: &Path, path: &[String]) -> Vec<PathBuf> {
+        let dependencies = self.crate_of(root).map(|local| &local.dependencies);
+        let Some((first, rest)) = path.split_first() else {
+            return Vec::new();
+        };
         match dependencies.and_then(|roots| roots.get(first)) {
-            Some(root) => self.find_exported(root, rest),
+            Some(root) => self.find_from_root(root, rest),
             None => Vec::new(),
         }
     }
 
-    /// The modules that another crate has `path` from, or its root, where it may
-    /// be an item.
-    fn find_exported(&self, root: &Path, path: &[String]) -> Vec<PathBuf> {
-        if let Some(module) = root.parent().and_then(|dir| deepest_module(dir, path)) {
+    /// The modules that a crate has `path` from. They are those behind a name in
+    /// its root, if it is no module, and the root, where it is an item.
+    fn find_from_root(&self, root: &Path, path: &[String]) -> Vec<PathBuf> {
+        let dir = root.parent().unwrap_or(root);
+        if let Some(module) = deepest_module(dir, path) {
             return vec![module];
         }
-        let exports = exports_of(root);
-        let modules_of = |is_wanted: &dyn Fn(&Export) -> bool| -> Vec<PathBuf> {
-            let exports = exports.iter().filter(|export| is_wanted(export));
-            exports
-                .flat_map(|export| self.find(root, &export.path))
-                .collect()
+        // Crates cannot use each other, but the names of two versions can say so.
+        let question = (root.to_path_buf(), path.to_vec());
+        if !self.asked.borrow_mut().insert(question.clone()) {
+            return Vec::new();
+        }
+        let behind = behind(&self.items_of(root), path);
+        let follow = |path: &Vec<String>| match deepest_module(dir, path) {
+            Some(module) => vec![module],
+            None => self.find_in_dependency(root, path),
         };
-        let Some(wanted) = path.first() else {
-            let mut modules = modules_of(&|_| true);
-            modules.push(root.to_path_buf());
-            return modules;
-        };
-        let named = modules_of(&|export| export.name.as_ref() == Some(wanted));
-        if !named.is_empty() {
-            return named;
+        let mut found: Vec<PathBuf> = behind.paths.iter().flat_map(follow).collect();
+        let wanted: BTreeSet<String> = behind.wanted.into_iter().collect();
+        let mut is_known = !wanted.is_empty() && wanted.is_disjoint(&behind.unbound);
+        for module in behind.globs.iter().flat_map(follow) {
+            let items = self.items_of(&module);
+            is_known |= has_any(&items, &wanted);
+            if has_any(&items, &behind.unbound) {
+                found.push(module);
+            }
         }
-        let mut modules = modules_of(&|export| export.name.is_none());
-        modules.push(root.to_path_buf());
-        modules
+        // All names are wanted, or a macro makes this one.
+        if !is_known {
+            found.extend(behind.public_globs.iter().flat_map(follow));
+        }
+        let is_project = |local: &LocalCrate| local.dir == self.project_root;
+        let is_elsewhere = self.crate_of(root).is_some_and(|local| !is_project(local));
+        if is_elsewhere && (behind.has_item || !is_known) {
+            found.push(root.to_path_buf());
+        }
+        self.asked.borrow_mut().remove(&question);
+        found
     }
-}
-
-/// What a `pub use` in the root of a crate makes public.
-struct Export {
-    /// `None` for all that is at `path`.
-    name: Option<String>,
-    path: Vec<String>,
-}
-
-fn exports_of(root: &Path) -> Vec<Export> {
-    let source = fs::read_to_string(root).unwrap_or_default();
-    let mut exports = Vec::new();
-    for item in syn::parse_file(&source).map_or_else(|_| Vec::new(), |file| file.items) {
-        if let Item::Use(item) = item
-            && matches!(item.vis, Visibility::Public(_))
-        {
-            collect_exports(&item.tree, &[], &mut exports);
-        }
-    }
-    exports
-}
-
-fn collect_exports(tree: &UseTree, prefix: &[String], exports: &mut Vec<Export>) {
-    let plain = |name: &Ident| name.to_string().trim_start_matches("r#").to_owned();
-    let below = |name: &Ident| match plain(name) {
-        name if name == "self" && !prefix.is_empty() => prefix.to_vec(),
-        name => [prefix, &[name]].concat(),
-    };
-    let (name, path) = match tree {
-        UseTree::Path(tree) => return collect_exports(&tree.tree, &below(&tree.ident), exports),
-        UseTree::Group(group) => {
-            return group
-                .items
-                .iter()
-                .for_each(|tree| collect_exports(tree, prefix, exports));
-        }
-        UseTree::Name(tree) => {
-            let path = below(&tree.ident);
-            (path.last().cloned(), path)
-        }
-        UseTree::Rename(tree) => (Some(plain(&tree.rename)), below(&tree.ident)),
-        UseTree::Glob(_) => (None, prefix.to_vec()),
-    };
-    exports.push(Export { name, path });
 }
 
 /// `path` may go on into the items of a module, whose names are no files.
@@ -237,11 +238,18 @@ fn deepest_module(dir: &Path, path: &[String]) -> Option<PathBuf> {
 }
 
 fn module_file(children_dir: &Path) -> Option<PathBuf> {
-    let files = [
-        children_dir.with_extension("rs"),
-        children_dir.join("mod.rs"),
-    ];
-    files.into_iter().find(|file| file.is_file())
+    // Not every disk tells a type `State` from the module in `state.rs`.
+    let is_named_so = |path: &Path| {
+        let siblings = path.parent().and_then(|dir| fs::read_dir(dir).ok());
+        let mut siblings = siblings.into_iter().flatten().flatten();
+        siblings.any(|entry| path.file_name() == Some(&entry.file_name()))
+    };
+    let file = children_dir.with_extension("rs");
+    if file.is_file() && is_named_so(&file) {
+        return Some(file);
+    }
+    let file = children_dir.join("mod.rs");
+    (file.is_file() && is_named_so(children_dir)).then_some(file)
 }
 
 #[cfg(test)]
@@ -250,7 +258,7 @@ mod tests {
 
     use super::{LocalCrate, modules_used_by};
 
-    // [spec:frosh:req:cli.stale-assets-warning+2/test]
+    // [spec:frosh:req:cli.stale-assets-warning+3/test]
     #[test]
     fn modules_of_other_crates_are_found() -> Result<(), String> {
         const FILES: [(&str, &str); 17] = [
@@ -368,7 +376,112 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:cli.stale-assets-warning+2/test]
+    // [spec:frosh:req:cli.stale-assets-warning+3/test]
+    #[test]
+    fn names_in_a_root_lead_to_modules() -> Result<(), String> {
+        const APP_ROOT: &str = "pub mod islands; pub mod state; mod style; pub mod unused;\n\
+            use state::Mode; pub use style::Colour as Tint; use crate::Tint as Again;\n\
+            pub fn heading() -> Heading { Heading::new(state_name!()) }\n\
+            pub struct Heading { text: words::Text }\n\
+            impl Heading { fn new(it: Mode) -> Self { sizes::pick(it) } }\n\
+            pub fn idle() -> unused::Thing { todo!() } pub struct Unused;\n\
+            pub fn round() { round(); again() } fn again() { round() }";
+        const KIT_ROOT: &str = "mod paint; mod ink; mod frames; mod far; mod names; mod spare;\n\
+            pub use frames::*; use ink::*; pub use spare::*;\n\
+            pub fn draw(ink: Dark) { paint::fill(ink) }\n\
+            pub fn other() { far::go() }\n\
+            pub mod prelude { pub use super::{names::Name, far::Far}; pub fn hi() { super::draw() } }\n\
+            pub mod all { pub use super::frames::*; use super::far::*; pub use kit::all::*; }\n\
+            #[macro_export] macro_rules! line { () => { $crate::names::line() } }";
+        const FILES: [(&str, &str); 17] = [
+            ("app/src/lib.rs", APP_ROOT),
+            ("app/src/state.rs", "pub enum Mode { On }"),
+            ("app/src/style.rs", "pub struct Colour;"),
+            ("app/src/words.rs", "pub struct Text;"),
+            ("app/src/sizes.rs", "pub fn pick() {}"),
+            ("app/src/unused.rs", "pub struct Thing;"),
+            (
+                "app/src/islands/title.rs",
+                "use crate::heading; use crate::{round, Unused};",
+            ),
+            ("app/src/islands/tint.rs", "use super::super::Again;"),
+            ("app/src/islands/drawn.rs", "use kit::draw; use kit::Frame;"),
+            (
+                "app/src/islands/named.rs",
+                "use kit::prelude::Name; fn f() { kit::line!() }",
+            ),
+            ("app/src/islands/all.rs", "use kit::all::*;"),
+            ("kit/src/lib.rs", KIT_ROOT),
+            ("kit/src/paint.rs", "pub fn fill() {}"),
+            ("kit/src/ink.rs", "pub struct Dark;"),
+            ("kit/src/frames.rs", "pub struct Frame;"),
+            ("kit/src/names.rs", "pub struct Name; pub fn line() {}"),
+            ("kit/src/spare.rs", "pub struct Spare; pub struct Far;"),
+        ];
+
+        struct Report {
+            used: [Vec<String>; 5],
+        }
+
+        fn produce() -> Report {
+            let root = std::env::temp_dir().join(format!("frosh-uses-root-{}", std::process::id()));
+            for (file, text) in FILES.into_iter().chain([("kit/src/far.rs", "")]) {
+                let file = root.join(file);
+                fs::create_dir_all(file.parent().unwrap()).unwrap();
+                fs::write(file, text).unwrap();
+            }
+            let root = fs::canonicalize(root).unwrap();
+            let kit = root.join("kit/src/lib.rs");
+            let crates = [
+                LocalCrate {
+                    dir: root.join("app"),
+                    root: root.join("app/src/lib.rs"),
+                    dependencies: [("kit".to_owned(), kit.clone())].into(),
+                },
+                LocalCrate {
+                    dir: root.join("kit"),
+                    root: kit.clone(),
+                    // As if it used an older version of itself.
+                    dependencies: [("kit".to_owned(), kit)].into(),
+                },
+            ];
+            let used = ["title", "tint", "drawn", "named", "all"].map(|island| {
+                let app = root.join("app");
+                let island = app.join(format!("src/islands/{island}.rs"));
+                let used = modules_used_by(&app, vec![island.clone()], &crates);
+                let used = used.iter().filter(|file| **file != island);
+                let used = used.map(|file| file.strip_prefix(&root).unwrap());
+                used.map(|file| file.display().to_string()).collect()
+            });
+            let _ = fs::remove_dir_all(&root);
+            Report { used }
+        }
+
+        fn assert_report(Report { used }: Report) -> Result<(), String> {
+            let expected: [&[&str]; 5] = [
+                &["app/src/sizes.rs", "app/src/state.rs", "app/src/words.rs"],
+                &["app/src/style.rs"],
+                &[
+                    "kit/src/frames.rs",
+                    "kit/src/ink.rs",
+                    "kit/src/lib.rs",
+                    "kit/src/paint.rs",
+                ],
+                &["kit/src/lib.rs", "kit/src/names.rs"],
+                &["kit/src/frames.rs", "kit/src/lib.rs"],
+            ];
+            for (used, expected) in used.iter().zip(expected) {
+                if used != expected {
+                    return Err(format!("found {used:?}, not {expected:?}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:cli.stale-assets-warning+3/test]
     #[test]
     fn modules_are_found_through_every_kind_of_path() -> Result<(), String> {
         struct Report {

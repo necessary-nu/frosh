@@ -643,7 +643,7 @@ fn write_manifest(config: &BuildConfig, manifest: &BuildManifest) -> io::Result<
 
 /// Records that the client is up to date with its sources as they are. An edit
 /// may leave it so, and a starting app would warn of it nonetheless.
-// [spec:frosh:req:cli.stale-assets-warning+2]
+// [spec:frosh:req:cli.stale-assets-warning+3]
 pub(crate) fn confirm_client(
     config: &BuildConfig,
     plan: &BuildPlan,

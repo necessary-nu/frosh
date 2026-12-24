@@ -17,7 +17,7 @@ pub(crate) type ClientSources = BTreeMap<String, Option<String>>;
 /// Names a module only if the code of an island refers to it and Cargo compiled
 /// it for the browser. Cargo compiles most of the crate for it, and a warning
 /// about every edit to the app's state, say, would soon be ignored.
-// [spec:frosh:req:cli.stale-assets-warning+2]
+// [spec:frosh:req:cli.stale-assets-warning+3]
 pub(crate) fn client_sources(
     config: &BuildConfig,
     plan: &BuildPlan,
@@ -67,10 +67,10 @@ mod tests {
     use super::{ClientSources, client_sources};
     use crate::build::{BuildConfig, plan_build_commands};
 
-    // [spec:frosh:req:cli.stale-assets-warning+2/test]
+    // [spec:frosh:req:cli.stale-assets-warning+3/test]
     #[test]
     fn manifests_record_what_islands_have_from_elsewhere() -> Result<(), String> {
-        const FILES: [(&str, &str); 16] = [
+        const FILES: [(&str, &str); 17] = [
             (
                 "web/app/Cargo.toml",
                 "[package]\nname = \"demo\"\n[workspace]\n[dependencies]\n\
@@ -95,9 +95,10 @@ mod tests {
             ),
             (
                 "shared/types/types.rs",
-                "mod rows; pub use rows::Row; pub mod admin; pub fn title() {}",
+                "mod rows; pub use rows::Row; pub mod admin; mod words; pub fn title() { words::all() }",
             ),
             ("shared/types/rows.rs", ""),
+            ("shared/types/words.rs", ""),
             ("shared/types/admin.rs", ""),
             (
                 "web/kit/Cargo.toml",
@@ -148,18 +149,19 @@ mod tests {
         }
 
         fn assert_report(Report { used }: Report) -> Result<(), String> {
-            let expected = [
-                "../mapped.ts",
-                "../shared/types/rows.rs",
-                "../shared/types/types.rs",
-                "../web/app/routes/blog/_islands/like.rs",
-                "../web/app/src/colours.rs",
-                "../web/app/src/islands/list.rs",
-                "../web/kit/src/icon.rs",
-                "../web/patched/src/fix.rs",
+            let others = [
+                "shared/types/admin.rs",
+                "web/app/src/lib.rs",
+                "web/kit/src/lib.rs",
+                "web/patched/src/lib.rs",
             ];
-            if used != expected {
-                return Err(format!("the islands were built from {used:?}"));
+            let compiled = FILES.iter().map(|(file, _)| *file);
+            let compiled = compiled.filter(|file| file.ends_with(".rs"));
+            for file in compiled.chain(["mapped.ts"]) {
+                let is_used = used.contains(&format!("../{file}"));
+                if is_used == others.contains(&file) {
+                    return Err(format!("{file} is recorded: {is_used}, in {used:?}"));
+                }
             }
             Ok(())
         }
@@ -167,7 +169,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:cli.stale-assets-warning+2/test]
+    // [spec:frosh:req:cli.stale-assets-warning+3/test]
     #[test]
     fn manifests_record_what_islands_depend_on() -> Result<(), String> {
         const FILES: [(&str, &str); 11] = [

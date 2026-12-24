@@ -54,7 +54,7 @@ impl Package {
 
 /// The crates that the canonical paths in `compiled` belong to, or none if all
 /// of them are in the one of `project`.
-// [spec:frosh:req:cli.stale-assets-warning+2]
+// [spec:frosh:req:cli.stale-assets-warning+3]
 pub(crate) fn local_crates(project: &Path, compiled: &BTreeSet<PathBuf>) -> Vec<LocalCrate> {
     let package_dir = |file: &PathBuf| {
         let mut dirs = file.ancestors().skip(1);

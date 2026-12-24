@@ -1153,7 +1153,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:cli.stale-assets-warning+2/test]
+    // [spec:frosh:req:cli.stale-assets-warning+3/test]
     #[test]
     fn restarted_apps_find_their_assets_current() -> Result<(), String> {
         struct Report {

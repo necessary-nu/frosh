@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-24T04:00:16.697998Z
+last_sync_at 2026-12-24T04:06:06.10519Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -55,7 +55,7 @@ rule_versions (
     {id frosh:req:cli.single-binary-output, version 1}
     {id frosh:req:cli.smart-dev-watcher, version 9}
     {id frosh:req:cli.staged-output, version 0}
-    {id frosh:req:cli.stale-assets-warning, version 2}
+    {id frosh:req:cli.stale-assets-warning, version 3}
     {id frosh:req:cli.wasm-release-profile, version 0}
     {id frosh:req:islands.client-boot, version 0}
     {id frosh:req:islands.client-head, version 2}
@@ -563,6 +563,7 @@ assertions (
     {id cli.dev-watch-older-bun, kind @doing, author "brendan@necessary.nu", at 2026-12-24T03:43:29.575064Z}
     {id cli.dev-static-during-packaging, kind @doing, author "brendan@necessary.nu", at 2026-12-24T03:46:48.14304Z}
     {id cli.dev-build-script-output, kind @doing, author "brendan@necessary.nu", at 2026-12-24T03:51:25.604165Z}
+    {id cli.stale-assets-indirect-modules, kind @doing, author "brendan@necessary.nu", at 2026-12-24T04:00:47.131928Z}
 )
 
 impl_evidence (
@@ -760,7 +761,7 @@ impl_evidence (
     ), covered_claims (
         {impl_name main, rule frosh:req:cli.smart-dev-watcher}
     ), rule_versions_seen (
-        {id frosh:req:cli.smart-dev-watcher, version 8}
+        {id frosh:req:cli.smart-dev-watcher, version 9}
     )}
     {id cli.dev-live-reload, covered_rules (
         frosh:req:cli.live-reload

@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-24T05:02:21.888163Z
+last_sync_at 2026-12-24T05:02:30.963697Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -793,7 +793,7 @@ impl_evidence (
     ), covered_claims (
         {impl_name main, rule frosh:req:cli.smart-dev-watcher}
     ), rule_versions_seen (
-        {id frosh:req:cli.smart-dev-watcher, version 11}
+        {id frosh:req:cli.smart-dev-watcher, version 12}
     )}
     {id cli.dev-live-reload, covered_rules (
         frosh:req:cli.live-reload

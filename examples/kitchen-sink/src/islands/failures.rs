@@ -274,21 +274,25 @@ mod tests {
         }
 
         fn produce() -> Report {
+            #[component]
+            fn LeverAlone() -> Element {
+                Lever(LeverProps {
+                    onpull: EventHandler::default(),
+                })
+            }
+
             let render = frosh::island::collect_islands(|| {
                 let host = HostsWidget(HostsWidgetProps { frosh_key: None });
                 let fuse = Fuse(FuseProps {
                     load: IslandSignal::named("fuse_test", 2),
                     frosh_key: None,
                 });
-                let lever = Lever(LeverProps {
-                    onpull: EventHandler::default(),
-                });
                 frosh::render_element(rsx! {
                     Gauge { level: f64::INFINITY }
                     BrowserOnly { shared: IslandSignal::named("failures_test", 4) }
                     {host}
                     {fuse}
-                    {lever}
+                    LeverAlone {}
                 })
             });
             Report {

@@ -2740,6 +2740,20 @@ children (
                     }
                 )
             }
+
+            {
+                id islands.shim-bundler-warning
+                title "Bundle component islands without a warning"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T04:12:02.173199Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "The shim that frosh writes around a Preact or React component makes the bundler print 'Import \"mount\" will always be undefined' for every such island (crates/frosh-build/src/js_islands.rs)."
+                    }
+                )
+            }
         )
     }
 
@@ -3786,6 +3800,20 @@ children (
                         author "brendan@necessary.nu"
                         kind @status
                         text "Doing → Done (nplan complete)"
+                    }
+                )
+            }
+
+            {
+                id partials.reload-cancels-newer
+                title "Keep a newer navigation when going back reloads"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T04:12:02.042691Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Going back to a page that needs a reload, and then clicking a link at once: the reload can cancel the newer navigation (js/client_nav.js:415). From reading only; reproduce first."
                     }
                 )
             }
@@ -6112,6 +6140,48 @@ children (
                     }
                 )
             }
+
+            {
+                id cli.dev-static-during-build-script
+                title "Reload for static edits while a build script runs"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T04:12:02.435559Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "A static edit made while the app's own build script runs may wait for the end of the build. When the script started is read from a file of Cargo's that is not documented; without it, all the time since Cargo started counts (crates/frosh-cli/src/dev.rs)."
+                    }
+                )
+            }
+
+            {
+                id cli.dev-watch-new-configs
+                title "Notice a new import map outside the project"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T04:12:02.560081Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "An import map or config that is created outside the project while frosh dev runs is not noticed until the next build (crates/frosh-cli/src/js_inputs.rs)."
+                    }
+                )
+            }
+
+            {
+                id cli.stale-assets-custom-lib-path
+                title "Follow re-exports of an app with its own lib.path"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T04:12:02.691042Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Names that the app's own root re-exports are not followed for the stale-assets warning if Cargo.toml sets an unusual lib.path and the app uses no other local crate (crates/frosh-build/src/module_uses.rs)."
+                    }
+                )
+            }
         )
     }
 
@@ -6363,6 +6433,20 @@ children (
                         author "brendan@necessary.nu"
                         kind @status
                         text "Doing → Done (nplan complete)"
+                    }
+                )
+            }
+
+            {
+                id docs.preact-example-warning
+                title "Show a Preact setup that Deno does not warn about"
+                kind @docs
+                log (
+                    {
+                        at 2026-12-24T04:12:02.305257Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "The example with /** @jsxImportSource preact */ and the documented deno.json makes Deno warn that the automatic JSX transform is off (docs/concepts/js-islands.md). It works all the same."
                     }
                 )
             }

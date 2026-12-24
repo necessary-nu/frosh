@@ -195,9 +195,11 @@ derived_priorities (
     {id cli.dev-shutdown-windows, priority 0, derived_at 2026-12-24T00:50:28.233374Z}
     {id cli.dev-signal-shutdown, priority 0, derived_at 2026-12-23T19:17:26.70334Z}
     {id cli.dev-static-during-build, priority 0, derived_at 2026-12-24T00:50:28.233374Z}
+    {id cli.dev-static-during-build-script, priority 0, derived_at 2026-12-24T04:12:04.15491Z}
     {id cli.dev-static-during-packaging, priority 0, derived_at 2026-12-24T03:16:15.839277Z}
     {id cli.dev-static-urls, priority 0, derived_at 2026-12-23T16:58:23.46441Z}
     {id cli.dev-watch-mapped-scripts, priority 0, derived_at 2026-12-24T00:50:28.233374Z}
+    {id cli.dev-watch-new-configs, priority 0, derived_at 2026-12-24T04:12:04.15491Z}
     {id cli.dev-watch-older-bun, priority 0, derived_at 2026-12-24T03:16:15.839277Z}
     {id cli.dev-watch-outside-import-maps, priority 0, derived_at 2026-12-24T03:16:15.839277Z}
     {id cli.dev-watch-scope, priority 0, derived_at 2026-12-23T19:17:26.70334Z}
@@ -218,6 +220,7 @@ derived_priorities (
     {id cli.release-toolchain, priority 1, derived_at 2026-12-23T17:43:28.207715Z}
     {id cli.scaffold-build-speed, priority 0, derived_at 2026-12-23T22:29:50.805759Z}
     {id cli.staged-client-assets, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
+    {id cli.stale-assets-custom-lib-path, priority 0, derived_at 2026-12-24T04:12:04.15491Z}
     {id cli.stale-assets-indirect-modules, priority 0, derived_at 2026-12-24T03:16:15.839277Z}
     {id cli.stale-assets-other-crates, priority 0, derived_at 2026-12-24T00:50:28.233374Z}
     {id cli.target-dir-from-cargo, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
@@ -240,6 +243,7 @@ derived_priorities (
     {id dioxus.ssr-error-boundary, priority 0, derived_at 2026-12-24T00:50:28.233374Z}
     {id dioxus.streamed-hydration-mismatch, priority 0, derived_at 2026-12-24T02:17:30.167581Z}
     {id docs.example-corrections, priority 2, derived_at 2026-12-23T17:43:28.207715Z}
+    {id docs.preact-example-warning, priority 0, derived_at 2026-12-24T04:12:04.15491Z}
     {id islands.boot-manifest-and-preload, priority 9, derived_at 2026-12-21T18:48:03.993628Z}
     {id islands.boot-url-escaping, priority 0, derived_at 2026-12-22T01:05:24.773192Z}
     {id islands.bun-js-build, priority 0, derived_at 2026-12-23T19:17:26.70334Z}
@@ -272,6 +276,7 @@ derived_priorities (
     {id islands.prop-serialize-errors, priority 0, derived_at 2026-12-23T17:39:03.126388Z}
     {id islands.propless-macro, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
     {id islands.react-new-props, priority 0, derived_at 2026-12-24T00:50:28.233374Z}
+    {id islands.shim-bundler-warning, priority 0, derived_at 2026-12-24T04:12:04.15491Z}
     {id islands.signal-and-slot-clones, priority 7, derived_at 2026-12-21T19:52:36.487104Z}
     {id islands.signal-hub-growth, priority 0, derived_at 2026-12-23T18:30:00.619737Z}
     {id islands.signal-request-isolation, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
@@ -318,6 +323,7 @@ derived_priorities (
     {id partials.navigation-order, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
     {id partials.navigation-scroll-focus, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
     {id partials.redirected-post-method, priority 0, derived_at 2026-12-23T19:17:26.70334Z}
+    {id partials.reload-cancels-newer, priority 0, derived_at 2026-12-24T04:12:04.15491Z}
     {id partials.replaced-fragment-scripts, priority 0, derived_at 2026-12-24T01:48:58.794098Z}
     {id partials.server, priority 3, derived_at 2026-12-06T16:43:30.950911Z}
     {id partials.signal-values, priority 0, derived_at 2026-12-23T17:07:13.202759Z}

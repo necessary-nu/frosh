@@ -554,6 +554,7 @@ export async function checkHeadsAcrossNavigation(cdp, base) {
     await cdp.waitFor(`document.head.querySelector("form") !== null`, "a form with fields named like the DOM's");
     heads[page] = await cdp.eval(readHead);
     assert.equal(heads[page].split("scheme:").length, 2, "two islands share a sheet");
+    assert.equal(await cdp.eval(`document.querySelector("body > form, body > meta, body > style")`), null, "the head is whole");
   }
   assert.equal(heads.two.split("stylesheet").length, 2, "two equal sheets are one");
 

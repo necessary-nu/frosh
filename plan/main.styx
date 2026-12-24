@@ -1143,12 +1143,29 @@ children (
                 id ssr.form-in-head
                 title "Say what a form in a Head does to a page that the server renders"
                 kind @fix
+                implements {
+                    main ([spec:frosh:req:ssr.head-contents])
+                }
                 log (
                     {
                         at 2026-12-24T15:48:58.164481Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "The browser ends the head at an element that does not belong there, such as a form, so that element and everything after it land in the body. To reproduce, load a page with Head { form {} meta { name: \"after\" } }: Chrome shows both in the body. The server knows which elements a head can hold (title, meta, link, style, script, base, template, noscript) and could refuse others, or report them."
+                    }
+
+                    {
+                        at 2026-12-24T15:55:34.06112Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-24T16:02:48.58098Z
+                        author "brendan@necessary.nu"
+                        kind @decision
+                        text "The server leaves such an element out and logs an error, and the page is sent. The rules fail a page where something is missing from it, as in ssr.failed-components, and log an error where the app wrote something that cannot work but the page is whole without it, as in islands.wrapper-names and islands.unserializable-props. A head shows nothing, so the element leaves no gap, while sending it takes the canonical link, the policy and the rest of the head from other components of the page."
                     }
                 )
             }

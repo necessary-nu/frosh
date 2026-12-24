@@ -53,6 +53,10 @@ Dioxus's own `key:` is for lists. It never reaches the HTML, so it does not dedu
 
 The tags go into the page's own `<head>`. If the page has none, Frosh adds one after the `<html>` tag.
 
+### What a Head Can Hold
+
+A browser keeps `<title>`, `<meta>`, `<link>`, `<style>`, `<script>`, `<base>`, `<template>` and `<noscript>` in the head. At any other element, such as a `<div>` or an `<img>`, it ends the head, and the tags after it would land in the body, where a search engine ignores a canonical link. So the server leaves such an element out of the page and logs an error that names it. Move it into the page's own markup.
+
 ## Client-Side `<Head>` in Islands & Partials
 
 - **Partials:** A client navigation applies the same deduplication rules to `document.head`, and takes the tags of the earlier page's `<Head>`s out again. See [What Happens to `<head>`](partials.md#what-happens-to-head).

@@ -132,6 +132,7 @@ rule_versions (
     {id frosh:req:ssr.balanced-templates, version 0}
     {id frosh:req:ssr.context-layouts, version 0}
     {id frosh:req:ssr.failed-components, version 1}
+    {id frosh:req:ssr.head-contents, version 0}
     {id frosh:req:ssr.head-dedup, version 1}
     {id frosh:req:ssr.head-placement, version 0}
     {id frosh:req:ssr.html-scanning, version 0}
@@ -1402,6 +1403,13 @@ impl_evidence (
         {impl_name main, rule frosh:req:ssr.context-layouts}
     ), rule_versions_seen (
         {id frosh:req:ssr.context-layouts, version 0}
+    )}
+    {id ssr.form-in-head, covered_rules (
+        frosh:req:ssr.head-contents
+    ), covered_claims (
+        {impl_name main, rule frosh:req:ssr.head-contents}
+    ), rule_versions_seen (
+        {id frosh:req:ssr.head-contents, version 0}
     )}
     {id ssr.head, covered_rules (
         frosh:def:ssr.head-component

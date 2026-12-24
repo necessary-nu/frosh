@@ -64,19 +64,15 @@ const FIELDS: [&str; 9] = [
     "tagName",
 ];
 
-/// Puts a form in the head. Only a script can do that: a browser that reads one
-/// in a page ends the head there.
+/// The server leaves this form out of the head, since a browser would end the
+/// head there. The island adds it.
 #[island]
 pub fn HeadForm() -> Element {
-    let mut is_hydrated = use_signal(|| false);
-    use_effect(move || is_hydrated.set(true));
     rsx! {
-        if is_hydrated() {
-            Head {
-                form {
-                    for name in FIELDS {
-                        input { name }
-                    }
+        Head {
+            form {
+                for name in FIELDS {
+                    input { name }
                 }
             }
         }
@@ -121,7 +117,7 @@ mod tests {
     }
 
     #[test]
-    fn head_form_waits_for_the_browser() -> Result<(), String> {
+    fn head_form_is_left_to_the_browser() -> Result<(), String> {
         struct Report {
             html: String,
             in_head: usize,
@@ -139,11 +135,11 @@ mod tests {
         }
 
         fn assert_report(Report { html, in_head }: Report) -> Result<(), String> {
-            if in_head != 0 || html.contains("<form") {
-                return Err(format!("a browser would end the head at it: {html}"));
+            if in_head != 0 {
+                return Err(format!("{in_head} elements for the page's head"));
             }
-            if !html.contains("data-frosh-island=\"HeadForm\"") {
-                return Err(format!("no island to put it there: {html}"));
+            if !html.contains("<template data-frosh-client-head=\"true\"><form>") {
+                return Err(format!("the island has to hydrate with the form: {html}"));
             }
             Ok(())
         }

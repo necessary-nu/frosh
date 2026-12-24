@@ -57,7 +57,7 @@ mod ssr_support {
 
     use super::{FroshPageState, IslandInstance, JsIslandInstance};
     use crate::error_boundary::TakenErrors;
-    use crate::head::{HeadElement, split_head_elements};
+    use crate::head::{HeadElement, collect_head};
     use crate::html_scan::{Edits, Tag, Token, Tokens};
     use crate::island_html::{
         RenderedIsland, RenderedJsIsland, write_js_wrapper_html, write_wrapper_html,
@@ -661,11 +661,7 @@ mod ssr_support {
                         out.push_str(content);
                         out.push_str("</template>");
                     }
-                    let elements = split_head_elements(content).into_iter();
-                    head.extend(elements.map(|element| HeadElement {
-                        is_in_island,
-                        ..element
-                    }));
+                    head.extend(collect_head(content, is_in_island));
                     continue;
                 }
                 self.write_marked(edits.replace(range), marker, &tag, head);

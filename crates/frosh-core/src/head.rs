@@ -189,6 +189,36 @@ pub fn split_head_elements(fragment: &str) -> Vec<HeadElement> {
     elements
 }
 
+/// What the parser of a browser keeps in a head. It ends the head at any other
+/// element, and the rest of the head lands in the body.
+#[cfg(not(target_arch = "wasm32"))]
+const HEAD_ELEMENTS: [&str; 11] = [
+    "base", "basefont", "bgsound", "link", "meta", "noframes", "noscript", "script", "style",
+    "template", "title",
+];
+
+/// The elements that a `Head` with `content` adds to the page.
+// [spec:frosh:req:ssr.head-contents]
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn collect_head(content: &str, is_in_island: bool) -> Vec<HeadElement> {
+    let mut elements = split_head_elements(content);
+    elements.retain_mut(|element| {
+        element.is_in_island = is_in_island;
+        let name = first_tag(&element.raw).map_or("", |tag| tag.name);
+        let is_kept = HEAD_ELEMENTS
+            .iter()
+            .any(|kept| name.eq_ignore_ascii_case(kept));
+        if !is_kept {
+            tracing::error!(
+                target: "frosh::head",
+                "a <head> cannot hold <{name}>, so the page goes without this element of a Head"
+            );
+        }
+        is_kept
+    });
+    elements
+}
+
 /// What an element without a key is known by: all of it but its nonce, which
 /// belongs to one response.
 fn whole_identity(raw_element: &str) -> String {

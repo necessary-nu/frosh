@@ -224,6 +224,93 @@ async fn unserializable_props_leave_the_island_static() -> Result<(), String> {
     assert_report(produce().await)
 }
 
+#[island]
+pub fn HeadForm(name: String) -> Element {
+    rsx! {
+        Head {
+            form { id: "{name}" }
+            meta { name, content: "island" }
+        }
+    }
+}
+
+// [spec:frosh:req:ssr.head-contents/test]
+#[tokio::test]
+async fn heads_go_without_what_would_end_them() -> Result<(), String> {
+    struct Report {
+        page: String,
+        partial: String,
+        errors: Vec<String>,
+    }
+
+    async fn produce() -> Report {
+        let recorder = Recorder::default();
+        let messages = Arc::clone(&recorder.messages);
+        let _guard = tracing::subscriber::set_default(recorder);
+        let client = App::<()>::new()
+            .app_wrapper(|inner| format!("<html><head></head><body>{inner}</body></html>"))
+            .get("/", |ctx| async move {
+                ctx.render(rsx! {
+                    Head {
+                        title { "Page" }
+                        div { p { "lost" } }
+                        base { href: "/a/" }
+                        template { form { id: "inert" } }
+                        noscript { "<form>" }
+                    }
+                    Partial { name: "main", HeadForm { name: "later" } }
+                })
+            })
+            .test_client();
+        let page = client.get("/").send().await.0;
+        let request = client.get("/").header("Frosh-Partial", "true");
+        let partial = request.send().await.0;
+        let mut errors = std::mem::take(&mut *messages.lock().unwrap());
+        errors.retain(|message| message.starts_with("ERROR"));
+        Report {
+            page: page.into_body().into_string().await.unwrap(),
+            partial: partial.into_body().into_string().await.unwrap(),
+            errors,
+        }
+    }
+
+    fn assert_report(
+        Report {
+            page,
+            partial,
+            errors,
+        }: Report,
+    ) -> Result<(), String> {
+        let kept = "<title>Page</title><base href=\"/a/\"/><template><form id=\"inert\"></form></template>\
+                    <noscript>&#60;form&#62;</noscript>";
+        let (head, body) = page.split_once("</head>").unwrap_or_default();
+        let from_island = "<!--frosh-island-head--><meta content=\"island\" name=\"later\"/>";
+        if !head.contains(kept) || !head.contains(from_island) || page.contains("lost") {
+            return Err(format!("the head is not whole: {page}"));
+        }
+        if !body.contains("<template data-frosh-client-head=\"true\"><form id=\"later\">") {
+            return Err(format!("the island has to hydrate with its form: {body}"));
+        }
+        let (delta, _) = partial.split_once("<!--frosh-part-").unwrap_or_default();
+        if !delta.contains(kept) || delta.contains("lost") {
+            return Err(format!("a navigation gets another head: {delta}"));
+        }
+        let expected = |name| {
+            format!(
+                "ERROR: a <head> cannot hold <{name}>, so the page goes without this element of a Head"
+            )
+        };
+        if errors != ["div", "form", "div", "form"].map(expected) {
+            return Err(format!(
+                "one error for each element and response: {errors:?}"
+            ));
+        }
+        Ok(())
+    }
+
+    assert_report(produce().await)
+}
+
 // [spec:frosh:req:islands.ssr-boundary+1/test]
 #[tokio::test]
 async fn island_renders_boundary_wrapper_and_state_payload() {

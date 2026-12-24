@@ -4894,6 +4894,13 @@ children (
                         kind @note
                         text "data-dioxus-id in HTML from a user is not disarmed (crates/frosh-core/src/markers.rs, crates/frosh-client/src/slot_reviver.rs), so a click on it inside an island may run one of that island's own handlers. From reading only; reproduce first. The fork's fix for dioxus.nested-root-events looks an element up by node and not by number, which should close this too: check it once frosh builds on that, and keep a regression test."
                     }
+
+                    {
+                        at 2026-12-24T03:12:35.406885Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
                 )
             }
         )

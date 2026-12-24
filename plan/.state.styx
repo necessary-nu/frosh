@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-24T04:07:36.201935Z
+last_sync_at 2026-12-24T04:24:26.588285Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -560,6 +560,7 @@ assertions (
     {id security.string-layout-html, kind @complete, author "brendan@necessary.nu", at 2026-12-24T02:05:10.444035Z}
     {id security.trailing-slash-mounts, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:25:58.798416Z}
     {id security.trailing-slash-routes, kind @complete, author "brendan@necessary.nu", at 2026-12-23T19:52:11.059928Z}
+    {id security.user-event-ids, kind @doing, author "brendan@necessary.nu", at 2026-12-24T03:12:35.406885Z}
     {id ssr.error-boundary, kind @complete, author "brendan@necessary.nu", at 2026-12-24T01:15:18.250975Z}
     {id ssr.markdown-highlighter-cache, kind @complete, author "brendan@necessary.nu", at 2026-12-21T16:59:48.939239Z}
     {id ssr.markdown-warmup, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:52:04.358581Z}
@@ -629,7 +630,7 @@ impl_evidence (
         {impl_name main, rule frosh:req:ssr.failed-components}
     ), rule_versions_seen (
         {id frosh:req:app.panics, version 0}
-        {id frosh:req:ssr.failed-components, version 0}
+        {id frosh:req:ssr.failed-components, version 1}
     )}
     {id app.registered-path-decoding, covered_rules (
         frosh:req:routing.path-matching

@@ -503,6 +503,7 @@ pub async fn get(ctx: Context<AppState>) -> Response {
 "#;
 
 // [spec:frosh:req:cli.single-binary-output+1]
+// [spec:frosh:req:cli.dist-dir]
 const APP_RS: &str = r#"use frosh::prelude::*;
 
 use crate::routes::build_fs_router;
@@ -532,15 +533,18 @@ fn with_client_assets(app: App<AppState>) -> App<AppState> {
     app.with(static_files_embedded(assets))
 }
 
-// Any other build reads them from the directory the server is started in.
+// Any other build reads them from `dist/` in the directory the server is started in,
+// or from the directory that DIST_DIR names.
 #[cfg(not(frosh_embedded_assets))]
 fn with_client_assets(app: App<AppState>) -> App<AppState> {
     use std::path::Path;
 
     let manifest = AssetManifest::from_dir(Path::new("static")).unwrap_or_default();
     let mut app = app.asset_manifest(manifest);
-    if let Ok(boot) = ClientBootConfig::from_build_manifest(Path::new("dist/frosh-assets.json")) {
-        app = app.with(static_files("dist/assets")).client_boot(boot);
+    let dist = std::env::var("DIST_DIR").unwrap_or_else(|_| "dist".to_owned());
+    let dist = Path::new(&dist);
+    if let Ok(boot) = ClientBootConfig::from_build_manifest(&dist.join("frosh-assets.json")) {
+        app = app.with(static_files(dist.join("assets"))).client_boot(boot);
     }
     app.with(static_files("static"))
 }

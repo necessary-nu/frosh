@@ -97,6 +97,15 @@
 > directory it was invoked from, for every build step, whatever
 > `--project-dir` names.
 
+> [spec:frosh:req:cli.dist-dir]
+> A build cannot know where its files are when the server starts, so it MUST
+> NOT write a directory for them into the binary. An app that `frosh init`
+> made MUST look for its client in `dist/` where it is started, or in the
+> directory that the environment variable `DIST_DIR` names. `frosh dev` MUST
+> set that for the server it runs. `frosh build` into any other directory
+> than the project's `dist/` MUST say how to start the server with it, unless
+> the client is embedded.
+
 > [spec:frosh:req:cli.output-dir-guard]
 > `frosh build` MUST NOT delete a directory it did not create. Before it
 > runs anything it MUST refuse an output directory that contains the

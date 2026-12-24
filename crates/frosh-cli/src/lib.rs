@@ -8,6 +8,7 @@ mod client_sources;
 mod client_toolchain;
 pub mod dev;
 mod dev_loop;
+mod dist_dir;
 mod enclosing_workspace;
 pub mod init;
 #[cfg(windows)]

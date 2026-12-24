@@ -12,6 +12,7 @@ use crate::cargo_messages::compile_server;
 use crate::client_js::minify_client_js;
 use crate::client_sources::client_sources;
 use crate::client_toolchain::{ChosenToolchain, ClientToolchain, choose_client_toolchain};
+use crate::dist_dir::elsewhere_note;
 use crate::js_bundle::{JsBundler, bundle_js_islands_detailed};
 use crate::js_inputs::js_sources;
 use crate::metadata::{Workspace, cargo_metadata, read_metadata};
@@ -99,7 +100,8 @@ pub struct BuildOutput {
     pub manifest: BuildManifest,
     pub embedded_module_path: Option<PathBuf>,
     pub server_binary: Option<PathBuf>,
-    /// What kept a release larger than it has to be, each for people to read.
+    /// What people should know about the build, such as why a release is larger than
+    /// it has to be.
     pub notes: Vec<String>,
 }
 
@@ -700,6 +702,7 @@ pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result
     }
 
     let server_binary = compile_server(runner, &plan, &mut |_| {})?;
+    let elsewhere = elsewhere_note(config)?;
 
     Ok(BuildOutput {
         pkg_dir: work_dir(&config.out_dir).join("pkg"),
@@ -708,7 +711,7 @@ pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result
         manifest,
         embedded_module_path,
         server_binary: server_binary.or(plan.server_binary),
-        notes: [plan.notes, client.notes].concat(),
+        notes: [plan.notes, client.notes, elsewhere.into_iter().collect()].concat(),
     })
 }
 

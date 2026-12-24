@@ -68,9 +68,10 @@ frosh build
 
 ## Worth Taking Over
 
-An app made by an earlier `frosh init` lacks four things that a new one has:
+An app made by an earlier `frosh init` lacks five things that a new one has:
 
 - **`frosh build --embed` had no effect.** The binary still looked for `dist/` and `static/`. Copy `with_client_assets` and `mod embedded` from [`src/app.rs`](../advanced/cli-and-deployment.md#single-binary-deployment---embed).
+- **An app built with `frosh build --out-dir` looks for its client in `dist/`** all the same. The new `with_client_assets` in that file also reads [`DIST_DIR`](../advanced/cli-and-deployment.md#another-directory-than-dist---out-dir).
 - **The server accepts connections from other machines.** A new `src/main.rs` listens on `127.0.0.1` unless `HOST` names another address.
 - **`frosh build` fails once `AppState` holds something for the server only,** such as a `JsBridge` or a database pool. Put `#[cfg(server)]` before `pub mod state;` in `src/lib.rs`.
 - **The first build is slow,** and so is the first one after `cargo clean` or in CI. Copy the `[profile.dev.package]` and `[profile.release.package]` tables from [`Cargo.toml`](index.md#cargotoml). In a workspace they belong in the `Cargo.toml` of the root. Remove the profiles from the app's own, about which Cargo warns in every build.

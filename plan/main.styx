@@ -7173,12 +7173,22 @@ children (
                 id cli.out-dir-app
                 title "Start the islands of an app built with --out-dir"
                 kind @fix
+                implements {
+                    main ([spec:frosh:req:cli.dist-dir])
+                }
                 log (
                     {
                         at 2026-12-24T15:29:51.513473Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "`frosh build --out-dir X` writes the client to X, but an app made by frosh init reads only dist/, as the guide's examples do. To reproduce: frosh init shop, frosh build --out-dir out, and start target/debug/shop in the project directory, without a dist/ from before. The page has no script for its islands. The app warns that dist/frosh-assets.json does not exist and says to build with frosh build, which is what was done. With a dist/ left from an earlier build, the app would serve that one, which was not tried. The guide does not say that an app has to be changed for --out-dir."
+                    }
+
+                    {
+                        at 2026-12-24T16:01:05.401872Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
                     }
                 )
             }

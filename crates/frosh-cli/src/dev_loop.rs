@@ -43,12 +43,15 @@ mod tests {
     use crate::dev::DevConfig;
     use crate::metadata::{Workspace, cargo_metadata, read_metadata};
 
+    /// Its names are used nowhere else, since tests may share a target directory with
+    /// each other and with real builds.
     fn temp_app(test: &str) -> PathBuf {
         let name = format!("frosh-dev-loop-{test}-{}", std::process::id());
         let root = std::env::temp_dir().join(name);
-        let manifest = "[package]\nname = \"live-demo\"\n[lib]\ncrate-type = [\"cdylib\"]\n";
+        let manifest =
+            format!("[package]\nname = \"loop-{test}\"\n[lib]\ncrate-type = [\"cdylib\"]\n");
         for (file, text) in [
-            ("Cargo.toml", manifest),
+            ("Cargo.toml", manifest.as_str()),
             ("src/lib.rs", ""),
             ("src/main.rs", "fn main() {}"),
         ] {
@@ -87,7 +90,7 @@ mod tests {
             ) -> io::Result<()> {
                 let workspace: Workspace = read_metadata(&mut cargo_metadata(&self.root))?;
                 let target = json!({
-                    "kind": ["bin"], "crate_types": ["bin"], "name": "live-demo", "src_path": "",
+                    "kind": ["bin"], "crate_types": ["bin"], "name": "loop-quiet", "src_path": "",
                 });
                 // A server that ends at once, wherever the system has it.
                 let message = json!({
@@ -217,13 +220,13 @@ mod tests {
                 let modules = workspace.target_dir.join("wasm32-unknown-unknown/debug");
                 (packaged, modules.join(format!("{library}.wasm")))
             };
-            let mut modules = vec![module("live_demo")];
+            let mut modules = vec![module("loop_renamed")];
 
-            let manifest = "[package]\nname = \"live-demo\"\n\
-                            [lib]\nname = \"web\"\ncrate-type = [\"cdylib\"]\n\
-                            [[bin]]\nname = \"web-server\"\npath = \"src/main.rs\"\n";
+            let manifest = "[package]\nname = \"loop-renamed\"\n\
+                            [lib]\nname = \"loop_web\"\ncrate-type = [\"cdylib\"]\n\
+                            [[bin]]\nname = \"loop-server\"\npath = \"src/main.rs\"\n";
             fs::write(root.join("Cargo.toml"), manifest).unwrap();
-            modules.push(module("web"));
+            modules.push(module("loop_web"));
 
             fs::write(root.join("src/lib.rs"), "broken").unwrap();
             fs::create_dir_all(root.join(".cargo")).unwrap();
@@ -232,7 +235,7 @@ mod tests {
             let next = || seen.recv_timeout(Duration::from_secs(1)).ok();
             let builds_while_broken = std::iter::from_fn(next).take(3).count();
             fs::write(root.join("src/lib.rs"), "// Repaired.").unwrap();
-            modules.push(module("web"));
+            modules.push(module("loop_web"));
             // The last server may not have written its line yet.
             let started = || fs::read_to_string(root.join("target/started")).unwrap_or_default();
             let deadline = Instant::now() + Duration::from_secs(10);
@@ -240,6 +243,9 @@ mod tests {
                 thread::sleep(Duration::from_millis(20));
             }
             let started = started();
+            for server in started.lines() {
+                let _ = fs::remove_file(server);
+            }
             let servers = started
                 .lines()
                 .filter_map(|server| server.rsplit('/').next());
@@ -267,7 +273,7 @@ mod tests {
                     ));
                 }
             }
-            if servers != ["live-demo", "web-server", "web-server"] {
+            if servers != ["loop-renamed", "loop-server", "loop-server"] {
                 return Err(format!("the servers that ran are {servers:?}"));
             }
             if builds_while_broken != 0 {

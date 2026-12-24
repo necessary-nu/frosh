@@ -102,8 +102,10 @@ fn with_client_assets(app: App<AppState>) -> App<AppState> {
 
     let manifest = AssetManifest::from_dir(Path::new("static")).unwrap_or_default();
     let mut app = app.asset_manifest(manifest);
-    if let Ok(boot) = ClientBootConfig::from_build_manifest(Path::new("dist/frosh-assets.json")) {
-        app = app.with(static_files("dist/assets")).client_boot(boot);
+    let dist = std::env::var("DIST_DIR").unwrap_or_else(|_| "dist".to_owned());
+    let dist = Path::new(&dist);
+    if let Ok(boot) = ClientBootConfig::from_build_manifest(&dist.join("frosh-assets.json")) {
+        app = app.with(static_files(dist.join("assets"))).client_boot(boot);
     }
     app.with(static_files("static"))
 }
@@ -124,6 +126,17 @@ If you prefer serving assets from disk (or behind a CDN/reverse proxy like Nginx
 3. Put a reverse proxy with TLS in front of the server, and tell `App` its address with [`.trust_proxies([...])`](security.md#ip-cidr-filtering-ip_filter--proxy-trust), so that `ctx.info()` reports the client instead of the proxy.
 
 Like Deno, an `App` compresses compressible responses with brotli or gzip as the client prefers, adding `Vary: Accept-Encoding`. A proxy that compresses on its own leaves these responses alone, since they already carry `Content-Encoding`; to let the proxy do all of it instead, call `.compression(false)`.
+
+### Another Directory Than `dist/` (`--out-dir`)
+
+`frosh build --out-dir <dir>` writes the client to `<dir>`. A build cannot know where the files will be when the server runs, so you have to tell the server. Without that, it looks for `dist/` in the directory where it is started, and its islands do not start. Name the directory in `DIST_DIR`:
+
+```bash
+frosh build --release --out-dir /srv/shop-client
+DIST_DIR=/srv/shop-client ./target/release/my-app
+```
+
+An app made by `frosh init` reads `DIST_DIR`. Any other app has to do it itself: take over `with_client_assets` from [above](#single-binary-deployment---embed). `frosh dev` sets the variable for the server that it runs. With `--embed` nobody needs it, and neither does a server that you ship with the directory beside it as `dist/`.
 
 ## Migrating from Fresh 2 to Frosh
 

@@ -16,6 +16,7 @@ use crate::build::{
     plan_build_commands, scripts_of, sources_of, stage_client, sync_generated_routes_module,
 };
 use crate::cargo_messages::{CargoMessage, compile_server, run_cargo};
+use crate::dist_dir::DIST_DIR_ENV;
 use crate::js_inputs::config_files;
 use crate::metadata::{Package, Workspace, cargo_metadata, read_metadata};
 use crate::server_process::ServerProcess;
@@ -277,10 +278,13 @@ impl<'a, P: ServerProcess> DevSession<'a, P> {
             program: self.server_binary.to_string_lossy().into_owned(),
             args: Vec::new(),
             cwd: self.build.project_dir.clone(),
-            env: BTreeMap::from([(
-                PAGE_VERSION_FILE_ENV.to_owned(),
-                self.pages.version_file.to_string_lossy().into_owned(),
-            )]),
+            env: BTreeMap::from(
+                [
+                    (PAGE_VERSION_FILE_ENV, &self.pages.version_file),
+                    (DIST_DIR_ENV, &self.build.out_dir),
+                ]
+                .map(|(name, path)| (name.to_owned(), path.to_string_lossy().into_owned())),
+            ),
         })?;
         self.running_server = modified_at(&self.server_binary);
         Ok(())

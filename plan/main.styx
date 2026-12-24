@@ -3569,12 +3569,27 @@ children (
                 id partials.replaced-fragment-scripts
                 title "Stop a loading script that an f-partial replaces"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T01:48:41.572393Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "A script in the head that an f-partial response replaces while its file is still loading runs anyway (applyHeadDelta in js/page_head.js: stopScripts is skipped for fragments)."
+                    }
+
+                    {
+                        at 2026-12-24T02:15:33.416951Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-24T02:17:26.036945Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

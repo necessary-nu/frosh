@@ -288,7 +288,7 @@ impl HeadMirror {
         self.holds(node) && count_users(node) == 1 && find_below(node).is_none()
     }
 
-    // [spec:frosh:req:partials.head-scripts]
+    // [spec:frosh:req:partials.head-scripts+1]
     fn release_all(&mut self) {
         let is_page_left = !self.island.is_connected();
         for placed in std::mem::take(&mut self.placed) {
@@ -414,7 +414,7 @@ mod wasm_tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:partials.head-scripts/test]
+    // [spec:frosh:req:partials.head-scripts+1/test]
     #[test]
     fn scripts_go_with_an_island_that_is_left() -> Result<(), String> {
         struct Report {

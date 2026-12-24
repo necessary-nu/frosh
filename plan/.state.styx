@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-24T02:15:31.150506Z
+last_sync_at 2026-12-24T02:17:25.871775Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -467,6 +467,7 @@ assertions (
     {id partials.left-page-scripts, kind @complete, author "brendan@necessary.nu", at 2026-12-24T01:32:04.258049Z}
     {id partials.name-validation, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:48:46.199206Z}
     {id partials.navigation-before-boot, kind @complete, author "brendan@necessary.nu", at 2026-12-23T17:46:43.003489Z}
+    {id partials.replaced-fragment-scripts, kind @complete, author "brendan@necessary.nu", at 2026-12-24T02:17:26.036945Z}
     {id partials.slot-active-links, kind @complete, author "brendan@necessary.nu", at 2026-12-23T21:29:15.279544Z}
     {id partials.slot-templates, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:14:39.140597Z}
     {id partials.state-precision, kind @complete, author "brendan@necessary.nu", at 2026-12-23T17:53:46.86555Z}

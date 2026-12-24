@@ -88,7 +88,7 @@ const openPage = () => {
   };
 };
 
-// [spec:frosh:req:partials.head-scripts/test]
+// [spec:frosh:req:partials.head-scripts+1/test]
 test("a page's scripts take their turns", () => {
   const page = openPage();
   page.show([
@@ -111,7 +111,7 @@ test("a page's scripts take their turns", () => {
   assert.deepEqual(page.started(), ["first", "a", "b", ...rest]);
 });
 
-// [spec:frosh:req:partials.head-scripts/test]
+// [spec:frosh:req:partials.head-scripts+1/test]
 test("a script runs only while its page is there", () => {
   const page = openPage();
   page.show([file("slow"), inline("one")]);
@@ -133,7 +133,7 @@ test("a script runs only while its page is there", () => {
   assert.deepEqual(page.head(), ["four"]);
 });
 
-// [spec:frosh:req:partials.head-scripts/test]
+// [spec:frosh:req:partials.head-scripts+1/test]
 test("a file that arrives after its page was left does not run", () => {
   const page = openPage();
   const files = () => [file("left async", { async: "" }), file("left"), file("shared")];
@@ -148,7 +148,16 @@ test("a file that arrives after its page was left does not run", () => {
   assert.deepEqual(page.ran().slice(3), ["left"], "the page is there again");
 });
 
-// [spec:frosh:req:partials.head-scripts/test]
+// [spec:frosh:req:partials.head-scripts+1/test]
+test("a file that a fragment replaces does not run", () => {
+  const page = openPage();
+  page.show([file("old map", { id: "map" }), file("chart", { id: "chart" })]);
+  page.show([file("new map", { id: "map" })], { isFragment: true });
+  for (const src of ["old map", "chart", "new map"]) page.finish(src);
+  assert.deepEqual(page.ran(), ["chart", "new map"]);
+});
+
+// [spec:frosh:req:partials.head-scripts+1/test]
 test("a left script under an island's does not run", () => {
   const page = openPage();
   page.show([file("page", { id: "map" })]);
@@ -159,7 +168,7 @@ test("a left script under an island's does not run", () => {
   assert.deepEqual([page.ran(), page.elements()], [[], [above]]);
 });
 
-// [spec:frosh:req:partials.head-scripts/test]
+// [spec:frosh:req:partials.head-scripts+1/test]
 // [spec:frosh:req:partials.page-head/test]
 test("a script of the shell runs when it returns", () => {
   const page = openPage();
@@ -174,7 +183,7 @@ test("a script of the shell runs when it returns", () => {
   }
 });
 
-// [spec:frosh:req:partials.head-scripts/test]
+// [spec:frosh:req:partials.head-scripts+1/test]
 test("only the response's nonce earns the page's", () => {
   const scripts = () => [
     inline("trusted", { nonce: "response" }),
@@ -193,7 +202,7 @@ test("only the response's nonce earns the page's", () => {
   assert.deepEqual(strict.head(), ["trusted", "guessed", "plain", "signed"]);
 });
 
-// [spec:frosh:req:partials.head-scripts/test]
+// [spec:frosh:req:partials.head-scripts+1/test]
 test("a strict policy admits the files whose hashes it names", () => {
   const run = (policy, integrity) => {
     const page = openPage();

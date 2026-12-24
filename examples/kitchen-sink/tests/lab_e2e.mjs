@@ -445,6 +445,12 @@ export async function checkHeadScripts(cdp, base) {
   await cdp.eval("new Promise((resolve) => setTimeout(resolve, 20))");
   assert.deepEqual(await cdp.eval("window.ran"), [], "nor may a left island's, and the first not again");
 
+  await show("map");
+  await show("new-map", () => click(cdp, "#add-new-map"));
+  await hasArrived("old+map");
+  await cdp.eval("new Promise((resolve) => setTimeout(resolve, 20))");
+  assert.deepEqual(await cdp.eval("window.ran.splice(0)"), ["new map"], "a replaced file must not run");
+
   const kept = cdp.errors.filter((error) => !error.includes("Content Security Policy"));
   cdp.errors.splice(0, cdp.errors.length, ...kept);
 }

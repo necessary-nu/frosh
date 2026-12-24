@@ -205,7 +205,7 @@ function scriptsIn(head) {
 // Taking a script off the page does not stop its file, but the browser runs no
 // script whose element has moved to another document. An island that is left
 // does the same for its own scripts, in frosh-client.
-// [spec:frosh:req:partials.head-scripts]
+// [spec:frosh:req:partials.head-scripts+1]
 function stopScripts(doc, page, scripts) {
   if (scripts.length === 0) return;
   const other = doc.implementation.createHTMLDocument("");
@@ -217,7 +217,7 @@ function stopScripts(doc, page, scripts) {
 
 // Runs the scripts whose turn it is. A page that is left takes along what is
 // still waiting, and nothing waits for its files.
-// [spec:frosh:req:partials.head-scripts]
+// [spec:frosh:req:partials.head-scripts+1]
 function runScripts(doc, page) {
   const isInHead = (script) => script.parentNode === doc.head;
   while (page.waiting.length > 0) {
@@ -300,10 +300,8 @@ export function applyHeadDelta(
     placedForIslands.push(placed);
   }
 
-  if (!isFragment) {
-    const kept = scriptsIn(head);
-    stopScripts(doc, page, [...scriptsBefore].filter((script) => !kept.has(script)));
-  }
+  const kept = scriptsIn(head);
+  stopScripts(doc, page, [...scriptsBefore].filter((script) => !kept.has(script)));
 
   const isNew = (el) => el.localName === "script" && el.parentNode === head && !before.has(el);
   const scripts = [...shell.values(), ...incoming, ...placedForIslands].filter(isNew);

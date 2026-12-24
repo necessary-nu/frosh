@@ -157,13 +157,14 @@
 > replacing it, the earlier page's elements without a key MUST stay as well.
 > A response fetched through `f-partial` MUST only add and replace elements.
 
-> [spec:frosh:req:partials.head-scripts]
+> [spec:frosh:req:partials.head-scripts+1]
 > A script that a response puts in `document.head`, one from the `<Head>` of
 > an island included, MUST run as it would on a load of the page, also on a
 > traversal and through `f-partial`. A script without `async` or `defer`
 > MUST run after the ones before it, and a `defer` or module script after
 > all of those. A script that is in the head already MUST NOT run again, and
-> one whose page has been left before its turn MUST NOT run at all.
+> one whose page has been left before its turn, or that a later response has
+> replaced by then, MUST NOT run at all.
 >
 > An element with the nonce that its response's content security policy
 > names MUST get the nonce that the document was loaded with, and any other

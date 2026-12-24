@@ -75,6 +75,14 @@ fn script_page(name: &str, nonce: &str) -> Element {
                 script { nonce, {ran("after left")} }
             }
         },
+        "map" => rsx! {
+            Head {
+                script { nonce, id: "map", src: "/lab/ran.js?name=old+map&after=300" }
+            }
+        },
+        "new-map" => rsx! {
+            Head { script { nonce, id: "map", {ran("new map")} } }
+        },
         "extra" => rsx! {
             Head { script { nonce, {ran("extra")} } }
         },
@@ -83,10 +91,12 @@ fn script_page(name: &str, nonce: &str) -> Element {
     rsx! {
         {head}
         nav { "f-client-nav": "true",
-            for target in ["start", "all", "later", "left", "island"] {
+            for target in ["start", "all", "later", "left", "island", "map"] {
                 a { id: "to-{target}", href: "/lab/scripts/{target}", "{target}" }
             }
-            button { id: "add-extra", "f-partial": "/lab/scripts/extra", "Add" }
+            for target in ["extra", "new-map"] {
+                button { id: "add-{target}", "f-partial": "/lab/scripts/{target}", "Add" }
+            }
         }
         Partial { name: "scripts",
             h1 { "{name}" }
@@ -103,6 +113,35 @@ mod tests {
 
     use super::HASH;
     use crate::app::build_kitchen_sink_app;
+
+    #[tokio::test]
+    async fn a_fragment_has_the_script_it_replaces() -> Result<(), String> {
+        struct Report {
+            heads: Vec<String>,
+        }
+
+        async fn produce() -> Report {
+            let client = build_kitchen_sink_app(Path::new("static"), None, None).test_client();
+            let mut heads = Vec::new();
+            for name in ["map", "new-map"] {
+                let request = client.get(format!("/lab/scripts/{name}"));
+                let partial = request.header("Frosh-Partial", "true").send().await.0;
+                let html = partial.into_body().into_string().await.unwrap();
+                heads.push(html.split("</template>").next().unwrap().to_owned());
+            }
+            Report { heads }
+        }
+
+        fn assert_report(Report { heads }: Report) -> Result<(), String> {
+            let has_map = |head: &String| head.contains("id=\"map\"");
+            if !heads.iter().all(has_map) || heads[0].contains("new map") {
+                return Err(format!("two scripts with one id are needed: {heads:?}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
 
     #[tokio::test]
     async fn script_pages_sign_scripts_with_their_nonce() -> Result<(), String> {

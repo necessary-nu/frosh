@@ -189,6 +189,7 @@ derived_priorities (
     {id cli.dev, priority 6, derived_at 2026-12-06T16:43:30.950911Z}
     {id cli.dev-build-script-output, priority 0, derived_at 2026-12-24T03:16:15.839277Z}
     {id cli.dev-failed-island-build, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
+    {id cli.dev-first-static-edit, priority 0, derived_at 2026-12-24T04:40:46.861136Z}
     {id cli.dev-island-reload, priority 8, derived_at 2026-12-23T16:17:08.871631Z}
     {id cli.dev-live-reload, priority 1, derived_at 2026-12-23T16:58:23.46441Z}
     {id cli.dev-os-watcher, priority 7, derived_at 2026-12-21T16:05:56.056638Z}
@@ -278,6 +279,7 @@ derived_priorities (
     {id islands.panicked-fallback-slots, priority 0, derived_at 2026-12-24T01:48:58.794098Z}
     {id islands.prop-serialize-errors, priority 0, derived_at 2026-12-23T17:39:03.126388Z}
     {id islands.propless-macro, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
+    {id islands.react-detection, priority 0, derived_at 2026-12-24T04:40:46.861136Z}
     {id islands.react-new-props, priority 0, derived_at 2026-12-24T00:50:28.233374Z}
     {id islands.shim-bundler-warning, priority 0, derived_at 2026-12-24T04:12:04.15491Z}
     {id islands.signal-and-slot-clones, priority 7, derived_at 2026-12-21T19:52:36.487104Z}
@@ -326,7 +328,9 @@ derived_priorities (
     {id partials.navigation-order, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
     {id partials.navigation-scroll-focus, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
     {id partials.redirected-post-method, priority 0, derived_at 2026-12-23T19:17:26.70334Z}
+    {id partials.reload-after-download, priority 0, derived_at 2026-12-24T04:40:46.861136Z}
     {id partials.reload-cancels-newer, priority 0, derived_at 2026-12-24T04:12:04.15491Z}
+    {id partials.reload-order-fallback, priority 0, derived_at 2026-12-24T04:40:46.861136Z}
     {id partials.replaced-fragment-scripts, priority 0, derived_at 2026-12-24T01:48:58.794098Z}
     {id partials.server, priority 3, derived_at 2026-12-06T16:43:30.950911Z}
     {id partials.signal-values, priority 0, derived_at 2026-12-23T17:07:13.202759Z}

@@ -2783,6 +2783,20 @@ children (
                     }
                 )
             }
+
+            {
+                id islands.react-detection
+                title "Recognise a React island by its JSX setting"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T04:40:45.15414Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "A .tsx island that imports nothing from react gets the Preact shim: detect_js_adapter in crates/frosh-build/src/js_islands.rs only looks for an import of react or react-dom, and ignores jsxImportSource in a comment, deno.json or tsconfig.json. The docs tell the author to add // @frosh-adapter react."
+                    }
+                )
+            }
         )
     }
 
@@ -3866,6 +3880,34 @@ children (
                         author "brendan@necessary.nu"
                         kind @status
                         text "Doing → Done (nplan complete)"
+                    }
+                )
+            }
+
+            {
+                id partials.reload-after-download
+                title "Reload the page gone back to after a download"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T04:40:45.330573Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Going back to a page that needs a reload, and then following a link that ends in a 204 or a download: Chrome does not tell when a navigation of its own ends that way, so the page gone back to is not reloaded until the next navigation (restorePage in js/client_nav.js)."
+                    }
+                )
+            }
+
+            {
+                id partials.reload-order-fallback
+                title "Keep a followed link without the Navigation API"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T04:40:45.464696Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Without the Navigation API only frosh's own navigations are seen, so after going back to a page that needs a reload, that reload can still cancel a link that the browser follows itself (restorePage in js/client_nav.js)."
                     }
                 )
             }
@@ -6329,6 +6371,20 @@ children (
                         author "brendan@necessary.nu"
                         kind @status
                         text "Doing → Done (nplan complete)"
+                    }
+                )
+            }
+
+            {
+                id cli.dev-first-static-edit
+                title "Show the first edit of a static file at once"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T04:40:45.602423Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "The first edit of a static file can wait for the end of the build if it is made while the app's build script runs, because frosh dev cannot yet tell it from what the script writes (crates/frosh-cli/src/dev.rs)."
                     }
                 )
             }

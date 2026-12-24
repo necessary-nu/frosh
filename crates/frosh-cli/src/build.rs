@@ -142,6 +142,7 @@ pub(crate) fn sources_of(artifact: &Path) -> io::Result<Vec<PathBuf>> {
 // [spec:frosh:req:cli.wasm-release-profile+1]
 // [spec:frosh:req:cli.lib-name]
 // [spec:frosh:req:cli.server-binary+1]
+// [spec:frosh:req:cli.app-package]
 pub fn plan_build_commands(
     config: &BuildConfig,
     embedded_module: Option<&Path>,
@@ -163,12 +164,14 @@ pub fn plan_build_commands(
         .join(format!("{lib_name}.wasm"));
     let pkg_dir = work_dir(&config.out_dir).join("pkg");
 
+    let name_app = ["--package".to_owned(), package.id.clone()];
     let mut wasm_args = vec![
         "build".to_owned(),
         "--target".to_owned(),
         "wasm32-unknown-unknown".to_owned(),
         "--lib".to_owned(),
     ];
+    wasm_args.extend(name_app.clone());
     if config.release {
         wasm_args.push("--profile".to_owned());
         wasm_args.push("wasm-release".to_owned());
@@ -247,6 +250,9 @@ pub fn plan_build_commands(
     });
 
     let mut native_args = vec!["build".to_owned()];
+    if workspace.leaves_out(package) {
+        native_args.extend(name_app);
+    }
     if config.release {
         native_args.push("--release".to_owned());
     }
@@ -1583,7 +1589,8 @@ mod tests {
                 return Err(format!("the client is compiled by `{release_client}`"));
             }
             if release_server != "cargo build --release"
-                || debug_client != "cargo build --target wasm32-unknown-unknown --lib"
+                || !debug_client
+                    .starts_with("cargo build --target wasm32-unknown-unknown --lib --package ")
             {
                 return Err(format!(
                     "the project's toolchain runs `{release_server}` and `{debug_client}`"

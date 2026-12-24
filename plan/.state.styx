@@ -40,6 +40,7 @@ rule_versions (
     {id frosh:req:assets.srcset-candidates, version 0}
     {id frosh:req:assets.static-serving, version 1}
     {id frosh:req:assets.url-helpers, version 0}
+    {id frosh:req:cli.app-package, version 0}
     {id frosh:req:cli.build-helper, version 0}
     {id frosh:req:cli.client-name, version 0}
     {id frosh:req:cli.dev-shutdown, version 1}
@@ -851,6 +852,13 @@ impl_evidence (
         {impl_name main, rule frosh:req:cli.build-helper}
     ), rule_versions_seen (
         {id frosh:req:cli.build-helper, version 0}
+    )}
+    {id cli.default-members, covered_rules (
+        frosh:req:cli.app-package
+    ), covered_claims (
+        {impl_name main, rule frosh:req:cli.app-package}
+    ), rule_versions_seen (
+        {id frosh:req:cli.app-package, version 0}
     )}
     {id cli.dev, covered_rules (
         frosh:req:cli.smart-dev-watcher

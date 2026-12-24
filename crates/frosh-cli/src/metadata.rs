@@ -46,6 +46,9 @@ pub(crate) struct Workspace {
     #[serde(rename = "target_directory")]
     pub(crate) target_dir: PathBuf,
     pub(crate) packages: Vec<Package>,
+    /// The ids of what Cargo builds in the root when no package is named.
+    #[serde(rename = "workspace_default_members")]
+    default_members: Vec<String>,
 }
 
 impl Workspace {
@@ -69,6 +72,12 @@ impl Workspace {
                 ),
             )
         })
+    }
+
+    /// Whether `cargo build` in the directory of `app` builds other packages only.
+    // [spec:frosh:req:cli.app-package]
+    pub(crate) fn leaves_out(&self, app: &Package) -> bool {
+        app.dir() == fs::canonicalize(&self.root).ok() && !self.default_members.contains(&app.id)
     }
 
     /// Cargo ignores the profiles of every other manifest.
@@ -222,7 +231,7 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use crate::build::{BuildConfig, plan_build_commands};
+    use crate::build::{BuildConfig, CommandSpec, plan_build_commands};
 
     /// An app with these files, and with `rest` in its manifest after the name.
     fn app(rest: &str, files: &[&str]) -> PathBuf {
@@ -336,6 +345,63 @@ mod tests {
                 };
                 if !is_right {
                     return Err(format!("with {features:?}, the server is {server:?}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:cli.app-package/test]
+    #[test]
+    fn apps_are_built_among_other_packages() -> Result<(), String> {
+        struct Report {
+            /// Whether the client and the server are asked for by name, by what the
+            /// workspace builds without a name.
+            named: Vec<(&'static str, [bool; 2])>,
+        }
+
+        const WORKSPACES: [&str; 4] = [
+            "",
+            "[workspace]\nmembers = [\"tool\"]",
+            "[workspace]\nmembers = [\"tool\"]\ndefault-members = [\".\", \"tool\"]",
+            "[workspace]\nmembers = [\"tool\"]\ndefault-members = [\"tool\"]",
+        ];
+
+        fn produce() -> Report {
+            let named = WORKSPACES.map(|workspace| {
+                let rest = format!("[lib]\ncrate-type = [\"cdylib\"]\n{workspace}\n");
+                let root = app(&rest, &["src/lib.rs", "src/main.rs", "tool/src/main.rs"]);
+                fs::write(root.join("tool/Cargo.toml"), "[package]\nname = \"tool\"\n").unwrap();
+                let plan = plan_build_commands(&BuildConfig::for_project(&root), None).unwrap();
+                let id = &plan.workspace.package_in(&root).unwrap().id;
+                let is_named = |command: &CommandSpec| {
+                    let mut options = command.args.windows(2);
+                    options.any(|option| option[0] == "--package" && option[1] == *id)
+                };
+                let commands = [&plan.compile_wasm, &plan.compile_server];
+                let named = commands.map(is_named);
+                let _ = fs::remove_dir_all(&root);
+                (workspace, named)
+            });
+            Report {
+                named: named.into(),
+            }
+        }
+
+        fn assert_report(Report { named }: Report) -> Result<(), String> {
+            for (workspace, [is_client_named, is_server_named]) in named {
+                if !is_client_named {
+                    return Err(format!("{workspace:?} compiles others for the browser"));
+                }
+                // The other default members are built with the server, as Cargo does.
+                if is_server_named
+                    != workspace.ends_with("[\"tool\"]\ndefault-members = [\"tool\"]")
+                {
+                    return Err(format!(
+                        "in {workspace:?}, the server is named: {is_server_named}"
+                    ));
                 }
             }
             Ok(())

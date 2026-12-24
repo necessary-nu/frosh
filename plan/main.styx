@@ -7081,12 +7081,22 @@ children (
                 id cli.default-members
                 title "Build a root package that default-members leaves out"
                 kind @fix
+                implements {
+                    main ([spec:frosh:req:cli.app-package])
+                }
                 log (
                     {
                         at 2026-12-24T15:29:51.286189Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Both commands run plain `cargo build` in the app's directory. When the app is the root package of a workspace whose `default-members` leave it out, Cargo builds the other members instead. To reproduce: frosh init shop, add a crate `tool` with only a src/main.rs, and add `[workspace]` with `members = [\"tool\"]` and `default-members = [\"tool\"]` to the app's Cargo.toml. `frosh build` and `frosh dev` end with \"no library targets found in package `tool`\". Without the `default-members` line both work, and so does an app that is a member of a virtual workspace."
+                    }
+
+                    {
+                        at 2026-12-24T15:41:00.003928Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
                     }
                 )
             }

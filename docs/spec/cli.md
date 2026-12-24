@@ -72,6 +72,12 @@
 > is the server, `frosh build` and `frosh dev` MUST fail before they compile
 > anything, and name the feature and where to turn it on.
 
+> [spec:frosh:req:cli.app-package]
+> `frosh build` and `frosh dev` MUST build an app that is the root package of
+> a workspace, also when its `default-members` leave the app out. They MUST
+> compile no other package of the workspace for the browser that the app does
+> not depend on.
+
 > [spec:frosh:req:cli.client-name]
 > The script that starts an app's WASM module and the module itself MUST be
 > `/_frosh/client.js` and `/_frosh/client_bg.wasm` in the manifest and in the

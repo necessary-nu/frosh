@@ -213,6 +213,7 @@ pub fn add_navigation_routes(app: App<AppState>) -> App<AppState> {
     })
     .get("/nav/once", |ctx| async move {
         if ctx.is_partial() {
+            tokio::time::sleep(Duration::from_millis(150)).await;
             return "only a page load shows this".into_response();
         }
         ctx.render(page("Once", rsx! { h1 { "once" } }))
@@ -295,6 +296,7 @@ pub fn add_navigation_routes(app: App<AppState>) -> App<AppState> {
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+    use std::time::{Duration, Instant};
 
     use crate::app::build_kitchen_sink_app;
 
@@ -586,11 +588,13 @@ mod tests {
             receipt: String,
             fetched: String,
             loaded: String,
+            waited: Duration,
         }
 
         async fn produce() -> Report {
             let client = build_kitchen_sink_app(Path::new("static"), None, None).test_client();
             let mut bodies = Vec::new();
+            let began = Instant::now();
             for request in [
                 client.post("/nav/receipt").header("frosh-partial", "true"),
                 client.get("/nav/once").header("frosh-partial", "true"),
@@ -604,6 +608,7 @@ mod tests {
                 receipt,
                 fetched,
                 loaded,
+                waited: began.elapsed(),
             }
         }
 
@@ -612,6 +617,7 @@ mod tests {
                 receipt,
                 fetched,
                 loaded,
+                waited,
             }: Report,
         ) -> Result<(), String> {
             if receipt.contains("frosh-") || !receipt.contains("<style>") {
@@ -619,6 +625,9 @@ mod tests {
             }
             if fetched != "only a page load shows this" {
                 return Err(format!("the runtime could swap this: {fetched}"));
+            }
+            if waited < Duration::from_millis(150) {
+                return Err("nobody can click a link before the answer".to_owned());
             }
             if !loaded.contains("<h1>once</h1>") {
                 return Err(format!("a load shows no page: {loaded}"));

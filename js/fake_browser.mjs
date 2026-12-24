@@ -143,7 +143,8 @@ export function createBrowser(doc, { url, respond, onScroll, navigationApi = tru
   const navigate = async (init, onCommit) => {
     if (!navigationApi) return onCommit(init.destination.url) ?? false;
     ongoing?.abort(new DOMException("A newer navigation started", "AbortError"));
-    const { signal } = (ongoing = new AbortController());
+    const controller = (ongoing = new AbortController());
+    const { signal } = controller;
     const target = { url: init.destination.url, navigationType: init.navigationType };
     let options = null;
     // The browser scrolls once the handler is done, unless that did it before.
@@ -186,6 +187,7 @@ export function createBrowser(doc, { url, respond, onScroll, navigationApi = tru
       if (!hasScrolled) scroll();
     } catch (err) {
       if (!signal.aborted) errors.push(err);
+      controller.abort(err);
     }
     return true;
   };

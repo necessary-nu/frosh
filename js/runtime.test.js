@@ -921,7 +921,7 @@ async function postIsSentOnce(navigationApi, t) {
   detach();
 }
 
-// [spec:frosh:req:partials.navigation-order/test]
+// [spec:frosh:req:partials.navigation-order+1/test]
 async function lateResponseIsIgnored(navigationApi) {
   const { doc, frame, link: slowLink } = createInnerFrameDoc();
   const fastLink = el("a", { href: "/fast" });
@@ -968,6 +968,40 @@ async function lateResponseIsIgnored(navigationApi) {
   assert.deepEqual(shown(), ["/ledger", "/ledger", false], "a traversal cancels a navigation");
   assert.deepEqual([browser.pageLoads, browser.errors], [[], []]);
   detach();
+}
+
+// [spec:frosh:req:partials.navigation-order+1/test]
+async function reloadWaitsForNewerNavigation(navigationApi) {
+  const loadsAfter = async (newer) => {
+    const { doc, frame, link } = createInnerFrameDoc();
+    const answers = new Map();
+    const browser = createBrowser(doc, {
+      url: "/ledger",
+      navigationApi,
+      respond: (url) => new Promise((resolve) => answers.set(url, resolve)),
+    });
+    const detach = installClientNav(browser.env);
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+    const answer = async (url, response) => {
+      answers.get(url)(response);
+      await settle();
+    };
+    const page = () => htmlResponse(partialResponse(region("<p>new</p>")));
+    void browser.click(link);
+    await answer("/ledger/drafts/7", page());
+    void browser.traverse(-1);
+    await settle();
+    void browser.click(link);
+    await answer("/ledger", htmlResponse("<p>no region</p>"));
+    assert.deepEqual(browser.pageLoads, [], "the newer navigation goes on");
+    await answer("/ledger/drafts/7", newer ?? page());
+    detach();
+    return [browser.address(), regionText(frame), ...browser.pageLoads];
+  };
+  assert.deepEqual(await loadsAfter(), ["/ledger/drafts/7", "new"]);
+  assert.deepEqual(await loadsAfter(new Response(null, { status: 204 })), ["/ledger", "new", "reload"]);
+  const elsewhere = await loadsAfter(htmlResponse("<p>no region</p>"));
+  assert.deepEqual(elsewhere, ["/ledger", "new", "/ledger/drafts/7"], "the browser loads that one");
 }
 
 // [spec:frosh:req:partials.form-submission+1/test]
@@ -1222,6 +1256,7 @@ async function typingKeepsFocus(navigationApi) {
 }
 
 const eitherWay = {
+  "a reload after going back waits for a newer navigation": reloadWaitsForNewerNavigation,
   "images with names hide nothing of the document": namedImagesHideNothing,
   "a traversal swaps the page when f-client-nav is set below body": traversalSwapsBelowBody,
   "a page without client navigation leaves traversals alone": traversalIsLeftAlone,

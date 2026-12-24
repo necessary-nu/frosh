@@ -46,9 +46,11 @@ const isSamePage = (one, other) => one.split("#")[0] === other.split("#")[0];
 // Set while frosh itself hands a URL to the browser, whose `navigate` event
 // must not come back here.
 let loadingInFull = false;
+let fullLoads = 0;
 
 function loadInFull(env, url) {
   loadingInFull = true;
+  fullLoads += 1;
   const onlyScrolls = url.includes("#") && isSamePage(url, env.location.href);
   try {
     env.location.assign(url);
@@ -192,7 +194,7 @@ async function openResponse(env, request, page) {
 // Answers the page to show in place, or null when there is none: the browser
 // has taken over, or `request.signal` was aborted by a newer navigation.
 // [spec:frosh:req:partials.landing+1]
-// [spec:frosh:req:partials.navigation-order]
+// [spec:frosh:req:partials.navigation-order+1]
 async function requestNavigation(env, request) {
   try {
     const page = await requestPage(env, request);
@@ -402,9 +404,27 @@ export function installClientNav(env = globalThis) {
     resetFocus(doc, source);
   };
 
+  // Settles once the newest navigation is known to bring no page.
+  let newest = Promise.resolve();
+  const beginNavigation = () => {
+    let end;
+    newest = new Promise((resolve) => (end = resolve));
+    return end;
+  };
+
+  // The browser's own navigations count as well, where it tells of them.
+  const { navigation } = env;
+  const onAnyNavigate = ({ destination, downloadRequest, signal }) => {
+    if (destination.sameDocument || downloadRequest !== null) return;
+    signal.addEventListener("abort", beginNavigation());
+  };
+  navigation?.addEventListener("navigate", onAnyNavigate);
+  cleanups.push(() => navigation?.removeEventListener("navigate", onAnyNavigate));
+
   const restorePage = async (targetUrl, scroll) => {
     visit += 1;
     const mine = visit;
+    newest = Promise.resolve();
     const page = await requestPage(env, { targetUrl }).catch(() => null);
     if (mine !== visit) return;
     if (page?.swappable && !page.resp.redirected) {
@@ -412,7 +432,13 @@ export function installClientNav(env = globalThis) {
       const viewTransition = isViewTransitionEnabled(readDom(doc, "body"));
       await showPage(env, { ...page, html }, { viewTransition, arrive: settleAt(scroll, null) });
     } else {
-      env.location.reload();
+      // A reload would cancel a navigation that has started since.
+      let newer;
+      do {
+        newer = newest;
+        await newer;
+      } while (newer !== newest);
+      if (mine === visit) env.location.reload();
     }
   };
 
@@ -453,11 +479,10 @@ export function installClientNav(env = globalThis) {
 
   // Without a precommit handler the address changes before the response is
   // known to be usable; the events below do better.
-  if (env.navigation && typeof env.NavigationPrecommitController === "function") {
-    const nav = env.navigation;
+  if (navigation && typeof env.NavigationPrecommitController === "function") {
     const markCurrentEntry = () => {
-      const state = withFroshMark(nav.currentEntry?.getState());
-      if (state) nav.updateCurrentEntry({ state });
+      const state = withFroshMark(navigation.currentEntry?.getState());
+      if (state) navigation.updateCurrentEntry({ state });
     };
     if (clientNavOnLoad) markCurrentEntry();
     const onNavigate = (event) => {
@@ -495,8 +520,8 @@ export function installClientNav(env = globalThis) {
         },
       });
     };
-    nav.addEventListener("navigate", onNavigate);
-    cleanups.push(() => nav.removeEventListener("navigate", onNavigate));
+    navigation.addEventListener("navigate", onNavigate);
+    cleanups.push(() => navigation.removeEventListener("navigate", onNavigate));
     return () => cleanups.forEach((fn) => fn());
   }
 
@@ -521,8 +546,13 @@ export function installClientNav(env = globalThis) {
   const navigate = async (request) => {
     inFlight?.abort();
     inFlight = new AbortController();
+    const end = beginNavigation();
+    const loadsBefore = fullLoads;
     const page = await requestNavigation(env, { ...request, signal: inFlight.signal });
-    if (!page) return;
+    if (!page) {
+      if (fullLoads === loadsBefore) end();
+      return;
+    }
     visit += 1;
     rememberScroll();
     // As the browser does, asking for the page one is on makes no new entry.

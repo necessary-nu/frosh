@@ -3830,12 +3830,27 @@ children (
                 id partials.reload-cancels-newer
                 title "Keep a newer navigation when going back reloads"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T04:12:02.042691Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Going back to a page that needs a reload, and then clicking a link at once: the reload can cancel the newer navigation (js/client_nav.js:415). From reading only; reproduce first."
+                    }
+
+                    {
+                        at 2026-12-24T04:12:09.752193Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan worktree)"
+                    }
+
+                    {
+                        at 2026-12-24T04:17:15.10789Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

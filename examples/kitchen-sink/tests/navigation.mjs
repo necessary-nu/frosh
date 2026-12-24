@@ -213,6 +213,21 @@ async function walk(cdp, baseUrl, askedOtherSite) {
   await cdp.eval(`document.body.setAttribute("f-client-nav", "true"); location.reload()`);
   await cdp.waitFor("window.sameDocument === undefined && document.readyState === 'complete'", "a real reload");
 
+  // The page gone back to has to be loaded, which must not end the next navigation.
+  // Only the Navigation API tells of one that is the browser's own.
+  const hasApi = await cdp.eval("Boolean(window.navigation)");
+  for (const clientNav of hasApi ? ["true", "false"] : ["true"]) {
+    await start("/nav/once");
+    await click("#to-fast");
+    await arrived("/nav/fast", "fast", "a page to go back from");
+    await cdp.eval("history.back()");
+    await cdp.waitFor("location.pathname === '/nav/once'", "the address of the page gone back to");
+    await cdp.eval(`document.querySelector("#to-slow").setAttribute("f-client-nav", "${clientNav}")`);
+    await click("#to-slow");
+    await arrived("/nav/slow", "slow", `a link after going back, client navigation: ${clientNav}`);
+    assert.equal(await inPlace(), clientNav === "true");
+  }
+
   // The slow page answers after the fast one it was given up for.
   await start();
   await click("#to-slow");

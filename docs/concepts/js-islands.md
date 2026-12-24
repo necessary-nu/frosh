@@ -11,8 +11,8 @@ Place modules in `js_islands/` at the root of your project (`.js`, `.mjs`, `.ts`
 Frosh automatically detects how to mount each module in `js_islands/`:
 
 1. **Vanilla JS / Web Components:** Export `mount(el, props, ctx)` or a default function with the same parameters. It can return a cleanup function, or an object with [`update` and `unmount`](#new-props-after-a-navigation).
-2. **Preact:** Modules using `preact` / `/** @jsxImportSource preact */` or exporting a default Preact component are automatically wrapped in a Preact hydrate/render shim.
-3. **React:** Modules using `react` / `react-dom` are automatically wrapped in a React hydrate/render shim.
+2. **Preact:** `.tsx` and `.jsx` modules that export a component are automatically wrapped in a Preact hydrate/render shim, unless they import `react`.
+3. **React:** `.tsx` and `.jsx` modules that import `react` or `react-dom` are automatically wrapped in a React hydrate/render shim. A component that needs no import from either has to say so with a line `// @frosh-adapter react` at the top.
 
 ### Example: Vanilla / Web Component Island (`js_islands/Chart.ts`)
 
@@ -30,7 +30,6 @@ export function mount(el: HTMLElement, props: { values: number[] }) {
 
 ```tsx
 // js_islands/KeyboardPicker.tsx
-/** @jsxImportSource preact */
 import { useState } from "preact/hooks";
 
 export default function KeyboardPicker({ layout }: { layout: string }) {
@@ -39,10 +38,14 @@ export default function KeyboardPicker({ layout }: { layout: string }) {
 }
 ```
 
-The bundler has to find Preact. With Deno, a `deno.json` in the project is enough. The last entry is only needed to render islands on the server:
+The bundler has to find Preact, and to know that the JSX is for it. With Deno, a `deno.json` in the project is enough. The last entry is only needed to render islands on the server:
 
 ```json
 {
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "jsxImportSource": "preact"
+  },
   "imports": {
     "preact": "npm:preact@10",
     "preact/": "npm:/preact@10/",
@@ -51,7 +54,14 @@ The bundler has to find Preact. With Deno, a `deno.json` in the project is enoug
 }
 ```
 
-With Bun or esbuild, list the packages in `package.json` and install them.
+With Bun or esbuild, list the packages in `package.json` and install them, and put the same `compilerOptions` into a `tsconfig.json`.
+
+For React, set `jsxImportSource` to `react`. An app with islands of both kinds says it in each file instead, with these two comments at the top:
+
+```tsx
+/** @jsxRuntime automatic */
+/** @jsxImportSource react */
+```
 
 ### New Props After a Navigation
 

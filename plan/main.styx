@@ -6546,12 +6546,27 @@ children (
                 id docs.preact-example-warning
                 title "Show a Preact setup that Deno does not warn about"
                 kind @docs
+                sealed true
                 log (
                     {
                         at 2026-12-24T04:12:02.305257Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "The example with /** @jsxImportSource preact */ and the documented deno.json makes Deno warn that the automatic JSX transform is off (docs/concepts/js-islands.md). It works all the same."
+                    }
+
+                    {
+                        at 2026-12-24T04:20:02.040721Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-24T04:22:07.835172Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

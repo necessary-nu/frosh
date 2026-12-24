@@ -67,16 +67,18 @@ export function is_child_of(node, parent) {
     return read(node, "parentNode") === parent;
 }
 
-// `islandHead` in js/page_head.js tells what these records say. A navigation
-// reads and changes them.
+// `recordOf` in js/page_head.js tells what these records say. A navigation reads
+// and changes them.
+const records = () => (window.__froshHeadRecords ??= new WeakMap());
+
 function record_of(node) {
-    if (!node.__froshIslandHead) {
+    if (!records().has(node)) {
         const mark = read(node, "previousSibling");
         const is_from_island = mark?.nodeType === 8 && mark.data === "frosh-island-head";
         if (is_from_island) mark.remove();
-        node.__froshIslandHead = { users: 0, awaited: 0, below: is_from_island ? null : node };
+        records().set(node, { users: 0, awaited: 0, below: is_from_island ? null : node });
     }
-    return node.__froshIslandHead;
+    return records().get(node);
 }
 
 function skip_unused(node) {
@@ -117,7 +119,7 @@ export function leave_page(node) {
 }
 
 export function put_above(node, below) {
-    node.__froshIslandHead = { users: 1, awaited: 0, below: skip_unused(below) ?? null };
+    records().set(node, { users: 1, awaited: 0, below: skip_unused(below) ?? null });
 }
 "#)]
 extern "C" {
@@ -536,7 +538,9 @@ mod wasm_tests {
     // [spec:frosh:req:partials.form-field-names+2/test]
     #[test]
     fn forms_reach_the_head_whatever_their_fields() -> Result<(), String> {
-        const FIELDS: [&str; 10] = [
+        /// The first is a name that Frosh once gave a property of its own.
+        const FIELDS: [&str; 11] = [
+            "__froshIslandHead",
             "cloneNode",
             "getAttribute",
             "isEqualNode",

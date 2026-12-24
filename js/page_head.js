@@ -52,12 +52,17 @@ function findInHead(head, el) {
   return [...head.children].filter((other) => standsFor(other, el)).pop();
 }
 
-// An element that islands have in the head carries a record: how many islands
-// have it, how many of those have yet to hydrate, and what is below it for when
-// they are gone, which is the element itself if the page has it as well.
-// frosh-client reads and writes these records too.
-function islandHead(el) {
-  return (el.__froshIslandHead ??= { users: 0, awaited: 0, below: el });
+// An element that islands have in the head has a record: how many islands have
+// it, how many of those have yet to hydrate, and what is below it for when they
+// are gone, which is the element itself if the page has it as well. frosh-client
+// reads and writes these records too. They are in a map, because the fields of a
+// form can hide any property that it has.
+// [spec:frosh:req:partials.form-field-names+2]
+const headRecords = () => (globalThis.__froshHeadRecords ??= new WeakMap());
+
+function recordOf(el, below) {
+  if (!headRecords().has(el)) headRecords().set(el, { users: 0, awaited: 0, below });
+  return headRecords().get(el);
 }
 
 // `island` is the record of the lowest element that an island has, and `base`
@@ -65,7 +70,7 @@ function islandHead(el) {
 function readHeadLayers(el) {
   let island = null;
   let base = el;
-  for (let record; (record = base?.__froshIslandHead); base = record.below) {
+  for (let record; (record = headRecords().get(base)); base = record.below) {
     if (record.users > 0) island = record;
     if (record.below === base) break;
   }
@@ -88,7 +93,7 @@ function readPageHead(doc, parseElements) {
   for (const [index, node] of nodes.entries()) {
     const next = nodes[index + 1];
     if (node.nodeType !== 8 || node.data !== "frosh-island-head" || next?.nodeType !== 1) continue;
-    next.__froshIslandHead ??= { users: 0, awaited: 0, below: null };
+    recordOf(next, null);
     head.removeChild(node);
   }
   // Without a `<head>` tag the browser puts the first comment outside.
@@ -107,7 +112,7 @@ function readPageHead(doc, parseElements) {
 function holdForIsland(head, el) {
   const existing = findInHead(head, el);
   if (!existing || !isSameElement(existing, el)) return false;
-  const record = islandHead(existing);
+  const record = recordOf(existing, existing);
   record.users += 1;
   record.awaited += 1;
   return true;
@@ -188,9 +193,9 @@ function startScript(doc, page, parsed) {
   script.async = parsed.getAttribute("async") !== null;
 
   if (page.own.delete(parsed)) page.own.add(script);
-  const record = parsed.__froshIslandHead;
+  const record = headRecords().get(parsed);
   if (record?.below === parsed) record.below = script;
-  if (record) script.__froshIslandHead = record;
+  if (record) headRecords().set(script, record);
   if (scriptKind(parsed) === "blocking") {
     page.loading.add(script);
     for (const outcome of ["load", "error"]) {
@@ -258,7 +263,8 @@ export function applyHeadDelta(
   const before = new Set(head.children);
   const scriptsBefore = scriptsIn(head);
 
-  for (const { __froshIslandHead: record } of head.children) {
+  for (const el of head.children) {
+    const record = headRecords().get(el);
     if (!record) continue;
     record.users -= record.awaited;
     record.awaited = 0;
@@ -291,7 +297,7 @@ export function applyHeadDelta(
     const isPlaced = existing && isSameElement(existing, el);
     if (!existing) head.appendChild(el);
     else if (!isPlaced) putAtHeadBase(head, existing, island, el);
-    else if (existing !== base) existing.__froshIslandHead.below = existing;
+    else if (existing !== base) headRecords().get(existing).below = existing;
     else if (!isPages) continue;
     own.add(isPlaced ? existing : el);
   }
@@ -301,7 +307,7 @@ export function applyHeadDelta(
     if (holdForIsland(head, el)) continue;
     const existing = findInHead(head, el);
     const placed = callDom(doc, "importNode", el, true);
-    placed.__froshIslandHead = { users: 1, awaited: 1, below: existing ?? null };
+    headRecords().set(placed, { users: 1, awaited: 1, below: existing ?? null });
     if (existing) head.replaceChild(placed, existing);
     else head.appendChild(placed);
     placedForIslands.push(placed);

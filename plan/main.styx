@@ -3092,12 +3092,27 @@ children (
                 id islands.head-record-name
                 title "Keep the records of head elements where no field can hide them"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T15:48:58.562818Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "client_head.rs and js/page_head.js keep what they know of a head element in its property __froshIslandHead. In a form with a field of that name Chrome refuses to set it, and the island's head panics. A WeakMap that both share, as with __froshOwnNodes, cannot be hidden. The same goes for the other __frosh properties that are set on elements, such as __froshMountId and __froshCleanup on the wrapper of an island, which can be a form."
+                    }
+
+                    {
+                        at 2026-12-24T16:02:59.450125Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-24T16:08:55.020879Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

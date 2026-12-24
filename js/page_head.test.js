@@ -108,7 +108,7 @@ const openPage = () => {
     head: () => children.map(named),
     elements: () => [...children],
     placeForIsland: (el, below) => {
-      el.__froshIslandHead = { users: 1, awaited: 0, below };
+      (globalThis.__froshHeadRecords ??= new WeakMap()).set(el, { users: 1, awaited: 0, below });
       head.replaceChild(el, below);
       return el;
     },

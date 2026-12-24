@@ -162,6 +162,9 @@ const readHead = (doc) =>
     (n) => n.childNodes[0]?.textContent ?? ["content", "href", "src"].map((name) => n.getAttribute(name)).find(Boolean),
   );
 
+// What islands have in the head, as frosh-client records it.
+const headRecords = (globalThis.__froshHeadRecords = new WeakMap());
+
 // A page as the server sends it. Its Heads replaced the shell's title.
 const createDocWithPageHead = () => {
   const doc = createMockDoc();
@@ -197,7 +200,7 @@ const navigate = (doc, delta, { body = "", isFragment = false } = {}) => {
 test("a form in the head stops no navigation", () => {
   const doc = createDocWithPageHead();
   const ofIsland = formWithFields();
-  ofIsland.__froshIslandHead = { users: 1, awaited: 0, below: null };
+  headRecords.set(ofIsland, { users: 1, awaited: 0, below: null });
   doc.head.appendChild(ofIsland);
   const ofPage = formWithFields({ id: "page" });
   const go = (title, nodes) =>
@@ -255,7 +258,7 @@ test("islands keep their head elements over a page's", () => {
   const pageTitle = doc.head.children[1];
   const own = (content, below) => {
     const style = content.startsWith("(") ? el("title", {}, [text(content)]) : el("style", {}, [text(content)]);
-    style.__froshIslandHead = { users: 1, awaited: 0, below };
+    headRecords.set(style, { users: 1, awaited: 0, below });
     return style;
   };
   const title = own("(3) One", pageTitle);
@@ -275,16 +278,16 @@ test("islands keep their head elements over a page's", () => {
   navigate(doc, "<title>Two</title>");
   const kept = ["/logo.svg", "(3) One", "by a script {}", "theme {}"];
   assert.deepEqual(readHead(doc), [...kept, "late {}", "/late.js"]);
-  assert.equal(title.__froshIslandHead.below.childNodes[0].textContent, "Two");
-  assert.deepEqual(theme.__froshIslandHead, { users: 2, awaited: 1, below: null });
+  assert.equal(headRecords.get(title).below.childNodes[0].textContent, "Two");
+  assert.deepEqual(headRecords.get(theme), { users: 2, awaited: 1, below: null });
 
   doc.body.removeChild(late);
   navigate(doc, "<style>theme {}</style>");
   assert.deepEqual(readHead(doc), kept);
-  assert.equal(title.__froshIslandHead.below.childNodes[0].textContent, "Shell");
-  assert.deepEqual(theme.__froshIslandHead, { users: 1, awaited: 0, below: theme });
+  assert.equal(headRecords.get(title).below.childNodes[0].textContent, "Shell");
+  assert.deepEqual(headRecords.get(theme), { users: 1, awaited: 0, below: theme });
   navigate(doc, "");
-  assert.deepEqual(theme.__froshIslandHead, { users: 1, awaited: 0, below: null });
+  assert.deepEqual(headRecords.get(theme), { users: 1, awaited: 0, below: null });
 });
 
 // [spec:frosh:req:security.user-html/test]

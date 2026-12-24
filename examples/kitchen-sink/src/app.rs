@@ -45,7 +45,7 @@ fn user_html(page: i32) -> String {
                __froshHydrateRoot __froshHydrateJsRoot __froshSignals __froshSignalValues \
                __froshHeldSignals __froshWasmWriteSignal __froshWasmReplaceSignals \
                __froshUnmountWasmIsland __froshJsManifest __froshReplaceNodes __froshShellHead \
-               __froshMarkLinks __froshOwnNodes"
+               __froshMarkLinks __froshOwnNodes __froshHeadRecords"
         .split_whitespace()
         .map(|id| format!("<a id=\"{id}\" href=\"mailto:<img class=forged src=x>\">{id}</a>"))
         .collect::<String>();
@@ -503,7 +503,7 @@ pub fn build_kitchen_sink_app(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet};
     use std::path::Path;
 
     use frosh::{App, ClientBootConfig};
@@ -683,6 +683,7 @@ mod tests {
         assert_report(produce().await)
     }
 
+    // [spec:frosh:req:security.user-html/test]
     #[tokio::test]
     async fn user_html_keeps_only_its_text() -> Result<(), String> {
         struct Report {
@@ -720,17 +721,18 @@ mod tests {
             let handles = page
                 .split_once("for(const n of ")
                 .and_then(|(_, rest)| rest.split_once(")if("))
-                .and_then(|(names, _)| frosh::serde_json::from_str::<Vec<String>>(names).ok())
+                .and_then(|(names, _)| frosh::serde_json::from_str::<BTreeSet<String>>(names).ok())
                 .ok_or("the boot script claims no window handles")?;
-            if written[0].matches("id=\"__frosh").count() != handles.len() {
+            let ids = written[0]
+                .split("id=\"")
+                .filter_map(|rest| rest.split('"').next());
+            let ids = ids.filter(|id| id.starts_with("__frosh"));
+            let ids: BTreeSet<_> = ids.map(ToOwned::to_owned).collect();
+            if ids != handles {
+                let odd: Vec<_> = ids.symmetric_difference(&handles).collect();
                 return Err(format!(
-                    "the user's HTML has names that are none of {handles:?}"
+                    "either the user's HTML or the boot script lacks {odd:?}"
                 ));
-            }
-            for handle in handles {
-                if !written[0].contains(&format!("id=\"{handle}\"")) {
-                    return Err(format!("the user's HTML does not pose as {handle}"));
-                }
             }
             for (html, user_html) in [&page, &partial].into_iter().zip(&written) {
                 let disarmed = super::POSING_HTML

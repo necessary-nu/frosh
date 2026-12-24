@@ -24,7 +24,7 @@ use crate::ssr::{
     render_page_with_assets, write_partial_body,
 };
 use crate::streaming::{
-    SuspenseCollector, render_streamed_partial_response, render_streaming_response,
+    PendingPartial, SuspenseCollector, render_streamed_partial_response, render_streaming_response,
 };
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -56,6 +56,18 @@ impl<T: IntoResponse> IntoRouteResult<FallibleResponse> for poem::Result<T> {
     }
 }
 
+/// Renders what can still fail before the status is sent.
+// [spec:frosh:req:app.panics]
+pub(crate) async fn finish(outcome: RouteResult) -> RouteResult {
+    let mut response = outcome?;
+    if let Some(pending) = response.extensions_mut().remove::<PendingPartial>()
+        && let Some(html) = pending.render().await
+    {
+        response.set_body(html);
+    }
+    Ok(response)
+}
+
 pub trait Handler<S>: Send + Sync + 'static {
     fn call(&self, ctx: Context<S>) -> BoxFuture<'static, RouteResult>;
 }
@@ -84,7 +96,7 @@ where
 {
     fn call(&self, ctx: Context<S>) -> BoxFuture<'static, RouteResult> {
         let fut = (self.f)(ctx);
-        Box::pin(async move { fut.await.into_route_result() })
+        Box::pin(async move { finish(fut.await.into_route_result()).await })
     }
 }
 
@@ -116,7 +128,7 @@ where
 {
     fn call(&self, ctx: Context<S>, err: poem::Error) -> BoxFuture<'static, RouteResult> {
         let fut = (self.f)(ctx, err);
-        Box::pin(async move { fut.await.into_route_result() })
+        Box::pin(async move { finish(fut.await.into_route_result()).await })
     }
 }
 
@@ -148,7 +160,7 @@ where
 {
     fn call(&self, ctx: Context<S>) -> BoxFuture<'static, RouteResult> {
         let fut = (self.f)(ctx);
-        Box::pin(async move { fut.await.into_route_result() })
+        Box::pin(async move { finish(fut.await.into_route_result()).await })
     }
 }
 

@@ -1114,12 +1114,27 @@ children (
                 id ssr.streamed-partial-layout-panic
                 title "Answer 500 when a layout panics in a streamed partial"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T00:50:07.869129Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "render_streamed_partial_response (crates/frosh-server/src/streaming.rs) applies the string layouts inside the response body, after the status is sent, so a layout that panics there cuts the response off. The client only swaps a complete response, so nothing needs the early status: render first, then answer."
+                    }
+
+                    {
+                        at 2026-12-24T01:19:40.125383Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-24T01:21:16.894793Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

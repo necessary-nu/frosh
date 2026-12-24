@@ -4,7 +4,7 @@ use poem::endpoint::BoxEndpoint;
 use poem::http::StatusCode;
 use poem::{Endpoint, Request};
 
-use crate::context::{Context, IntoRouteResult, Middleware, PlainResponse, RouteResult};
+use crate::context::{Context, IntoRouteResult, Middleware, PlainResponse, RouteResult, finish};
 use crate::error::{ErrorPages, FailedRequest};
 use crate::info::ConnectionInfo;
 use crate::layout::{LayoutChain, RsxLayoutChain};
@@ -124,8 +124,8 @@ impl<S: Clone + Send + Sync + 'static> Next<S> {
             self.terminal.call(req).await
         };
         // The page of a route without a handler, or of a `Middleware` that renders
-        // for itself, has not been checked for broken components yet.
-        outcome.and_then(IntoRouteResult::<PlainResponse>::into_route_result)
+        // for itself, has not been checked or finished yet.
+        finish(outcome.and_then(IntoRouteResult::<PlainResponse>::into_route_result)).await
     }
 }
 

@@ -275,6 +275,19 @@ mod tests {
                     HANDLED,
                 ),
                 (
+                    "HTML layout of a streamed page",
+                    app()
+                        .layout(|_page| fail())
+                        .get("/shop/x", |ctx| async move {
+                            ctx.render_stream(|suspense| {
+                                suspense.boundary(rsx! { "..." }, async {
+                                    rsx! { "x" }
+                                })
+                            })
+                        }),
+                    HANDLED,
+                ),
+                (
                     "shell of a streamed page",
                     app().get(
                         "/shop/x",

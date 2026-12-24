@@ -1,7 +1,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::future::Future;
 use std::io;
-use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use dioxus::prelude::*;
@@ -15,6 +14,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 use tokio_stream::wrappers::ReceiverStream;
 
+use crate::context::BoxFuture;
 use crate::fingerprint::{AssetManifest, with_asset_manifest};
 use crate::layout::LayoutChain;
 use crate::panics::{self, Panicked};
@@ -24,11 +24,9 @@ use crate::ssr::{
     render_partial_html, resolve_client_boot, scope_to_html,
 };
 
-type BoundaryFuture = Pin<Box<dyn Future<Output = Element> + Send>>;
-
 struct PendingBoundary {
     id: usize,
-    future: BoundaryFuture,
+    future: BoxFuture<'static, Element>,
 }
 
 #[derive(Default)]
@@ -429,6 +427,19 @@ async fn send_streamed_page(
     }
 }
 
+/// The body of a `Frosh-Partial` response, still to be rendered. The response
+/// has it as an extension too, so that the status can wait for it.
+#[derive(Clone)]
+pub(crate) struct PendingPartial(Arc<Mutex<Option<BoxFuture<'static, String>>>>);
+
+impl PendingPartial {
+    /// The body, unless it was read from the response before.
+    pub(crate) async fn render(self) -> Option<String> {
+        let render = self.0.lock().unwrap_or_else(|e| e.into_inner()).take();
+        Some(render?.await)
+    }
+}
+
 /// Answers a `Frosh-Partial` request for a streamed page. The client swaps
 /// whole regions, so the body is held until every boundary is in place.
 // [spec:frosh:req:ssr.streaming-pipeline]
@@ -476,13 +487,16 @@ where
                 *html = filled;
             }
         }
-        let html = render_partial_html(page, &layouts, &assets, &body_options);
-        Ok::<_, io::Error>(html)
+        render_partial_html(page, &layouts, &assets, &body_options)
     };
-    html_response(
-        &options,
-        Body::from_bytes_stream(futures_util::stream::once(body)),
-    )
+    let pending = PendingPartial(Arc::new(Mutex::new(Some(Box::pin(body)))));
+    let read_early = pending.clone();
+    let stream = futures_util::stream::once(async {
+        Ok::<_, io::Error>(read_early.render().await.unwrap_or_default())
+    });
+    let mut response = html_response(&options, Body::from_bytes_stream(stream));
+    response.extensions_mut().insert(pending);
+    response
 }
 
 #[cfg(test)]

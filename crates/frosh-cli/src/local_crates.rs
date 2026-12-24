@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use frosh_build::LocalCrate;
 use serde::Deserialize;
+use serde_json::Value;
 
 use crate::build::{Workspace, cargo_metadata, read_metadata};
 
@@ -17,6 +18,7 @@ pub(crate) struct Package {
     manifest_path: PathBuf,
     targets: Vec<Target>,
     dependencies: Vec<Dependency>,
+    metadata: Option<Value>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -47,6 +49,11 @@ impl Package {
     pub(crate) fn build_script(&self) -> Option<&Path> {
         let is_script = |target: &&Target| target.kind.iter().any(|kind| kind == "custom-build");
         Some(&self.targets.iter().find(is_script)?.src_path)
+    }
+
+    /// What the manifest has for `name` under `[package.metadata.frosh]`.
+    pub(crate) fn frosh_setting(&self, name: &str) -> Option<&Value> {
+        self.metadata.as_ref()?.get("frosh")?.get(name)
     }
 
     pub(crate) fn dir(&self) -> Option<PathBuf> {

@@ -2,21 +2,38 @@
 
 ## Dual-Target Release Build
 
-> [spec:frosh:req:cli.dual-target-build+1]
+> [spec:frosh:req:cli.dual-target-build+2]
 > `frosh build` MUST compile a single-crate user application for both the
 > `wasm32-unknown-unknown` client islands target (invoking `wasm-bindgen`
 > and, under `--release`, `wasm-opt`) and the native server binary,
 > outputting content-hashed client artifacts and an asset manifest. When
-> `wasm-opt` is not installed, it MUST finish without it and say so. A
-> build that cannot start any other program MUST fail and name it.
+> `wasm-opt` is not installed, it MUST finish without it and say so, and so
+> it does without what `cli.std-for-size` and `cli.minified-client-js` need.
+> A build that cannot start any other program MUST fail and name it.
 
-> [spec:frosh:req:cli.wasm-release-profile]
+> [spec:frosh:req:cli.wasm-release-profile+1]
 > `frosh build --release` MUST compile the client with the
 > `wasm-release` profile of the workspace root's `Cargo.toml`, or with
 > defaults of its own when that manifest has none. A profile in any other
 > manifest MUST NOT count, since Cargo ignores it. The defaults, and the
 > profile that `frosh init` writes, MUST leave in the module what
-> `wasm-bindgen` reads from it.
+> `wasm-bindgen` reads from it. A profile with `panic = "unwind"` MUST
+> build too, whichever toolchain compiles the client.
+
+> [spec:frosh:req:cli.std-for-size]
+> `frosh build --release` MUST compile the standard library along with the
+> client, for size. Only a nightly toolchain can do that. It MUST be one
+> exact nightly that frosh pins, or the one that `client-nightly` under
+> `[package.metadata.frosh]` names. The server and every other build MUST
+> stay on the toolchain of the project, and so MUST the client when
+> `client-nightly` is `false`. That toolchain MUST also be the one that
+> chooses the versions which `Cargo.lock` lacks.
+>
+> A build MUST NOT install a toolchain or a component. When the nightly or
+> its `rust-src` is missing, it MUST compile the client with the toolchain of
+> the project, and say which command installs what is missing. When the
+> nightly cannot compile the client, the error MUST name it and say how to
+> choose another.
 
 > [spec:frosh:req:cli.minified-client-js]
 > `frosh build --release` MUST serve the runtime and what `wasm-bindgen`

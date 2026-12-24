@@ -13,6 +13,7 @@ use toml_edit::DocumentMut;
 
 use crate::client_js::minify_client_js;
 use crate::client_sources::client_sources;
+use crate::client_toolchain::{ChosenToolchain, ClientToolchain, choose_client_toolchain};
 use crate::js_bundle::{JsBundler, bundle_js_islands_detailed};
 use crate::js_inputs::js_sources;
 use crate::local_crates::Package;
@@ -41,6 +42,8 @@ pub struct BuildConfig {
     pub runtime_js: Option<PathBuf>,
     pub js_bundler: JsBundler,
     pub js_adapter: JsFrameworkAdapter,
+    /// Only a release looks at this.
+    pub client_toolchain: ClientToolchain,
 }
 
 impl BuildConfig {
@@ -58,6 +61,7 @@ impl BuildConfig {
             runtime_js: None,
             js_bundler: JsBundler::Auto,
             js_adapter: JsFrameworkAdapter::Auto,
+            client_toolchain: ClientToolchain::Auto,
         }
     }
 
@@ -178,7 +182,12 @@ impl Workspace {
 /// The steps of a build that run a command, in order.
 #[derive(Clone, Debug)]
 pub struct BuildPlan {
+    /// Has the project's toolchain choose the versions that `Cargo.lock` lacks. A
+    /// nightly might choose some that need a newer compiler than the project has.
+    pub lock_packages: Option<CommandSpec>,
     pub compile_wasm: CommandSpec,
+    /// What compiles it instead of the project's toolchain.
+    pub client_nightly: Option<String>,
     /// What `compile_wasm` makes, for `package_wasm` to work on.
     pub wasm: PathBuf,
     pub package_wasm: CommandSpec,
@@ -187,6 +196,8 @@ pub struct BuildPlan {
     pub optimize_wasm: Option<CommandSpec>,
     pub compile_server: CommandSpec,
     pub server_binary: PathBuf,
+    /// As those of `BuildOutput`.
+    pub notes: Vec<String>,
     pub(crate) workspace: Workspace,
 }
 
@@ -203,8 +214,8 @@ pub(crate) fn sources_of(artifact: &Path) -> io::Result<Vec<PathBuf>> {
         .collect())
 }
 
-// [spec:frosh:req:cli.dual-target-build+1]
-// [spec:frosh:req:cli.wasm-release-profile]
+// [spec:frosh:req:cli.dual-target-build+2]
+// [spec:frosh:req:cli.wasm-release-profile+1]
 pub fn plan_build_commands(
     config: &BuildConfig,
     package_name: &str,
@@ -247,15 +258,21 @@ pub fn plan_build_commands(
         }
     }
 
-    let mut wasm_env = BTreeMap::new();
-    wasm_env.insert("FROSH_CLI".to_owned(), "build".to_owned());
-
-    let compile_wasm = CommandSpec {
-        program: "cargo".to_owned(),
-        args: wasm_args,
-        cwd: config.project_dir.clone(),
-        env: wasm_env,
+    let toolchain = match config.release {
+        true => &config.client_toolchain,
+        false => &ClientToolchain::Project,
     };
+    let package = workspace.package_in(&config.project_dir);
+    let ChosenToolchain { nightly, note } = choose_client_toolchain(toolchain, package)?;
+    let lock_packages = nightly.is_some().then(|| CommandSpec {
+        program: "cargo".to_owned(),
+        args: ["fetch", "--target", "wasm32-unknown-unknown"]
+            .map(str::to_owned)
+            .to_vec(),
+        cwd: config.project_dir.clone(),
+        env: BTreeMap::new(),
+    });
+    let compile_wasm = plan_wasm_command(config, wasm_args, nightly.as_deref());
     let mut bindgen_args = vec![
         wasm_input.to_string_lossy().into_owned(),
         "--target".to_owned(),
@@ -321,7 +338,9 @@ pub fn plan_build_commands(
 
     let profile = if config.release { "release" } else { "debug" };
     Ok(BuildPlan {
+        lock_packages,
         compile_wasm,
+        client_nightly: nightly,
         wasm: wasm_input,
         package_wasm,
         glue: pkg_dir.join(format!("{lib_name}.js")),
@@ -331,7 +350,58 @@ pub fn plan_build_commands(
             .target_dir
             .join(profile)
             .join(format!("{package_name}{EXE_SUFFIX}")),
+        notes: note.into_iter().collect(),
         workspace,
+    })
+}
+
+// [spec:frosh:req:cli.std-for-size]
+fn plan_wasm_command(
+    config: &BuildConfig,
+    cargo_args: Vec<String>,
+    nightly: Option<&str>,
+) -> CommandSpec {
+    let (program, args) = match nightly {
+        None => ("cargo", cargo_args),
+        Some(nightly) => {
+            // Not `cargo +nightly`: the first `cargo` on the PATH need not be the
+            // one of rustup, and no other knows this argument.
+            let mut args = ["run", nightly, "cargo"].map(str::to_owned).to_vec();
+            args.extend(cargo_args);
+            args.push("-Zbuild-std=std,panic_abort".to_owned());
+            args.push("-Zbuild-std-features=optimize_for_size".to_owned());
+            ("rustup", args)
+        }
+    };
+    CommandSpec {
+        program: program.to_owned(),
+        args,
+        cwd: config.project_dir.clone(),
+        env: BTreeMap::from([("FROSH_CLI".to_owned(), "build".to_owned())]),
+    }
+}
+
+/// The app may need another compiler than the nightly, and the error of that one
+/// does not say where it comes from.
+// [spec:frosh:req:cli.std-for-size]
+fn compile_wasm(plan: &BuildPlan, runner: &dyn CommandRunner) -> io::Result<()> {
+    if let Some(command) = &plan.lock_packages {
+        runner.run(command)?;
+    }
+    let outcome = runner.run(&plan.compile_wasm);
+    let Some(nightly) = &plan.client_nightly else {
+        return outcome;
+    };
+    outcome.map_err(|err| {
+        io::Error::new(
+            err.kind(),
+            format!(
+                "cannot compile the client with {nightly}: {err}\n\n\
+                 A release uses this nightly for the client only. If the app needs another one, or\n\
+                 the toolchain of the project, set `client-nightly` to its name, or to `false`, under\n\
+                 `[package.metadata.frosh]` in Cargo.toml"
+            ),
+        )
     })
 }
 
@@ -671,7 +741,7 @@ pub(crate) fn confirm_client(
     write_manifest(config, &manifest)
 }
 
-// [spec:frosh:req:cli.dual-target-build+1]
+// [spec:frosh:req:cli.dual-target-build+2]
 // [spec:frosh:req:cli.single-binary-output+1]
 // [spec:frosh:req:cli.output-dir]
 pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result<BuildOutput> {
@@ -688,12 +758,10 @@ pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result
         .then(|| config.out_dir.join("embedded_assets.rs"));
     let plan = plan_build_commands(config, &package_name, embedded_module_path.as_deref())?;
 
-    runner.run(&plan.compile_wasm)?;
+    compile_wasm(&plan, runner)?;
     let client = stage_client(config, &plan, runner)?;
     client.publish(config)?;
-    let StagedClient {
-        manifest, notes, ..
-    } = client;
+    let manifest = client.manifest;
 
     let assets_dir = config.out_dir.join(ASSETS_DIR);
     if let Some(ref module_path) = embedded_module_path {
@@ -710,7 +778,7 @@ pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result
         manifest,
         embedded_module_path,
         server_binary: plan.server_binary,
-        notes,
+        notes: [plan.notes, client.notes].concat(),
     })
 }
 
@@ -726,6 +794,7 @@ mod tests {
         BuildConfig, BuildManifest, CommandRunner, CommandSpec, Workspace, cargo_metadata,
         detect_package_name, plan_build_commands, read_metadata, run_build,
     };
+    use crate::client_toolchain::ClientToolchain;
     use crate::js_bundle::JsBundler;
 
     static TEMP_SEQ: AtomicUsize = AtomicUsize::new(0);
@@ -786,7 +855,7 @@ mod tests {
         }
     }
 
-    // [spec:frosh:req:cli.dual-target-build+1/test]
+    // [spec:frosh:req:cli.dual-target-build+2/test]
     #[test]
     fn dual_target_build_runs_pipeline_and_manifest() {
         let root = temp_project("demo-app");
@@ -795,6 +864,7 @@ mod tests {
         let mut cfg = BuildConfig::for_project(&root);
         cfg.release = true;
         cfg.js_bundler = JsBundler::Esbuild;
+        cfg.client_toolchain = ClientToolchain::Project;
         let runner = StubRunner::new();
         let output = run_build(&cfg, &runner).unwrap();
         assert!(output.notes.is_empty());
@@ -1343,7 +1413,110 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:cli.wasm-release-profile/test]
+    // [spec:frosh:req:cli.std-for-size/test]
+    #[test]
+    fn only_release_clients_use_the_nightly() -> Result<(), String> {
+        /// Fails to compile anything.
+        struct WrongCompiler;
+
+        impl CommandRunner for WrongCompiler {
+            fn run(&self, spec: &CommandSpec) -> io::Result<()> {
+                match spec.args.contains(&"build".to_owned()) {
+                    true => Err(io::Error::other(format!("{} failed", spec.program))),
+                    false => Ok(()),
+                }
+            }
+        }
+
+        struct Report {
+            release_lock: Option<String>,
+            release_client: String,
+            release_server: String,
+            debug_lock: Option<String>,
+            debug_client: String,
+            nightly_error: String,
+            project_error: String,
+        }
+
+        fn produce() -> Report {
+            let root = temp_project("std-for-size");
+            let config = |release, client_toolchain| BuildConfig {
+                release,
+                client_toolchain,
+                ..BuildConfig::for_project(&root)
+            };
+            let nightly = ClientToolchain::Nightly("nightly-x".to_owned());
+            let plan = |release| {
+                let config = config(release, nightly.clone());
+                plan_build_commands(&config, "app", None).unwrap()
+            };
+            let text = |command: CommandSpec| {
+                let words = [&[command.program], &command.args[..]].concat();
+                words.join(" ")
+            };
+            let error = |toolchain| {
+                let outcome = run_build(&config(true, toolchain), &WrongCompiler);
+                outcome.unwrap_err().to_string()
+            };
+            let (release, debug) = (plan(true), plan(false));
+            let report = Report {
+                release_lock: release.lock_packages.map(text),
+                release_client: text(release.compile_wasm),
+                release_server: text(release.compile_server),
+                debug_lock: debug.lock_packages.map(text),
+                debug_client: text(debug.compile_wasm),
+                nightly_error: error(nightly.clone()),
+                project_error: error(ClientToolchain::Project),
+            };
+            let _ = fs::remove_dir_all(&root);
+            report
+        }
+
+        fn assert_report(
+            Report {
+                release_lock,
+                release_client,
+                release_server,
+                debug_lock,
+                debug_client,
+                nightly_error,
+                project_error,
+            }: Report,
+        ) -> Result<(), String> {
+            if !release_client.starts_with("rustup run nightly-x cargo build --target wasm32")
+                || !release_client.ends_with(
+                    " -Zbuild-std=std,panic_abort -Zbuild-std-features=optimize_for_size",
+                )
+            {
+                return Err(format!("the client is compiled by `{release_client}`"));
+            }
+            if release_server != "cargo build --release"
+                || debug_client != "cargo build --target wasm32-unknown-unknown --lib"
+            {
+                return Err(format!(
+                    "the project's toolchain runs `{release_server}` and `{debug_client}`"
+                ));
+            }
+            if !release_lock.is_some_and(|command| command.starts_with("cargo fetch "))
+                || debug_lock.is_some()
+            {
+                return Err("the nightly may choose the versions of packages".to_owned());
+            }
+            for text in ["rustup failed", "nightly-x", "`client-nightly`"] {
+                if !nightly_error.contains(text) {
+                    return Err(format!("the error lacks {text}: {nightly_error}"));
+                }
+            }
+            if project_error != "cargo failed" {
+                return Err(format!("no nightly was involved: {project_error}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:cli.wasm-release-profile+1/test]
     #[test]
     fn only_the_workspace_root_sets_the_wasm_profile() -> Result<(), String> {
         struct Report {

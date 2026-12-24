@@ -11,7 +11,15 @@
 
 ## WASM Release Size Optimization
 
-In `--release` mode, `frosh build --release` automatically builds the WASM crate with a dedicated **`wasm-release`** Cargo profile (`opt-level = "z"`, `lto = true`, `codegen-units = 1`, `panic = "abort"`) while keeping the native server binary on standard `--release` (`opt-level = 3`), then runs `wasm-opt -Oz --strip-debug --strip-producers` (with WebAssembly 2.0 feature flags enabled), if `wasm-opt` is installed, and removes stale hashed assets from previous builds.
+`frosh build --release` makes the WASM module as small as it can. The server stays on the standard `release` profile.
+
+- It compiles the client with a Cargo profile of its own, **`wasm-release`** (`opt-level = "z"`, `lto = true`, `codegen-units = 1`, `panic = "abort"`).
+- It compiles the [standard library for size](#the-nightly-toolchain) too, if the nightly toolchain for that is installed.
+- It runs `wasm-opt -Oz --strip-debug --strip-producers` with the WebAssembly 2.0 features on, if `wasm-opt` is installed.
+
+Without one of the two tools, the build prints a note and goes on.
+
+### The `wasm-release` Profile
 
 If you want to customize WASM release settings explicitly, define `[profile.wasm-release]` in your `Cargo.toml` and `frosh build --release` will use your profile as-is. For an app in a workspace that has to be the `Cargo.toml` of the workspace root, because Cargo ignores the profiles of its members:
 
@@ -25,6 +33,24 @@ panic = "abort"
 ```
 
 Leave out `strip = true`, which also removes the information `wasm-bindgen` needs to use newer WebAssembly features. `frosh build --release` strips the finished module.
+
+### The Nightly Toolchain
+
+The standard library that comes with Rust is compiled for speed. Compiling it for size makes the module of a new app 4% smaller after compression. Only a nightly Rust can do that, so Frosh has one fixed nightly for it:
+
+```bash
+rustup toolchain install nightly-2026-11-30 --profile minimal --component rust-src
+```
+
+Put this line into your CI and your `Dockerfile` as well. Frosh never installs a toolchain itself. If this one is missing, the build prints the command and compiles the client with the toolchain of your project.
+
+Only the client of a release is compiled with the nightly. The server, `frosh dev`, debug builds and `cargo test` stay on the toolchain of your project. A crate in your islands may need a newer compiler than the nightly, or not work with it. Then name another nightly in `Cargo.toml`, or set `false` to use the toolchain of your project:
+
+```toml
+[package.metadata.frosh]
+state = "crate::state::AppState"
+client-nightly = "nightly-2026-12-20"   # or false
+```
 
 ## Minified Scripts
 

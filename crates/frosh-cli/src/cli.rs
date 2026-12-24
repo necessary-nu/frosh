@@ -657,7 +657,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:cli.dual-target-build+1/test]
+    // [spec:frosh:req:cli.dual-target-build+2/test]
     // [spec:frosh:req:cli.minified-client-js/test]
     #[test]
     fn releases_do_without_the_tools_that_shrink_them() -> Result<(), String> {

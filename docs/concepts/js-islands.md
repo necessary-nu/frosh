@@ -59,8 +59,15 @@ With Bun or esbuild, list the packages in `package.json` and install them, and p
 For React, set `jsxImportSource` to `react`. An app with islands of both kinds says it in each file instead, with these two comments at the top:
 
 ```tsx
+// js_islands/Likes.tsx
 /** @jsxRuntime automatic */
 /** @jsxImportSource react */
+import { useState } from "react";
+
+export default function Likes({ count }: { count: number }) {
+  const [likes, setLikes] = useState(count);
+  return <button onClick={() => setLikes(likes + 1)}>{likes} likes</button>;
+}
 ```
 
 ### New Props After a Navigation

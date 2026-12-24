@@ -3808,12 +3808,20 @@ children (
                 id assets.scss-missing-entry
                 title "Name the stylesheet that is not there"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-23T22:29:48.312432Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "frosh build and build.rs fail for a missing SCSS entry without naming the file."
+                    }
+
+                    {
+                        at 2026-12-24T00:29:25.603238Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Done (nplan complete)"
                     }
                 )
             }

@@ -11,6 +11,7 @@ pub struct CompiledCss {
 }
 
 // [spec:frosh:req:assets.scss-compile]
+// [spec:frosh:req:assets.scss-errors]
 pub fn compile_scss_file(
     entry: &Path,
     load_paths: &[PathBuf],
@@ -35,6 +36,11 @@ pub fn compile_scss_file(
         options = options.load_path(dir);
     }
 
+    // grass names the file in every error but this one.
+    fs::File::open(entry).map_err(|err| {
+        let problem = format!("cannot read the stylesheet {}: {err}", entry.display());
+        io::Error::new(err.kind(), problem)
+    })?;
     let css = grass::from_path(entry, &options)
         .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err.to_string()))?;
 
@@ -188,6 +194,44 @@ mod tests {
             }
             if !edited.contains("blue") {
                 return Err(format!("an edit left {edited}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:assets.scss-errors/test]
+    #[test]
+    fn errors_name_the_stylesheet() -> Result<(), String> {
+        struct Report {
+            missing: String,
+            broken: String,
+        }
+
+        fn produce() -> Report {
+            let dir =
+                std::env::temp_dir().join(format!("frosh-scss-errors-{}", std::process::id()));
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("broken.scss"), "a { color: ").unwrap();
+            let compile = |name| {
+                let compiled = compile_scss_file(&dir.join(name), &[], false);
+                compiled.map_or_else(|err| err.to_string(), |compiled| compiled.css)
+            };
+            let report = Report {
+                missing: compile("admin.scss"),
+                broken: compile("broken.scss"),
+            };
+            let _ = fs::remove_dir_all(&dir);
+            report
+        }
+
+        fn assert_report(Report { missing, broken }: Report) -> Result<(), String> {
+            if !missing.contains("cannot read the stylesheet") || !missing.contains("admin.scss") {
+                return Err(format!("which file is missing? {missing}"));
+            }
+            if !broken.contains("broken.scss") {
+                return Err(format!("which file is broken? {broken}"));
             }
             Ok(())
         }

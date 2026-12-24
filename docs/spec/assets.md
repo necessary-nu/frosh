@@ -125,3 +125,7 @@
 > `grass`) into CSS output files included in the fingerprinted asset
 > manifest, with deterministic `cargo:rerun-if-changed` tracking across
 > partial directories.
+
+> [spec:frosh:req:assets.scss-errors]
+> When an SCSS entrypoint cannot be read or compiled, the build MUST fail
+> with an error that names it.

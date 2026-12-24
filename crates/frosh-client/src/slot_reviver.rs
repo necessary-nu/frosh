@@ -234,7 +234,7 @@ impl IslandSlots {
 // [spec:frosh:req:ssr.error-boundaries+1]
 pub(crate) fn hydrate_islands_in(target: &Element, source: &Rc<IslandSource>) {
     crate::registry::mount_islands_in(target, source);
-    if let Ok(Some(_)) = target.query_selector("[data-frosh-js-island]")
+    if find_all(target, "[data-frosh-js-island]").length() > 0
         && let Ok(state) = frosh_core::serde_json::to_string(&with_live_values(&source.state()))
     {
         hydrate_js_islands(target, &state);

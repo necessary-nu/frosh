@@ -7,7 +7,7 @@ use frosh::poem::{FromRequest, IntoResponse, RequestBody, Response};
 use frosh::prelude::*;
 
 use crate::app::AppState;
-use crate::islands::Counter;
+use crate::islands::{Counter, Signup};
 
 fn page(title: &str, body: Element) -> Element {
     rsx! {
@@ -22,6 +22,7 @@ fn page(title: &str, body: Element) -> Element {
             a { id: "to-once", href: "/nav/again#total", "Once again" }
             a { id: "to-partner", href: "/nav/partner", "Partner" }
             a { id: "to-named", href: "/nav/named", "Named fields" }
+            a { id: "to-named-again", href: "/nav/named/again", "Named fields again" }
             a { id: "to-images", href: "/nav/images", "Named images" }
             a { id: "to-fast", href: "/nav/fast", "Fast" }
             a { id: "to-total", href: "/nav/long#total", "f-view-transition": "true", "Total" }
@@ -110,6 +111,7 @@ fn named_form(part: &str) -> Element {
             a { id: "to-part", href: "/nav/part", "Part" }
             button { id: "send-named", "Send" }
         }
+        Signup { seats: part.len() as i32, frosh_key: "signup" }
     }
 }
 
@@ -267,6 +269,9 @@ pub fn add_navigation_routes(app: App<AppState>) -> App<AppState> {
     })
     .get("/nav/named", |ctx| async move {
         ctx.render(page("Named", named_form("first")))
+    })
+    .get("/nav/named/again", |ctx| async move {
+        ctx.render(page("Named again", named_form("fourth")))
     })
     .get("/nav/images", |ctx| async move {
         ctx.render(page("Images", named_images()))
@@ -508,10 +513,11 @@ mod tests {
         assert_report(produce().await)
     }
 
-    // [spec:frosh:req:partials.form-field-names+1/test]
+    // [spec:frosh:req:partials.form-field-names+2/test]
     #[tokio::test]
     async fn a_form_holds_a_region_and_an_island() -> Result<(), String> {
         struct Report {
+            page: String,
             form: String,
             part: String,
             images: String,
@@ -532,10 +538,18 @@ mod tests {
                 form: form.to_owned(),
                 part,
                 images,
+                page,
             }
         }
 
-        fn assert_report(Report { form, part, images }: Report) -> Result<(), String> {
+        fn assert_report(
+            Report {
+                page,
+                form,
+                part,
+                images,
+            }: Report,
+        ) -> Result<(), String> {
             for held in [
                 "name=\"getAttribute\"",
                 "<!--frosh-partial:nav:part:replace--><p>first part</p>",
@@ -547,6 +561,9 @@ mod tests {
             }
             if !part.contains("<!--frosh-partial:nav:part:replace--><p>second part</p>") {
                 return Err(format!("the part would load as a page: {part}"));
+            }
+            if !page.contains("<form data-frosh-island=\"Signup\"") {
+                return Err(format!("no island is a form itself: {page}"));
             }
             if !images.contains(" name=\"body\"") {
                 return Err(format!("nothing is named after the body: {images}"));

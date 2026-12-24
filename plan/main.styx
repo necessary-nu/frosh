@@ -2715,6 +2715,13 @@ children (
                         kind @note
                         text "An island with wrapper = \"form\" is a form itself: frosh-client calls setAttribute and similar directly on it (crates/frosh-client/src/registry.rs), so a field of that name in it breaks the mount. From reading only; reproduce first."
                     }
+
+                    {
+                        at 2026-12-24T03:33:09.352932Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
                 )
             }
         )
@@ -3748,6 +3755,13 @@ children (
                         author "brendan@necessary.nu"
                         kind @status
                         text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-24T03:33:09.218227Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "What was seen in Chrome before the fix is a page with 13 named images that failed at `createTreeWalker`, the first of them that the runtime reads. That `body` and `head` break swaps, as the commit message says, is from reading the code and from the unit test in which every member is hidden."
                     }
                 )
             }

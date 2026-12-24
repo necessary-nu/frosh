@@ -453,7 +453,7 @@ test("a kept island gets the id of its new props without leaving the page", () =
   assert.deepEqual(unmounted, []);
 });
 
-// [spec:frosh:req:partials.form-field-names+1/test]
+// [spec:frosh:req:partials.form-field-names+2/test]
 test("a form in a region may have fields of any name", async () => {
   const doc = createMockDoc();
   const unmounted = [];
@@ -756,7 +756,7 @@ async function traversalSwapsBelowBody(navigationApi) {
   detach();
 }
 
-// [spec:frosh:req:partials.form-field-names+1/test]
+// [spec:frosh:req:partials.form-field-names+2/test]
 async function namedImagesHideNothing(navigationApi) {
   const { doc, frame, link } = createInnerFrameDoc();
   const form = el("form", { action: "/save", method: "post" });

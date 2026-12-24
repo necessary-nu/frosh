@@ -108,14 +108,14 @@
 > at another window, downloads, dialogs, `text/plain` forms, forms that are
 > sent in another encoding than UTF-8, and events a script has prevented.
 
-> [spec:frosh:req:partials.form-field-names+1]
+> [spec:frosh:req:partials.form-field-names+2]
 > A form has a property for each of its fields, and the document one for each
 > image, form and frame with a `name`. It hides what the form or the document
 > has from the DOM under the same name, such as `getAttribute` or `body`. The
 > client runtime, the scripts that Frosh writes into a page, and what Frosh
 > itself does in the WASM module, MUST work whatever these are called: also
-> with a form that is submitted, that is in a region or has one in it, and
-> that is around an island or in one.
+> with a form that is submitted, that is in a region or has one in it, that
+> is around an island or in one, and that is the wrapper of one.
 
 > [spec:frosh:req:partials.f-partial-without-address]
 > A click on a link without `href`, or on a button that submits no form,

@@ -152,6 +152,14 @@ async function walk(cdp, baseUrl, askedOtherSite) {
   await arrived("/nav/named", "first part", "a region with a form at its top");
   assert.equal(await cdp.eval(`typeof document.querySelector("#named").getAttribute`), "object");
   await cdp.waitFor(`document.querySelector("#named [data-frosh-hydrated]")`, "an island in that form");
+  const signup = `document.querySelector("[data-frosh-key=signup] button")`;
+  await cdp.waitFor(`${signup}?.form.dataset.froshHydrated === "1"`, "an island whose wrapper is a form");
+  assert.equal(await cdp.eval(`document.querySelector("[name=remarks]").value`), "none");
+  await cdp.eval(`${signup}.click()`);
+  await cdp.waitFor(`${signup}.textContent === "1 of 5 seats"`, "a click in that island");
+  await click("#to-named-again");
+  await arrived("/nav/named/again", "fourth part", "a page with the same island");
+  await cdp.waitFor(`${signup}.textContent === "1 of 6 seats"`, "its new props and old state");
   await click("#to-part");
   await arrived("/nav/part", "second part", "a region in that form");
   await click("#send-named");

@@ -33,6 +33,29 @@ pub fn TableRows(label: String) -> Element {
     }
 }
 
+/// A form around its own fields, whose names hide what it has from the DOM.
+/// Dioxus reads others from the root of an island, such as `setAttribute`.
+#[island(wrapper = "form")]
+pub fn Signup(seats: i32) -> Element {
+    let mut taken = use_signal(|| 0);
+    let hidden = [
+        "contains",
+        "getAttribute",
+        "hasAttribute",
+        "isConnected",
+        "matches",
+        "querySelectorAll",
+        "removeAttribute",
+    ];
+    rsx! {
+        for name in hidden {
+            input { r#type: "hidden", name }
+        }
+        textarea { name: "remarks", value: "none" }
+        button { r#type: "button", onclick: move |_| taken += 1, "{taken} of {seats} seats" }
+    }
+}
+
 #[island]
 pub fn OuterCard(title: String, start: i32) -> Element {
     rsx! {
@@ -95,7 +118,7 @@ pub fn SignalTrigger(shared: IslandSignal<i32>) -> Element {
 mod tests {
     use frosh::prelude::*;
 
-    use super::{CommentThread, CommentThreadProps, RecordId, RecordIdProps};
+    use super::{CommentThread, CommentThreadProps, RecordId, RecordIdProps, Signup, SignupProps};
 
     #[test]
     fn record_id_serializes_beyond_double_precision() -> Result<(), String> {
@@ -122,6 +145,35 @@ mod tests {
             }
             if !html.contains("Show id") {
                 return Err(format!("the id shows before its button is pressed: {html}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:partials.form-field-names+2/test]
+    #[test]
+    fn a_signup_is_a_form_with_hiding_fields() -> Result<(), String> {
+        struct Report {
+            html: String,
+        }
+
+        fn produce() -> Report {
+            let props = SignupProps {
+                seats: 9,
+                frosh_key: None,
+            };
+            Report {
+                html: render_element(Signup(props)),
+            }
+        }
+
+        fn assert_report(Report { html }: Report) -> Result<(), String> {
+            for part in ["name=\"getAttribute\"", "0 of 9 seats</button></form>"] {
+                if !html.contains(part) {
+                    return Err(format!("the form has no {part}: {html}"));
+                }
             }
             Ok(())
         }

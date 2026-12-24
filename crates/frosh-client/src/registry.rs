@@ -20,7 +20,7 @@ use crate::client_head::DocumentHead;
 #[cfg(target_arch = "wasm32")]
 use crate::live_props::LiveProps;
 #[cfg(target_arch = "wasm32")]
-use crate::own_markup::{find_all, is_own, mark_page};
+use crate::own_markup::{find_all, is_own, mark_page, read_attribute, write_attribute};
 #[cfg(target_arch = "wasm32")]
 use crate::slot_reviver::{IslandSlots, IslandSource, hydrate_islands_in, retarget_slot_events};
 
@@ -55,14 +55,13 @@ export function is_within(root, node) {
 }
 
 export function sync_ssr_form_values(root) {
-    if (!root || typeof root.querySelectorAll !== "function") return;
-    for (const ta of root.querySelectorAll("textarea[value]")) {
+    for (const ta of call(root, "querySelectorAll", "textarea[value]")) {
         const attr = ta.getAttribute("value");
         if (attr !== null && ta.value === "") {
             ta.value = attr;
         }
     }
-    for (const sel of root.querySelectorAll("select[value]")) {
+    for (const sel of call(root, "querySelectorAll", "select[value]")) {
         const attr = sel.getAttribute("value");
         if (attr !== null && sel.value !== attr) {
             sel.value = attr;
@@ -153,8 +152,8 @@ export function abandon_island(el, fallbacks) {
     el.__froshCleanup = null;
     el.__froshAbandoned = true;
     // Not to be tried again when a later part of the page arrives.
-    el.setAttribute("data-frosh-hydrated", "failed");
-    return fallbacks?.length > 0 && el.isConnected;
+    call(el, "setAttribute", "data-frosh-hydrated", "failed");
+    return fallbacks?.length > 0 && read(el, "isConnected");
 }
 "#)]
 extern "C" {
@@ -198,16 +197,14 @@ thread_local! {
 /// in order, so the tasks before and after enclose the render.
 #[cfg(target_arch = "wasm32")]
 fn queue_render<R>(rendering: Rendering, queue: impl FnOnce() -> R) -> R {
-    let _ = rendering
-        .element
-        .set_attribute("data-frosh-hydrated", "pending");
+    write_attribute(&rendering.element, "data-frosh-hydrated", "pending");
     wasm_bindgen_futures::spawn_local(async move {
         RENDERING.with(|cell| cell.replace(Some(rendering)));
     });
     let queued = queue();
     wasm_bindgen_futures::spawn_local(async {
         if let Some(rendered) = RENDERING.with(|cell| cell.take()) {
-            let _ = rendered.element.set_attribute("data-frosh-hydrated", "1");
+            write_attribute(&rendered.element, "data-frosh-hydrated", "1");
         }
     });
     queued
@@ -448,7 +445,7 @@ impl IslandRegistry {
     // [spec:frosh:req:islands.hydration-isolation]
     // [spec:frosh:req:partials.kept-island-props]
     // [spec:frosh:req:security.inserted-html]
-    // [spec:frosh:req:partials.form-field-names+1]
+    // [spec:frosh:req:partials.form-field-names+2]
     #[cfg(target_arch = "wasm32")]
     fn mount_islands(&self, root: &web_sys::Node, source: &Rc<IslandSource>) -> usize {
         let state = source.state();
@@ -461,18 +458,18 @@ impl IslandRegistry {
             if !is_within(root, &el) {
                 continue;
             }
-            let mark = el.get_attribute("data-frosh-hydrated");
+            let mark = read_attribute(&el, "data-frosh-hydrated");
             let is_kept = mark.as_deref() == Some("kept");
             if is_kept {
                 // A later response must not take the id for one of its own.
-                let _ = el.set_attribute("data-frosh-hydrated", "1");
+                write_attribute(&el, "data-frosh-hydrated", "1");
             } else if mark.is_some() {
                 continue;
             }
-            let Some(name) = el.get_attribute("data-frosh-island") else {
+            let Some(name) = read_attribute(&el, "data-frosh-island") else {
                 continue;
             };
-            let Some(id_str) = el.get_attribute("data-frosh-id") else {
+            let Some(id_str) = read_attribute(&el, "data-frosh-id") else {
                 continue;
             };
             let Ok(id) = id_str.parse::<usize>() else {
@@ -994,7 +991,7 @@ mod wasm_tests {
         install_global_registry, mount_islands_in, parse_frosh_state, store_island_lifecycle,
         unmount_island_by_id,
     };
-    use crate::own_markup::set_server_html;
+    use crate::own_markup::{read_attribute, set_server_html};
     use crate::slot_reviver::IslandSource;
 
     #[derive(Clone, PartialEq)]
@@ -1243,12 +1240,12 @@ mod wasm_tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:partials.form-field-names+1/test]
+    // [spec:frosh:req:partials.form-field-names+2/test]
     #[test]
     fn islands_in_a_form_mount_whatever_its_fields() -> Result<(), String> {
         struct Report {
             is_hidden: bool,
-            mark: Option<String>,
+            marks: [Option<String>; 2],
         }
 
         fn produce() -> Report {
@@ -1261,26 +1258,33 @@ mod wasm_tests {
             set_server_html(
                 &region,
                 "<form><input name=\"querySelectorAll\"><input name=\"contains\"><input name=\"matches\">\
-                 <input name=\"hasAttribute\"><i data-frosh-island=\"Dummy\" data-frosh-id=\"0\"></i></form>",
+                 <input name=\"hasAttribute\"><i data-frosh-island=\"Dummy\" data-frosh-id=\"0\"></i></form>\
+                 <form data-frosh-island=\"Dummy\" data-frosh-id=\"1\"><input name=\"getAttribute\">\
+                 </form>",
             );
             let form = region.first_element_child().unwrap();
             let hidden = web_sys::js_sys::Reflect::get(&form, &"contains".into()).unwrap();
-            let state = "{\"islands\":[{\"id\":0,\"name\":\"Dummy\",\"props\":{}}]}";
-            hydrate_root_with_json(&form, state).unwrap();
-            let island = form.last_element_child().unwrap();
+            let instance = |id| json!({ "id": id, "name": "Dummy", "props": {} });
+            let state = json!({ "islands": [instance(0), instance(1)] }).to_string();
+            let around = region.last_element_child().unwrap();
+            let islands = [form.last_element_child().unwrap(), around.clone()];
+            hydrate_root_with_json(&form, &state).unwrap();
+            hydrate_root_with_json(&around, &state).unwrap();
             let report = Report {
                 is_hidden: hidden.is_object() && !hidden.is_function(),
-                mark: island.get_attribute("data-frosh-hydrated"),
+                marks: islands.map(|island| read_attribute(&island, "data-frosh-hydrated")),
             };
             region.remove();
             report
         }
 
-        fn assert_report(Report { is_hidden, mark }: Report) -> Result<(), String> {
+        fn assert_report(Report { is_hidden, marks }: Report) -> Result<(), String> {
             if !is_hidden {
                 return Err("the fields hide nothing, so this tests nothing".to_owned());
             }
-            mark.ok_or("the island was not found")?;
+            let [inside, around] = marks;
+            inside.ok_or("the island in the form was not found")?;
+            around.ok_or("the form that is an island was not found")?;
             Ok(())
         }
 

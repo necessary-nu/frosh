@@ -292,7 +292,7 @@ impl HeadMirror {
 
     // [spec:frosh:req:partials.head-scripts+1]
     fn release_all(&mut self) {
-        let is_page_left = !self.island.is_connected();
+        let is_page_left = !crate::own_markup::is_connected(&self.island);
         for placed in std::mem::take(&mut self.placed) {
             self.release(&placed);
             if is_page_left {
@@ -431,9 +431,10 @@ mod wasm_tests {
             document.body().unwrap().append_child(&images).unwrap();
             let script = "<script src=\"data:text/javascript,1\"></script>";
             let new_island = || {
-                let island = document.create_element("div").unwrap();
+                let island = document.create_element("form").unwrap();
                 island.set_attribute("data-frosh-island", "Map").unwrap();
-                island.set_inner_html(&format!("<template>{script}</template>"));
+                let field = "<input name=\"isConnected\">";
+                island.set_inner_html(&format!("<template>{script}</template>{field}"));
                 document.body().unwrap().append_child(&island).unwrap();
                 let container = document.create_element("div").unwrap();
                 let template = island.first_element_child().unwrap();

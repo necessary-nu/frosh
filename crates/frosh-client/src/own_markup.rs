@@ -4,7 +4,7 @@
 //! `js/own_markup.js` does this for the runtime. A page without client
 //! navigation or JavaScript islands does not load that one.
 
-use web_sys::{Document, HtmlHeadElement, Node, NodeList};
+use web_sys::{Document, Element, HtmlHeadElement, Node, NodeList};
 
 #[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
 const OWN_ELEMENTS = [
@@ -15,8 +15,8 @@ const OWN_ELEMENTS = [
     "template[data-frosh-slot]",
 ].join();
 
-// An image, form or frame with a name is a property of the document, in place of
-// what the document has from the DOM under that name.
+// These read what a node has from the DOM. In the document, `node[name]` may be an
+// image, form or frame with that name instead, and in a form a field.
 const read = (node, name) => Reflect.get(Object.getPrototypeOf(node), name, node);
 
 export function find_all(root, selector) {
@@ -25,6 +25,18 @@ export function find_all(root, selector) {
 
 export function head_of(page) {
     return read(page, "head");
+}
+
+export function is_connected(node) {
+    return read(node, "isConnected");
+}
+
+export function read_attribute(element, name) {
+    return read(element, "getAttribute").call(element, name);
+}
+
+export function write_attribute(element, name, value) {
+    read(element, "setAttribute").call(element, name, value);
 }
 
 export function mark_own(root) {
@@ -49,10 +61,13 @@ export function is_own(node) {
 }
 "#)]
 // [spec:frosh:req:security.inserted-html]
-// [spec:frosh:req:partials.form-field-names+1]
+// [spec:frosh:req:partials.form-field-names+2]
 extern "C" {
-    pub(crate) fn find_all(root: &Document, selector: &str) -> NodeList;
+    pub(crate) fn find_all(root: &Node, selector: &str) -> NodeList;
     pub(crate) fn head_of(page: &Document) -> Option<HtmlHeadElement>;
+    pub(crate) fn is_connected(node: &Node) -> bool;
+    pub(crate) fn read_attribute(element: &Element, name: &str) -> Option<String>;
+    pub(crate) fn write_attribute(element: &Element, name: &str, value: &str);
     pub(crate) fn mark_own(root: &Node);
     pub(crate) fn mark_page();
     pub(crate) fn mark_node(node: &Node);
@@ -60,7 +75,7 @@ extern "C" {
 }
 
 #[cfg(test)]
-pub(crate) fn set_server_html(element: &web_sys::Element, html: &str) {
+pub(crate) fn set_server_html(element: &Element, html: &str) {
     element.set_inner_html(html);
     mark_own(element);
 }

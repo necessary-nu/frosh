@@ -3,7 +3,7 @@
 
 // These reach what a node has from the DOM. In a form, `node[name]` may be a field
 // with that name instead, and in the document a form, image or frame.
-// [spec:frosh:req:partials.form-field-names+1]
+// [spec:frosh:req:partials.form-field-names+2]
 export const readDom = (node, name) => Reflect.get(Object.getPrototypeOf(node), name, node);
 export const writeDom = (node, name, value) =>
   Reflect.set(Object.getPrototypeOf(node), name, value, node);

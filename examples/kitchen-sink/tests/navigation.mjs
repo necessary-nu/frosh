@@ -121,6 +121,7 @@ async function walk(cdp, baseUrl, askedOtherSite, downloads) {
   // A 307 takes the form along, with all that a browser without frosh sends.
   for (const [id, parts] of [
     ["#pay-kept", [`"note=a+%26+b&receipt=slip.txt&by=card"`]],
+    ["#pay-kept-partial", [`"note=a+%26+b&receipt=slip.txt&by=wallet"`]],
     ["#pay-kept-file", ["name=\\\"note", "=\\\"slip.txt", "line 1\\r\\nline 2\\n", "invoice"]],
   ]) {
     const received = [];

@@ -4086,6 +4086,22 @@ children (
                 id partials.f-partial-form-redirects
                 title "Send a form on to another site after a 307 or 308 from its f-partial URL"
                 kind @fix
+                sealed true
+                log (
+                    {
+                        at 2026-12-24T11:37:45.316875Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan worktree)"
+                    }
+
+                    {
+                        at 2026-12-24T11:40:01.107638Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
+                    }
+                )
             }
         )
     }

@@ -40,7 +40,7 @@ impl AskedFor {
         }
     }
 
-    // [spec:frosh:req:partials.cross-site-redirects+2]
+    // [spec:frosh:req:partials.cross-site-redirects+3]
     // [spec:frosh:req:partials.redirected-post-method]
     pub(crate) fn answer_with(&self, mut response: Response) -> Response {
         let status = response.status();
@@ -146,7 +146,7 @@ mod tests {
         line
     }
 
-    // [spec:frosh:req:partials.cross-site-redirects+2/test]
+    // [spec:frosh:req:partials.cross-site-redirects+3/test]
     #[tokio::test]
     async fn runtime_learns_where_a_redirect_leads() -> Result<(), String> {
         struct Report {
@@ -208,7 +208,7 @@ mod tests {
         assert_report(produce().await)
     }
 
-    // [spec:frosh:req:partials.cross-site-redirects+2/test]
+    // [spec:frosh:req:partials.cross-site-redirects+3/test]
     #[tokio::test]
     async fn only_partial_requests_get_a_named_redirect() -> Result<(), String> {
         struct Report {

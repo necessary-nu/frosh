@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-24T05:45:46.057834Z
+last_sync_at 2026-12-24T11:40:19.594762Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -81,7 +81,7 @@ rule_versions (
     {id frosh:req:kitchen-sink.fresh2-parity, version 0}
     {id frosh:req:partials.ancestor-aria-current, version 0}
     {id frosh:req:partials.client-nav, version 0}
-    {id frosh:req:partials.cross-site-redirects, version 2}
+    {id frosh:req:partials.cross-site-redirects, version 3}
     {id frosh:req:partials.f-partial-and-transitions, version 0}
     {id frosh:req:partials.f-partial-without-address, version 0}
     {id frosh:req:partials.form-submission, version 1}
@@ -476,6 +476,7 @@ assertions (
     {id cli.workspace-resolver, kind @complete, author "brendan@necessary.nu", at 2026-12-24T04:11:38.172059Z}
     {id deps-alignment, kind @complete, author "brendan@necessary.nu", at 2026-12-12T02:29:34.068345Z}
     {id dioxus-fork, kind @complete, author "brendan@necessary.nu", at 2026-12-24T00:25:19.403078Z}
+    {id dioxus.callback-panic, kind @complete, author "brendan@necessary.nu", at 2026-12-24T05:45:45.7863Z}
     {id dioxus.closure-outside-component, kind @complete, author "brendan@necessary.nu", at 2026-12-24T03:01:48.749769Z}
     {id dioxus.dev-pages-named-elements, kind @complete, author "brendan@necessary.nu", at 2026-12-24T04:34:36.816823Z}
     {id dioxus.error-context-order, kind @complete, author "brendan@necessary.nu", at 2026-12-24T03:01:49.331405Z}
@@ -486,6 +487,7 @@ assertions (
     {id dioxus.frosh-upgrade, kind @complete, author "brendan@necessary.nu", at 2026-12-24T03:11:30.744068Z}
     {id dioxus.hook-unwind-safety, kind @complete, author "brendan@necessary.nu", at 2026-12-24T03:01:49.186899Z}
     {id dioxus.hydration-mismatch-error, kind @complete, author "brendan@necessary.nu", at 2026-12-24T03:01:48.439711Z}
+    {id dioxus.locked-signal, kind @complete, author "brendan@necessary.nu", at 2026-12-24T11:34:57.763995Z}
     {id dioxus.nested-root-events, kind @complete, author "brendan@necessary.nu", at 2026-12-24T03:01:48.295349Z}
     {id dioxus.nested-root-stop-propagation, kind @complete, author "brendan@necessary.nu", at 2026-12-24T03:01:49.630177Z}
     {id dioxus.owner-unwind-safety, kind @complete, author "brendan@necessary.nu", at 2026-12-24T03:01:48.003589Z}
@@ -514,6 +516,7 @@ assertions (
     {id islands.later-panic, kind @complete, author "brendan@necessary.nu", at 2026-12-24T04:56:49.336741Z}
     {id islands.lazy-wasm-client-nav, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:49:47.164243Z}
     {id islands.lint-browser-code, kind @complete, author "brendan@necessary.nu", at 2026-12-23T20:23:16.41153Z}
+    {id islands.locked-signal, kind @complete, author "brendan@necessary.nu", at 2026-12-24T11:34:57.89994Z}
     {id islands.one-line-attribute, kind @complete, author "brendan@necessary.nu", at 2026-12-23T21:09:37.354804Z}
     {id islands.panicked-fallback-slots, kind @complete, author "brendan@necessary.nu", at 2026-12-24T02:28:26.602462Z}
     {id islands.propless-macro, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:21:32.462372Z}
@@ -527,6 +530,8 @@ assertions (
     {id islands.slot-revival, kind @complete, author "brendan@necessary.nu", at 2026-12-23T17:52:58.4704Z}
     {id islands.wasm-tracing-off, kind @complete, author "brendan@necessary.nu", at 2026-12-10T11:12:06.18174Z}
     {id islands.wasm-unit-tests, kind @complete, author "brendan@necessary.nu", at 2026-12-23T20:14:11.833997Z}
+    {id islands.window-handler-panics, kind @complete, author "brendan@necessary.nu", at 2026-12-24T05:12:06.221332Z}
+    {id islands.write-after-sync, kind @complete, author "brendan@necessary.nu", at 2026-12-24T11:40:01.286243Z}
     {id islands.zero-clone-wire-props, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:57:58.272559Z}
     {id kitchen-sink.media-seek-flake, kind @complete, author "brendan@necessary.nu", at 2026-12-24T04:11:37.904452Z}
     {id kitchen-sink.runtime-tests-in-checks, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:53:06.846567Z}
@@ -536,6 +541,7 @@ assertions (
     {id partials.client-runtime-perf, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:19:25.058402Z}
     {id partials.cross-site-kept-method, kind @complete, author "brendan@necessary.nu", at 2026-12-24T01:44:31.513577Z}
     {id partials.document-named-elements, kind @complete, author "brendan@necessary.nu", at 2026-12-24T04:11:37.998341Z}
+    {id partials.f-partial-form-redirects, kind @complete, author "brendan@necessary.nu", at 2026-12-24T11:40:01.107638Z}
     {id partials.form-named-inputs, kind @complete, author "brendan@necessary.nu", at 2026-12-24T04:12:16.830467Z}
     {id partials.forwarded-form-origin, kind @complete, author "brendan@necessary.nu", at 2026-12-24T02:23:39.689712Z}
     {id partials.head-delta, kind @complete, author "brendan@necessary.nu", at 2026-12-23T17:52:47.299995Z}
@@ -602,11 +608,6 @@ assertions (
     {id ssr.unwind-safe-tls-and-expects, kind @complete, author "brendan@necessary.nu", at 2026-12-21T20:04:23.019074Z}
     {id ssr.zero-alloc-active-links, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:49:47.012044Z}
     {id ssr.zero-copy-noop-passes, kind @complete, author "brendan@necessary.nu", at 2026-12-21T19:56:26.685611Z}
-    {id islands.window-handler-panics, kind @complete, author "brendan@necessary.nu", at 2026-12-24T05:12:06.221332Z}
-    {id dioxus.callback-panic, kind @complete, author "brendan@necessary.nu", at 2026-12-24T05:45:45.7863Z}
-    {id dioxus.locked-signal, kind @complete, author "brendan@necessary.nu", at 2026-12-24T11:34:57.763995Z}
-    {id islands.locked-signal, kind @complete, author "brendan@necessary.nu", at 2026-12-24T11:34:57.89994Z}
-    {id islands.write-after-sync, kind @complete, author "brendan@necessary.nu", at 2026-12-24T11:40:01.286243Z}
 )
 
 impl_evidence (
@@ -1087,7 +1088,7 @@ impl_evidence (
         {impl_name main, rule frosh:req:partials.cross-site-redirects}
         {impl_name runtime, rule frosh:req:partials.cross-site-redirects}
     ), rule_versions_seen (
-        {id frosh:req:partials.cross-site-redirects, version 2}
+        {id frosh:req:partials.cross-site-redirects, version 3}
     )}
     {id partials.form-submission, covered_rules (
         frosh:req:partials.f-partial-without-address

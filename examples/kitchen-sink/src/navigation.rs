@@ -178,6 +178,10 @@ pub fn add_navigation_routes(app: App<AppState>) -> App<AppState> {
                         formenctype: "multipart/form-data",
                         "Pay with a receipt"
                     }
+                    button { id: "pay-kept-partial", name: "by", value: "wallet",
+                        "f-partial": "/nav/pay/kept",
+                        "Pay in place"
+                    }
                 }
                 form { method: "post", action: "/nav/refuse/",
                     button { id: "refuse-moved", "Refuse at the old address" }
@@ -432,6 +436,7 @@ mod tests {
     #[tokio::test]
     async fn payment_redirect_leads_to_the_other_site() -> Result<(), String> {
         struct Report {
+            page: String,
             named: Vec<Option<String>>,
             paid: String,
             paid_by_form: String,
@@ -439,6 +444,7 @@ mod tests {
 
         async fn produce() -> Report {
             let client = build_kitchen_sink_app(Path::new("static"), None, None).test_client();
+            let page = client.get("/nav").send().await.0;
             let mut named = Vec::new();
             for request in [
                 client.post("/nav/pay"),
@@ -455,6 +461,7 @@ mod tests {
             let paid_by_form = form.header("origin", "https://shop.example");
             let paid_by_form = paid_by_form.body("a\r\nb").send().await.0;
             Report {
+                page: page.into_body().into_string().await.unwrap(),
                 named,
                 paid: paid.into_body().into_string().await.unwrap(),
                 paid_by_form: paid_by_form.into_body().into_string().await.unwrap(),
@@ -463,11 +470,16 @@ mod tests {
 
         fn assert_report(
             Report {
+                page,
                 named,
                 paid,
                 paid_by_form,
             }: Report,
         ) -> Result<(), String> {
+            let in_place = r#"value="wallet" f-partial="/nav/pay/kept""#;
+            if !page.contains(in_place) {
+                return Err(format!("no button pays through an f-partial: {page}"));
+            }
             let site = "http://localhost:8080/nav/paid";
             let expected = [
                 Some(format!("{site}?by=form")),

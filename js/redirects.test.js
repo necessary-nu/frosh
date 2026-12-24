@@ -7,7 +7,7 @@ import { element, inherit, openPage, partialResponse } from "./fake_browser.mjs"
 const REGION = partialResponse("<!--frosh-partial:main:replace--><p>moved</p><!--/frosh-partial-->");
 const clientNav = { "f-client-nav": "true" };
 
-// [spec:frosh:req:partials.cross-site-redirects+2/test]
+// [spec:frosh:req:partials.cross-site-redirects+3/test]
 async function otherSiteIsTheBrowsers(navigationApi, t) {
   let answer;
   const browser = openPage(navigationApi, () => answer);
@@ -71,7 +71,7 @@ function createFrame(sent) {
   return frame;
 }
 
-// [spec:frosh:req:partials.cross-site-redirects+2/test]
+// [spec:frosh:req:partials.cross-site-redirects+3/test]
 async function keptPostGoesOnToTheOtherSite(navigationApi, t) {
   let answer;
   const browser = openPage(navigationApi, () => answer);
@@ -94,13 +94,18 @@ async function keptPostGoesOnToTheOtherSite(navigationApi, t) {
     return sent.splice(0);
   };
 
-  for (const [enctype, status] of [[undefined, 307], ["multipart/form-data", 308]]) {
-    const [form, ...more] = await sentAfter({ enctype }, status);
+  const kept = [
+    [{}, 307],
+    [{ enctype: "multipart/form-data" }, 308],
+    [{ "f-partial": "/partials/pay" }, 307],
+  ];
+  for (const [attrs, status] of kept) {
+    const [form, ...more] = await sentAfter(attrs, status);
     assert.deepEqual(more, []);
     const { fields, ...rest } = form;
     const page = { target: "_parent", referrer: "no-referrer", isInPage: true };
     const expected = { method: "post", action: "https://pay.example/x", ...page };
-    assert.deepEqual(rest, { ...expected, enctype: enctype ?? "application/x-www-form-urlencoded" });
+    assert.deepEqual(rest, { ...expected, enctype: attrs.enctype ?? "application/x-www-form-urlencoded" });
     assert.deepEqual(fields[0], ["note", "a\nb"]);
     assert.deepEqual([fields[1][0], fields[1][1].name, await fields[1][1].text()], ["file", "x.txt", "x"]);
   }
@@ -111,10 +116,9 @@ async function keptPostGoesOnToTheOtherSite(navigationApi, t) {
   const refused = [
     [{}, 307, { "Frosh-Location": "javascript:alert(1)" }],
     [{}, 307, { from: "https://cdn.example/x" }],
-    [{ "f-partial": "/partials/pay" }, 307],
   ];
   for (const args of refused) assert.deepEqual(await sentAfter(...args), [], JSON.stringify(args));
-  assert.equal(reported.mock.callCount(), 3);
+  assert.equal(reported.mock.callCount(), 2);
   assert.deepEqual(browser.pageLoads, []);
 }
 

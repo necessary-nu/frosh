@@ -90,7 +90,7 @@ nav { "f-client-nav": "true", "f-view-transition": "true",
 
 When a request is redirected, the address becomes the page the redirect led to. After a `POST` answered with `303`, reloading requests that page and not the form's handler. A `307` or `308`, such as the ones from `trailing_slashes`, sends the form on to the new URL, and the answer from there is shown.
 
-A redirect to another site, such as a payment page, works too. JavaScript cannot follow one, so Frosh answers a partial request with the target in a `Frosh-Location` header, and the browser loads it as an ordinary page. Your handler returns the same `ctx.redirect(...)` either way. A `307` or `308` asks the browser to send the form itself to the other site, and it does, with its files and the value of the submit button. The other site gets `Origin: null` and no `Referer`. The exception is a form with an `f-partial`: the console reports the redirect, and the page stays. Return it from the form's own `action`.
+A redirect to another site, such as a payment page, works too. JavaScript cannot follow one, so Frosh answers a partial request with the target in a `Frosh-Location` header, and the browser loads it as an ordinary page. Your handler returns the same `ctx.redirect(...)` either way. A `307` or `308` asks the browser to send the form itself to the other site, and it does, with its files and the value of the submit button. The other site gets `Origin: null` and no `Referer`.
 
 Back and forward request the entry's URL and show what the server answers. A region in `Append` or `Prepend` mode is replaced then, so going back over "Load more" links shows the items of the page in the address and not everything gathered so far.
 

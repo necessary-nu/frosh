@@ -67,7 +67,7 @@ function loadInFull(env, url) {
 
 // Where the server sends the visitor when that is another site. Only this
 // site's own response may say so, and only the browser may go there.
-// [spec:frosh:req:partials.cross-site-redirects+2]
+// [spec:frosh:req:partials.cross-site-redirects+3]
 function otherSite(resp, env) {
   const named = localUrl(resp.url, env) && resp.headers.get("Frosh-Location");
   if (!named) return null;
@@ -128,7 +128,7 @@ async function requestPage(env, request) {
 // without a referrer, which costs the `Referer`. The page's own policy cannot be
 // read, so it could not be put back. The frame stays, since the browser may drop
 // the form with it.
-// [spec:frosh:req:partials.cross-site-redirects+2]
+// [spec:frosh:req:partials.cross-site-redirects+3]
 function sendFormOn({ document: doc }, { body, formData }, action) {
   const frame = callDom(doc, "createElement", "iframe");
   frame.hidden = true;
@@ -164,10 +164,6 @@ async function openResponse(env, request, page) {
   if (resp.status === 204 || resp.status === 205) return null;
   const takesFormAlong = page.answersForm && (resp.status === 307 || resp.status === 308);
   if (takesFormAlong && page.elsewhere) {
-    // Without frosh the browser would not ask the `f-partial` URL.
-    if (request.partialUrl) {
-      throw new Error("an f-partial cannot send the form on to another site, but the form's action can");
-    }
     sendFormOn(env, request, page.elsewhere);
     return null;
   }

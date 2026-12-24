@@ -181,9 +181,11 @@ async fn no_spelling_serves_a_guarded_file() -> Result<(), String> {
 }
 
 // [spec:frosh:req:assets.one-path/test]
+#[cfg(unix)] // Windows allows few of these names.
 #[tokio::test]
 async fn names_that_need_escapes_have_one_path() -> Result<(), String> {
-    const PATHS: [(&str, &str); 14] = [
+    const PATHS: [(&str, &str); 15] = [
+        ("/caps/INDEX.HTML", "caps/INDEX.HTML"),
         ("/a%20b.txt", "a b.txt"),
         ("/s%C3%B8k/%E6%97%A5.txt", "søk/日.txt"),
         ("/s%c3%b8k/%e6%97%a5.txt", "søk/日.txt"),
@@ -199,7 +201,9 @@ async fn names_that_need_escapes_have_one_path() -> Result<(), String> {
         ("/[id]|%22.txt", "[id]|\".txt"),
         ("/%23%3F.txt", "#?.txt"),
     ];
-    const OTHER_PATHS: [&str; 6] = [
+    const OTHER_PATHS: [&str; 8] = [
+        "/caps",
+        "/caps/index.html",
         "/logo%402x.txt",
         "/~me%2Byou's,(1);=&$!*.txt",
         "/%FF.txt",

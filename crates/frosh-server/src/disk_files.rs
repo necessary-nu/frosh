@@ -1,4 +1,6 @@
+use std::borrow::Cow;
 use std::collections::HashMap;
+use std::ffi::OsStr;
 use std::fs::{File, Metadata};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::ops::Range;
@@ -50,12 +52,13 @@ impl StaticDir {
         let Some(root) = self.canonical_root() else {
             return Ok(None);
         };
-        let path = root.join(rel);
-        let file = match DiskFile::open(root, &path)? {
-            None => DiskFile::open(root, &path.join("index.html"))?,
-            found => found,
-        };
-        let Some(file) = file.filter(|_| is_spelled_as_on_disk(root, rel)) else {
+        let mut name = Cow::Borrowed(rel);
+        let mut file = DiskFile::open(root, &root.join(rel))?;
+        if file.is_none() {
+            name = Cow::Owned(rel.join("index.html"));
+            file = DiskFile::open(root, &root.join(&name))?;
+        }
+        let Some(file) = file.filter(|_| is_spelled_as_on_disk(root, &name)) else {
             return Ok(None);
         };
 
@@ -94,33 +97,54 @@ impl StaticDir {
     }
 }
 
-/// macOS and Windows open `private` as `PRIVATE` too, a path that middleware
-/// takes for another one.
+/// A file system can open `private` as `PRIVATE` too, a path that middleware
+/// takes for another one. macOS and Windows have such file systems, and Linux
+/// mounts them.
 // [spec:frosh:req:assets.one-path]
 fn is_spelled_as_on_disk(root: &Path, rel: &Path) -> bool {
-    if !cfg!(any(windows, target_vendor = "apple")) {
-        return true;
-    }
+    // Linux repeats the spelling it was asked for, and so does Wine for Windows.
+    let shows_real_names = cfg!(target_vendor = "apple");
+    let is_real = |path: &Path, canonical: &Path| shows_real_names && canonical == path;
     let path = root.join(rel);
-    if std::fs::canonicalize(&path).is_ok_and(|canonical| canonical == path) {
+    if std::fs::canonicalize(&path).is_ok_and(|canonical| is_real(&path, &canonical)) {
         return true;
     }
-    // Resolving a symbolic link loses its own name, which only the directory
-    // it is in can tell.
     let mut dir = root.to_owned();
     rel.iter().all(|name| {
         let path = dir.join(name);
         let Ok(canonical) = std::fs::canonicalize(&path) else {
             return false;
         };
-        let is_spelled = canonical == path
-            || path.is_symlink()
-                && std::fs::read_dir(&dir).is_ok_and(|mut entries| {
-                    entries.any(|e| e.is_ok_and(|e| e.file_name() == name))
-                });
+        // Resolving a symbolic link loses its own name.
+        let is_spelled = is_real(&path, &canonical)
+            || has_one_spelling(&dir, name)
+            || std::fs::read_dir(&dir).is_ok_and(|mut entries| {
+                entries.any(|entry| entry.is_ok_and(|entry| entry.file_name() == name))
+            });
         dir = canonical;
         is_spelled
     })
+}
+
+/// Whether `dir` certainly finds the file called `name` by no other name, which
+/// spares reading all of it.
+fn has_one_spelling(dir: &Path, name: &OsStr) -> bool {
+    // `é` can be written in two ways that some file systems take for one.
+    let Some(name) = name.to_str().filter(|name| name.is_ascii()) else {
+        return false;
+    };
+    let Some(at) = name.find(|c: char| c.is_ascii_alphabetic()) else {
+        // Windows makes short names like `2025~1`.
+        return !name.contains('~');
+    };
+    let other = name.char_indices().map(|(index, c)| match index == at {
+        true if c.is_ascii_lowercase() => c.to_ascii_uppercase(),
+        true => c.to_ascii_lowercase(),
+        false => c,
+    });
+    let other = dir.join(other.collect::<String>());
+    let found = std::fs::symlink_metadata(other);
+    found.is_err_and(|err| err.kind() == io::ErrorKind::NotFound)
 }
 
 /// Tells one content of a file from another without reading it.
@@ -347,7 +371,7 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
 
-    use super::{DiskFile, HashCache};
+    use super::{DiskFile, HashCache, has_one_spelling, is_spelled_as_on_disk};
     use crate::content_hash;
 
     /// Counts how often the hash of a file is computed.
@@ -395,6 +419,62 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.root);
         }
+    }
+
+    // [spec:frosh:req:assets.one-path/test]
+    #[test]
+    fn names_with_other_spellings_are_looked_up() -> Result<(), String> {
+        struct Report {
+            ignores_case: bool,
+            have_one: Vec<(&'static str, bool)>,
+            spelled: Vec<(&'static str, bool)>,
+        }
+
+        fn produce() -> Report {
+            let dir = CountedHashes::new(1);
+            let names = ["Private", "s\u{f8}k", "2025", "2025~1"];
+            for name in names {
+                fs::write(dir.root.join(name), "").unwrap();
+            }
+            let is_spelled = |name: &'static str| {
+                let is_spelled = is_spelled_as_on_disk(&dir.root, name.as_ref());
+                (name, is_spelled)
+            };
+            Report {
+                ignores_case: dir.root.join("PRIVATE").exists(),
+                have_one: names
+                    .map(|name| (name, has_one_spelling(&dir.root, name.as_ref())))
+                    .to_vec(),
+                spelled: names
+                    .into_iter()
+                    .chain(["PRIVATE"])
+                    .map(is_spelled)
+                    .collect(),
+            }
+        }
+
+        fn assert_report(
+            Report {
+                ignores_case,
+                have_one,
+                spelled,
+            }: Report,
+        ) -> Result<(), String> {
+            for (name, has_one) in have_one {
+                let expected = name == "2025" || (name == "Private" && !ignores_case);
+                if has_one != expected {
+                    return Err(format!("{name:?} has one spelling: {has_one}"));
+                }
+            }
+            for (name, is_spelled) in spelled {
+                if is_spelled != (name != "PRIVATE") {
+                    return Err(format!("{name:?} is spelled as on disk: {is_spelled}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 
     // [spec:frosh:req:assets.disk-reads/test]

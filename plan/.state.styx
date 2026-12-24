@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-24T02:05:10.269894Z
+last_sync_at 2026-12-24T02:15:31.150506Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -401,6 +401,7 @@ assertions (
     {id app.mounted-trust-proxy, kind @complete, author "brendan@necessary.nu", at 2026-12-23T17:59:21.958332Z}
     {id app.no-fallback-body-buffer, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:02:22.344247Z}
     {id app.redirect-encoding, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:33:50.097927Z}
+    {id assets.case-insensitive-mounts, kind @complete, author "brendan@necessary.nu", at 2026-12-24T02:15:21.164705Z}
     {id assets.disk-hash-cache, kind @complete, author "brendan@necessary.nu", at 2026-12-21T16:55:56.641504Z}
     {id assets.js-island-url-escaping, kind @complete, author "brendan@necessary.nu", at 2026-12-23T20:26:49.936256Z}
     {id assets.manifest-link-circles, kind @complete, author "brendan@necessary.nu", at 2026-12-23T20:18:40.1576Z}
@@ -1311,7 +1312,7 @@ impl_evidence (
         {impl_name main, rule frosh:req:security.forged-markers}
     ), rule_versions_seen (
         {id frosh:req:partials.response-parts, version 0}
-        {id frosh:req:security.forged-markers, version 0}
+        {id frosh:req:security.forged-markers, version 1}
     )}
 )
 

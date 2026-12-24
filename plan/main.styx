@@ -4088,12 +4088,27 @@ children (
                 id assets.case-insensitive-mounts
                 title "Check a file name's case on every platform"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T00:50:11.121624Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "A static file must have one path, but the check for upper and lower case runs only on macOS and Windows (crates/frosh-server/src/disk_files.rs), so on a case-insensitive mount under Linux /PRIVATE/key.txt still gets past a middleware that guards /private/. The Windows side is untested."
+                    }
+
+                    {
+                        at 2026-12-24T02:07:18.070701Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-24T02:15:21.164705Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

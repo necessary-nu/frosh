@@ -1,6 +1,6 @@
 // Served joined to own_markup.js, page_head.js and client_nav.js as one script,
 // without these imports.
-import { commentsIn, isOwn, markOwn, markPage } from "./own_markup.js";
+import { attributeOf, callDom, commentsIn, isOwn, markOwn, markPage, readDom } from "./own_markup.js";
 import { applyHeadDelta } from "./page_head.js";
 
 function createIndicator() {
@@ -27,11 +27,9 @@ function createIndicator() {
 export const _froshIndicator = createIndicator();
 
 function closestBoolAttr(el, attr) {
-  for (let cur = el; cur; cur = cur.parentElement || null) {
-    if (typeof cur.getAttribute === "function") {
-      const val = cur.getAttribute(attr);
-      if (val !== null && val !== undefined) return val !== "false";
-    }
+  for (let cur = el; cur; cur = readDom(cur, "parentElement")) {
+    const val = attributeOf(cur, attr);
+    if (val !== null) return val !== "false";
   }
   return false;
 }
@@ -133,15 +131,15 @@ export function parsePartialResponse(html) {
 const ANY_ISLAND = "[data-frosh-island], [data-frosh-js-island]";
 
 function isAnyIsland(el) {
-  return Boolean(el.getAttribute("data-frosh-island") || el.getAttribute("data-frosh-js-island"));
+  return Boolean(attributeOf(el, "data-frosh-island") || attributeOf(el, "data-frosh-js-island"));
 }
 
 function collectIslands(nodes) {
   const islands = [];
   for (const node of nodes) {
-    if (node.nodeType !== 1) continue;
+    if (readDom(node, "nodeType") !== 1) continue;
     if (isAnyIsland(node)) islands.push(node);
-    islands.push(...node.querySelectorAll(ANY_ISLAND));
+    islands.push(...callDom(node, "querySelectorAll", ANY_ISLAND));
   }
   return islands.filter(isOwn);
 }
@@ -152,7 +150,7 @@ const HYDRATION = [
 ];
 
 function isMounted(island) {
-  return HYDRATION.some(([, mark]) => ["1", "kept"].includes(island.getAttribute(mark)));
+  return HYDRATION.some(([, mark]) => ["1", "kept"].includes(attributeOf(island, mark)));
 }
 
 // The elements of islands that have yet to hydrate. The delta leaves them out,
@@ -165,18 +163,18 @@ function readAwaitedHeads(doc) {
 
 // A key tells instances of one component apart. Two components may share one.
 function islandIdentity(island) {
-  const key = island.getAttribute("data-frosh-key");
+  const key = attributeOf(island, "data-frosh-key");
   if (!key) return null;
   return JSON.stringify([
-    island.getAttribute("data-frosh-island"),
-    island.getAttribute("data-frosh-js-island"),
-    island.getAttribute("data-frosh-js-export") ?? "default",
+    attributeOf(island, "data-frosh-island"),
+    attributeOf(island, "data-frosh-js-island"),
+    attributeOf(island, "data-frosh-js-export") ?? "default",
     key,
   ]);
 }
 
 function isWithin(node, containers) {
-  for (let cur = node; cur; cur = cur.parentNode) {
+  for (let cur = node; cur; cur = readDom(cur, "parentNode")) {
     if (containers.has(cur)) return true;
   }
   return false;
@@ -216,15 +214,16 @@ function matchIslands(oldNodes, incomingNodes) {
 
 // Leaving the page would cost an island its focus, scroll positions and frames.
 function takePlaceOf(incoming, live) {
-  const parent = incoming.parentNode;
-  if (typeof parent.moveBefore === "function" && live.isConnected && parent.isConnected) {
-    parent.moveBefore(live, incoming);
+  const parent = readDom(incoming, "parentNode");
+  const areConnected = readDom(live, "isConnected") && readDom(parent, "isConnected");
+  if (typeof readDom(parent, "moveBefore") === "function" && areConnected) {
+    callDom(parent, "moveBefore", live, incoming);
   } else {
-    const focused = live.ownerDocument?.activeElement;
-    parent.insertBefore(live, incoming);
-    if (focused && live.contains(focused)) focused.focus({ preventScroll: true });
+    const focused = readDom(live, "ownerDocument")?.activeElement;
+    callDom(parent, "insertBefore", live, incoming);
+    if (focused && callDom(live, "contains", focused)) callDom(focused, "focus", { preventScroll: true });
   }
-  parent.removeChild(incoming);
+  callDom(parent, "removeChild", incoming);
 }
 
 // Puts `incomingNodes` before `end` in place of `oldNodes`, and answers what
@@ -234,19 +233,19 @@ function takePlaceOf(incoming, live) {
 // [spec:frosh:req:partials.kept-island-props]
 export function replaceNodes(parent, oldNodes, incomingNodes, end) {
   const matches = matchIslands(oldNodes, incomingNodes);
-  for (const node of incomingNodes) parent.insertBefore(node, end);
+  for (const node of incomingNodes) callDom(parent, "insertBefore", node, end);
   for (const [incoming, live] of matches) {
     takePlaceOf(incoming, live);
     for (const [id, mark] of HYDRATION) {
-      if (incoming.getAttribute(id) === null) continue;
-      live.setAttribute(id, incoming.getAttribute(id));
-      live.setAttribute(mark, "kept");
+      if (attributeOf(incoming, id) === null) continue;
+      callDom(live, "setAttribute", id, attributeOf(incoming, id));
+      callDom(live, "setAttribute", mark, "kept");
     }
   }
   const kept = new Set(matches.values());
   unmountIslands(oldNodes, kept);
   for (const node of oldNodes) {
-    if (node.parentNode === parent && !kept.has(node)) parent.removeChild(node);
+    if (readDom(node, "parentNode") === parent && !kept.has(node)) callDom(parent, "removeChild", node);
   }
   return incomingNodes.map((node) => matches.get(node) ?? node);
 }
@@ -279,7 +278,7 @@ function nodesBetween(startComment, endComment) {
   let cur = startComment.nextSibling;
   while (cur && cur !== endComment) {
     list.push(cur);
-    cur = cur.nextSibling;
+    cur = readDom(cur, "nextSibling");
   }
   return list;
 }
@@ -291,27 +290,21 @@ function defaultParseFragment(doc, html) {
 }
 
 function containsWasmIsland(node) {
-  if (!node || node.nodeType !== 1) return false;
-  if (typeof node.getAttribute === "function" && node.getAttribute("data-frosh-island") !== null) {
-    return true;
-  }
-  if (typeof node.querySelector === "function") {
-    return node.querySelector("[data-frosh-island]") !== null;
-  }
-  if (typeof node.querySelectorAll === "function") {
-    return node.querySelectorAll("[data-frosh-island]").length > 0;
-  }
-  return false;
+  if (readDom(node, "nodeType") !== 1) return false;
+  return (
+    attributeOf(node, "data-frosh-island") !== null ||
+    callDom(node, "querySelectorAll", "[data-frosh-island]").length > 0
+  );
 }
 
 function defaultBootWasmIslands(nodes, _state, stateJson) {
   if (typeof globalThis.__froshHydrateRoot !== "function") return;
-  const targets = nodes.filter((node) => node.isConnected && containsWasmIsland(node));
+  const targets = nodes.filter((node) => readDom(node, "isConnected") && containsWasmIsland(node));
   if (targets.length === 0) return;
 
   const byParent = new Map();
   for (const node of targets) {
-    const parent = node.parentNode && node.parentNode.nodeType === 1 ? node.parentNode : null;
+    const parent = readDom(node, "parentElement");
     const group = byParent.get(parent);
     if (group) group.push(node);
     else byParent.set(parent, [node]);
@@ -334,13 +327,13 @@ function defaultBootWasmIslands(nodes, _state, stateJson) {
 function withholdIslandIds(nodes) {
   const withheld = [];
   for (const island of collectIslands(nodes)) {
-    const id = island.getAttribute("data-frosh-id");
+    const id = attributeOf(island, "data-frosh-id");
     if (id === null) continue;
     withheld.push([island, id]);
-    island.removeAttribute("data-frosh-id");
+    callDom(island, "removeAttribute", "data-frosh-id");
   }
   return () => {
-    for (const [island, id] of withheld) island.setAttribute("data-frosh-id", id);
+    for (const [island, id] of withheld) callDom(island, "setAttribute", "data-frosh-id", id);
   };
 }
 
@@ -365,7 +358,7 @@ function replaceSlotTemplates(doc, slots, parseFragment) {
   if (!slots || !doc.body) return;
   const existingSlots = new Map();
   for (const existing of doc.body.children) {
-    if (existing.tagName?.toLowerCase() === "template") {
+    if (readDom(existing, "localName") === "template") {
       const id = existing.getAttribute("data-frosh-slot");
       if (id !== null && isOwn(existing)) existingSlots.set(id, existing);
     }
@@ -386,7 +379,7 @@ export function applyPartialResponse(doc, html, options = {}, { isFragment = fal
   markPage(doc);
   const parseFragment = (doc, html) => {
     const nodes = (options.parseFragment || defaultParseFragment)(doc, html);
-    if (nodes.length > 0) markOwn(doc, nodes[0].parentNode);
+    if (nodes.length > 0) markOwn(doc, readDom(nodes[0], "parentNode"));
     return nodes;
   };
   const parsed = parsePartialResponse(html);
@@ -403,15 +396,11 @@ export function applyPartialResponse(doc, html, options = {}, { isFragment = fal
       const existingNodes = nodesBetween(range.start, range.end);
       bootedContainers.push(...replaceNodes(parent, existingNodes, incomingNodes, range.end));
     } else if (region.mode === "append") {
-      for (const node of incomingNodes) {
-        parent.insertBefore(node, range.end);
-      }
+      for (const node of incomingNodes) callDom(parent, "insertBefore", node, range.end);
       bootedContainers.push(...incomingNodes);
     } else if (region.mode === "prepend") {
       const anchor = range.start.nextSibling;
-      for (const node of incomingNodes) {
-        parent.insertBefore(node, anchor);
-      }
+      for (const node of incomingNodes) callDom(parent, "insertBefore", node, anchor);
       bootedContainers.push(...incomingNodes);
     }
   }
@@ -535,7 +524,7 @@ function createSignalHub(env = globalThis) {
       if (!UNNAMED_ID_RE.test(id) || listeners.get(id)?.size) used.add(id);
     }
     for (const [island, ids] of idsByIsland) {
-      if (island.isConnected === false) idsByIsland.delete(island);
+      if (!readDom(island, "isConnected")) idsByIsland.delete(island);
       else ids.forEach((id) => used.add(id));
     }
     // The loop also visits the ids that it adds.
@@ -689,14 +678,14 @@ function collectJsIslandElements(root) {
   for (const item of roots) {
     if (!item) continue;
     if (
-      item.nodeType === 1 &&
-      item.getAttribute("data-frosh-js-island") &&
-      item.getAttribute("data-frosh-js-id") !== null
+      readDom(item, "nodeType") === 1 &&
+      attributeOf(item, "data-frosh-js-island") &&
+      attributeOf(item, "data-frosh-js-id") !== null
     ) {
       found.push(item);
     }
-    if (typeof item.querySelectorAll === "function") {
-      found.push(...item.querySelectorAll("[data-frosh-js-island][data-frosh-js-id]"));
+    if (typeof readDom(item, "querySelectorAll") === "function") {
+      found.push(...callDom(item, "querySelectorAll", "[data-frosh-js-island][data-frosh-js-id]"));
     }
   }
   return found.filter(isOwn);
@@ -738,13 +727,13 @@ export async function hydrateJsIslands(root, state = null, manifest = null, opti
   const inflight = new Map();
 
   for (const el of collectJsIslandElements(root)) {
-    const mark = el.getAttribute("data-frosh-js-hydrated");
+    const mark = attributeOf(el, "data-frosh-js-hydrated");
     if (mark === "1" || mark === "pending") continue;
-    const instance = byId.get(Number(el.getAttribute("data-frosh-js-id")));
-    if (!instance || instance.module !== el.getAttribute("data-frosh-js-island")) continue;
+    const instance = byId.get(Number(attributeOf(el, "data-frosh-js-id")));
+    if (!instance || instance.module !== attributeOf(el, "data-frosh-js-island")) continue;
     if (mark === "kept") {
       // A later response must not take the id for one of its own.
-      el.setAttribute("data-frosh-js-hydrated", "1");
+      callDom(el, "setAttribute", "data-frosh-js-hydrated", "1");
       mounts.push(
         updateJsIsland(el, instance, hub).catch((err) => {
           console.error(`frosh: JS island \`${instance.module}\` (${instance.id}) failed to take its new props:`, err);
@@ -752,7 +741,7 @@ export async function hydrateJsIslands(root, state = null, manifest = null, opti
       );
       continue;
     }
-    el.setAttribute("data-frosh-js-hydrated", "pending");
+    callDom(el, "setAttribute", "data-frosh-js-hydrated", "pending");
     const url = resolveJsIslandUrl(instance.module, manifest, env);
     const modPromise = url
       ? loadJsIslandModule(url, importer, useCache, inflight)
@@ -761,7 +750,7 @@ export async function hydrateJsIslands(root, state = null, manifest = null, opti
       mountJsIsland(el, instance, modPromise, hub).then(
         (isMounted) => (isMounted ? 1 : 0),
         (err) => {
-          el.removeAttribute("data-frosh-js-hydrated");
+          callDom(el, "removeAttribute", "data-frosh-js-hydrated");
           console.error(`frosh: JS island \`${instance.module}\` (${instance.id}) failed to mount:`, err);
           return 0;
         },
@@ -788,8 +777,8 @@ async function mountJsIsland(el, instance, modPromise, hub) {
   const props = hub.readProps(el, instance.props || {});
   const mod = await modPromise;
   // A swap or a closing slot may have dropped the element in the meantime.
-  if (el.isConnected === false) return false;
-  const exportName = instance.export || el.getAttribute("data-frosh-js-export") || "default";
+  if (!readDom(el, "isConnected")) return false;
+  const exportName = instance.export || attributeOf(el, "data-frosh-js-export") || "default";
   const ownMount = Object.hasOwn(mod, "mount") ? mod.mount : undefined;
   const ownNamed = Object.hasOwn(mod, exportName) ? mod[exportName] : undefined;
   const ownDefault = Object.hasOwn(mod, "default") ? mod.default : undefined;
@@ -799,7 +788,7 @@ async function mountJsIsland(el, instance, modPromise, hub) {
     id: instance.id,
     module: instance.module,
     exportName,
-    hasSsr: el.getAttribute("data-frosh-js-ssr") === "true",
+    hasSsr: attributeOf(el, "data-frosh-js-ssr") === "true",
     signals: hub,
     signal: hub.ref,
     resolveSignals: hub.resolveProps,
@@ -810,7 +799,7 @@ async function mountJsIsland(el, instance, modPromise, hub) {
     typeof mounted?.update === "function" && typeof mounted?.unmount === "function";
   const cleanup = isHandle ? () => mounted.unmount() : mounted;
   // What dropped the element while it was mounting found no cleanup to run.
-  if (el.isConnected === false) {
+  if (!readDom(el, "isConnected")) {
     if (typeof cleanup === "function") cleanup();
     return false;
   }
@@ -819,6 +808,6 @@ async function mountJsIsland(el, instance, modPromise, hub) {
     wire: JSON.stringify(instance.props || {}),
     update: isHandle && ((next) => mounted.update(next)),
   });
-  el.setAttribute("data-frosh-js-hydrated", "1");
+  callDom(el, "setAttribute", "data-frosh-js-hydrated", "1");
   return true;
 }

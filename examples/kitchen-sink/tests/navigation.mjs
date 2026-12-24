@@ -146,6 +146,20 @@ async function walk(cdp, baseUrl, askedOtherSite) {
     for (const part of parts) assert.ok(received[0].includes(part), `${part} in ${received[0]}`);
   }
 
+  // The fields of a form hide what it has from the DOM under their names.
+  await start();
+  await click("#to-named");
+  await arrived("/nav/named", "first part", "a region with a form at its top");
+  assert.equal(await cdp.eval(`typeof document.querySelector("#named").getAttribute`), "object");
+  await cdp.waitFor(`document.querySelector("#named [data-frosh-hydrated]")`, "an island in that form");
+  await click("#to-part");
+  await arrived("/nav/part", "second part", "a region in that form");
+  await click("#send-named");
+  await cdp.waitFor(`document.body.innerText.includes("results action=&")`, "the answer to that form");
+  assert.equal(await inPlace(), true, "all of these are swapped");
+  await cdp.eval("history.back()");
+  await cdp.waitFor("location.pathname === '/nav/part'", "back to the form");
+
   // Scroll and focus go where the reader expects them.
   await start();
   await click("#to-total");

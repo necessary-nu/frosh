@@ -7,6 +7,7 @@ use frosh::poem::{FromRequest, IntoResponse, RequestBody, Response};
 use frosh::prelude::*;
 
 use crate::app::AppState;
+use crate::islands::Counter;
 
 fn page(title: &str, body: Element) -> Element {
     rsx! {
@@ -20,6 +21,7 @@ fn page(title: &str, body: Element) -> Element {
             a { id: "to-slow", href: "/nav/slow", "Slow" }
             a { id: "to-once", href: "/nav/again#total", "Once again" }
             a { id: "to-partner", href: "/nav/partner", "Partner" }
+            a { id: "to-named", href: "/nav/named", "Named fields" }
             a { id: "to-fast", href: "/nav/fast", "Fast" }
             a { id: "to-total", href: "/nav/long#total", "f-view-transition": "true", "Total" }
             form { id: "live", action: "/nav/results",
@@ -31,6 +33,50 @@ fn page(title: &str, body: Element) -> Element {
         main { "f-client-nav": "true", style: "min-height: 2000px",
             Partial { name: "nav:main", {body} }
             Partial { name: "nav:feed", mode: PartialMode::Append }
+        }
+    }
+}
+
+/// Names of fields that hide what a form element has from the DOM.
+const DOM_NAMES: [&str; 26] = [
+    "action",
+    "childNodes",
+    "children",
+    "closest",
+    "contains",
+    "firstChild",
+    "getAttribute",
+    "hasAttribute",
+    "insertBefore",
+    "isConnected",
+    "method",
+    "moveBefore",
+    "nextSibling",
+    "nodeType",
+    "ownerDocument",
+    "parentElement",
+    "parentNode",
+    "previousSibling",
+    "querySelector",
+    "querySelectorAll",
+    "remove",
+    "removeAttribute",
+    "removeChild",
+    "setAttribute",
+    "tagName",
+    "target",
+];
+
+fn named_form(part: &str) -> Element {
+    rsx! {
+        form { id: "named", action: "/nav/results",
+            for name in DOM_NAMES {
+                input { r#type: "hidden", name }
+            }
+            Partial { name: "nav:part", p { "{part} part" } }
+            Counter { initial: 3 }
+            a { id: "to-part", href: "/nav/part", "Part" }
+            button { id: "send-named", "Send" }
         }
     }
 }
@@ -186,6 +232,14 @@ pub fn add_navigation_routes(app: App<AppState>) -> App<AppState> {
     .get("/nav/slow", |ctx| async move {
         tokio::time::sleep(Duration::from_millis(400)).await;
         ctx.render(page("Slow", rsx! { h1 { "slow" } }))
+    })
+    .get("/nav/named", |ctx| async move {
+        ctx.render(page("Named", named_form("first")))
+    })
+    .get("/nav/part", |ctx| async move {
+        ctx.render(rsx! {
+            Partial { name: "nav:part", p { "second part" } }
+        })
     })
     .get("/nav/fast", |ctx| async move {
         ctx.render(page("Fast", rsx! { h1 { "fast" } }))
@@ -412,6 +466,50 @@ mod tests {
             }
             if answer != (Some("POST".to_owned()), "<refused>".to_owned()) {
                 return Err(format!("the answer does not name its method: {answer:?}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    // [spec:frosh:req:partials.form-field-names/test]
+    #[tokio::test]
+    async fn a_form_holds_a_region_and_an_island() -> Result<(), String> {
+        struct Report {
+            form: String,
+            part: String,
+        }
+
+        async fn produce() -> Report {
+            let client = build_kitchen_sink_app(Path::new("static"), None, None).test_client();
+            let mut bodies = Vec::new();
+            for url in ["/nav/named", "/nav/part"] {
+                let request = client.get(url).header("frosh-partial", "true");
+                let response = request.send().await.0;
+                bodies.push(response.into_body().into_string().await.unwrap());
+            }
+            let [page, part] = bodies.try_into().unwrap();
+            let (_, form) = page.split_once("<form id=\"named\"").unwrap();
+            let (form, _) = form.split_once("</form>").unwrap();
+            Report {
+                form: form.to_owned(),
+                part,
+            }
+        }
+
+        fn assert_report(Report { form, part }: Report) -> Result<(), String> {
+            for held in [
+                "name=\"getAttribute\"",
+                "<!--frosh-partial:nav:part:replace--><p>first part</p>",
+                "data-frosh-island=\"Counter\"",
+            ] {
+                if !form.contains(held) {
+                    return Err(format!("the form lacks {held}: {form}"));
+                }
+            }
+            if !part.contains("<!--frosh-partial:nav:part:replace--><p>second part</p>") {
+                return Err(format!("the part would load as a page: {part}"));
             }
             Ok(())
         }

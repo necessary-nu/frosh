@@ -3700,6 +3700,13 @@ children (
                         kind @note
                         text "A form at the top of a region with a field named getAttribute, or like another property the runtime reads, may break the navigation, because a form exposes its fields as properties (js/runtime.js collectIslands and others, js/client_nav.js). From reading only; reproduce first. Call the prototype's methods where the element can be a form."
                     }
+
+                    {
+                        at 2026-12-24T03:02:40.511528Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
                 )
             }
         )

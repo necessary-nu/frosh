@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-24T03:02:32.981434Z
+last_sync_at 2026-12-24T03:11:27.851034Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -484,6 +484,7 @@ assertions (
     {id partials.client-runtime-hardening, kind @complete, author "brendan@necessary.nu", at 2026-12-22T01:33:19.86847Z}
     {id partials.client-runtime-perf, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:19:25.058402Z}
     {id partials.cross-site-kept-method, kind @complete, author "brendan@necessary.nu", at 2026-12-24T01:44:31.513577Z}
+    {id partials.form-named-inputs, kind @doing, author "brendan@necessary.nu", at 2026-12-24T03:02:40.511528Z}
     {id partials.forwarded-form-origin, kind @complete, author "brendan@necessary.nu", at 2026-12-24T02:23:39.689712Z}
     {id partials.head-delta, kind @complete, author "brendan@necessary.nu", at 2026-12-23T17:52:47.299995Z}
     {id partials.head-scripts, kind @complete, author "brendan@necessary.nu", at 2026-12-23T21:23:18.061409Z}

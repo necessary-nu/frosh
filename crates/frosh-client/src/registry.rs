@@ -36,6 +36,24 @@ type IslandMounter = Box<dyn Fn(Value) -> Result<String, String>>;
 
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
+// These read what a node has from the DOM. In a form, `node[name]` may be a field
+// with that name instead.
+const read = (node, name) => Reflect.get(Object.getPrototypeOf(node), name, node);
+const call = (node, name, ...args) => read(node, name).apply(node, args);
+
+// Answers the islands in `root`, which can be one itself.
+export function islands_in(root) {
+    const isElement = root instanceof Element;
+    if (!isElement && !(root instanceof Document)) return [];
+    const islands = "[data-frosh-island][data-frosh-id]";
+    const itself = isElement && call(root, "matches", islands) ? [root] : [];
+    return [...itself, ...call(root, "querySelectorAll", islands)];
+}
+
+export function is_within(root, node) {
+    return call(root, "contains", node);
+}
+
 export function sync_ssr_form_values(root) {
     if (!root || typeof root.querySelectorAll !== "function") return;
     for (const ta of root.querySelectorAll("textarea[value]")) {
@@ -97,23 +115,22 @@ export function take_fallbacks(root) {
     while (comments.nextNode()) {
         const comment = comments.currentNode;
         if (comment.data !== "frosh-fallback" || !window.__froshOwnNodes.has(comment)) continue;
-        if (comment.parentElement.closest("[data-frosh-island]") === root) starts.push(comment);
+        if (call(comment.parentElement, "closest", "[data-frosh-island]") === root) starts.push(comment);
     }
     const taken = [];
     for (const start of starts) {
-        if (!root.contains(start)) continue; // It was in another fallback.
+        if (!is_within(root, start)) continue; // It was in another fallback.
         const nodes = [start];
         let depth = 1;
-        while (depth > 0 && nodes.at(-1).nextSibling) {
-            const node = nodes.at(-1).nextSibling;
-            const text = node.nodeType === Node.COMMENT_NODE ? node.data : "";
+        for (let node = start.nextSibling; depth > 0 && node; node = read(node, "nextSibling")) {
+            const text = node instanceof Comment ? node.data : "";
             if (text === "frosh-fallback") depth += 1;
             if (text === "/frosh-fallback") depth -= 1;
             nodes.push(node);
         }
         const place = { parent: start.parentNode, before: start.previousSibling, nodes };
-        const after = nodes.at(-1).nextSibling;
-        for (const node of nodes) node.remove();
+        const after = read(nodes.at(-1), "nextSibling");
+        for (const node of nodes) call(node, "remove");
         if (place.before?.nodeType === Node.TEXT_NODE && after?.nodeType === Node.TEXT_NODE) {
             place.offset = place.before.length;
             place.before.appendData(after.data);
@@ -125,9 +142,9 @@ export function take_fallbacks(root) {
 }
 
 function put_back({ parent, before, offset, nodes }) {
-    let after = before ? before.nextSibling : parent.firstChild;
+    let after = before ? read(before, "nextSibling") : read(parent, "firstChild");
     if (offset !== undefined) after = before.splitText(Math.min(offset, before.length));
-    for (const node of nodes) parent.insertBefore(node, after);
+    for (const node of nodes) call(parent, "insertBefore", node, after);
 }
 
 // Answers whether something is back on the page that no island was mounted in.
@@ -141,6 +158,8 @@ export function abandon_island(el, fallbacks) {
 }
 "#)]
 extern "C" {
+    fn islands_in(root: &web_sys::Node) -> Vec<web_sys::Element>;
+    fn is_within(root: &web_sys::Node, node: &web_sys::Element) -> bool;
     fn sync_ssr_form_values(root: &web_sys::Element);
     fn install_wasm_island_unmounter(fn_val: &wasm_bindgen::JsValue);
     fn mount_id_of(el: &web_sys::Element) -> Option<u32>;
@@ -429,47 +448,17 @@ impl IslandRegistry {
     // [spec:frosh:req:islands.hydration-isolation]
     // [spec:frosh:req:partials.kept-island-props]
     // [spec:frosh:req:security.inserted-html]
+    // [spec:frosh:req:partials.form-field-names]
     #[cfg(target_arch = "wasm32")]
     fn mount_islands(&self, root: &web_sys::Node, source: &Rc<IslandSource>) -> usize {
-        use wasm_bindgen::JsCast;
-
         let state = source.state();
         let by_id: HashMap<usize, &IslandInstance> =
             state.islands.iter().map(|i| (i.id, i)).collect();
 
-        let mut candidates: Vec<web_sys::Element> = Vec::new();
-        if let Some(el) = root.dyn_ref::<web_sys::Element>()
-            && el.has_attribute("data-frosh-island")
-            && el.has_attribute("data-frosh-id")
-        {
-            candidates.push(el.clone());
-        }
-
-        let islands = "[data-frosh-island][data-frosh-id]";
-        let nodes = if let Some(doc) = root.dyn_ref::<web_sys::Document>() {
-            doc.query_selector_all(islands)
-        } else if let Some(el) = root.dyn_ref::<web_sys::Element>() {
-            el.query_selector_all(islands)
-        } else {
-            return 0;
-        };
-        let Ok(nodes) = nodes else {
-            return 0;
-        };
-
-        for idx in 0..nodes.length() {
-            if let Some(node) = nodes.item(idx)
-                && let Ok(el) = node.dyn_into::<web_sys::Element>()
-            {
-                candidates.push(el);
-            }
-        }
-
         let mut count = 0usize;
-        candidates.retain(|el| is_own(el));
-        for el in candidates {
+        for el in islands_in(root).into_iter().filter(|el| is_own(el)) {
             // It was in the fallback of an island that has just been mounted.
-            if !root.contains(Some(&el)) {
+            if !is_within(root, &el) {
                 continue;
             }
             let mark = el.get_attribute("data-frosh-hydrated");
@@ -1253,13 +1242,59 @@ mod wasm_tests {
         assert_report(produce())
     }
 
+    // [spec:frosh:req:partials.form-field-names/test]
+    #[test]
+    fn islands_in_a_form_mount_whatever_its_fields() -> Result<(), String> {
+        struct Report {
+            is_hidden: bool,
+            mark: Option<String>,
+        }
+
+        fn produce() -> Report {
+            let mut reg = IslandRegistry::default();
+            reg.register("Dummy", |_| Ok(DummyProps), dummy_island);
+            install_global_registry(reg);
+            let document = web_sys::window().unwrap().document().unwrap();
+            let region = document.create_element("div").unwrap();
+            document.body().unwrap().append_child(&region).unwrap();
+            set_server_html(
+                &region,
+                "<form><input name=\"querySelectorAll\"><input name=\"contains\"><input name=\"matches\">\
+                 <input name=\"hasAttribute\"><i data-frosh-island=\"Dummy\" data-frosh-id=\"0\"></i></form>",
+            );
+            let form = region.first_element_child().unwrap();
+            let hidden = web_sys::js_sys::Reflect::get(&form, &"contains".into()).unwrap();
+            let state = "{\"islands\":[{\"id\":0,\"name\":\"Dummy\",\"props\":{}}]}";
+            hydrate_root_with_json(&form, state).unwrap();
+            let island = form.last_element_child().unwrap();
+            let report = Report {
+                is_hidden: hidden.is_object() && !hidden.is_function(),
+                mark: island.get_attribute("data-frosh-hydrated"),
+            };
+            region.remove();
+            report
+        }
+
+        fn assert_report(Report { is_hidden, mark }: Report) -> Result<(), String> {
+            if !is_hidden {
+                return Err("the fields hide nothing, so this tests nothing".to_owned());
+            }
+            mark.ok_or("the island was not found")?;
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
     // [spec:frosh:req:ssr.error-boundaries+1/test]
     #[test]
     fn fallbacks_leave_an_island_until_it_fails() -> Result<(), String> {
         const SERVER: &str = concat!(
-            "a<!--frosh-fallback-->x<!--frosh-fallback--><i>y</i><!--/frosh-fallback-->",
-            "<!--/frosh-fallback-->b<p><!--frosh-fallback-->",
-            "<i data-frosh-island=\"Dummy\" data-frosh-id=\"1\"></i><!--/frosh-fallback--></p>",
+            "a<!--frosh-fallback-->x<!--frosh-fallback--><form>",
+            "<input name=\"nextSibling\"><input name=\"remove\"></form><!--/frosh-fallback-->",
+            "<!--/frosh-fallback-->b<form><!--frosh-fallback--><input name=\"closest\">",
+            "<input name=\"firstChild\"><input name=\"insertBefore\">",
+            "<i data-frosh-island=\"Dummy\" data-frosh-id=\"1\"></i><!--/frosh-fallback--></form>",
             "<div data-frosh-island=\"Inner\"><!--frosh-fallback-->w<!--/frosh-fallback--></div>",
         );
 
@@ -1316,7 +1351,7 @@ mod wasm_tests {
             }: Report,
         ) -> Result<(), String> {
             let inner = "<!--frosh-fallback-->w<!--/frosh-fallback-->";
-            let expected = format!("ab<p></p><div data-frosh-island=\"Inner\">{inner}</div>");
+            let expected = format!("ab<form></form><div data-frosh-island=\"Inner\">{inner}</div>");
             if hydrating != expected || nodes != 3 {
                 return Err(format!("{nodes} nodes hydrate: {hydrating}"));
             }

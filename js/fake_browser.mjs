@@ -1,5 +1,7 @@
 // One tab's session history, as client navigation sees it: through the
 // Navigation API, or through click, submit and popstate events without it.
+import { attributeOf } from "./own_markup.js";
+
 const ORIGIN = "https://app.example";
 
 export function htmlResponse(html, { url, ...init } = {}) {
@@ -32,22 +34,27 @@ export function createTreeWalker(root) {
   };
 }
 
-export function element(tagName, attrs = {}, childNodes = []) {
-  const found = {
+/** Gives `node` members that it inherits, as elements in a browser have all of theirs. */
+export function inherit(members, node = {}) {
+  const prototype = Object.create(Object.getPrototypeOf(node), Object.getOwnPropertyDescriptors(members));
+  return Object.setPrototypeOf(node, prototype);
+}
+
+export const element = (tagName, attrs = {}, childNodes = []) =>
+  inherit({
     nodeType: 1,
     tagName,
     childNodes,
+    parentElement: null,
     getAttribute: (name) => attrs[name] ?? null,
     setAttribute() {},
     removeAttribute() {},
     querySelectorAll: () => [],
-  };
-  found.closest = (selector) => {
-    const tags = selector.toUpperCase().split(/\W+/);
-    return tags.includes(tagName) && (!selector.includes("[href]") || attrs.href) ? found : null;
-  };
-  return found;
-}
+    closest(selector) {
+      const tags = selector.toUpperCase().split(/\W+/);
+      return tags.includes(tagName) && (!selector.includes("[href]") || attrs.href) ? this : null;
+    },
+  });
 
 /**
  * A browser on /cart, a page with client navigation and a region named "main".
@@ -79,9 +86,10 @@ export function createBrowser(doc, { url, respond, onScroll, navigationApi = tru
   const errors = [];
   doc.getElementById ??= () => null;
   doc.querySelector ??= () => null;
-  doc.body.focus ??= () => {
+  const focus = () => {
     doc.activeElement = doc.body;
   };
+  inherit({ focus }, doc.body);
   const listeners = new Map(
     ["navigate", "popstate", "hashchange"].map((type) => [type, new Set()]),
   );
@@ -277,7 +285,7 @@ export function createBrowser(doc, { url, respond, onScroll, navigationApi = tru
     },
     async submit(form, { submitter = null, data = new FormData(), defaultPrevented = false } = {}) {
       formData = data;
-      const attr = (name) => submitter?.getAttribute(`form${name}`) ?? form.getAttribute(name);
+      const attr = (name) => submitter?.getAttribute(`form${name}`) ?? attributeOf(form, name);
       const opensHere = attr("method")?.toLowerCase() !== "dialog" && !defaultPrevented;
       if (!dispatch("submit", { target: form, submitter, defaultPrevented }) && opensHere) {
         const url = new URL(absolute(attr("action") ?? ""));

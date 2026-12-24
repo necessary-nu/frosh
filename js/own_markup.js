@@ -1,6 +1,13 @@
 // Tells the markup that the server sent from the same in HTML that an island or
 // another script puts on the page. Served joined to runtime.js.
 
+// These read what an element has from the DOM. In a form, `node[name]` may be a
+// field with that name instead.
+// [spec:frosh:req:partials.form-field-names]
+export const readDom = (node, name) => Reflect.get(Object.getPrototypeOf(node), name, node);
+export const callDom = (node, name, ...args) => readDom(node, name).apply(node, args);
+export const attributeOf = (el, name) => callDom(el, "getAttribute", name);
+
 const OWN_ELEMENTS = [
   "[data-frosh-island]",
   "[data-frosh-js-island]",

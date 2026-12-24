@@ -1,5 +1,5 @@
 // Served joined to runtime.js as one script, without these imports.
-import { markOwn, markPage } from "./own_markup.js";
+import { attributeOf, callDom, markOwn, markPage, readDom } from "./own_markup.js";
 import {
   PART_END_RE,
   _froshIndicator,
@@ -263,7 +263,7 @@ function resetFocus(doc, source) {
   const target = doc.querySelector("[autofocus]") || doc.body;
   const borrowed = target === doc.body && target.getAttribute("tabindex") === null;
   if (borrowed) target.setAttribute("tabindex", "-1");
-  target.focus({ preventScroll: true });
+  callDom(target, "focus", { preventScroll: true });
   if (borrowed) target.removeAttribute("tabindex");
 }
 
@@ -279,20 +279,21 @@ function scrollToPlace(env, url, position) {
   }
   const { document: doc } = env;
   const target = id ? doc.getElementById(id) || doc.getElementById(decoded) : null;
-  if (target && !position) target.scrollIntoView({ behavior: "instant" });
+  if (target && !position) callDom(target, "scrollIntoView", { behavior: "instant" });
   else env.scrollTo({ left: 0, top: 0, ...position, behavior: "instant" });
 }
 
 // A submit button speaks for its form, attribute by attribute.
 function submission(source) {
-  const isForm = source.tagName === "FORM";
-  const form = isForm ? source : /^(BUTTON|INPUT)$/.test(source.tagName) ? source.form : null;
+  const tag = readDom(source, "tagName");
+  const isForm = tag === "FORM";
+  const form = isForm ? source : /^(BUTTON|INPUT)$/.test(tag) ? source.form : null;
   if (!form) return null;
   const button = isForm ? null : source;
-  const attr = (name) => button?.getAttribute(`form${name}`) ?? form.getAttribute(name);
+  const attr = (name) => button?.getAttribute(`form${name}`) ?? attributeOf(form, name);
   const partial =
     button?.getAttribute("f-partial") ??
-    (button?.getAttribute("formaction") ? null : form.getAttribute("f-partial"));
+    (button?.getAttribute("formaction") ? null : attributeOf(form, "f-partial"));
   return { form, attr, partial };
 }
 
@@ -305,7 +306,7 @@ function urlEncoded(formData) {
 
 // A script has no other encoder. UTF-16 is never used for a form.
 function isSentInUtf8(form, doc) {
-  const charsets = form.getAttribute("accept-charset")?.trim() || doc.characterSet;
+  const charsets = attributeOf(form, "accept-charset")?.trim() || doc.characterSet;
   for (const label of charsets?.split(/\s+/) ?? []) {
     try {
       return new TextDecoder(label).encoding.startsWith("utf-");
@@ -347,6 +348,10 @@ function navigationRequest(env, source, targetUrl, formData = null) {
   }
   return { ...request, partialUrl };
 }
+
+// A click can also land on a form, or be made up and land on no element at all.
+const clicked = ({ target }, selector) =>
+  target && readDom(target, "closest")?.call(target, selector);
 
 const isPlainClick = (event) =>
   !event.defaultPrevented &&
@@ -435,7 +440,7 @@ export function installClientNav(env = globalThis) {
 
   // [spec:frosh:req:partials.f-partial-without-address]
   const onPartialClick = (event) => {
-    const el = isPlainClick(event) && event.target?.closest?.("a, button");
+    const el = isPlainClick(event) && clicked(event, "a, button");
     const partial = el ? el.getAttribute("f-partial") : null;
     if (!partial || !isClientNavEnabled(el)) return;
     const navigates = el.getAttribute("href") !== null || (el.type === "submit" && el.form);
@@ -529,7 +534,7 @@ export function installClientNav(env = globalThis) {
   };
 
   const onClick = (event) => {
-    const link = isPlainClick(event) && event.target?.closest?.("a[href]");
+    const link = isPlainClick(event) && clicked(event, "a[href]");
     if (!link || link.getAttribute("download") !== null) return;
     const href = link.getAttribute("href");
     const targetUrl = localUrl(href, env);

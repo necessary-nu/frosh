@@ -28,10 +28,12 @@ function slot_around_other_island(event, root) {
     let slot = null;
     for (const node of event.composedPath()) {
         if (node === root) break;
-        if (node.nodeType !== 1) continue;
-        if (window.__froshOwnNodes.has(node) && node.hasAttribute("data-frosh-slot-target")) {
+        if (!(node instanceof Element)) continue;
+        // A field of a form may hide the form's own method.
+        const has = Element.prototype.hasAttribute.bind(node);
+        if (window.__froshOwnNodes.has(node) && has("data-frosh-slot-target")) {
             if (numbered) slot = node;
-        } else if (node.hasAttribute("data-dioxus-id")) {
+        } else if (has("data-dioxus-id")) {
             numbered = true;
         }
     }
@@ -603,8 +605,8 @@ mod wasm_tests {
             set_server_html(
                 &root,
                 "<b id=\"own\"></b><div id=\"slot\" data-frosh-slot-target=\"0\">\
-                 <p id=\"text\"></p><div data-dioxus-id=\"0\"><i id=\"nested\" data-dioxus-id=\"1\">\
-                 </i></div></div>",
+                 <p id=\"text\"></p><form data-dioxus-id=\"0\"><input name=\"hasAttribute\">\
+                 <input name=\"nodeType\"><i id=\"nested\"></i></form></div>",
             );
             retarget_slot_events(&root);
             let targets = Rc::new(RefCell::new(Vec::new()));

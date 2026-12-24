@@ -228,6 +228,7 @@ derived_priorities (
     {id deps-alignment, priority 0, derived_at 2026-12-08T11:30:32.723058161Z}
     {id dioxus-fork, priority 1, derived_at 2026-12-12T02:33:55.74686Z}
     {id dioxus.closure-outside-component, priority 0, derived_at 2026-12-24T00:50:28.233374Z}
+    {id dioxus.dev-pages-named-elements, priority 0, derived_at 2026-12-24T04:22:04.673683Z}
     {id dioxus.error-context-order, priority 0, derived_at 2026-12-24T02:17:30.167581Z}
     {id dioxus.event-converter-poison, priority 0, derived_at 2026-12-24T03:02:04.859092Z}
     {id dioxus.failed-element-in-rsx, priority 0, derived_at 2026-12-24T01:48:58.794098Z}
@@ -570,6 +571,7 @@ assertions (
     {id cli.dev-static-during-packaging, kind @complete, author "brendan@necessary.nu", at 2026-12-24T04:11:38.459076Z}
     {id cli.dev-build-script-output, kind @complete, author "brendan@necessary.nu", at 2026-12-24T04:11:38.554784Z}
     {id cli.stale-assets-indirect-modules, kind @complete, author "brendan@necessary.nu", at 2026-12-24T04:11:38.633551Z}
+    {id dioxus.form-field-names, kind @complete, author "brendan@necessary.nu", at 2026-12-24T04:21:53.214898Z}
 )
 
 impl_evidence (

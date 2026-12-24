@@ -6899,6 +6899,7 @@ children (
                 id dioxus.form-field-names
                 title "Find an event's element in a form with odd field names"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T03:15:54.915787Z
@@ -6912,6 +6913,34 @@ children (
                         author "brendan@necessary.nu"
                         kind @note
                         text "The first part is cee6d2f4e in the fork: event targets, updates, hydration and LiveView. Left, to be done in one more commit: MountedData and queryElement on a form, value() on a form with a field named textContent, the Windows drag code, and members of document that named elements hide."
+                    }
+
+                    {
+                        at 2026-12-24T04:21:53.106622Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Fixed in the fork by cee6d2f4e and 1e0bae8fb, pushed to necessary-nu/dioxus optimisations."
+                    }
+
+                    {
+                        at 2026-12-24T04:21:53.214898Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Done (nplan complete)"
+                    }
+                )
+            }
+
+            {
+                id dioxus.dev-pages-named-elements
+                title "Show the dev server's messages past named elements"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T04:21:53.433686Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "In the fork, the pages and toasts of the dev server under packages/dx/assets/web and desktop's dev.index.html read members of the document that a named form, image or iframe can hide, so such an element breaks the messages during development. Same fault as dioxus.form-field-names."
                     }
                 )
             }

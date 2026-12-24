@@ -10,6 +10,7 @@ pub mod js_island;
 pub mod lifecycle;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod markers;
+pub mod page_events;
 pub mod partial;
 pub mod signal;
 pub mod signal_hub;
@@ -26,6 +27,7 @@ pub use head::{
 pub use island::JsIslandInstance;
 pub use js_island::JsIsland;
 pub use lifecycle::IslandLifecycle;
+pub use page_events::{PageEvent, use_document_event, use_window_event};
 pub use partial::{Partial, PartialMode, PartialRegion, parse_partial_regions};
 pub use serde;
 pub use serde_json;

@@ -14,6 +14,8 @@ use frosh_core::island::FroshPageState;
 #[cfg(target_arch = "wasm32")]
 use frosh_core::island::IslandInstance;
 #[cfg(target_arch = "wasm32")]
+use frosh_core::page_events::EventHost;
+#[cfg(target_arch = "wasm32")]
 use frosh_core::slot::{SlotHost, read_slots_of};
 use serde_json::Value;
 
@@ -23,6 +25,8 @@ use crate::client_head::DocumentHead;
 use crate::live_props::LiveProps;
 #[cfg(target_arch = "wasm32")]
 use crate::own_markup::{find_all, is_own, mark_page, read_attribute, write_attribute};
+#[cfg(target_arch = "wasm32")]
+use crate::page_events::{self, PageEvents};
 #[cfg(target_arch = "wasm32")]
 use crate::slot_reviver::{IslandSlots, IslandSource};
 
@@ -199,6 +203,7 @@ thread_local! {
 fn report_panics() {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        let listening = page_events::end_running_listener();
         let island = ISLANDS.with(|cell| {
             let islands = cell.try_borrow().ok()?;
             let lost = islands.values().find(|island| {
@@ -212,7 +217,14 @@ fn report_panics() {
                 lost.has_panicked.set(true);
                 return Some(format!("island `{}` {}: ", lost.name, lost.failure.get()));
             }
-            let handling = islands.get(&handling_island()?)?;
+            let handling = match listening {
+                Some((mount_id, listener)) => {
+                    page_events::renew_later(listener);
+                    mount_id
+                }
+                None => handling_island()?,
+            };
+            let handling = islands.get(&handling)?;
             Some(format!(
                 "island `{}` failed to handle an event: ",
                 handling.name
@@ -234,6 +246,7 @@ fn resume_after_panic() {
     for island in lost {
         island.give_up();
     }
+    page_events::renew_listeners();
     wasm_bindgen_futures::spawn_local(async {});
 }
 
@@ -302,10 +315,12 @@ impl IslandRegistry {
                 vdom.insert_any_root_context(Box::new(Rc::clone(&slots) as Rc<dyn SlotHost>));
                 let head: Rc<dyn HeadHost> = Rc::new(DocumentHead);
                 vdom.insert_any_root_context(Box::new(head));
+                let mount_id = store_island_lifecycle(lifecycle.clone());
+                let events: Rc<dyn EventHost> = Rc::new(PageEvents { mount_id });
+                vdom.insert_any_root_context(Box::new(events));
                 let cfg = dioxus_web::Config::new()
                     .rootelement(root_el.clone())
                     .hydrate(true);
-                let mount_id = store_island_lifecycle(lifecycle.clone());
                 lifecycle.on_unmount(move || {
                     drop(ISLANDS.with_borrow_mut(|islands| islands.remove(&mount_id)));
                 });

@@ -329,6 +329,31 @@ export async function checkLaterPanics(cdp, base) {
     assert.equal(await textOf(cdp, fuse(place, "load")), "load 4", "and shows what it did");
   }
 
+  const keys = "[data-frosh-island=Shortcuts] b";
+  const resizes = "[data-frosh-island=Shortcuts] i";
+  const press = (key) =>
+    cdp.eval(`dispatchEvent(new KeyboardEvent("keydown", { key: "${key}", cancelable: true }))`);
+  assert.equal(await press("a"), true);
+  await waitForText(cdp, keys, "keys: a, load 5", "a key pressed outside the island");
+  assert.equal(await press("F1"), false, "a handler can prevent what the browser does");
+  await cdp.eval(`dispatchEvent(new Event("keydown"))`);
+  await press("Escape");
+  await waitForText(cdp, keys, "keys: aF1, load 5", "a listener that panicked");
+  await cdp.eval("new Promise((resolve) => setTimeout(resolve, 50))");
+  await press("b");
+  await waitForText(cdp, keys, "keys: aF1b, load 5", "the key after the one that broke it");
+  await click(cdp, "[data-frosh-island=SignalTrigger] button");
+  await waitForText(cdp, keys, "keys: aF1b, load 6", "a signal that the listener was writing");
+  await cdp.eval(`dispatchEvent(new Event("resize"))`);
+  await waitForText(cdp, resizes, "1 resizes", "an event of the window");
+  await cdp.eval(`document.dispatchEvent(new Event("visibilitychange"))`);
+  await cdp.waitFor(`document.querySelector("${resizes}") === null`, "an event of the document");
+  await cdp.eval(`dispatchEvent(new Event("resize"))`);
+  await cdp.eval(`document.dispatchEvent(new Event("visibilitychange"))`);
+  await waitForText(cdp, resizes, "0 resizes", "a component that listens again");
+  await cdp.eval(`dispatchEvent(new Event("resize"))`);
+  await waitForText(cdp, resizes, "1 resizes", "one listener for each component");
+
   const reported = cdp.errors.splice(0).filter((error) => error.includes("frosh:"));
   assert.deepEqual(
     reported.map((error) => error.match(/frosh: (.*?)panicked at .*\n(.*)/).slice(1, 3)),
@@ -340,6 +365,7 @@ export async function checkLaterPanics(cdp, base) {
       ["island `Fuse` stopped working: ", "out of order"],
       ["island `Fuse` stopped working: ", "melted"],
       ["island `Fuse` stopped working: ", "worn out"],
+      ["island `Shortcuts` failed to handle an event: ", "no way out"],
     ],
   );
 }

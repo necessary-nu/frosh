@@ -2891,7 +2891,18 @@ children (
                 id islands.window-events
                 title "Listen to window and document events from an island with a hook"
                 kind @feat
+                implements {
+                    main ([spec:frosh:req:islands.page-events])
+                }
                 deps (islands.locked-signal)
+                log (
+                    {
+                        at 2026-12-24T11:44:14.859847Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan worktree)"
+                    }
+                )
             }
 
             {

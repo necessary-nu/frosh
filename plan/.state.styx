@@ -67,6 +67,7 @@ rule_versions (
     {id frosh:req:islands.js-island, version 0}
     {id frosh:req:islands.js-server-bridge, version 0}
     {id frosh:req:islands.outermost-nesting, version 0}
+    {id frosh:req:islands.page-events, version 0}
     {id frosh:req:islands.real-hydration, version 0}
     {id frosh:req:islands.signal-isolation, version 0}
     {id frosh:req:islands.signal-lifetime, version 2}
@@ -1032,6 +1033,13 @@ impl_evidence (
         {impl_name main, rule frosh:req:islands.signal-references}
     ), rule_versions_seen (
         {id frosh:req:islands.signal-references, version 1}
+    )}
+    {id islands.window-events, covered_rules (
+        frosh:req:islands.page-events
+    ), covered_claims (
+        {impl_name main, rule frosh:req:islands.page-events}
+    ), rule_versions_seen (
+        {id frosh:req:islands.page-events, version 0}
     )}
     {id islands.wrapper-tag-names, covered_rules (
         frosh:req:islands.wrapper-names

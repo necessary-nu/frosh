@@ -5,7 +5,7 @@ use frosh::serde_json::json;
 
 use crate::app::AppState;
 use crate::islands::failures::{
-    BrowserOnly, Fuse, Gauge, HostsWidget, Stock, StockCount, StockTitle, Unsound,
+    BrowserOnly, Fuse, Gauge, HostsWidget, Shortcuts, Stock, StockCount, StockTitle, Unsound,
 };
 use crate::islands::head::{PanelTitle, ThemeSheet, UnreadTitle};
 use crate::islands::kept::{CartPanel, Fragile, Percent, Progress};
@@ -262,6 +262,7 @@ fn fuses_page() -> Element {
         for place in ["render", "handler", "task", "effect"] {
             Fuse { load: load.clone(), frosh_key: place }
         }
+        Shortcuts { load: load.clone() }
         SignalTrigger { shared: load }
         Counter { initial: 1 }
     }

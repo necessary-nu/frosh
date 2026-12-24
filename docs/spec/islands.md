@@ -87,6 +87,13 @@
 > be half changed then, with no other value to return to, so the island may
 > end in the same way when a render reads it.
 
+> [spec:frosh:req:islands.page-events]
+> `use_window_event` and `use_document_event` MUST call their handler, the one
+> of the last render, for each such event from when the island is hydrated
+> until the component goes or the island ends. They MUST do nothing on the
+> server. When the handler panics, the client MUST log an error that names the
+> island, and the island MUST go on and hear the events after that one.
+
 > [spec:frosh:req:islands.real-hydration]
 > On `wasm32` client targets, `frosh-client` MUST locate every
 > `<frosh-island>` mount element in the DOM, deserialize its props from

@@ -75,6 +75,35 @@ pub async fn page(_ctx: Context<AppState>) -> Element {
 
 An `onclick` in a component that is not an island renders, but nothing happens on a click: the server sends HTML only.
 
+### Events of the Window and the Document
+
+Some events happen outside every element of an island, such as `resize`, or a key that is pressed anywhere on the page. `use_window_event` and `use_document_event` listen to them:
+
+```rust
+// src/islands/menu.rs
+use frosh::prelude::*;
+
+#[island]
+pub fn Menu() -> Element {
+    let mut is_open = use_signal(|| false);
+    use_window_event("keydown", move |event| {
+        if event.data::<KeyboardData>().key() == Key::Named(NamedKey::Escape) {
+            is_open.set(false);
+        }
+    });
+    rsx! {
+        button { onclick: move |_| is_open.toggle(), "Menu" }
+        if is_open() {
+            nav { a { href: "/about", "About" } }
+        }
+    }
+}
+```
+
+They start once the island is hydrated, and stop when the component goes, also after a client navigation. On the server they do nothing. `event.data::<T>()` answers what a handler of an element would get, so `T` has to fit the event. `event.prevent_default()` works as usual.
+
+Prefer them to `add_event_listener` from `web-sys`. You would have to remove such a listener yourself, and Frosh cannot tell which island it belongs to when it panics.
+
 ### Islands Beside Their Routes (`_islands/`)
 
 An island that only one part of the site uses can live beside its routes, in a folder called `_islands`. `frosh gen`, `frosh dev` and `frosh build` declare the folder in `routes/mod.rs`, as a module named after the folder around it, and export every island from there:
@@ -104,7 +133,7 @@ If an island fails in the browser, because its props do not decode or its first 
 
 An island that fails on the server fails the page, like [any other component](error-pages.md#panics-and-failing-components), unless it is in an `ErrorBoundary`. A panic in the browser ends the island even if a boundary in it is meant to take the error: the server's HTML stays as it was, with the fallback, and the islands in its slots work.
 
-An island that panics later, in a render, a task or an effect, keeps showing what it did and handles no more events. If only an event handler panics, the island goes on, without what the handler would still have done. Frosh logs an error that names the island in both cases. It cannot know the island of a listener that you add to the window or the document yourself, for example with `web-sys`, so that error only has the message and its place in the code.
+An island that panics later, in a render, a task or an effect, keeps showing what it did and handles no more events. If only an event handler panics, the island goes on, without what the handler would still have done. Frosh logs an error that names the island in both cases. That includes the handlers of [`use_window_event` and `use_document_event`](#events-of-the-window-and-the-document), but not a listener that you add with `web-sys`: its error only has the message and its place in the code.
 
 An `IslandSignal` that the handler was writing when it panicked goes back to the last value that the islands shared, and works on in all of them. What `use_signal` made has no such value. It stays locked, because it may be half changed: the island ends at the next render that reads it. One that the handler was only reading can no longer be written. So check the index before `items.write().remove(index)`, for example, or change a copy and set that.
 

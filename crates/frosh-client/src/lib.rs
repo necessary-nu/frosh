@@ -4,6 +4,8 @@ mod client_head;
 mod live_props;
 #[cfg(target_arch = "wasm32")]
 mod own_markup;
+#[cfg(target_arch = "wasm32")]
+mod page_events;
 pub mod registry;
 #[cfg(target_arch = "wasm32")]
 mod signal_bridge;

@@ -181,6 +181,39 @@ pub fn Fuse(load: IslandSignal<i32>) -> Element {
     }
 }
 
+#[component]
+fn Resizes() -> Element {
+    let mut resizes = use_signal(|| 0);
+    use_window_event("resize", move |_| resizes += 1);
+    rsx! { i { "{resizes} resizes" } }
+}
+
+/// Hears what happens anywhere on the page. Escape breaks it for a moment.
+#[island]
+pub fn Shortcuts(load: IslandSignal<i32>) -> Element {
+    let mut load = load.bind_signal();
+    let mut keys = use_signal(String::new);
+    let mut is_measuring = use_signal(|| true);
+    use_window_event("keydown", move |event| {
+        let key = event.data::<KeyboardData>().key();
+        if key == Key::Named(NamedKey::Escape) {
+            let _load = load.write();
+            panic!("no way out");
+        }
+        if key == Key::Named(NamedKey::F1) {
+            event.prevent_default();
+        }
+        keys.write().push_str(&key.to_string());
+    });
+    use_document_event("visibilitychange", move |_| is_measuring.toggle());
+    rsx! {
+        b { "keys: {keys}, load {load}" }
+        if is_measuring() {
+            Resizes {}
+        }
+    }
+}
+
 #[cfg(test)]
 #[cfg(server)]
 mod tests {
@@ -308,6 +341,7 @@ mod tests {
                     BrowserOnly { shared: IslandSignal::named("failures_test", 4) }
                     {host}
                     {fuse}
+                    Shortcuts { load: IslandSignal::named("fuse_test", 2) }
                     LeverAlone {}
                 })
             });
@@ -326,6 +360,7 @@ mod tests {
                 "<b>server 4</b>",
                 "<b>host</b>",
                 "load 2</button>",
+                "<b>keys: , load 2</b><i>0 resizes</i>",
                 "<button class=\"child\">Pull</button><button class=\"writing\">",
             ] {
                 if !html.contains(part) {

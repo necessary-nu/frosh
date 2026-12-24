@@ -73,7 +73,7 @@ pub mod prelude {
     pub use dioxus::prelude::*;
     pub use frosh_core::{
         CsrfInput, Document, Each, Head, IS_BROWSER, If, IslandSignal, JsIsland, JsIslandInstance,
-        Partial, PartialMode, Slot, SlotView,
+        PageEvent, Partial, PartialMode, Slot, SlotView, use_document_event, use_window_event,
     };
     pub use frosh_macros::island;
 

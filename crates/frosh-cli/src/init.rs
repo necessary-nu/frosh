@@ -172,7 +172,7 @@ panic = "abort"
 }
 
 // [spec:frosh:req:app.test-client]
-// [spec:frosh:req:cli.init-first-build+1]
+// [spec:frosh:req:cli.init-first-build+2]
 fn render_cargo_toml(
     package_name: &str,
     lib_ident: &str,
@@ -1407,7 +1407,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:cli.init-first-build+1/test]
+    // [spec:frosh:req:cli.init-first-build+2/test]
     #[test]
     fn scaffold_optimizes_the_grammar_generator() -> Result<(), String> {
         struct Report {

@@ -5926,6 +5926,13 @@ children (
                         kind @note
                         text "A virtual workspace without a resolver setting gets resolver 1, so the browser build is compiled with the server's features. cargo check for WASM passes and Cargo prints a warning, but frosh init does not mention it (crates/frosh-cli/src/cli.rs)."
                     }
+
+                    {
+                        at 2026-12-24T03:38:19.291685Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
                 )
             }
 

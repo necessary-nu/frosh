@@ -124,7 +124,7 @@
 > neither a published commit nor such a checkout, `frosh init` MUST write
 > nothing and ask for `--frosh-path`.
 
-> [spec:frosh:req:cli.init-first-build+1]
+> [spec:frosh:req:cli.init-first-build+2]
 > The `Cargo.toml` that `frosh init` writes MUST have Cargo optimize the
 > crates that generate the highlighting grammars, in debug and in release
 > builds, since running them unoptimized can double the time of the first
@@ -135,7 +135,9 @@
 > Cargo ignores the profiles of a workspace member and warns about them in
 > every build. For an app that would be one, `frosh init` MUST write none,
 > and MUST name the `Cargo.toml` of the workspace root and print the lines
-> that it lacks.
+> that it lacks. These include `resolver = "3"` where Cargo would take
+> version 1 of its resolver, which builds crates for the browser with the
+> features that they have on the server.
 
 > [spec:frosh:req:cli.init-loopback]
 > A scaffolded server MUST listen on `127.0.0.1` unless the `HOST`

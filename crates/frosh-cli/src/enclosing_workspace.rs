@@ -12,7 +12,7 @@ use crate::build::resolve_path;
 const PROFILES: [&str; 2] = ["dev", "release"];
 
 /// Has Cargo optimize what generates the grammars for syntax highlighting.
-// [spec:frosh:req:cli.init-first-build+1]
+// [spec:frosh:req:cli.init-first-build+2]
 fn grammar_profile(profile: &str) -> String {
     format!(
         "[profile.{profile}.package]\n\
@@ -34,10 +34,36 @@ pub struct EnclosingWorkspace {
     pub member: String,
     /// The tables that make the first build faster and are not in `manifest`.
     pub missing_profiles: String,
+    /// Cargo gives the browser build the features that crates have for the
+    /// server.
+    pub mixes_features: bool,
+}
+
+/// Whether Cargo takes version 1 of its resolver for a workspace. Without a
+/// setting, the edition of the package in the root decides, if there is one.
+// [spec:frosh:req:cli.init-first-build+2]
+fn mixes_features(contents: &DocumentMut) -> bool {
+    let find = |path: &[&str]| {
+        let mut tables = path.iter();
+        let first = contents.get(tables.next()?)?;
+        tables.try_fold(first, |table, key| table.get(key))
+    };
+    let resolver = find(&["workspace", "resolver"]).or_else(|| find(&["package", "resolver"]));
+    if let Some(resolver) = resolver {
+        return resolver.as_str() == Some("1");
+    }
+    let edition = match find(&["package", "edition", "workspace"]) {
+        Some(_) => find(&["workspace", "package", "edition"]),
+        None => find(&["package", "edition"]),
+    };
+    !matches!(
+        edition.and_then(|edition| edition.as_str()),
+        Some("2021" | "2024")
+    )
 }
 
 /// Goes by the rules of Cargo, which only tells once the app has a manifest.
-// [spec:frosh:req:cli.init-first-build+1]
+// [spec:frosh:req:cli.init-first-build+2]
 pub(crate) fn enclosing_workspace(app_dir: &Path) -> io::Result<Option<EnclosingWorkspace>> {
     let app = resolve_path(&std::path::absolute(app_dir)?)?;
     Ok(app.ancestors().skip(1).find_map(|root| {
@@ -64,6 +90,7 @@ pub(crate) fn enclosing_workspace(app_dir: &Path) -> io::Result<Option<Enclosing
             manifest,
             member: member.replace(MAIN_SEPARATOR, "/"),
             missing_profiles: missing.join("\n"),
+            mixes_features: mixes_features(&contents),
         })
     }))
 }
@@ -72,10 +99,11 @@ pub(crate) fn enclosing_workspace(app_dir: &Path) -> io::Result<Option<Enclosing
 mod tests {
     use std::fs;
 
+    use super::mixes_features;
     use crate::build::cargo_metadata;
     use crate::init::{InitConfig, run_init};
 
-    // [spec:frosh:req:cli.init-first-build+1/test]
+    // [spec:frosh:req:cli.init-first-build+2/test]
     #[test]
     fn workspace_members_get_no_profiles_of_their_own() -> Result<(), String> {
         struct App {
@@ -156,6 +184,39 @@ mod tests {
                 if app.member.as_deref() != member || app.missing != missing {
                     let found = (&app.member, &app.missing);
                     return Err(format!("{}: the user is told {found:?}", app.dir));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:cli.init-first-build+2/test]
+    #[test]
+    fn old_resolvers_are_told_by_the_root() -> Result<(), String> {
+        const ROOTS: [(&str, bool); 8] = [
+            ("", true),
+            ("resolver = \"1\"", true),
+            ("resolver = \"2\"", false),
+            ("resolver = \"3\"\n[package]\nedition = \"2018\"", false),
+            ("[package]\nname = \"old\"", true),
+            ("[package]\nedition = \"2018\"\nresolver = \"2\"", false),
+            ("[package]\nedition = \"2021\"", false),
+            (
+                "package.edition = \"2024\"\n[package]\nedition.workspace = true",
+                false,
+            ),
+        ];
+
+        fn produce() -> [bool; 8] {
+            ROOTS.map(|(root, _)| mixes_features(&format!("[workspace]\n{root}").parse().unwrap()))
+        }
+
+        fn assert_report(found: [bool; 8]) -> Result<(), String> {
+            for ((root, expected), found) in ROOTS.into_iter().zip(found) {
+                if found != expected {
+                    return Err(format!("mixes features: {found}, with {root:?}"));
                 }
             }
             Ok(())

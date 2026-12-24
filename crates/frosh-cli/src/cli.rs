@@ -226,6 +226,12 @@ pub fn dispatch(command: CliCommand, runner: &dyn CommandRunner) -> io::Result<S
                     workspace.manifest.display(),
                     workspace.member,
                 ));
+                if workspace.mixes_features {
+                    summary.push_str(
+                        "  Set `resolver = \"3\"` under [workspace]. Otherwise Cargo builds crates for \
+                         the browser with\n  the features that they have on the server.\n",
+                    );
+                }
                 if !workspace.missing_profiles.is_empty() {
                     summary.push_str(&format!(
                         "  Add these lines too. The first build can take twice as long without \
@@ -515,7 +521,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:cli.init-first-build+1/test]
+    // [spec:frosh:req:cli.init-first-build+2/test]
     #[test]
     fn init_prints_what_the_workspace_lacks() -> Result<(), String> {
         struct Report {
@@ -535,7 +541,7 @@ mod tests {
                 std::env::temp_dir().join(format!("frosh-cli-member-{}", std::process::id()));
             std::fs::create_dir_all(&root).unwrap();
             let root = std::fs::canonicalize(root).unwrap();
-            let with_profiles = format!("[workspace]\n{PROFILES}");
+            let with_profiles = format!("[workspace]\nresolver = \"2\"\n{PROFILES}");
             let advice = ["[workspace]", &with_profiles, "[package]"].map(|manifest| {
                 std::fs::write(root.join("Cargo.toml"), manifest).unwrap();
                 let dir = root.join("sites/blog");
@@ -555,7 +561,10 @@ mod tests {
             let [with_nothing, with_profiles, alone] = advice;
             let member = "\nIn the workspace of ROOT\n  \
                 Add \"sites/blog\" to its `members`, unless they include it already.\n";
-            if !with_nothing.starts_with(member) || !with_nothing.contains(PROFILES) {
+            let resolver = "  Set `resolver = \"3\"` under [workspace].";
+            if !with_nothing.starts_with(&format!("{member}{resolver}"))
+                || !with_nothing.contains(PROFILES)
+            {
                 return Err(format!("the user has to guess: {with_nothing}"));
             }
             if !with_profiles.starts_with(&format!("{member}\nNext steps")) {

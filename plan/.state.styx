@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-24T03:37:20.548023Z
+last_sync_at 2026-12-24T03:39:32.197763Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -558,6 +558,7 @@ assertions (
     {id kitchen-sink.media-seek-flake, kind @doing, author "brendan@necessary.nu", at 2026-12-24T03:20:47.66326Z}
     {id partials.document-named-elements, kind @doing, author "brendan@necessary.nu", at 2026-12-24T03:24:49.804108Z}
     {id islands.form-wrapper-names, kind @doing, author "brendan@necessary.nu", at 2026-12-24T03:33:09.352932Z}
+    {id cli.workspace-resolver, kind @doing, author "brendan@necessary.nu", at 2026-12-24T03:38:19.291685Z}
 )
 
 impl_evidence (

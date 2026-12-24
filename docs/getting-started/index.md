@@ -49,7 +49,7 @@ The new app depends on one fixed version of Frosh, so nothing pushed later reach
 | From a checkout without local edits, at a commit pushed to the public repository | The public repository, at that commit |
 | From any other checkout | The checkout itself, by path |
 
-Inside a Cargo workspace, `frosh init` leaves the `Cargo.toml` of the root as it is and prints what to add there: the app itself, unless `members` includes it already, and the profiles that speed up the first build.
+Inside a Cargo workspace, `frosh init` leaves the `Cargo.toml` of the root as it is and prints what to add there: the app itself, unless `members` includes it already, the profiles that speed up the first build, and `resolver = "3"` if the workspace has no newer resolver than version 1. That one builds crates for the browser with the features that they have on the server.
 
 You can immediately run `cargo test`, `frosh dev`, or `frosh build --release` in the generated directory. The server listens on `127.0.0.1:8000`; set `HOST` and `PORT` to change that, for example `HOST=0.0.0.0` in a container.
 

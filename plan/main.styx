@@ -4219,12 +4219,34 @@ children (
                 id partials.head-key-letters
                 title "Name head elements with letters beyond ASCII as the server does"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T15:15:25.829373Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "js/page_head.js lowercases the names of meta elements beyond ASCII, and the server only within it. For a meta element with the name U-umlaut BER, computeHeadKey gives it with a small u-umlaut and compute_head_dedup_key with the capital one, so a client navigation keeps both the old and the new element. To reproduce, add such an element to js/head_identity.json: one of the two tests fails, whichever name is entered. head_key in client_head.rs already does as the server."
+                    }
+
+                    {
+                        at 2026-12-24T15:21:14.979922Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan worktree)"
+                    }
+
+                    {
+                        at 2026-12-24T15:24:02.628333Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "The effect was the reverse of what the note above says. A client navigation replaced such an element as it should. Of two whose names differ only in the case of a letter beyond ASCII, it kept the last one, where a load of the page keeps both."
+                    }
+
+                    {
+                        at 2026-12-24T15:24:32.736237Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

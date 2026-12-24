@@ -6,6 +6,8 @@
   ["<meta id=\"scheme\" name=\"color-scheme\" content=\"dark\">", "id:scheme"],
   ["<meta name=\"Description\" property=\"og:description\" content=\"d\">", "meta:name:description"],
   ["<meta property=\"OG:Title\" content=\"t\">", "meta:property:og:title"],
+  ["<meta name=\"ÜBER UNS\" content=\"u\">", "meta:name:Über uns"],
+  ["<meta property=\"og:K\" content=\"k\">", "meta:property:og:K"],
   ["<meta http-equiv=\"Refresh\" content=\"30\">", "meta:http-equiv:refresh"],
   ["<meta http-equiv=\"Content-Security-Policy\" content=\"img-src 'self'\">", null],
   ["<meta charset=\"utf-8\">", null],

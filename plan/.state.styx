@@ -580,6 +580,7 @@ assertions (
     {id partials.form-named-inputs, kind @complete, author "brendan@necessary.nu", at 2026-12-24T04:12:16.830467Z}
     {id partials.forwarded-form-origin, kind @complete, author "brendan@necessary.nu", at 2026-12-24T02:23:39.689712Z}
     {id partials.head-delta, kind @complete, author "brendan@necessary.nu", at 2026-12-23T17:52:47.299995Z}
+    {id partials.head-key-letters, kind @complete, author "brendan@necessary.nu", at 2026-12-24T15:24:32.736237Z}
     {id partials.head-scripts, kind @complete, author "brendan@necessary.nu", at 2026-12-23T21:23:18.061409Z}
     {id partials.integrity-scripts, kind @complete, author "brendan@necessary.nu", at 2026-12-24T01:37:14.972668Z}
     {id partials.keyed-islands, kind @complete, author "brendan@necessary.nu", at 2026-12-23T17:38:17.375564Z}

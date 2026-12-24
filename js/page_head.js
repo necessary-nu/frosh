@@ -3,6 +3,9 @@
 
 import { callDom, readDom } from "./own_markup.js";
 
+// HTML knows two spellings of a name as one only within ASCII.
+const lowercase = (name) => name?.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+
 // The name under which an element stands in for another. One without a name only
 // stands in for its equals. `compute_head_dedup_key` in frosh-core and `head_key`
 // in frosh-client give the same names.
@@ -16,17 +19,14 @@ export function computeHeadKey(el) {
   if (id) return `id:${id}`;
   if (tag === "meta") {
     const name = el.getAttribute("name");
-    if (name) return `meta:name:${name.toLowerCase()}`;
+    if (name) return `meta:name:${lowercase(name)}`;
     const prop = el.getAttribute("property");
-    if (prop) return `meta:property:${prop.toLowerCase()}`;
-    const pragma = el.getAttribute("http-equiv")?.toLowerCase();
+    if (prop) return `meta:property:${lowercase(prop)}`;
+    const pragma = lowercase(el.getAttribute("http-equiv"));
     // Every policy in the page applies, so one does not stand in for another.
     if (pragma && pragma !== "content-security-policy") return `meta:http-equiv:${pragma}`;
   }
-  if (tag === "link") {
-    const rel = el.getAttribute("rel");
-    if (rel && rel.toLowerCase() === "canonical") return "link:canonical";
-  }
+  if (tag === "link" && lowercase(el.getAttribute("rel")) === "canonical") return "link:canonical";
   return null;
 }
 

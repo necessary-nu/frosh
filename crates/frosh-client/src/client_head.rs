@@ -404,8 +404,7 @@ mod wasm_tests {
     fn islands_name_head_elements_as_the_server_does() -> Result<(), String> {
         const NAMES: &str = include_str!("../../../js/head_identity.json");
         /// Where a browser and Rust could read or spell something in two ways.
-        const UNUSUAL: [&str; 6] = [
-            "<META NAME=\"\u{dc}BER \u{212a}\" CONTENT=\"x\">",
+        const UNUSUAL: [&str; 5] = [
             "<meta name='A &#38;lt; &quot;B&quot; &' content=\"x\">",
             "<meta name=\"\" property=\"p\" http-equiv=\"refresh\">",
             "<meta property=\"content-security-policy\">",

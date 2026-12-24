@@ -2812,6 +2812,20 @@ children (
                     }
                 )
             }
+
+            {
+                id islands.window-handler-panics
+                title "Name the island whose window handler panics"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T05:00:56.116707Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "A panic in an event handler on the window or the document (document::Window, document::Document) is logged without the name of its island, because no element of the island is involved (handling_island in crates/frosh-client/src/registry.rs). From reading only; reproduce first."
+                    }
+                )
+            }
         )
     }
 

@@ -296,6 +296,7 @@ derived_priorities (
     {id islands.untrusted-signal-refs, priority 0, derived_at 2026-12-23T18:30:00.619737Z}
     {id islands.wasm-tracing-off, priority 0, derived_at 2026-12-10T11:12:07.276619Z}
     {id islands.wasm-unit-tests, priority 0, derived_at 2026-12-23T19:17:26.70334Z}
+    {id islands.window-handler-panics, priority 0, derived_at 2026-12-24T05:01:01.031532Z}
     {id islands.wrapper-tag-names, priority 0, derived_at 2026-12-23T17:39:03.126388Z}
     {id islands.zero-clone-wire-props, priority 3, derived_at 2026-12-21T18:58:04.27038Z}
     {id kitchen-sink.browser-e2e, priority 8, derived_at 2026-12-06T18:40:22.968512Z}

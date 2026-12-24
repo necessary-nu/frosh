@@ -6814,6 +6814,34 @@ children (
                     }
                 )
             }
+
+            {
+                id cli.dev-bin-name
+                title "Start the server of an app whose binary has another name than its package"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T14:59:15.78054Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "frosh dev looks for the server under the package's name. To reproduce: frosh init named, set [[bin]] name = \"server\", frosh dev. It ends with \"No such file or directory\" and does not name the file. If a binary with the old name is still in target/debug, it may start that one. A comment after the package name, as in name = \"named\" # the app, ends the same way, because detect_package_name reads Cargo.toml by hand and keeps the comment. cargo metadata tells both."
+                    }
+                )
+            }
+
+            {
+                id cli.embed-test-target-dir
+                title "Let the embed test pass with CARGO_TARGET_DIR set"
+                kind @test
+                log (
+                    {
+                        at 2026-12-24T14:59:15.940219Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "embed_warns_when_the_app_ignores_it fails when CARGO_TARGET_DIR is set, since its stand-in for Cargo always writes to target/debug. To reproduce: CARGO_TARGET_DIR=/tmp/x cargo test -p frosh-cli --lib embed_warns."
+                    }
+                )
+            }
         )
     }
 

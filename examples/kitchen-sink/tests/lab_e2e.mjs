@@ -359,6 +359,21 @@ export async function checkHeadsAcrossNavigation(cdp, base) {
   }
 }
 
+export async function checkHeadOfLateNavigation(cdp, base) {
+  await open(cdp, `${base}/lab/late-nav`);
+  assert.equal(await cdp.eval("document.title"), "Late");
+  await cdp.waitFor(`document.querySelector("#to-bare") !== null`, "the boundary with the links");
+  await cdp.eval("window.stays = true");
+  await click(cdp, "#to-bare");
+  await waitForText(cdp, "h1", "bare", "navigation from a late link");
+  assert.equal(await cdp.eval("window.stays"), true, "the page must not load");
+  assert.deepEqual(
+    await cdp.eval(`[document.title, document.head.querySelector("[name=description]")?.content ?? null]`),
+    ["Frosh Default", "Default"],
+    "the head of the first page must give way to the shell's",
+  );
+}
+
 export async function checkHeadScripts(cdp, base) {
   const show = async (page, move = () => click(cdp, `#to-${page}`)) => {
     await move();

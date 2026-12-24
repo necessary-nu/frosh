@@ -500,6 +500,7 @@ assertions (
     {id assets.scss-missing-entry, kind @complete, author "brendan@necessary.nu", at 2026-12-24T00:29:25.603238Z}
     {id ssr.error-boundary, kind @complete, author "brendan@necessary.nu", at 2026-12-24T01:15:18.250975Z}
     {id ssr.streamed-partial-layout-panic, kind @complete, author "brendan@necessary.nu", at 2026-12-24T01:21:16.894793Z}
+    {id partials.streamed-nav-head, kind @complete, author "brendan@necessary.nu", at 2026-12-24T01:25:04.899889Z}
 )
 
 impl_evidence (

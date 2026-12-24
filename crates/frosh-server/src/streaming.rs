@@ -110,6 +110,10 @@ impl SuspenseCollector {
         placed
     }
 
+    fn has_pending(&self) -> bool {
+        !self.lock().pending.is_empty()
+    }
+
     /// Refuses further boundaries and drops the pending ones, whose futures
     /// can own a clone of this collector and so keep each other alive.
     fn close(&self) {
@@ -337,18 +341,24 @@ where
 {
     let boot = resolve_client_boot(&options, assets);
     let mut renders = BoundaryRenders::new(assets, options.current_path.as_deref());
-    let build_shell = || build_shell(&renders.collector);
-    let shell = compose_page(build_shell, layouts, assets, &options);
+    let collector = &renders.collector;
+    let mut shell = compose_page(
+        || build_shell(collector),
+        layouts,
+        assets,
+        &options,
+        || collector.has_pending(),
+    );
     if let Some(broken) = shell.broken {
         return broken.into_response(&options);
     }
     renders.start([shell.html.as_str()], shell.next_ids);
+    let shell_head = (!shell.has_client_nav).then(|| std::mem::take(&mut shell.shell_head));
     if renders.tasks.is_empty() {
         let html = shell.into_html(boot.as_deref(), &options, ScriptTiming::AfterDocument);
         return html_response(&options, html);
     }
 
-    let has_client_nav = shell.has_client_nav;
     let has_islands = !shell.state.islands.is_empty();
     let shell_html = shell.into_html(boot.as_deref(), &options, ScriptTiming::Immediate);
     let (tx, rx) = mpsc::channel::<Result<Vec<u8>, io::Error>>(16);
@@ -358,19 +368,20 @@ where
         renders,
         boot,
         has_islands,
-        has_client_nav,
+        shell_head,
         options.csp_nonce.clone(),
     ));
     html_response(&options, Body::from_bytes_stream(ReceiverStream::new(rx)))
 }
 
+/// `shell_head` waits for a boundary that turns client navigation on.
 async fn send_streamed_page(
     tx: mpsc::Sender<Result<Vec<u8>, io::Error>>,
     shell_html: String,
     mut renders: BoundaryRenders,
     boot: Option<Arc<PreparedClientBoot>>,
     mut has_islands: bool,
-    mut has_client_nav: bool,
+    mut shell_head: Option<String>,
     csp_nonce: Option<String>,
 ) {
     let (head_chunk, tail_chunk) = split_before_body_close(shell_html);
@@ -405,14 +416,13 @@ async fn send_streamed_page(
         }
         sent.insert(id, rendered.html);
         extend_state(&mut sent_state, rendered.state);
-        let installs_client_nav = !has_client_nav && opts_into_client_nav(&html);
-        has_client_nav |= installs_client_nav;
+        let shell_head = shell_head.take_if(|_| opts_into_client_nav(&html));
         let mut chunk = format_boundary_chunk(&token.sign(id), &html, csp_nonce.as_deref());
         let script = boot.as_ref().and_then(|boot| {
             boot.render_boundary_script(
                 &state,
                 has_islands,
-                installs_client_nav,
+                shell_head.as_deref(),
                 csp_nonce.as_deref(),
             )
         });
@@ -1077,6 +1087,59 @@ mod tests {
             }
             if !awaited.contains("frosh_hydrate_document();") {
                 return Err(format!("an awaited page lacks its boot script: {awaited}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    // [spec:frosh:req:partials.page-head/test]
+    // [spec:frosh:req:ssr.streaming-late-content/test]
+    #[tokio::test]
+    async fn late_client_nav_knows_the_head() -> Result<(), String> {
+        struct Report {
+            pages: Vec<(bool, String)>,
+        }
+
+        async fn produce() -> Report {
+            let shell =
+                |page| format!("<html><head><title>Shell</title></head><body>{page}</body></html>");
+            let client = App::<()>::new()
+                .asset_manifest(boot_manifest())
+                .app_wrapper(shell)
+                .get("/:nav", |ctx| async move {
+                    let nav = ctx.param("nav").unwrap_or_default().to_owned();
+                    ctx.render_stream(|suspense| {
+                        let links = suspense.boundary(rsx! { "..." }, async {
+                            rsx! { nav { "f-client-nav": nav, "links" } }
+                        });
+                        rsx! {
+                            frosh_core::Head { title { "Page" } }
+                            {links}
+                        }
+                    })
+                })
+                .test_client();
+            let mut pages = Vec::new();
+            for navigates in [true, false] {
+                let page = client.get(format!("/{navigates}")).send().await.0;
+                pages.push((navigates, page.into_body().into_string().await.unwrap()));
+            }
+            Report { pages }
+        }
+
+        fn assert_report(Report { pages }: Report) -> Result<(), String> {
+            let marked = "<head><!--frosh-head--><title>Page</title><!--/frosh-head--></head>";
+            let replaced = "window.__froshShellHead=\"\\u003ctitle\\u003eShell";
+            for (navigates, page) in pages {
+                let (shell, boundary) = page.split_once("<template id=").unwrap_or_default();
+                if !shell.contains(marked) || shell.contains(replaced) {
+                    return Err(format!("the shell must mark the page's head: {shell}"));
+                }
+                if boundary.contains(replaced) != navigates {
+                    return Err(format!("navigates: {navigates}, but it got {boundary}"));
+                }
             }
             Ok(())
         }

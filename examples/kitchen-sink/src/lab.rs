@@ -77,6 +77,9 @@ pub fn add_lab_routes(app: App<AppState>) -> App<AppState> {
                 }
             })
         })
+        .get("/lab/late-nav", |ctx| async move {
+            ctx.render_stream(late_nav_page)
+        })
         .get("/lab/late-head", |ctx| async move {
             ctx.render_stream(|suspense| {
                 let late = suspense.boundary(rsx! { p { "Loading" } }, async {
@@ -231,6 +234,25 @@ fn boundaries_page(suspense: &SuspenseCollector) -> Element {
         }
         section { id: "streamed", {late} }
         section { id: "unsound", Unsound {} }
+    }
+}
+
+/// Only the boundary turns client navigation on.
+fn late_nav_page(suspense: &SuspenseCollector) -> Element {
+    let links = suspense.boundary(rsx! { p { "Loading" } }, async {
+        rsx! {
+            nav { "f-client-nav": "true",
+                a { id: "to-bare", href: "/lab/heads/bare", "bare" }
+            }
+        }
+    });
+    rsx! {
+        Head {
+            title { "Late" }
+            meta { name: "description", content: "About late" }
+        }
+        {links}
+        Partial { name: "heads", h1 { "late" } }
     }
 }
 
@@ -634,6 +656,40 @@ mod tests {
             let (delta, _) = partial.split_once("</template>").unwrap_or_default();
             if !delta.contains("About one") || delta.contains("color-scheme") {
                 return Err(format!("not the head of the page alone: {delta}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    // [spec:frosh:req:partials.page-head/test]
+    #[tokio::test]
+    async fn lab_late_navigation_marks_the_head() -> Result<(), String> {
+        struct Report {
+            page: String,
+        }
+
+        async fn produce() -> Report {
+            let client = build_kitchen_sink_app(Path::new("static"), None, None).test_client();
+            let page = client.get("/lab/late-nav").send().await;
+            Report {
+                page: page.0.into_body().into_string().await.unwrap(),
+            }
+        }
+
+        fn assert_report(Report { page }: Report) -> Result<(), String> {
+            let (shell, boundary) = page.split_once("f-client-nav").unwrap_or_default();
+            let own = shell.split("<!--frosh-head-->").nth(1);
+            let own = own.and_then(|own| own.split("<!--/frosh-head-->").next());
+            let own = own.ok_or_else(|| format!("nothing marks the page's head: {shell}"))?;
+            if !own.contains("<title>Late</title>") || !own.contains("About late") {
+                return Err(format!("only this is marked as the page's: {own}"));
+            }
+            if boundary.is_empty() || shell.contains("Frosh Default") {
+                return Err(format!(
+                    "the page is not as the browser test needs it: {page}"
+                ));
             }
             Ok(())
         }

@@ -235,16 +235,20 @@ pub(crate) struct ComposedPage {
     pub(crate) state: FroshPageState,
     pub(crate) next_ids: IslandIds,
     pub(crate) has_client_nav: bool,
-    /// The head elements of the shell that the page replaced.
-    shell_head: String,
+    /// The head elements of the shell that the page replaced, if client
+    /// navigation can leave the page.
+    pub(crate) shell_head: String,
     pub(crate) broken: Option<BrokenPage>,
 }
 
+/// `late_client_nav` tells whether something that is sent after the page can turn
+/// client navigation on.
 pub(crate) fn compose_page(
     build: impl FnOnce() -> Element,
     layouts: &LayoutChain,
     assets: &AssetManifest,
     options: &RenderOptions,
+    late_client_nav: impl FnOnce() -> bool,
 ) -> ComposedPage {
     let collected = with_asset_manifest(assets, || collect_islands(|| render_element(build())));
     let broken = BrokenPage::check(&collected, options.current_path.as_deref());
@@ -256,7 +260,7 @@ pub(crate) fn compose_page(
         None => wrapped,
     };
     let has_client_nav = opts_into_client_nav(&with_active);
-    let (html, shell_head) = if has_client_nav {
+    let (html, shell_head) = if has_client_nav || late_client_nav() {
         let PageHead { html, replaced } = inject_page_head(with_active, collected.head);
         (html, replaced)
     } else {
@@ -396,7 +400,7 @@ pub fn render_page_with_assets(
     options: RenderOptions,
 ) -> Response {
     let boot = resolve_client_boot(&options, assets);
-    let page = compose_page(|| element, layouts, assets, &options);
+    let page = compose_page(|| element, layouts, assets, &options, || false);
     if let Some(broken) = page.broken {
         return broken.into_response(&options);
     }

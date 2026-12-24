@@ -3439,12 +3439,27 @@ children (
                 id partials.streamed-nav-head
                 title "Follow the head when a boundary enables navigation"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T00:50:10.287997Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "If only a streamed boundary turns on client navigation, the head elements of the first page stay after a navigation, because the marks around them are not written. js/page_head.js, crates/frosh-server/src/boot.rs. Reported by an agent; reproduce first."
+                    }
+
+                    {
+                        at 2026-12-24T01:21:27.328489Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-24T01:25:04.899889Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

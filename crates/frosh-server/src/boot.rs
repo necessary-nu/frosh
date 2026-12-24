@@ -49,11 +49,7 @@ impl PreparedClientBoot {
         timing: ScriptTiming,
     ) -> Option<String> {
         let js_modules: Vec<&str> = state.js_islands.iter().map(|i| i.module.as_str()).collect();
-        let mut body = String::new();
-        if !shell_head.is_empty() {
-            let head = encode_js_string(shell_head);
-            body.push_str(&format!("window.__froshShellHead={head};"));
-        }
+        let mut body = pass_shell_head(shell_head);
         body.push_str(&self.config.document_boot_body(
             !state.islands.is_empty(),
             &js_modules,
@@ -63,21 +59,26 @@ impl PreparedClientBoot {
         module_script(&body, csp_nonce, timing)
     }
 
+    /// `shell_head` is there if the boundary turns client navigation on, and
+    /// holds what the page replaced in the head of its shell.
     // [spec:frosh:req:ssr.streaming-islands]
     // [spec:frosh:req:ssr.streaming-late-content]
+    // [spec:frosh:req:partials.page-head]
     pub(crate) fn render_boundary_script(
         &self,
         state: &FroshPageState,
         page_has_islands: bool,
-        installs_client_nav: bool,
+        shell_head: Option<&str>,
         csp_nonce: Option<&str>,
     ) -> Option<String> {
         let js_modules: Vec<&str> = state.js_islands.iter().map(|i| i.module.as_str()).collect();
-        let mut body = self.config.runtime_prelude(
+        let installs_client_nav = shell_head.is_some();
+        let mut body = pass_shell_head(shell_head.unwrap_or_default());
+        body.push_str(&self.config.runtime_prelude(
             &js_modules,
             installs_client_nav,
             Some(&self.full_js_manifest_json),
-        );
+        ));
         let raw_state =
             frosh_core::serde_json::to_string(state).unwrap_or_else(|_| "{}".to_owned());
         let state_literal = encode_js_string(&raw_state);
@@ -147,6 +148,13 @@ const WINDOW_HANDLES: [&str; 14] = [
 // [spec:frosh:req:security.user-html]
 fn claim_window_handles() -> String {
     format!("for(const n of {WINDOW_HANDLES:?})if(!Object.hasOwn(window,n))window[n]=undefined;")
+}
+
+fn pass_shell_head(shell_head: &str) -> String {
+    if shell_head.is_empty() {
+        return String::new();
+    }
+    format!("window.__froshShellHead={};", encode_js_string(shell_head))
 }
 
 fn module_script(body: &str, csp_nonce: Option<&str>, timing: ScriptTiming) -> Option<String> {
@@ -558,9 +566,12 @@ mod tests {
                 config.render_boot_script(true, true, None).unwrap(),
                 config.render_boot_script(false, true, None).unwrap(),
             ];
-            scripts.extend(
-                PreparedClientBoot::new(config).render_boundary_script(&state, false, true, None),
-            );
+            scripts.extend(PreparedClientBoot::new(config).render_boundary_script(
+                &state,
+                false,
+                Some(""),
+                None,
+            ));
             let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
             let used = ["../../js", "../frosh-client/src", "src"]
                 .iter()
@@ -622,7 +633,7 @@ mod tests {
                 document: config.render_boot_script(true, false, None).unwrap(),
                 client_nav: config.render_boot_script(false, true, None).unwrap(),
                 boundary: PreparedClientBoot::new(config)
-                    .render_boundary_script(&state, false, false, None)
+                    .render_boundary_script(&state, false, None, None)
                     .unwrap(),
             }
         }
@@ -664,12 +675,18 @@ mod tests {
             let state = frosh_core::island::FroshPageState::default();
             Report {
                 boundary: PreparedClientBoot::new(config)
-                    .render_boundary_script(&state, false, true, None)
+                    .render_boundary_script(&state, false, Some("<title>Shop</title>"), None)
                     .unwrap(),
             }
         }
 
         fn assert_report(Report { boundary }: Report) -> Result<(), String> {
+            let head = boundary.find("window.__froshShellHead=\"\\u003ctitle\\u003eShop");
+            if head.is_none() || head > boundary.find("installClientNav(window);") {
+                return Err(format!(
+                    "the runtime must find the shell's head: {boundary}"
+                ));
+            }
             if !boundary.contains("installClientNav(window);")
                 || !boundary.contains("window.__froshHydrateRoot=")
             {
@@ -703,7 +720,7 @@ mod tests {
                 key: None,
             });
             let script = |page_has_islands| {
-                boot.render_boundary_script(&state, page_has_islands, false, None)
+                boot.render_boundary_script(&state, page_has_islands, None, None)
                     .unwrap()
             };
             Report {

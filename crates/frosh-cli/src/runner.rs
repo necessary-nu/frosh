@@ -56,7 +56,7 @@ impl SystemRunner {
             Ok(())
         } else {
             Err(io::Error::other(format!(
-                "command `{}` exited with status {status}",
+                "command `{}` failed with {status}",
                 spec.program
             )))
         }
@@ -136,7 +136,7 @@ mod tests {
             missing_program: io::Error,
             /// What a command that fails has written before.
             read: Vec<String>,
-            read_failed: bool,
+            read_error: Option<String>,
         }
 
         fn produce() -> Report {
@@ -159,7 +159,7 @@ mod tests {
                 SystemRunner.run_reading(&failing, &mut |line| read.push(line.to_owned()));
             Report {
                 read,
-                read_failed: was_read.is_err(),
+                read_error: was_read.err().map(|err| err.to_string()),
                 ok_batch: SystemRunner.run_batch(&ok_specs).is_ok(),
                 err_batch: SystemRunner.run_batch(&err_specs).is_err(),
                 missing_program: SystemRunner.run(&missing).unwrap_err(),
@@ -172,7 +172,7 @@ mod tests {
                 err_batch,
                 missing_program,
                 read,
-                read_failed,
+                read_error,
             }: Report,
         ) -> Result<(), String> {
             if !ok_batch {
@@ -181,8 +181,10 @@ mod tests {
             if !err_batch {
                 return Err("failing command batch should return error".to_owned());
             }
-            if read != ["one", "tw\u{fffd}o"] || !read_failed {
-                return Err(format!("read {read:?}, failed: {read_failed}"));
+            // Windows calls it an exit code.
+            let is_plain = |err: &String| err.starts_with("command `sh` failed with exit ");
+            if read != ["one", "tw\u{fffd}o"] || !read_error.as_ref().is_some_and(is_plain) {
+                return Err(format!("read {read:?}, then {read_error:?}"));
             }
             if missing_program.kind() != io::ErrorKind::NotFound
                 || !missing_program

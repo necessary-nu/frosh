@@ -6790,12 +6790,27 @@ children (
                 id cli.exit-status-text
                 title "Say once how a command failed"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T14:45:49.686893Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "A command that fails is reported as \"exited with status exit status: 1\". The text is in crates/frosh-cli/src/runner.rs."
+                    }
+
+                    {
+                        at 2026-12-24T14:57:01.607384Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-24T14:58:24.950473Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

@@ -3020,6 +3020,20 @@ children (
                     }
                 )
             }
+
+            {
+                id islands.head-form-fields
+                title "Place a form in an island's head whatever its fields are called"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T15:15:26.29228Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Found by reading, not reproduced. is_same_element and place in crates/frosh-client/src/client_head.rs call cloneNode on the element itself, so a form in an island's Head with a field called cloneNode is probably never placed. The rule partials.form-field-names covers it. Either read these from the prototype as the neighbouring code does, or show that such a form cannot get there."
+                    }
+                )
+            }
         )
     }
 
@@ -4197,6 +4211,20 @@ children (
                         author "brendan@necessary.nu"
                         kind @status
                         text "Doing → Done (nplan complete)"
+                    }
+                )
+            }
+
+            {
+                id partials.head-key-letters
+                title "Name head elements with letters beyond ASCII as the server does"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T15:15:25.829373Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "js/page_head.js lowercases the names of meta elements beyond ASCII, and the server only within it. For a meta element with the name U-umlaut BER, computeHeadKey gives it with a small u-umlaut and compute_head_dedup_key with the capital one, so a client navigation keeps both the old and the new element. To reproduce, add such an element to js/head_identity.json: one of the two tests fails, whichever name is entered. head_key in client_head.rs already does as the server."
                     }
                 )
             }

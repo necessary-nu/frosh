@@ -275,6 +275,7 @@ derived_priorities (
     {id islands.empty-registry, priority 0, derived_at 2026-12-10T11:39:55.557996Z}
     {id islands.form-wrapper-names, priority 0, derived_at 2026-12-24T03:16:15.839277Z}
     {id islands.head-boundary-hydration, priority 0, derived_at 2026-12-24T01:48:58.794098Z}
+    {id islands.head-form-fields, priority 0, derived_at 2026-12-24T15:15:30.846986Z}
     {id islands.head-in-islands, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
     {id islands.head-keys-in-dom, priority 0, derived_at 2026-12-24T14:09:10.634524Z}
     {id islands.hydrate, priority 3, derived_at 2026-12-06T16:43:30.950911Z}
@@ -342,6 +343,7 @@ derived_priorities (
     {id partials.form-submission, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
     {id partials.forwarded-form-origin, priority 0, derived_at 2026-12-24T01:48:58.794098Z}
     {id partials.head-delta, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
+    {id partials.head-key-letters, priority 0, derived_at 2026-12-24T15:15:30.846986Z}
     {id partials.head-scripts, priority 0, derived_at 2026-12-23T20:54:14.23726Z}
     {id partials.history-entries, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
     {id partials.integrity-scripts, priority 0, derived_at 2026-12-24T00:50:28.233374Z}

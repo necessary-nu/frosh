@@ -2985,7 +2985,7 @@ children (
                 id islands.load-on-use
                 title "Load only the code of the islands that a page uses"
                 kind @feat
-                deps (cli.minified-client-js cli.std-for-size)
+                deps (cli.minified-client-js cli.std-for-size dioxus.wasm-split-libraries)
                 log (
                     {
                         at 2026-12-24T14:09:09.334261Z
@@ -7606,6 +7606,20 @@ children (
                         author "brendan@necessary.nu"
                         kind @status
                         text "Doing → Done (nplan complete)"
+                    }
+                )
+            }
+
+            {
+                id dioxus.wasm-split-libraries
+                title "Split a WASM library, and load shared code once"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T14:14:28.285198Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Defects of packages/wasm-split/wasm-split-cli in the fork, found with frosh's kitchen sink. (1) Splitter::new fails for a module without a function called main, such as a cdylib. It attaches functions that must stay in the main module to main in a graph that it then drops, so for programs that list has no effect either. (2) build_split_chunks never records which functions several parts use, so each part has a copy of them and of their data. Besides the size, a static that two parts share is written again when the second one loads. (3) Relocations are resolved by function name; functions that LLVM merged have several, so their edges are lost with an error in the log, and a part can lack a function that it calls. (4) Functions that only the table refers to are kept, while what they call can be deleted, which panics in walrus. (5) makeLoad in __wasm_split.js sets alreadyLoaded only after the module was instantiated, so two loads at once instantiate it twice, and a load after the first never calls back."
                     }
                 )
             }

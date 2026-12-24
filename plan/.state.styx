@@ -252,6 +252,7 @@ derived_priorities (
     {id dioxus.scheduled-toast, priority 0, derived_at 2026-12-24T04:34:39.029806Z}
     {id dioxus.ssr-error-boundary, priority 0, derived_at 2026-12-24T00:50:28.233374Z}
     {id dioxus.streamed-hydration-mismatch, priority 0, derived_at 2026-12-24T02:17:30.167581Z}
+    {id dioxus.wasm-split-libraries, priority 0, derived_at 2026-12-24T14:14:29.714727Z}
     {id docs.example-corrections, priority 2, derived_at 2026-12-23T17:43:28.207715Z}
     {id docs.preact-example-warning, priority 0, derived_at 2026-12-24T04:12:04.15491Z}
     {id islands.boot-manifest-and-preload, priority 9, derived_at 2026-12-21T18:48:03.993628Z}

@@ -2745,12 +2745,27 @@ children (
                 id islands.shim-bundler-warning
                 title "Bundle component islands without a warning"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T04:12:02.173199Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "The shim that frosh writes around a Preact or React component makes the bundler print 'Import \"mount\" will always be undefined' for every such island (crates/frosh-build/src/js_islands.rs)."
+                    }
+
+                    {
+                        at 2026-12-24T04:18:02.668389Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-24T04:19:32.846462Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

@@ -193,7 +193,9 @@ pub fn format_js_island_rerun_directives(
         .collect()
 }
 
-/// `import` is how the shim's bundler finds the island's source file.
+/// `import` is how the shim's bundler finds the island's source file. The shim
+/// takes exports that may not be there out of the module, since bundlers warn of
+/// `__mod.mount` if there is none.
 // [spec:frosh:req:islands.js-bundle]
 // [spec:frosh:req:islands.js-fallback]
 // [spec:frosh:req:partials.kept-island-props]
@@ -212,9 +214,10 @@ pub fn generate_js_island_entry_shim(
             "import {{ h, hydrate, render }} from \"preact\";\n\
              import * as __mod from {import:?};\n\n\
              export function mount(el, props, ctx) {{\n\
-               if (typeof __mod.mount === \"function\") return __mod.mount(el, props, ctx);\n\
+               const {{ mount: ownMount, default: main }} = __mod;\n\
+               if (typeof ownMount === \"function\") return ownMount(el, props, ctx);\n\
                const exportName = (ctx && ctx.exportName) || \"default\";\n\
-               const Comp = __mod[exportName] || __mod.default;\n\
+               const Comp = __mod[exportName] || main;\n\
                if (typeof Comp !== \"function\") {{\n\
                  throw new Error(\"Frosh JS island missing Preact component export: \" + exportName);\n\
                }}\n\
@@ -236,9 +239,10 @@ pub fn generate_js_island_entry_shim(
              import {{ createRoot, hydrateRoot }} from \"react-dom/client\";\n\
              import * as __mod from {import:?};\n\n\
              export function mount(el, props, ctx) {{\n\
-               if (typeof __mod.mount === \"function\") return __mod.mount(el, props, ctx);\n\
+               const {{ mount: ownMount, default: main }} = __mod;\n\
+               if (typeof ownMount === \"function\") return ownMount(el, props, ctx);\n\
                const exportName = (ctx && ctx.exportName) || \"default\";\n\
-               const Comp = __mod[exportName] || __mod.default;\n\
+               const Comp = __mod[exportName] || main;\n\
                if (typeof Comp !== \"function\") {{\n\
                  throw new Error(\"Frosh JS island missing React component export: \" + exportName);\n\
                }}\n\

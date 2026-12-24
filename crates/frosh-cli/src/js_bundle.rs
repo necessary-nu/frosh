@@ -891,6 +891,109 @@ mod tests {
         assert_report(produce())
     }
 
+    // [spec:frosh:req:islands.js-bundle/test]
+    #[test]
+    fn components_are_bundled_without_a_warning() -> Result<(), String> {
+        /// Runs a bundler for real and keeps what it prints.
+        #[derive(Default)]
+        struct Listener(RefCell<String>);
+
+        impl CommandRunner for Listener {
+            fn run(&self, spec: &CommandSpec) -> io::Result<()> {
+                let mut command = std::process::Command::new(&spec.program);
+                let output = command.args(&spec.args).current_dir(&spec.cwd).output()?;
+                let printed = [output.stdout, output.stderr].concat();
+                self.0
+                    .borrow_mut()
+                    .push_str(&String::from_utf8_lossy(&printed));
+                match output.status.success() {
+                    true => Ok(()),
+                    false => Err(io::Error::other(self.0.take())),
+                }
+            }
+        }
+
+        struct Report {
+            printed: Vec<(JsBundler, io::Result<String>)>,
+        }
+
+        /// A component of each framework, one with a name and one without.
+        fn bundle(bundler: JsBundler) -> io::Result<String> {
+            let name = format!("frosh components {bundler:?} {}", std::process::id());
+            let root = std::env::temp_dir().join(name);
+            let package =
+                r#"{ "type": "module", "exports": { ".": "./i.js", "./client": "./i.js" } }"#;
+            for (file, text) in [
+                ("deno.json", r#"{ "nodeModulesDir": "manual" }"#),
+                (
+                    "package.json",
+                    r#"{ "dependencies": { "preact": "1", "react": "1", "react-dom": "1" } }"#,
+                ),
+                (
+                    "js_islands/Named.jsx",
+                    "export function Named() { return null; }",
+                ),
+                (
+                    "js_islands/Main.jsx",
+                    "import { use } from \"react\"; export default () => use;",
+                ),
+                ("node_modules/preact/package.json", package),
+                (
+                    "node_modules/preact/i.js",
+                    "export const h = 1, hydrate = 1, render = 1;",
+                ),
+                ("node_modules/react/package.json", package),
+                (
+                    "node_modules/react/i.js",
+                    "export const use = 1; export default {};",
+                ),
+                ("node_modules/react-dom/package.json", package),
+                (
+                    "node_modules/react-dom/i.js",
+                    "export const createRoot = 1, hydrateRoot = 1;",
+                ),
+            ] {
+                let file = root.join(file);
+                fs::create_dir_all(file.parent().unwrap())?;
+                fs::write(file, text)?;
+            }
+            let listener = Listener::default();
+            let out_dir = root.join("dist");
+            let adapter = JsFrameworkAdapter::Auto;
+            bundle_js_islands(&root, &out_dir, bundler, adapter, false, &listener)?;
+            fs::remove_dir_all(root)?;
+            Ok(listener.0.take())
+        }
+
+        fn produce() -> Report {
+            let tools = [
+                ("deno", JsBundler::Deno),
+                ("bun", JsBundler::Bun),
+                ("esbuild", JsBundler::Esbuild),
+            ];
+            let tools = tools
+                .into_iter()
+                .filter(|(program, _)| super::tool_is_available(program));
+            Report {
+                printed: tools
+                    .map(|(_, bundler)| (bundler, bundle(bundler)))
+                    .collect(),
+            }
+        }
+
+        fn assert_report(Report { printed }: Report) -> Result<(), String> {
+            for (bundler, printed) in printed {
+                let printed = printed.map_err(|err| format!("{bundler:?}: {err}"))?;
+                if printed.contains("undefined") {
+                    return Err(format!("{bundler:?} warns: {printed}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
     #[test]
     fn deno_splitting_emits_shared_chunk() {
         if super::resolve_js_bundler(JsBundler::Auto) != JsBundler::Deno {

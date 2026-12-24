@@ -500,6 +500,7 @@ assertions (
     {id islands.panicked-fallback-slots, kind @complete, author "brendan@necessary.nu", at 2026-12-24T02:28:26.602462Z}
     {id islands.propless-macro, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:21:32.462372Z}
     {id islands.react-new-props, kind @complete, author "brendan@necessary.nu", at 2026-12-24T04:11:29.439206Z}
+    {id islands.shim-bundler-warning, kind @complete, author "brendan@necessary.nu", at 2026-12-24T04:19:32.846462Z}
     {id islands.signal-and-slot-clones, kind @complete, author "brendan@necessary.nu", at 2026-12-21T19:56:26.795276Z}
     {id islands.signal-sync-roundtrips, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:19:24.914202Z}
     {id islands.signal-unmount-growth, kind @complete, author "brendan@necessary.nu", at 2026-12-23T20:04:55.824549Z}
@@ -1105,7 +1106,7 @@ impl_evidence (
     ), covered_claims (
         {impl_name runtime, rule frosh:req:partials.navigation-order}
     ), rule_versions_seen (
-        {id frosh:req:partials.navigation-order, version 0}
+        {id frosh:req:partials.navigation-order, version 1}
     )}
     {id partials.navigation-scroll-focus, covered_rules (
         frosh:req:partials.scroll-and-focus

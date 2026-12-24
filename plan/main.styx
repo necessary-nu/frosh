@@ -3688,6 +3688,20 @@ children (
                     }
                 )
             }
+
+            {
+                id partials.form-named-inputs
+                title "Read a form whose fields shadow its methods"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T02:32:04.214105Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "A form at the top of a region with a field named getAttribute, or like another property the runtime reads, may break the navigation, because a form exposes its fields as properties (js/runtime.js collectIslands and others, js/client_nav.js). From reading only; reproduce first. Call the prototype's methods where the element can be a form."
+                    }
+                )
+            }
         )
     }
 
@@ -4741,6 +4755,21 @@ children (
                         author "brendan@necessary.nu"
                         kind @status
                         text "Doing → Done (nplan complete)"
+                    }
+                )
+            }
+
+            {
+                id security.user-event-ids
+                title "Ignore data-dioxus-id in a user's HTML"
+                kind @fix
+                deps (dioxus.frosh-upgrade)
+                log (
+                    {
+                        at 2026-12-24T02:32:04.077995Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "data-dioxus-id in HTML from a user is not disarmed (crates/frosh-core/src/markers.rs, crates/frosh-client/src/slot_reviver.rs), so a click on it inside an island may run one of that island's own handlers. From reading only; reproduce first. The fork's fix for dioxus.nested-root-events looks an element up by node and not by number, which should close this too: check it once frosh builds on that, and keep a regression test."
                     }
                 )
             }

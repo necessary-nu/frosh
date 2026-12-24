@@ -2754,6 +2754,20 @@ children (
                     }
                 )
             }
+
+            {
+                id islands.later-panic
+                title "Give up an island that panics in a later render"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T04:34:37.189943Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "An island that panics in a render of its own, after a click or a signal and not from new props, is not given up: it keeps its listeners and its mark, on broken state (report_panics and queue_render in crates/frosh-client/src/registry.rs). From reading only; reproduce first."
+                    }
+                )
+            }
         )
     }
 
@@ -4911,6 +4925,20 @@ children (
                     }
                 )
             }
+
+            {
+                id security.inserted-html-rule
+                title "Drop the fallback from the rule on inserted HTML"
+                kind @docs
+                log (
+                    {
+                        at 2026-12-24T04:34:37.32514Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "The rule security.inserted-html still names a fallback among what the client looks for on the page. Since the move to the fixed Dioxus fork frosh no longer looks for one."
+                    }
+                )
+            }
         )
     }
 
@@ -6965,12 +6993,42 @@ children (
                 id dioxus.dev-pages-named-elements
                 title "Show the dev server's messages past named elements"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T04:21:53.433686Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "In the fork, the pages and toasts of the dev server under packages/dx/assets/web and desktop's dev.index.html read members of the document that a named form, image or iframe can hide, so such an element breaks the messages during development. Same fault as dioxus.form-field-names."
+                    }
+
+                    {
+                        at 2026-12-24T04:34:36.816823Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Done (nplan complete)"
+                    }
+
+                    {
+                        at 2026-12-24T04:34:36.910158Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Fixed in the fork by b655a8b02, pushed to optimisations."
+                        after_done true
+                    }
+                )
+            }
+
+            {
+                id dioxus.scheduled-toast
+                title "Show a toast that waits for a reload"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T04:34:37.050411Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "In the fork, a toast that is scheduled for after a reload never shows, because the script runs before the body exists (packages/dx/assets/web/dev.index.html:163 and packages/desktop/src/assets/dev.index.html:165). Confirmed in Chrome on dx's page."
                     }
                 )
             }

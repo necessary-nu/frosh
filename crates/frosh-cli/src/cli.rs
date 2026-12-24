@@ -219,6 +219,21 @@ pub fn dispatch(command: CliCommand, runner: &dyn CommandRunner) -> io::Result<S
                     out.gitignore_additions.join(" ")
                 ));
             }
+            if let Some(workspace) = out.workspace {
+                summary.push_str(&format!(
+                    "\nIn the workspace of {}\n  \
+                     Add \"{}\" to its `members`, unless they include it already.\n",
+                    workspace.manifest.display(),
+                    workspace.member,
+                ));
+                if !workspace.missing_profiles.is_empty() {
+                    summary.push_str(&format!(
+                        "  Add these lines too. The first build can take twice as long without \
+                         them, and Cargo\n  ignores them in any other manifest:\n\n{}",
+                        workspace.missing_profiles
+                    ));
+                }
+            }
             summary.push_str(&format!(
                 "\nNext steps:\n  cd {}\n  frosh dev",
                 out.project_dir.display()
@@ -493,6 +508,63 @@ mod tests {
             );
             if !summary.contains(&expected) {
                 return Err(format!("the summary leaves out a change: {summary}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:cli.init-first-build+1/test]
+    #[test]
+    fn init_prints_what_the_workspace_lacks() -> Result<(), String> {
+        struct Report {
+            /// What the summary says about the workspace, for each root.
+            advice: [String; 3],
+        }
+
+        const PROFILES: &str = "[profile.dev.package]\n\
+             tree-sitter-generate = { opt-level = 2 }\n\
+             smallbitvec = { opt-level = 2 }\n\n\
+             [profile.release.package]\n\
+             tree-sitter-generate = { opt-level = 2 }\n\
+             smallbitvec = { opt-level = 2 }\n";
+
+        fn produce() -> Report {
+            let root =
+                std::env::temp_dir().join(format!("frosh-cli-member-{}", std::process::id()));
+            std::fs::create_dir_all(&root).unwrap();
+            let root = std::fs::canonicalize(root).unwrap();
+            let with_profiles = format!("[workspace]\n{PROFILES}");
+            let advice = ["[workspace]", &with_profiles, "[package]"].map(|manifest| {
+                std::fs::write(root.join("Cargo.toml"), manifest).unwrap();
+                let dir = root.join("sites/blog");
+                let target = dir.to_string_lossy();
+                let command = parse_args(["init", &target, "--frosh-path", "../.."]);
+                let summary = dispatch(command.unwrap(), &NoopRunner).unwrap();
+                std::fs::remove_dir_all(&dir).unwrap();
+                let root = root.join("Cargo.toml").display().to_string();
+                let (_, advice) = summary.split_once("files)\n").unwrap();
+                advice.replace(&root, "ROOT")
+            });
+            let _ = std::fs::remove_dir_all(&root);
+            Report { advice }
+        }
+
+        fn assert_report(Report { advice }: Report) -> Result<(), String> {
+            let [with_nothing, with_profiles, alone] = advice;
+            let member = "\nIn the workspace of ROOT\n  \
+                Add \"sites/blog\" to its `members`, unless they include it already.\n";
+            if !with_nothing.starts_with(member) || !with_nothing.contains(PROFILES) {
+                return Err(format!("the user has to guess: {with_nothing}"));
+            }
+            if !with_profiles.starts_with(&format!("{member}\nNext steps")) {
+                return Err(format!(
+                    "the root has the profiles already: {with_profiles}"
+                ));
+            }
+            if !alone.starts_with("\nNext steps") {
+                return Err(format!("there is no workspace: {alone}"));
             }
             Ok(())
         }

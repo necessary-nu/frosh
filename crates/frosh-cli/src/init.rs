@@ -2,6 +2,7 @@ use std::borrow::Cow;
 use std::io;
 use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 
+use crate::enclosing_workspace::{EnclosingWorkspace, enclosing_workspace, grammar_profiles};
 use crate::scaffold::{GITIGNORE_PATH, ScaffoldWriter};
 
 const STATE_TYPE: &str = "crate::state::AppState";
@@ -51,6 +52,7 @@ pub struct InitOutput {
     pub replaced_files: Vec<PathBuf>,
     /// Lines an existing `.gitignore` lacked.
     pub gitignore_additions: Vec<String>,
+    pub workspace: Option<EnclosingWorkspace>,
 }
 
 pub fn sanitize_package_name(raw: &str) -> String {
@@ -151,9 +153,32 @@ fn dependency(frosh: &FroshSource, crate_name: &str) -> String {
     }
 }
 
+fn standalone_profiles() -> String {
+    format!(
+        r#"
+[profile.wasm-release]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+
+# These generate the grammars for syntax highlighting in the first build, which
+# can take twice as long without this. Remove the lines if you turn off frosh's
+# `markdown` feature: nothing else needs them.
+{}"#,
+        grammar_profiles()
+    )
+}
+
 // [spec:frosh:req:app.test-client]
-// [spec:frosh:req:cli.init-first-build]
-fn render_cargo_toml(package_name: &str, lib_ident: &str, frosh: &FroshSource) -> String {
+// [spec:frosh:req:cli.init-first-build+1]
+fn render_cargo_toml(
+    package_name: &str,
+    lib_ident: &str,
+    frosh: &FroshSource,
+    profiles: &str,
+) -> String {
     let frosh_dep = dependency(frosh, "frosh");
     let frosh_build_dep = dependency(frosh, "frosh-build");
     let frosh_dev_dep = format!(
@@ -177,25 +202,7 @@ crate-type = ["cdylib", "rlib"]
 [[bin]]
 name = "{package_name}"
 path = "src/main.rs"
-
-[profile.wasm-release]
-inherits = "release"
-opt-level = "z"
-lto = true
-codegen-units = 1
-panic = "abort"
-
-# These generate the grammars for syntax highlighting in the first build, which
-# can take twice as long without this. Remove the lines if you turn off frosh's
-# `markdown` feature: nothing else needs them.
-[profile.dev.package]
-tree-sitter-generate = {{ opt-level = 2 }}
-smallbitvec = {{ opt-level = 2 }}
-
-[profile.release.package]
-tree-sitter-generate = {{ opt-level = 2 }}
-smallbitvec = {{ opt-level = 2 }}
-
+{profiles}
 [dependencies]
 frosh = {frosh_dep}
 serde = {{ version = "1", features = ["derive"] }}
@@ -608,12 +615,13 @@ async fn main() -> std::io::Result<()> {{
 fn scaffold_files(
     package_name: &str,
     frosh: &FroshSource,
+    profiles: &str,
 ) -> Vec<(&'static str, Cow<'static, str>)> {
     let lib_ident = package_name.replace('-', "_");
     vec![
         (
             "Cargo.toml",
-            render_cargo_toml(package_name, &lib_ident, frosh).into(),
+            render_cargo_toml(package_name, &lib_ident, frosh, profiles).into(),
         ),
         ("build.rs", BUILD_RS.into()),
         ("assets/styles.scss", STYLES_SCSS.into()),
@@ -656,7 +664,12 @@ pub fn run_init(config: &InitConfig) -> io::Result<InitOutput> {
         crate_dir.ancestors().nth(2).unwrap_or(crate_dir),
     )?;
     let package_name = resolve_package_name(config);
-    let files = scaffold_files(&package_name, &frosh);
+    let workspace = enclosing_workspace(root)?;
+    let profiles = match workspace {
+        Some(_) => String::new(),
+        None => standalone_profiles(),
+    };
+    let files = scaffold_files(&package_name, &frosh, &profiles);
     let planned = files
         .iter()
         .map(|(rel, _)| *rel)
@@ -673,6 +686,7 @@ pub fn run_init(config: &InitConfig) -> io::Result<InitOutput> {
         created_files: writer.created_files(),
         replaced_files: writer.replaced_files(),
         gitignore_additions,
+        workspace,
     })
 }
 
@@ -687,6 +701,7 @@ mod tests {
 
     use super::{
         FroshSource, InitConfig, frosh_source, render_cargo_toml, run_init, sanitize_package_name,
+        standalone_profiles,
     };
 
     static INIT_TEST_SEQ: AtomicUsize = AtomicUsize::new(0);
@@ -702,7 +717,7 @@ mod tests {
         fn produce() -> Report {
             let checkout = FroshSource::Checkout(PathBuf::from("/src/a\\b/frosh"));
             Report {
-                manifest: render_cargo_toml("app", "app", &checkout),
+                manifest: render_cargo_toml("app", "app", &checkout, ""),
             }
         }
 
@@ -1268,7 +1283,7 @@ mod tests {
             fs::write(cargo_cache.join(".cargo-ok"), "").unwrap();
             let manifest = |published: Option<(&str, &str)>, built_from: &Path| {
                 let source = frosh_source(None, published, built_from)?;
-                std::io::Result::Ok(render_cargo_toml("app", "app", &source))
+                std::io::Result::Ok(render_cargo_toml("app", "app", &source, ""))
             };
             let commit = Some(("https://example.com/frosh", "abc1234"));
             let missing = root.join("missing");
@@ -1342,7 +1357,7 @@ mod tests {
                 },
             ];
             Report {
-                manifests: sources.map(|frosh| render_cargo_toml("app", "app", &frosh)),
+                manifests: sources.map(|frosh| render_cargo_toml("app", "app", &frosh, "")),
             }
         }
 
@@ -1392,7 +1407,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:cli.init-first-build/test]
+    // [spec:frosh:req:cli.init-first-build+1/test]
     #[test]
     fn scaffold_optimizes_the_grammar_generator() -> Result<(), String> {
         struct Report {
@@ -1401,7 +1416,12 @@ mod tests {
         }
 
         fn produce() -> Report {
-            let manifest = render_cargo_toml("app", "app", &FroshSource::Checkout(PathBuf::new()));
+            let manifest = render_cargo_toml(
+                "app",
+                "app",
+                &FroshSource::Checkout(PathBuf::new()),
+                &standalone_profiles(),
+            );
             let manifest: toml_edit::DocumentMut = manifest.parse().unwrap();
             let optimized = ["dev", "release"].map(|profile| {
                 let packages = manifest

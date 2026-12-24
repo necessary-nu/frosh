@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-24T02:58:39.991601Z
+last_sync_at 2026-12-24T03:02:32.981434Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -428,6 +428,7 @@ assertions (
     {id cli.guard-shared-sources, kind @complete, author "brendan@necessary.nu", at 2026-12-23T21:57:38.975303Z}
     {id cli.init-overwrites, kind @complete, author "brendan@necessary.nu", at 2026-12-23T17:58:10.381433Z}
     {id cli.macos-guard-build, kind @complete, author "brendan@necessary.nu", at 2026-12-10T10:56:53.255051Z}
+    {id cli.member-profile-warning, kind @doing, author "brendan@necessary.nu", at 2026-12-24T02:59:17.863657Z}
     {id cli.module-size-hygiene, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:15:18.242578Z}
     {id cli.parallel-build-and-bundles, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:23:11.002763Z}
     {id cli.scaffold-build-speed, kind @complete, author "brendan@necessary.nu", at 2026-12-24T00:28:50.503252Z}
@@ -740,7 +741,7 @@ impl_evidence (
     ), covered_claims (
         {impl_name main, rule frosh:req:cli.smart-dev-watcher}
     ), rule_versions_seen (
-        {id frosh:req:cli.smart-dev-watcher, version 5}
+        {id frosh:req:cli.smart-dev-watcher, version 6}
     )}
     {id cli.dev-live-reload, covered_rules (
         frosh:req:cli.live-reload

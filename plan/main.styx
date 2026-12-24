@@ -5842,6 +5842,13 @@ children (
                         kind @note
                         text "frosh init writes [profile.*] tables into the app's Cargo.toml. In a workspace Cargo ignores a member's profiles and warns about it in every build. Write them only for a standalone app, and tell the user what to add to the workspace root."
                     }
+
+                    {
+                        at 2026-12-24T02:59:17.863657Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
                 )
             }
         )

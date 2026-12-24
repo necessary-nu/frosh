@@ -49,6 +49,8 @@ The new app depends on one fixed version of Frosh, so nothing pushed later reach
 | From a checkout without local edits, at a commit pushed to the public repository | The public repository, at that commit |
 | From any other checkout | The checkout itself, by path |
 
+Inside a Cargo workspace, `frosh init` leaves the `Cargo.toml` of the root as it is and prints what to add there: the app itself, unless `members` includes it already, and the profiles that speed up the first build.
+
 You can immediately run `cargo test`, `frosh dev`, or `frosh build --release` in the generated directory. The server listens on `127.0.0.1:8000`; set `HOST` and `PORT` to change that, for example `HOST=0.0.0.0` in a container.
 
 ## Project Structure
@@ -139,7 +141,7 @@ tree-sitter-generate = { opt-level = 2 }
 smallbitvec = { opt-level = 2 }
 ```
 
-In a workspace, Cargo reads profiles only from the `Cargo.toml` of the workspace root.
+In a workspace, Cargo reads profiles only from the `Cargo.toml` of the workspace root, and warns about those of a member in every build.
 
 Dioxus comes with `frosh`: reach it through `frosh::prelude::*` or `frosh::dioxus`. Frosh builds on a fork of Dioxus, so a direct `dioxus` dependency would link a second, incompatible copy.
 

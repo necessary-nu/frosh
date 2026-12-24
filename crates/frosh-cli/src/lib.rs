@@ -4,6 +4,7 @@ mod build_script;
 pub mod cli;
 mod client_sources;
 pub mod dev;
+mod enclosing_workspace;
 pub mod init;
 #[cfg(windows)]
 mod job;
@@ -22,6 +23,7 @@ pub use build::{
 pub use dev::{
     ChildServerProcess, DevConfig, DevReaction, DevSession, ServerProcess, run_dev_loop,
 };
+pub use enclosing_workspace::EnclosingWorkspace;
 pub use init::{FroshSource, InitConfig, InitOutput, run_init, sanitize_package_name};
 pub use js_bundle::{
     JsBundler, bundle_js_islands, plan_js_bundle_command, plan_js_split_bundle_command,

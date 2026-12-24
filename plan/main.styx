@@ -7199,12 +7199,34 @@ children (
                 id dioxus.scheduled-toast
                 title "Show a toast that waits for a reload"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T04:34:37.050411Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "In the fork, a toast that is scheduled for after a reload never shows, because the script runs before the body exists (packages/dx/assets/web/dev.index.html:163 and packages/desktop/src/assets/dev.index.html:165). Confirmed in Chrome on dx's page."
+                    }
+
+                    {
+                        at 2026-12-24T04:57:59.691573Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-24T04:57:59.838232Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Fixed in the fork by 60cad47a6, pushed to necessary-nu/dioxus optimisations at 5ae02f081."
+                    }
+
+                    {
+                        at 2026-12-24T04:57:59.928666Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

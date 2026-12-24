@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-24T04:57:03.077838Z
+last_sync_at 2026-12-24T04:58:00.047142Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -482,6 +482,7 @@ assertions (
     {id dioxus.nested-root-stop-propagation, kind @complete, author "brendan@necessary.nu", at 2026-12-24T03:01:49.630177Z}
     {id dioxus.owner-unwind-safety, kind @complete, author "brendan@necessary.nu", at 2026-12-24T03:01:48.003589Z}
     {id dioxus.reactive-context-unwind-safety, kind @complete, author "brendan@necessary.nu", at 2026-12-24T03:01:48.151273Z}
+    {id dioxus.scheduled-toast, kind @complete, author "brendan@necessary.nu", at 2026-12-24T04:57:59.928666Z}
     {id dioxus.ssr-error-boundary, kind @complete, author "brendan@necessary.nu", at 2026-12-24T03:01:48.591671Z}
     {id dioxus.streamed-hydration-mismatch, kind @complete, author "brendan@necessary.nu", at 2026-12-24T03:01:49.472701Z}
     {id docs.example-corrections, kind @complete, author "brendan@necessary.nu", at 2026-12-23T22:28:34.441721Z}

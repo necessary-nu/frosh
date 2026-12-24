@@ -125,8 +125,13 @@ pub fn Unsound(#[props(default)] help: Slot) -> Element {
     }
 }
 
+#[component]
+fn Lever(onpull: EventHandler<MouseEvent>) -> Element {
+    rsx! { button { class: "child", onclick: move |event| onpull.call(event), "Pull" } }
+}
+
 /// Works until its buttons break it: in a render, in a task, in an effect, or
-/// for a moment in an event handler.
+/// for a moment in an event handler, its own or one it gave to a child.
 #[island]
 pub fn Fuse(load: IslandSignal<i32>) -> Element {
     let mut load = load.bind_signal();
@@ -136,6 +141,10 @@ pub fn Fuse(load: IslandSignal<i32>) -> Element {
         if IS_BROWSER {
             panic!("short circuit");
         }
+    };
+    let in_child = move |_| {
+        assert!(!IS_BROWSER || presses() > 0, "jammed");
+        load += 1;
     };
     let in_task = move |_| {
         spawn(async { panic!("melted") });
@@ -147,6 +156,7 @@ pub fn Fuse(load: IslandSignal<i32>) -> Element {
         button { class: "load", onclick: move |_| load += 1, "load {load}" }
         button { class: "render", onclick: move |_| is_blown.set(true), "Overload" }
         button { class: "handler", onclick: in_handler, "Short" }
+        Lever { onpull: in_child }
         button { class: "task", onclick: in_task, "Melt" }
         button { class: "effect", onclick: move |_| is_worn.set(true), "Wear out" }
         if is_blown() {
@@ -270,11 +280,15 @@ mod tests {
                     load: IslandSignal::named("fuse_test", 2),
                     frosh_key: None,
                 });
+                let lever = Lever(LeverProps {
+                    onpull: EventHandler::default(),
+                });
                 frosh::render_element(rsx! {
                     Gauge { level: f64::INFINITY }
                     BrowserOnly { shared: IslandSignal::named("failures_test", 4) }
                     {host}
                     {fuse}
+                    {lever}
                 })
             });
             Report {
@@ -292,10 +306,14 @@ mod tests {
                 "<b>server 4</b>",
                 "<b>host</b>",
                 "load 2</button>",
+                "<button class=\"child\">Pull</button><button class=\"task\">",
             ] {
                 if !html.contains(part) {
                     return Err(format!("{part} is missing: {html}"));
                 }
+            }
+            if !html.ends_with("<button class=\"child\">Pull</button>") {
+                return Err(format!("the lever alone is no button: {html}"));
             }
             Ok(())
         }

@@ -193,7 +193,7 @@ thread_local! {
 /// goes on. The current runtime of Dioxus cannot tell which one that is: a panic
 /// leaves it behind, so it would name an island for every later panic.
 // [spec:frosh:req:islands.hydration-isolation]
-// [spec:frosh:req:islands.later-panics]
+// [spec:frosh:req:islands.later-panics+1]
 #[cfg(target_arch = "wasm32")]
 fn report_panics() {
     let previous = std::panic::take_hook();
@@ -222,7 +222,7 @@ fn report_panics() {
     }));
 }
 
-// [spec:frosh:req:islands.later-panics]
+// [spec:frosh:req:islands.later-panics+1]
 #[cfg(target_arch = "wasm32")]
 fn resume_after_panic() {
     let lost: Vec<_> = ISLANDS.with_borrow(|islands| {

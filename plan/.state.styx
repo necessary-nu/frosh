@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-24T05:12:06.3314Z
+last_sync_at 2026-12-24T05:45:46.057834Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -598,6 +598,7 @@ assertions (
     {id ssr.zero-alloc-active-links, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:49:47.012044Z}
     {id ssr.zero-copy-noop-passes, kind @complete, author "brendan@necessary.nu", at 2026-12-21T19:56:26.685611Z}
     {id islands.window-handler-panics, kind @complete, author "brendan@necessary.nu", at 2026-12-24T05:12:06.221332Z}
+    {id dioxus.callback-panic, kind @complete, author "brendan@necessary.nu", at 2026-12-24T05:45:45.7863Z}
 )
 
 impl_evidence (

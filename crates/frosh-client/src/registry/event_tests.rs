@@ -94,13 +94,21 @@ fn use_button(island: &web_sys::Element) -> Vec<&'static str> {
 }
 
 // [spec:frosh:req:islands.slot-events+1/test]
-// [spec:frosh:req:islands.later-panics/test]
+// [spec:frosh:req:islands.later-panics+1/test]
 #[test]
 async fn an_island_that_failed_handles_no_events() -> Result<(), String> {
     struct Report {
         before: Vec<&'static str>,
         after: Vec<&'static str>,
         in_slot: Vec<&'static str>,
+        shown: [String; 2],
+    }
+
+    /// They only tell Dioxus where its handlers are.
+    fn without_ids(html: String) -> String {
+        let mut parts = html.split(" data-dioxus-id=\"");
+        let first = parts.next().unwrap_or_default().to_owned();
+        parts.fold(first, |html, part| html + part.split_once('"').unwrap().1)
     }
 
     async fn produce() -> Report {
@@ -115,13 +123,16 @@ async fn an_island_that_failed_handles_no_events() -> Result<(), String> {
         let inner = region.query_selector("div[data-frosh-island]");
         let inner = inner.unwrap().unwrap();
         let before = use_button(&outer);
+        let shown = outer.inner_html();
         let id = mount_id_of(&outer).unwrap();
         ISLANDS.with_borrow(|islands| islands[&id].has_panicked.set(true));
         resume_after_panic();
+        let shown_after = outer.inner_html();
         Report {
             before,
             after: use_button(&outer),
             in_slot: use_button(&inner),
+            shown: [shown, shown_after].map(without_ids),
         }
     }
 
@@ -130,6 +141,7 @@ async fn an_island_that_failed_handles_no_events() -> Result<(), String> {
             before,
             after,
             in_slot,
+            shown: [shown, shown_after],
         }: Report,
     ) -> Result<(), String> {
         if before != ["outer", "outer"] || in_slot != ["inner", "inner"] {
@@ -137,6 +149,9 @@ async fn an_island_that_failed_handles_no_events() -> Result<(), String> {
         }
         if !after.is_empty() {
             return Err(format!("the failed island handled {after:?}"));
+        }
+        if shown != shown_after {
+            return Err(format!("it showed {shown}\nand then {shown_after}"));
         }
         Ok(())
     }

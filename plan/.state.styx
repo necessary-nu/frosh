@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-24T04:58:00.047142Z
+last_sync_at 2026-12-24T05:02:21.888163Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -53,7 +53,7 @@ rule_versions (
     {id frosh:req:cli.output-dir, version 0}
     {id frosh:req:cli.output-dir-guard, version 0}
     {id frosh:req:cli.single-binary-output, version 1}
-    {id frosh:req:cli.smart-dev-watcher, version 11}
+    {id frosh:req:cli.smart-dev-watcher, version 12}
     {id frosh:req:cli.staged-output, version 0}
     {id frosh:req:cli.stale-assets-warning, version 3}
     {id frosh:req:cli.wasm-release-profile, version 0}
@@ -442,6 +442,7 @@ assertions (
     {id cli.codegen-escaping, kind @complete, author "brendan@necessary.nu", at 2026-12-23T19:39:02.992982Z}
     {id cli.dev-build-script-output, kind @complete, author "brendan@necessary.nu", at 2026-12-24T04:11:38.554784Z}
     {id cli.dev-failed-island-build, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:04:23.248968Z}
+    {id cli.dev-first-static-edit, kind @complete, author "brendan@necessary.nu", at 2026-12-24T05:02:22.055582Z}
     {id cli.dev-island-reload, kind @complete, author "brendan@necessary.nu", at 2026-12-23T16:19:57.752834Z}
     {id cli.dev-os-watcher, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:23:11.109263Z}
     {id cli.dev-shutdown-windows, kind @complete, author "brendan@necessary.nu", at 2026-12-24T02:44:09.927384Z}
@@ -1121,7 +1122,7 @@ impl_evidence (
     ), covered_claims (
         {impl_name runtime, rule frosh:req:partials.navigation-order}
     ), rule_versions_seen (
-        {id frosh:req:partials.navigation-order, version 2}
+        {id frosh:req:partials.navigation-order, version 3}
     )}
     {id partials.navigation-scroll-focus, covered_rules (
         frosh:req:partials.scroll-and-focus

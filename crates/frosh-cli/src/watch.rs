@@ -146,7 +146,7 @@ impl SourceWatch {
 
     /// Also finds edits to `outside`, and files of it that appear. A build that
     /// began at `since` read those there were, so one that is newer has been edited.
-    // [spec:frosh:req:cli.smart-dev-watcher+11]
+    // [spec:frosh:req:cli.smart-dev-watcher+12]
     pub(crate) fn follow(&mut self, outside: BTreeSet<PathBuf>, since: SystemTime) {
         let outside: BTreeSet<PathBuf> = outside
             .into_iter()
@@ -171,7 +171,7 @@ impl SourceWatch {
         self.watching = start_watching(&self.project, &self.outside);
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+11]
+    // [spec:frosh:req:cli.smart-dev-watcher+12]
     pub(crate) fn next_changes(&mut self) -> Vec<PathBuf> {
         loop {
             if self.seen == self.capture() {
@@ -324,7 +324,7 @@ mod tests {
         fs::canonicalize(root).unwrap()
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+11/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+12/test]
     #[test]
     fn watches_find_edits_made_before_they_are_asked() -> Result<(), String> {
         struct Report {
@@ -379,7 +379,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+11/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+12/test]
     #[test]
     fn every_source_is_watched_and_no_output() -> Result<(), String> {
         struct Report {
@@ -479,7 +479,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+11/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+12/test]
     #[test]
     fn a_file_that_is_awaited_can_appear() -> Result<(), String> {
         struct Report {
@@ -491,7 +491,9 @@ mod tests {
             let root = temp_project();
             write(&root.join("app/src/lib.rs"), "");
             let mut watch = SourceWatch::start(&root.join("app"), &[], DEBOUNCE).unwrap();
-            let awaited = ["deno.json", "none/deno.json"].map(|file| root.join(file));
+            write(&root.join("maps/imports.json"), "");
+            let awaited = ["deno.json", "none/deno.json", "maps/imports.json"];
+            let awaited = awaited.map(|file| root.join(file));
             watch.follow(awaited.into(), SystemTime::now());
             let (tx, rx) = mpsc::channel();
             thread::spawn(move || tx.send(watch.next_changes()));
@@ -499,6 +501,7 @@ mod tests {
             thread::sleep(Duration::from_millis(200));
             write(&root.join("package.json"), "nobody waits for this");
             write(&root.join("deno.json"), "{}");
+            write(&root.join("maps/imports.json"), "{}");
             let changes = rx.recv_timeout(Duration::from_secs(10)).ok();
             let _ = fs::remove_dir_all(&root);
             Report { root, changes }
@@ -506,7 +509,7 @@ mod tests {
 
         fn assert_report(Report { root, changes }: Report) -> Result<(), String> {
             let changes = changes.ok_or("the watch never noticed the new file")?;
-            if changes != [root.join("deno.json")] {
+            if changes != ["deno.json", "maps/imports.json"].map(|file| root.join(file)) {
                 return Err(format!("the edits are {changes:?}"));
             }
             Ok(())
@@ -515,7 +518,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+11/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+12/test]
     #[test]
     fn files_the_app_writes_are_no_edits() -> Result<(), String> {
         struct Report {

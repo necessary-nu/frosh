@@ -44,6 +44,11 @@ impl Package {
         targets.find(|target| !target.kind.iter().any(is_other))
     }
 
+    pub(crate) fn build_script(&self) -> Option<&Path> {
+        let is_script = |target: &&Target| target.kind.iter().any(|kind| kind == "custom-build");
+        Some(&self.targets.iter().find(is_script)?.src_path)
+    }
+
     pub(crate) fn dir(&self) -> Option<PathBuf> {
         fs::canonicalize(self.manifest_path.parent()?).ok()
     }

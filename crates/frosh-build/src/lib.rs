@@ -8,6 +8,7 @@ mod route_exports;
 mod route_names;
 pub mod routes;
 pub mod runner;
+mod script_outputs;
 pub mod scss;
 mod source_files;
 
@@ -28,6 +29,7 @@ pub use routes::{
 pub use runner::{
     BuildReport, Builder, FROSH_CLI_ENV, FROSH_EMBEDDED_ASSETS_ENV, build, extract_cargo_subcommand,
 };
+pub use script_outputs::files_written_by;
 pub use scss::{
     CompiledCss, compile_scss_file, compile_scss_to_file, discover_default_scss_entrypoints,
     format_scss_rerun_directives,

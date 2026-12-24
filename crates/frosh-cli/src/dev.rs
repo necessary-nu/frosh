@@ -8,6 +8,7 @@ use std::sync::{Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
+use frosh_build::files_written_by;
 use frosh_server::PAGE_VERSION_FILE_ENV;
 use serde::Deserialize;
 
@@ -17,6 +18,7 @@ use crate::build::{
     sync_generated_routes_module,
 };
 use crate::js_inputs::config_files;
+use crate::local_crates::Package;
 use crate::watch::{ChangeKind, Snapshot, SourceWatch, classify, is_byproduct};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -146,7 +148,7 @@ impl OpenPages {
     }
 
     /// Shows them until `is_over` hangs up.
-    // [spec:frosh:req:cli.smart-dev-watcher+11]
+    // [spec:frosh:req:cli.smart-dev-watcher+12]
     fn follow_static_edits(
         &mut self,
         interval: Duration,
@@ -185,6 +187,8 @@ impl OpenPages {
 /// Tells what the app's build script writes from what is edited.
 struct ScriptRuns<'a> {
     package_id: Option<&'a str>,
+    /// The static files that it can write, if its text tells.
+    writes: Option<BTreeSet<PathBuf>>,
     seen: Mutex<SeenRuns>,
 }
 
@@ -226,6 +230,11 @@ impl ScriptMessage {
 impl ScriptRuns<'_> {
     fn seen(&self) -> MutexGuard<'_, SeenRuns> {
         self.seen.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn may_have_written(&self, file: &Path) -> bool {
+        let writes = self.writes.as_ref();
+        writes.is_none_or(|files| files.contains(file)) && self.seen().may_have_written(file)
     }
 
     /// `started` is `None` if that is not known, but not before `earliest`.
@@ -337,14 +346,17 @@ impl<'a, P: ServerProcess> DevSession<'a, P> {
     /// since an island may use any module of the app.
     fn rebuild(&mut self) -> io::Result<DevReaction> {
         let (build, plan, runner) = (&self.build, &self.plan, self.runner);
+        let package = plan.workspace.package_in(&build.project_dir);
         let script = ScriptRuns {
-            package_id: plan
-                .workspace
-                .package_in(&build.project_dir)
-                .map(|package| package.id.as_str()),
+            package_id: package.map(|package| package.id.as_str()),
+            writes: match package.map(Package::build_script) {
+                Some(Some(script)) => files_written_by(&build.project_dir, script),
+                Some(None) => Some(BTreeSet::new()),
+                None => None,
+            },
             seen: Mutex::default(),
         };
-        let is_built = |file: &Path| script.seen().may_have_written(file);
+        let is_built = |file: &Path| script.may_have_written(file);
         let (scripts, packaged_wasm) = (&self.scripts, self.packaged_wasm);
         sync_generated_routes_module(&build.project_dir)?;
         let built = self.pages.while_building(self.poll_interval, is_built, || {
@@ -384,7 +396,7 @@ impl<'a, P: ServerProcess> DevSession<'a, P> {
 
     /// What the last builds read from anywhere, except for packages of a
     /// registry or a repository.
-    // [spec:frosh:req:cli.smart-dev-watcher+11]
+    // [spec:frosh:req:cli.smart-dev-watcher+12]
     fn outside_sources(&self) -> BTreeSet<PathBuf> {
         let artifacts = [&self.plan.server_binary, &self.plan.wasm];
         let compiled = artifacts.map(|artifact| sources_of(artifact).unwrap_or_default());
@@ -407,7 +419,7 @@ impl<'a, P: ServerProcess> DevSession<'a, P> {
         sources
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+11]
+    // [spec:frosh:req:cli.smart-dev-watcher+12]
     pub fn handle_changes(&mut self, changed_paths: &[PathBuf]) -> io::Result<DevReaction> {
         let project_dir = &self.build.project_dir;
         let kind_of = |path: &PathBuf| classify(path.strip_prefix(project_dir).unwrap_or(path));
@@ -541,7 +553,7 @@ mod tests {
         }
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+11/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+12/test]
     #[test]
     fn sessions_run_only_the_steps_an_edit_needs() -> Result<(), String> {
         struct Report {
@@ -758,7 +770,7 @@ mod tests {
         }
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+11/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+12/test]
     #[test]
     fn edits_reach_every_crate_they_are_compiled_into() -> Result<(), String> {
         struct Step {
@@ -1002,28 +1014,41 @@ mod tests {
         }
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+11/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+12/test]
     #[test]
     fn static_edits_during_a_build_show_at_once() -> Result<(), String> {
-        /// Whether the browser is told before the build ends.
-        const WRITES: [(When, &str, bool); 10] = [
-            (When::BeforeTheScript, "static/app.css", true),
-            (When::ByTheScript, "static/styles.css", false),
-            (When::ByTheScript, "public/routes.json", false),
-            (When::AfterTheScript, "public/logo.svg", true),
-            (When::AfterTheScript, "static/.app.css.swp", false),
-            (When::WhilePackaging, "static/icon.svg", true),
-            (When::WhilePackaging, "static/icon.svg~", false),
+        /// One that could write anything, and one that only writes its stylesheet.
+        const SCRIPTS: [&str; 2] = [
+            "fn main() { std::fs::write(\"public/routes.json\", \"{}\"); }",
+            "fn main() { frosh_build::build(); }",
+        ];
+        /// By which script the app is built, and whether the browser is told before
+        /// the build ends.
+        const WRITES: [(usize, When, &str, bool); 13] = [
+            (0, When::BeforeTheScript, "static/app.css", true),
+            (0, When::ByTheScript, "static/styles.css", false),
+            (0, When::ByTheScript, "public/routes.json", false),
+            (0, When::AfterTheScript, "public/logo.svg", true),
+            (0, When::AfterTheScript, "static/.app.css.swp", false),
+            (0, When::WhilePackaging, "static/icon.svg", true),
+            (0, When::WhilePackaging, "static/icon.svg~", false),
             // These are files that people edit.
-            (When::ByTheScript, "public/logo.svg", true),
-            (When::ByTheScript, "static/icon.svg", true),
+            (0, When::ByTheScript, "public/logo.svg", true),
+            (0, When::ByTheScript, "static/icon.svg", true),
             // The script still writes this one alone.
-            (When::ByTheScript, "static/styles.css", false),
+            (0, When::ByTheScript, "static/styles.css", false),
+            // The first edit of a file, which the script is known not to write.
+            (1, When::ByTheScript, "static/first.css", true),
+            (1, When::ByTheScript, "static/styles.css", false),
+            (1, When::BeforeTheScript, "public/first.svg", true),
         ];
 
-        fn produce() -> [io::Result<bool>; 10] {
+        fn produce() -> [io::Result<bool>; 13] {
             let cargo = FakeCargo::new();
             fs::create_dir_all(cargo.root.join("public")).unwrap();
+            fs::create_dir_all(cargo.root.join("assets")).unwrap();
+            fs::write(cargo.root.join("assets/styles.scss"), "").unwrap();
+            fs::write(cargo.root.join("build.rs"), SCRIPTS[0]).unwrap();
             let workspace: Workspace = read_metadata(&mut cargo_metadata(&cargo.root)).unwrap();
             let runner = BusyCargo {
                 package_id: workspace.package_in(&cargo.root).unwrap().id.clone(),
@@ -1040,7 +1065,8 @@ mod tests {
             };
             let mut session = DevSession::new(config, &runner, FakeServer::default()).unwrap();
             session.initial_start().unwrap();
-            let told = WRITES.map(|(when, file, is_told)| {
+            let told = WRITES.map(|(script, when, file, is_told)| {
+                fs::write(root.join("build.rs"), SCRIPTS[script]).unwrap();
                 let patience = if is_told { 10_000 } else { 400 };
                 runner.patience.set(Duration::from_millis(patience));
                 runner.write.set(Some((when, file)));
@@ -1056,8 +1082,8 @@ mod tests {
             told
         }
 
-        fn assert_report(told: [io::Result<bool>; 10]) -> Result<(), String> {
-            for ((when, file, expected), told) in WRITES.into_iter().zip(told) {
+        fn assert_report(told: [io::Result<bool>; 13]) -> Result<(), String> {
+            for ((_, when, file, expected), told) in WRITES.into_iter().zip(told) {
                 let told = told.map_err(|err| format!("{file} {when:?}: {err}"))?;
                 if told != expected {
                     return Err(format!("{file} {when:?} told the browser: {told}"));
@@ -1229,7 +1255,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+11/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+12/test]
     #[test]
     fn sessions_know_their_sources_elsewhere() -> Result<(), String> {
         struct Report {
@@ -1248,6 +1274,7 @@ mod tests {
                 ("ui/mapped.js", ""),
                 ("target/out/written.rs", ""),
                 ("ui/package.json", ""),
+                ("ui/jsconfig.json", ""),
                 ("ui/tsconfig.json", "{ \"extends\": \"../base.json\" }"),
                 ("base.json", ""),
                 ("deno.jsonc", "// Nothing in it yet."),
@@ -1294,6 +1321,7 @@ mod tests {
                 "shared lib/macros/src/lib.rs",
                 "shared lib/src/lib.rs",
                 "target/out/written.rs",
+                "ui/jsconfig.json",
                 "ui/mapped.js",
                 "ui/package.json",
                 "ui/tsconfig.json",
@@ -1352,7 +1380,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+11/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+12/test]
     #[test]
     fn invalid_routes_are_reported_until_they_are_fixed() -> Result<(), String> {
         struct Report {

@@ -44,7 +44,7 @@
 
 ## Smart Dev Server
 
-> [spec:frosh:req:cli.smart-dev-watcher+11]
+> [spec:frosh:req:cli.smart-dev-watcher+12]
 > `frosh dev` MUST act on every edit made after it starts, including those
 > made while it builds, and MUST do no more work than the edit needs:
 >
@@ -53,7 +53,8 @@
 >   which the new client assets take the place of the old ones. What the
 >   app's build script writes in such a build MUST wait for the restart. An
 >   edit that is made while the script runs MAY wait with it, unless the file
->   has been edited before when no script ran.
+>   has been edited before when no script ran, or the script only calls
+>   `frosh-build` and the file is none that it writes.
 > - A Rust edit MUST be compiled for the server and for the browser, with
 >   Cargo deciding what is out of date. The hashed client assets MUST be
 >   rebuilt when the WASM has changed.

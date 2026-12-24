@@ -6482,12 +6482,34 @@ children (
                 id cli.dev-first-static-edit
                 title "Show the first edit of a static file at once"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T04:40:45.602423Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "The first edit of a static file can wait for the end of the build if it is made while the app's build script runs, because frosh dev cannot yet tell it from what the script writes (crates/frosh-cli/src/dev.rs)."
+                    }
+
+                    {
+                        at 2026-12-24T04:54:03.467188Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-24T05:02:11.658742Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Which process wrote a file is told by neither FSEvents nor inotify, and the time of writing is the same for both. So the script's text is read instead: if every path in build.rs leads to frosh-build or to a harmless part of std, and each call of `.scss` names its output as a plain string, the script can write those files and no others, and any other change is an edit. That holds for the build.rs that frosh init writes and for the one in the docs. Any doubt (another crate, std::fs, a command, a module, an output that is put together) leaves the script able to write anything, and the first edit of a file made while it runs waits for the end of the build as before. The other error, showing what a script writes, would reload every page twice in every build. docs/getting-started/running-locally.md says so."
+                    }
+
+                    {
+                        at 2026-12-24T05:02:22.055582Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

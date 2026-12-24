@@ -60,7 +60,7 @@ function loadInFull(env, url) {
 
 // Where the server sends the visitor when that is another site. Only this
 // site's own response may say so, and only the browser may go there.
-// [spec:frosh:req:partials.cross-site-redirects+1]
+// [spec:frosh:req:partials.cross-site-redirects+2]
 function otherSite(resp, env) {
   const named = localUrl(resp.url, env) && resp.headers.get("Frosh-Location");
   if (!named) return null;
@@ -115,18 +115,31 @@ async function requestPage(env, request) {
 // The browser sends the same form again, as it does after a 307 or 308 of its
 // own. The entries go in as they are, without inputs: a hidden one holds no file,
 // and replaces the value of a field named `_charset_`.
-// [spec:frosh:req:partials.cross-site-redirects+1]
+//
+// The other site must not take the form for one that this page made for it, so
+// it gets `Origin: null`, as Chrome sends after a redirect. That takes a document
+// without a referrer, which costs the `Referer`. The page's own policy cannot be
+// read, so it could not be put back. The frame stays, since the browser may drop
+// the form with it.
+// [spec:frosh:req:partials.cross-site-redirects+2]
 function sendFormOn({ document: doc }, { body, formData }, action) {
-  const form = doc.createElement("form");
+  const frame = doc.createElement("iframe");
+  frame.hidden = true;
+  doc.body.append(frame);
+  const inner = frame.contentDocument;
+  const referrer = inner.createElement("meta");
+  Object.assign(referrer, { name: "referrer", content: "no-referrer" });
+  inner.head.append(referrer);
+
+  const form = inner.createElement("form");
   const enctype = body === formData ? "multipart/form-data" : "application/x-www-form-urlencoded";
-  Object.assign(form, { method: "post", action, enctype, acceptCharset: "utf-8", hidden: true });
+  const attributes = { method: "post", action, enctype, acceptCharset: "utf-8", target: "_parent" };
+  Object.assign(form, attributes);
   form.addEventListener("formdata", (event) => {
-    event.stopPropagation(); // The page has seen this form once.
     for (const [name, value] of formData) event.formData.append(name, value);
   });
-  doc.body.append(form);
+  inner.body.append(form);
   form.submit();
-  form.remove();
 }
 
 function saveAsFile(env, blob, disposition) {

@@ -17,7 +17,7 @@
 > emit `<Head>` delta metadata and `__FROSH_STATE__` island state scoped
 > strictly to the returned partial regions.
 
-> [spec:frosh:req:partials.cross-site-redirects+1]
+> [spec:frosh:req:partials.cross-site-redirects+2]
 > A redirect to another site, which a script can neither see nor follow,
 > MUST reach a `Frosh-Partial` request without its `Location`, with the
 > target in `Frosh-Location` instead. Only the app's own answer may carry
@@ -28,9 +28,9 @@
 > MUST NOT request the target itself. After a `307` or `308` it MUST have
 > the browser send the form on to the target as a browser without frosh
 > would: the same fields, files and value of the submit button, in the same
-> encoding. A form that went to an `f-partial` URL MUST NOT be sent on,
-> because without frosh the browser would not have asked there: the page
-> stays, and the console says so.
+> encoding. The other site MUST get `Origin: null`. A form that went to an
+> `f-partial` URL MUST NOT be sent on, because without frosh the browser would
+> not have asked there: the page stays, and the console says so.
 
 > [spec:frosh:req:partials.redirected-post-method]
 > The response to a `Frosh-Partial` request that is neither `GET` nor

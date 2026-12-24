@@ -48,9 +48,10 @@ pub fn payment_site() -> MiddlewareGroup<AppState> {
         if ctx.req().method() != Method::POST || ctx.url().path() != "/nav/paid" {
             return ctx.next().await;
         }
-        let content_type = ctx.req().content_type().unwrap_or_default().to_owned();
+        let names = ["content-type", "origin", "referer", "sec-fetch-site"];
+        let from = names.map(|name| ctx.req().header(name).unwrap_or("-").to_owned());
         let body = ctx.req_mut().take_body().into_string().await?;
-        Ok(format!("paid by {content_type} {body:?}").into_response())
+        Ok(format!("paid by {} {body:?}", from.join(" ")).into_response())
     }))
 }
 
@@ -363,7 +364,7 @@ mod tests {
                 Some(site.to_owned()),
                 Some(format!("{site}?by=link")),
             ];
-            if paid_by_form != r#"paid by text/plain "a\r\nb""# {
+            if paid_by_form != r#"paid by text/plain https://shop.example - - "a\r\nb""# {
                 return Err(format!(
                     "the payment site hides what it got: {paid_by_form}"
                 ));

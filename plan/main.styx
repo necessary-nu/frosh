@@ -3627,12 +3627,27 @@ children (
                 id partials.forwarded-form-origin
                 title "Send Origin: null with a form that is sent on"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T01:48:42.609117Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "After a cross-site 307 or 308 Chrome sends Origin: null with the form. sendFormOn in js/client_nav.js submits a form of the page, so the other site sees the app's origin instead and may take the request for one the app made itself. Match the browser, for example with rel=noreferrer on the form, and check what that does to Referer."
+                    }
+
+                    {
+                        at 2026-12-24T02:19:59.528464Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-24T02:23:39.689712Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

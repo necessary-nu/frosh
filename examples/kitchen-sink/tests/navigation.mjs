@@ -117,7 +117,7 @@ async function walk(cdp, baseUrl, askedOtherSite) {
 
   // A 307 takes the form along, with all that a browser without frosh sends.
   for (const [id, parts] of [
-    ["#pay-kept", [`x-www-form-urlencoded "note=a+%26+b&receipt=slip.txt&by=card"`]],
+    ["#pay-kept", [`"note=a+%26+b&receipt=slip.txt&by=card"`]],
     ["#pay-kept-file", ["name=\\\"note", "=\\\"slip.txt", "line 1\\r\\nline 2\\n", "invoice"]],
   ]) {
     const received = [];
@@ -140,7 +140,9 @@ async function walk(cdp, baseUrl, askedOtherSite) {
       const text = await cdp.eval("document.body.textContent");
       received.push(text.replace(/----WebKitFormBoundary\w+/g, "boundary"));
     }
-    assert.equal(received[1], received[0]);
+    const [origin, sentOn] = [` null ${baseUrl}/ cross-site `, " null - cross-site "];
+    assert.ok(received[0].includes(origin), `the browser's own redirect hides the origin: ${received[0]}`);
+    assert.equal(received[1], received[0].replace(origin, sentOn));
     for (const part of parts) assert.ok(received[0].includes(part), `${part} in ${received[0]}`);
   }
 

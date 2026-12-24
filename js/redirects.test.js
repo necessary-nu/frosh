@@ -7,7 +7,7 @@ import { element, openPage, partialResponse } from "./fake_browser.mjs";
 const REGION = partialResponse("<!--frosh-partial:main:replace--><p>moved</p><!--/frosh-partial-->");
 const clientNav = { "f-client-nav": "true" };
 
-// [spec:frosh:req:partials.cross-site-redirects+1/test]
+// [spec:frosh:req:partials.cross-site-redirects+2/test]
 async function otherSiteIsTheBrowsers(navigationApi, t) {
   let answer;
   const browser = openPage(navigationApi, () => answer);
@@ -49,22 +49,29 @@ async function otherSiteIsTheBrowsers(navigationApi, t) {
   assert.deepEqual(await loadedAfter(submit, foreign), ["https://cdn.example/x"]);
 }
 
-// A form that a script makes and submits, as far as the runtime uses it.
-class ScriptedForm {
-  constructor(sent) {
-    this.sent = sent;
-  }
-  addEventListener = (_type, fill) => (this.fill = fill);
-  remove = () => (this.isInPage = false);
-  submit() {
-    const formData = new FormData();
-    this.fill({ formData, stopPropagation() {} });
-    const { method, action, enctype, isInPage } = this;
-    this.sent.push({ method, action, enctype, isInPage, fields: [...formData] });
-  }
+// A form in a frame that a script makes, as far as the runtime uses it.
+function createFrame(sent) {
+  const inHead = [];
+  const form = {
+    addEventListener: (_type, fill) => (form.fill = fill),
+    submit() {
+      const formData = new FormData();
+      form.fill({ formData });
+      const { method, action, enctype, target, isInPage } = form;
+      const referrer = inHead.find((el) => el.name === "referrer")?.content;
+      sent.push({ method, action, enctype, target, referrer, isInPage, fields: [...formData] });
+    },
+  };
+  const contentDocument = {
+    createElement: (name) => (name === "form" ? form : {}),
+    head: { append: (el) => inHead.push(el) },
+    body: { append: (el) => (el.isInPage = frame.isInPage) },
+  };
+  const frame = { contentDocument };
+  return frame;
 }
 
-// [spec:frosh:req:partials.cross-site-redirects+1/test]
+// [spec:frosh:req:partials.cross-site-redirects+2/test]
 async function keptPostGoesOnToTheOtherSite(navigationApi, t) {
   let answer;
   const browser = openPage(navigationApi, () => answer);
@@ -72,8 +79,8 @@ async function keptPostGoesOnToTheOtherSite(navigationApi, t) {
   const reported = t.mock.method(console, "error", () => {});
   const sent = [];
   const { document: doc } = browser.env;
-  doc.createElement = () => new ScriptedForm(sent);
-  doc.body.append = (form) => (form.isInPage = true);
+  doc.createElement = () => createFrame(sent);
+  doc.body.append = (frame) => (frame.isInPage = true);
   const sentAfter = async (attrs, status, { from, ...headers } = {}) => {
     const named = { "Frosh-Location": "https://pay.example/x", "Frosh-Method": "POST" };
     answer = new Response(null, { status, headers: { ...named, ...headers } });
@@ -91,7 +98,8 @@ async function keptPostGoesOnToTheOtherSite(navigationApi, t) {
     const [form, ...more] = await sentAfter({ enctype }, status);
     assert.deepEqual(more, []);
     const { fields, ...rest } = form;
-    const expected = { method: "post", action: "https://pay.example/x", isInPage: true };
+    const page = { target: "_parent", referrer: "no-referrer", isInPage: true };
+    const expected = { method: "post", action: "https://pay.example/x", ...page };
     assert.deepEqual(rest, { ...expected, enctype: enctype ?? "application/x-www-form-urlencoded" });
     assert.deepEqual(fields[0], ["note", "a\nb"]);
     assert.deepEqual([fields[1][0], fields[1][1].name, await fields[1][1].text()], ["file", "x.txt", "x"]);

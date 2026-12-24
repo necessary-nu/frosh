@@ -480,12 +480,12 @@ dependencies = [
 [[package]]
 name = "const-array-vec"
 version = "0.8.0-alpha.4"
-source = "git+https://github.com/necessary-nu/dioxus?rev=1e0bae8fb64435b68c14f4362b5caa09af4ed6db#1e0bae8fb64435b68c14f4362b5caa09af4ed6db"
+source = "git+https://github.com/necessary-nu/dioxus?rev=5ae02f081eab3df6321cb47d56e3abdaf797cccb#5ae02f081eab3df6321cb47d56e3abdaf797cccb"
 
 [[package]]
 name = "const-serialize"
 version = "0.8.0-alpha.4"
-source = "git+https://github.com/necessary-nu/dioxus?rev=1e0bae8fb64435b68c14f4362b5caa09af4ed6db#1e0bae8fb64435b68c14f4362b5caa09af4ed6db"
+source = "git+https://github.com/necessary-nu/dioxus?rev=5ae02f081eab3df6321cb47d56e3abdaf797cccb#5ae02f081eab3df6321cb47d56e3abdaf797cccb"
 dependencies = [
  "const-array-vec",
  "const-serialize-macro",
@@ -495,7 +495,7 @@ dependencies = [
 [[package]]
 name = "const-serialize-macro"
 version = "0.8.0-alpha.4"
-source = "git+https://github.com/necessary-nu/dioxus?rev=1e0bae8fb64435b68c14f4362b5caa09af4ed6db#1e0bae8fb64435b68c14f4362b5caa09af4ed6db"
+source = "git+https://github.com/necessary-nu/dioxus?rev=5ae02f081eab3df6321cb47d56e3abdaf797cccb#5ae02f081eab3df6321cb47d56e3abdaf797cccb"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -740,7 +740,7 @@ dependencies = [
 [[package]]
 name = "dioxus"
 version = "0.8.0-alpha.4"
-source = "git+https://github.com/necessary-nu/dioxus?rev=1e0bae8fb64435b68c14f4362b5caa09af4ed6db#1e0bae8fb64435b68c14f4362b5caa09af4ed6db"
+source = "git+https://github.com/necessary-nu/dioxus?rev=5ae02f081eab3df6321cb47d56e3abdaf797cccb#5ae02f081eab3df6321cb47d56e3abdaf797cccb"
 dependencies = [
  "dioxus-asset-resolver",
  "dioxus-cli-config",
@@ -756,7 +756,7 @@ dependencies = [
 [[package]]
 name = "dioxus-asset-resolver"
 version = "0.8.0-alpha.4"
-source = "git+https://github.com/necessary-nu/dioxus?rev=1e0bae8fb64435b68c14f4362b5caa09af4ed6db#1e0bae8fb64435b68c14f4362b5caa09af4ed6db"
+source = "git+https://github.com/necessary-nu/dioxus?rev=5ae02f081eab3df6321cb47d56e3abdaf797cccb#5ae02f081eab3df6321cb47d56e3abdaf797cccb"
 dependencies = [
  "jni",
  "ndk",
@@ -768,7 +768,7 @@ dependencies = [
 [[package]]
 name = "dioxus-cli-config"
 version = "0.8.0-alpha.4"
-source = "git+https://github.com/necessary-nu/dioxus?rev=1e0bae8fb64435b68c14f4362b5caa09af4ed6db#1e0bae8fb64435b68c14f4362b5caa09af4ed6db"
+source = "git+https://github.com/necessary-nu/dioxus?rev=5ae02f081eab3df6321cb47d56e3abdaf797cccb#5ae02f081eab3df6321cb47d56e3abdaf797cccb"
 dependencies = [
  "dx-env",
 ]
@@ -776,12 +776,12 @@ dependencies = [
 [[package]]
 name = "dioxus-config-macros"
 version = "0.8.0-alpha.4"
-source = "git+https://github.com/necessary-nu/dioxus?rev=1e0bae8fb64435b68c14f4362b5caa09af4ed6db#1e0bae8fb64435b68c14f4362b5caa09af4ed6db"
+source = "git+https://github.com/necessary-nu/dioxus?rev=5ae02f081eab3df6321cb47d56e3abdaf797cccb#5ae02f081eab3df6321cb47d56e3abdaf797cccb"
 
 [[package]]
 name = "dioxus-core"
 version = "0.8.0-alpha.4"
-source = "git+https://github.com/necessary-nu/dioxus?rev=1e0bae8fb64435b68c14f4362b5caa09af4ed6db#1e0bae8fb64435b68c14f4362b5caa09af4ed6db"
+source = "git+https://github.com/necessary-nu/dioxus?rev=5ae02f081eab3df6321cb47d56e3abdaf797cccb#5ae02f081eab3df6321cb47d56e3abdaf797cccb"
 dependencies = [
  "dioxus-config-macros",
  "dioxus-document",
@@ -796,7 +796,7 @@ dependencies = [
 [[package]]
 name = "dioxus-document"
 version = "0.8.0-alpha.4"
-source = "git+https://github.com/necessary-nu/dioxus?rev=1e0bae8fb64435b68c14f4362b5caa09af4ed6db#1e0bae8fb64435b68c14f4362b5caa09af4ed6db"
+source = "git+https://github.com/necessary-nu/dioxus?rev=5ae02f081eab3df6321cb47d56e3abdaf797cccb#5ae02f081eab3df6321cb47d56e3abdaf797cccb"
 dependencies = [
  "dioxus-html",
  "dioxus-vdom",
@@ -809,7 +809,7 @@ dependencies = [
 [[package]]
 name = "dioxus-history"
 version = "0.8.0-alpha.4"
-source = "git+https://github.com/necessary-nu/dioxus?rev=1e0bae8fb64435b68c14f4362b5caa09af4ed6db#1e0bae8fb64435b68c14f4362b5caa09af4ed6db"
+source = "git+https://github.com/necessary-nu/dioxus?rev=5ae02f081eab3df6321cb47d56e3abdaf797cccb#5ae02f081eab3df6321cb47d56e3abdaf797cccb"
 dependencies = [
  "dioxus-vdom",
  "tracing",
@@ -818,7 +818,7 @@ dependencies = [
 [[package]]
 name = "dioxus-hooks"
 version = "0.8.0-alpha.4"
-source = "git+https://github.com/necessary-nu/dioxus?rev=1e0bae8fb64435b68c14f4362b5caa09af4ed6db#1e0bae8fb64435b68c14f4362b5caa09af4ed6db"
+source = "git+https://github.com/necessary-nu/dioxus?rev=5ae02f081eab3df6321cb47d56e3abdaf797cccb#5ae02f081eab3df6321cb47d56e3abdaf797cccb"
 dependencies = [
  "dioxus-signals",
  "dioxus-vdom",
@@ -833,7 +833,7 @@ dependencies = [
 [[package]]
 name = "dioxus-html"
 version = "0.8.0-alpha.4"
-source = "git+https://github.com/necessary-nu/dioxus?rev=1e0bae8fb64435b68c14f4362b5caa09af4ed6db#1e0bae8fb64435b68c14f4362b5caa09af4ed6db"
+source = "git+https://github.com/necessary-nu/dioxus?rev=5ae02f081eab3df6321cb47d56e3abdaf797cccb#5ae02f081eab3df6321cb47d56e3abdaf797cccb"
 dependencies = [
  "async-trait",
  "bytes",
@@ -863,7 +863,7 @@ dependencies = [
 [[package]]
 name = "dioxus-html-internal-macro"
 version = "0.8.0-alpha.4"
-source = "git+https://github.com/necessary-nu/dioxus?rev=1e0bae8fb64435b68c14f4362b5caa09af4ed6db#1e0bae8fb64435b68c14f4362b5caa09af4ed6db"
+source = "git+https://github.com/necessary-nu/dioxus?rev=5ae02f081eab3df6321cb47d56e3abdaf797cccb#5ae02f081eab3df6321cb47d56e3abdaf797cccb"
 dependencies = [
  "convert_case",
  "proc-macro2",
@@ -874,7 +874,7 @@ dependencies = [
 [[package]]
 name = "dioxus-interpreter-js"
 version = "0.8.0-alpha.4"
-source = "git+https://github.com/necessary-nu/dioxus?rev=1e0bae8fb64435b68c14f4362b5caa09af4ed6db#1e0bae8fb64435b68c14f4362b5caa09af4ed6db"
+source = "git+https://github.com/necessary-nu/dioxus?rev=5ae02f081eab3df6321cb47d56e3abdaf797cccb#5ae02f081eab3df6321cb47d56e3abdaf797cccb"
 dependencies = [
  "js-sys",
  "lazy-js-bundle",
@@ -889,7 +889,7 @@ dependencies = [
 [[package]]
 name = "dioxus-js"
 version = "0.8.0-alpha.4"
-source = "git+https://github.com/necessary-nu/dioxus?rev=1e0bae8fb64435b68c14f4362b5caa09af4ed6db#1e0bae8fb64435b68c14f4362b5caa09af4ed6db"
+source = "git+https://github.com/necessary-nu/dioxus?rev=5ae02f081eab3df6321cb47d56e3abdaf797cccb#5ae02f081eab3df6321cb47d56e3abdaf797cccb"
 dependencies = [
  "dioxus-html",
  "dioxus-js-macro",
@@ -910,7 +910,7 @@ dependencies = [
 [[package]]
 name = "dioxus-js-macro"
 version = "0.8.0-alpha.4"
-source = "git+https://github.com/necessary-nu/dioxus?rev=1e0bae8fb64435b68c14f4362b5caa09af4ed6db#1e0bae8fb64435b68c14f4362b5caa09af4ed6db"
+source = "git+https://github.com/necessary-nu/dioxus?rev=5ae02f081eab3df6321cb47d56e3abdaf797cccb#5ae02f081eab3df6321cb47d56e3abdaf797cccb"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -920,7 +920,7 @@ dependencies = [
 [[package]]
 name = "dioxus-rsx"
 version = "0.8.0-alpha.4"
-source = "git+https://github.com/necessary-nu/dioxus?rev=1e0bae8fb64435b68c14f4362b5caa09af4ed6db#1e0bae8fb64435b68c14f4362b5caa09af4ed6db"
+source = "git+https://github.com/necessary-nu/dioxus?rev=5ae02f081eab3df6321cb47d56e3abdaf797cccb#5ae02f081eab3df6321cb47d56e3abdaf797cccb"
 dependencies = [
  "dioxus-vdom-template",
  "proc-macro2",
@@ -933,7 +933,7 @@ dependencies = [
 [[package]]
 name = "dioxus-signals"
 version = "0.8.0-alpha.4"
-source = "git+https://github.com/necessary-nu/dioxus?rev=1e0bae8fb64435b68c14f4362b5caa09af4ed6db#1e0bae8fb64435b68c14f4362b5caa09af4ed6db"
+source = "git+https://github.com/necessary-nu/dioxus?rev=5ae02f081eab3df6321cb47d56e3abdaf797cccb#5ae02f081eab3df6321cb47d56e3abdaf797cccb"
 dependencies = [
  "dioxus-vdom",
  "futures-channel",
@@ -947,7 +947,7 @@ dependencies = [
 [[package]]
 name = "dioxus-ssr"
 version = "0.8.0-alpha.4"
-source = "git+https://github.com/necessary-nu/dioxus?rev=1e0bae8fb64435b68c14f4362b5caa09af4ed6db#1e0bae8fb64435b68c14f4362b5caa09af4ed6db"
+source = "git+https://github.com/necessary-nu/dioxus?rev=5ae02f081eab3df6321cb47d56e3abdaf797cccb#5ae02f081eab3df6321cb47d56e3abdaf797cccb"
 dependencies = [
  "askama_escape",
  "dioxus-vdom",
@@ -957,7 +957,7 @@ dependencies = [
 [[package]]
 name = "dioxus-stores"
 version = "0.8.0-alpha.4"
-source = "git+https://github.com/necessary-nu/dioxus?rev=1e0bae8fb64435b68c14f4362b5caa09af4ed6db#1e0bae8fb64435b68c14f4362b5caa09af4ed6db"
+source = "git+https://github.com/necessary-nu/dioxus?rev=5ae02f081eab3df6321cb47d56e3abdaf797cccb#5ae02f081eab3df6321cb47d56e3abdaf797cccb"
 dependencies = [
  "dioxus-signals",
  "dioxus-stores-macro",
@@ -969,7 +969,7 @@ dependencies = [
 [[package]]
 name = "dioxus-stores-macro"
 version = "0.8.0-alpha.4"
-source = "git+https://github.com/necessary-nu/dioxus?rev=1e0bae8fb64435b68c14f4362b5caa09af4ed6db#1e0bae8fb64435b68c14f4362b5caa09af4ed6db"
+source = "git+https://github.com/necessary-nu/dioxus?rev=5ae02f081eab3df6321cb47d56e3abdaf797cccb#5ae02f081eab3df6321cb47d56e3abdaf797cccb"
 dependencies = [
  "convert_case",
  "proc-macro2",
@@ -980,7 +980,7 @@ dependencies = [
 [[package]]
 name = "dioxus-vdom"
 version = "0.8.0-alpha.4"
-source = "git+https://github.com/necessary-nu/dioxus?rev=1e0bae8fb64435b68c14f4362b5caa09af4ed6db#1e0bae8fb64435b68c14f4362b5caa09af4ed6db"
+source = "git+https://github.com/necessary-nu/dioxus?rev=5ae02f081eab3df6321cb47d56e3abdaf797cccb#5ae02f081eab3df6321cb47d56e3abdaf797cccb"
 dependencies = [
  "anyhow",
  "const_format",
@@ -1004,7 +1004,7 @@ dependencies = [
 [[package]]
 name = "dioxus-vdom-macro"
 version = "0.8.0-alpha.4"
-source = "git+https://github.com/necessary-nu/dioxus?rev=1e0bae8fb64435b68c14f4362b5caa09af4ed6db#1e0bae8fb64435b68c14f4362b5caa09af4ed6db"
+source = "git+https://github.com/necessary-nu/dioxus?rev=5ae02f081eab3df6321cb47d56e3abdaf797cccb#5ae02f081eab3df6321cb47d56e3abdaf797cccb"
 dependencies = [
  "convert_case",
  "dioxus-rsx",
@@ -1017,7 +1017,7 @@ dependencies = [
 [[package]]
 name = "dioxus-vdom-template"
 version = "0.8.0-alpha.4"
-source = "git+https://github.com/necessary-nu/dioxus?rev=1e0bae8fb64435b68c14f4362b5caa09af4ed6db#1e0bae8fb64435b68c14f4362b5caa09af4ed6db"
+source = "git+https://github.com/necessary-nu/dioxus?rev=5ae02f081eab3df6321cb47d56e3abdaf797cccb#5ae02f081eab3df6321cb47d56e3abdaf797cccb"
 dependencies = [
  "const-array-vec",
  "serde",
@@ -1027,7 +1027,7 @@ dependencies = [
 [[package]]
 name = "dioxus-web"
 version = "0.8.0-alpha.4"
-source = "git+https://github.com/necessary-nu/dioxus?rev=1e0bae8fb64435b68c14f4362b5caa09af4ed6db#1e0bae8fb64435b68c14f4362b5caa09af4ed6db"
+source = "git+https://github.com/necessary-nu/dioxus?rev=5ae02f081eab3df6321cb47d56e3abdaf797cccb#5ae02f081eab3df6321cb47d56e3abdaf797cccb"
 dependencies = [
  "dioxus-document",
  "dioxus-history",
@@ -1107,7 +1107,7 @@ checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
 [[package]]
 name = "dx-env"
 version = "0.8.0-alpha.4"
-source = "git+https://github.com/necessary-nu/dioxus?rev=1e0bae8fb64435b68c14f4362b5caa09af4ed6db#1e0bae8fb64435b68c14f4362b5caa09af4ed6db"
+source = "git+https://github.com/necessary-nu/dioxus?rev=5ae02f081eab3df6321cb47d56e3abdaf797cccb#5ae02f081eab3df6321cb47d56e3abdaf797cccb"
 dependencies = [
  "wasm-bindgen",
 ]
@@ -1435,7 +1435,7 @@ dependencies = [
 [[package]]
 name = "generational-box"
 version = "0.8.0-alpha.4"
-source = "git+https://github.com/necessary-nu/dioxus?rev=1e0bae8fb64435b68c14f4362b5caa09af4ed6db#1e0bae8fb64435b68c14f4362b5caa09af4ed6db"
+source = "git+https://github.com/necessary-nu/dioxus?rev=5ae02f081eab3df6321cb47d56e3abdaf797cccb#5ae02f081eab3df6321cb47d56e3abdaf797cccb"
 dependencies = [
  "lock_api",
  "parking_lot",
@@ -2020,7 +2020,7 @@ dependencies = [
 [[package]]
 name = "lazy-js-bundle"
 version = "0.8.0-alpha.4"
-source = "git+https://github.com/necessary-nu/dioxus?rev=1e0bae8fb64435b68c14f4362b5caa09af4ed6db#1e0bae8fb64435b68c14f4362b5caa09af4ed6db"
+source = "git+https://github.com/necessary-nu/dioxus?rev=5ae02f081eab3df6321cb47d56e3abdaf797cccb#5ae02f081eab3df6321cb47d56e3abdaf797cccb"
 
 [[package]]
 name = "libc"
@@ -2091,7 +2091,7 @@ dependencies = [
 [[package]]
 name = "manganis"
 version = "0.8.0-alpha.4"
-source = "git+https://github.com/necessary-nu/dioxus?rev=1e0bae8fb64435b68c14f4362b5caa09af4ed6db#1e0bae8fb64435b68c14f4362b5caa09af4ed6db"
+source = "git+https://github.com/necessary-nu/dioxus?rev=5ae02f081eab3df6321cb47d56e3abdaf797cccb#5ae02f081eab3df6321cb47d56e3abdaf797cccb"
 dependencies = [
  "const-serialize",
  "jni",
@@ -2105,7 +2105,7 @@ dependencies = [
 [[package]]
 name = "manganis-core"
 version = "0.8.0-alpha.4"
-source = "git+https://github.com/necessary-nu/dioxus?rev=1e0bae8fb64435b68c14f4362b5caa09af4ed6db#1e0bae8fb64435b68c14f4362b5caa09af4ed6db"
+source = "git+https://github.com/necessary-nu/dioxus?rev=5ae02f081eab3df6321cb47d56e3abdaf797cccb#5ae02f081eab3df6321cb47d56e3abdaf797cccb"
 dependencies = [
  "const-serialize",
  "dx-env",
@@ -2116,7 +2116,7 @@ dependencies = [
 [[package]]
 name = "manganis-macro"
 version = "0.8.0-alpha.4"
-source = "git+https://github.com/necessary-nu/dioxus?rev=1e0bae8fb64435b68c14f4362b5caa09af4ed6db#1e0bae8fb64435b68c14f4362b5caa09af4ed6db"
+source = "git+https://github.com/necessary-nu/dioxus?rev=5ae02f081eab3df6321cb47d56e3abdaf797cccb#5ae02f081eab3df6321cb47d56e3abdaf797cccb"
 dependencies = [
  "dunce",
  "macro-string",
@@ -2129,7 +2129,7 @@ dependencies = [
 [[package]]
 name = "markdawn"
 version = "0.1.0"
-source = "git+https://github.com/necessary-nu/markdawn?rev=4ad12e9cea18ae9df9270ce413abeae7c3390ab3#4ad12e9cea18ae9df9270ce413abeae7c3390ab3"
+source = "git+https://github.com/necessary-nu/markdawn?rev=fce601531b39867349c11082b7a5cd5028e77d55#fce601531b39867349c11082b7a5cd5028e77d55"
 dependencies = [
  "base64 0.23.1",
  "block2",
@@ -4732,7 +4732,7 @@ dependencies = [
 [[package]]
 name = "subsecond"
 version = "0.8.0-alpha.4"
-source = "git+https://github.com/necessary-nu/dioxus?rev=1e0bae8fb64435b68c14f4362b5caa09af4ed6db#1e0bae8fb64435b68c14f4362b5caa09af4ed6db"
+source = "git+https://github.com/necessary-nu/dioxus?rev=5ae02f081eab3df6321cb47d56e3abdaf797cccb#5ae02f081eab3df6321cb47d56e3abdaf797cccb"
 dependencies = [
  "js-sys",
  "libc",
@@ -4750,7 +4750,7 @@ dependencies = [
 [[package]]
 name = "subsecond-types"
 version = "0.8.0-alpha.4"
-source = "git+https://github.com/necessary-nu/dioxus?rev=1e0bae8fb64435b68c14f4362b5caa09af4ed6db#1e0bae8fb64435b68c14f4362b5caa09af4ed6db"
+source = "git+https://github.com/necessary-nu/dioxus?rev=5ae02f081eab3df6321cb47d56e3abdaf797cccb#5ae02f081eab3df6321cb47d56e3abdaf797cccb"
 dependencies = [
  "serde",
 ]

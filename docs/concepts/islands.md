@@ -102,7 +102,7 @@ Props must serialize to JSON. If an island's props fail to, for example because 
 
 If an island fails in the browser, because its props do not decode or its first render panics, Frosh logs an error that names the island and leaves its server HTML in place, without event handlers. The other islands keep working. A common cause is a component that renders different elements on the server and in the browser: hydration needs the first render to be the same on both. An infinite `f64` does not decode either, because JSON turns it into `null`.
 
-An island that fails on the server fails the page, like [any other component](error-pages.md#panics-and-failing-components), unless it is in an `ErrorBoundary`. A panic in the browser ends the island even if a boundary in it is meant to take the error: the server's HTML stays as it was, with the fallback, and the islands in its slots work. An island that panics later, when it takes the props of another page, keeps showing what it did and handles no more events.
+An island that fails on the server fails the page, like [any other component](error-pages.md#panics-and-failing-components), unless it is in an `ErrorBoundary`. A panic in the browser ends the island even if a boundary in it is meant to take the error: the server's HTML stays as it was, with the fallback, and the islands in its slots work. An island that panics later, in a render, a task or an effect, keeps showing what it did and handles no more events. If only an event handler panics, the island goes on, without what the handler would still have done. Frosh logs an error that names the island in both cases.
 
 ## Island Options
 

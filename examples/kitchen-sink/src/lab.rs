@@ -5,7 +5,7 @@ use frosh::serde_json::json;
 
 use crate::app::AppState;
 use crate::islands::failures::{
-    BrowserOnly, Gauge, HostsWidget, Stock, StockCount, StockTitle, Unsound,
+    BrowserOnly, Fuse, Gauge, HostsWidget, Stock, StockCount, StockTitle, Unsound,
 };
 use crate::islands::head::{PanelTitle, ThemeSheet, UnreadTitle};
 use crate::islands::kept::{CartPanel, Fragile, Percent, Progress};
@@ -24,6 +24,7 @@ pub fn add_lab_routes(app: App<AppState>) -> App<AppState> {
             "/lab/failures",
             |ctx| async move { ctx.render(failures_page()) },
         )
+        .get("/lab/fuses", |ctx| async move { ctx.render(fuses_page()) })
         .get("/lab/boundaries", |ctx| async move {
             ctx.render_stream(boundaries_page)
         })
@@ -247,6 +248,17 @@ fn failures_page() -> Element {
             SignalTrigger { shared }
             JsIsland { module: "/lab/widget.js", props: json!({ "label": "widget" }) }
         }
+    }
+}
+
+fn fuses_page() -> Element {
+    let load = IslandSignal::named("lab_load", 1i32);
+    rsx! {
+        for place in ["render", "handler", "task", "effect"] {
+            Fuse { load: load.clone(), frosh_key: place }
+        }
+        SignalTrigger { shared: load }
+        Counter { initial: 1 }
     }
 }
 
@@ -649,6 +661,44 @@ mod tests {
         fn assert_report(Report { levels, js_islands }: Report) -> Result<(), String> {
             if levels != [1, 1] || js_islands != 3 {
                 return Err(format!("unexpected islands: {levels:?} {js_islands}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    #[tokio::test]
+    async fn lab_fuses_are_whole_at_first() -> Result<(), String> {
+        struct Report {
+            status: u16,
+            fuses: usize,
+            is_blown: bool,
+        }
+
+        async fn produce() -> Report {
+            let client = build_kitchen_sink_app(Path::new("static"), None, None).test_client();
+            let page = client.get("/lab/fuses").send().await.0;
+            let status = page.status().as_u16();
+            let html = page.into_body().into_string().await.unwrap();
+            Report {
+                status,
+                fuses: html
+                    .matches("<button class=\"load\">load 1</button>")
+                    .count(),
+                is_blown: html.contains("out of order"),
+            }
+        }
+
+        fn assert_report(
+            Report {
+                status,
+                fuses,
+                is_blown,
+            }: Report,
+        ) -> Result<(), String> {
+            if status != 200 || fuses != 4 || is_blown {
+                return Err(format!("{status} with {fuses} fuses, blown: {is_blown}"));
             }
             Ok(())
         }

@@ -289,6 +289,41 @@ export async function checkFailingIslands(cdp, base) {
   }
 }
 
+export async function checkLaterPanics(cdp, base) {
+  await open(cdp, `${base}/lab/fuses`);
+  const fuse = (place, button) => `[data-frosh-key=${place}] .${button}`;
+  const isBroken = (place) => `document.querySelector("[data-frosh-key=${place}]").dataset.froshHydrated === "failed"`;
+
+  await click(cdp, fuse("handler", "handler"));
+  await click(cdp, fuse("handler", "press"));
+  await waitForText(cdp, fuse("handler", "press"), "1 presses", "an island whose event handler panicked");
+  for (const place of ["render", "task", "effect"]) {
+    await click(cdp, fuse(place, place));
+    await cdp.waitFor(isBroken(place), `the end of an island that panicked: ${place}`);
+  }
+
+  await click(cdp, "[data-frosh-island=SignalTrigger] button");
+  await waitForText(cdp, fuse("handler", "load"), "load 2", "a signal shared with islands that panicked");
+  await click(cdp, "[data-frosh-island=Counter] button");
+  await waitForText(cdp, "[data-frosh-island=Counter]", "Count: 2", "an island beside those that panicked");
+  for (const place of ["render", "task", "effect"]) {
+    await click(cdp, fuse(place, "press"));
+    assert.equal(await textOf(cdp, fuse(place, "press")), "0 presses", "an island that panicked handles no events");
+    assert.equal(await textOf(cdp, fuse(place, "load")), "load 1", "and shows what it did");
+  }
+
+  const reported = cdp.errors.splice(0).filter((error) => error.includes("frosh:"));
+  assert.deepEqual(
+    reported.map((error) => error.match(/frosh: (.*?)panicked at .*\n(.*)/).slice(1, 3)),
+    [
+      ["island `Fuse` failed to handle an event: ", "short circuit"],
+      ["island `Fuse` stopped working: ", "out of order"],
+      ["island `Fuse` stopped working: ", "melted"],
+      ["island `Fuse` stopped working: ", "worn out"],
+    ],
+  );
+}
+
 export async function checkErrorBoundaries(cdp, base) {
   await cdp.send("Page.navigate", { url: `${base}/lab/boundaries` });
   await cdp.waitFor(`document.querySelectorAll("[data-frosh-hydrated='1']").length === 8`, "islands of the page", 15000);

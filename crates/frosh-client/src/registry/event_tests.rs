@@ -1,5 +1,4 @@
 use std::cell::RefCell;
-use std::rc::Rc;
 
 use dioxus::prelude::*;
 use serde_json::json;
@@ -7,8 +6,8 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen_test::wasm_bindgen_test as test;
 
 use super::{
-    IslandRegistry, PANICKED, Rendering, hydrate_root_with_json, install_global_registry,
-    mount_id_of, resume_after_panic,
+    ISLANDS, IslandRegistry, hydrate_root_with_json, install_global_registry, mount_id_of,
+    resume_after_panic,
 };
 use crate::own_markup::{find_all, set_server_html};
 
@@ -95,6 +94,7 @@ fn use_button(island: &web_sys::Element) -> Vec<&'static str> {
 }
 
 // [spec:frosh:req:islands.slot-events+1/test]
+// [spec:frosh:req:islands.later-panics/test]
 #[test]
 async fn an_island_that_failed_handles_no_events() -> Result<(), String> {
     struct Report {
@@ -115,13 +115,8 @@ async fn an_island_that_failed_handles_no_events() -> Result<(), String> {
         let inner = region.query_selector("div[data-frosh-island]");
         let inner = inner.unwrap().unwrap();
         let before = use_button(&outer);
-        let panicked = Rendering {
-            failure: String::new(),
-            element: outer.clone(),
-            mount_id: mount_id_of(&outer).unwrap(),
-            abandoned: Rc::default(),
-        };
-        PANICKED.with(|cell| cell.borrow_mut().push(panicked));
+        let id = mount_id_of(&outer).unwrap();
+        ISLANDS.with_borrow(|islands| islands[&id].has_panicked.set(true));
         resume_after_panic();
         Report {
             before,

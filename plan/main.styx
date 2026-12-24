@@ -2774,6 +2774,7 @@ children (
                 id islands.later-panic
                 title "Give up an island that panics in a later render"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T04:34:37.189943Z
@@ -2787,6 +2788,13 @@ children (
                         author "brendan@necessary.nu"
                         kind @status
                         text "Todo → Doing (nplan worktree)"
+                    }
+
+                    {
+                        at 2026-12-24T04:56:49.336741Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

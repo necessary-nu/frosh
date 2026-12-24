@@ -125,6 +125,36 @@ pub fn Unsound(#[props(default)] help: Slot) -> Element {
     }
 }
 
+/// Works until its buttons break it: in a render, in a task, in an effect, or
+/// for a moment in an event handler.
+#[island]
+pub fn Fuse(load: IslandSignal<i32>) -> Element {
+    let mut load = load.bind_signal();
+    let mut is_blown = use_signal(|| false);
+    let mut presses = use_signal(|| 0);
+    let in_handler = move |_| {
+        if IS_BROWSER {
+            panic!("short circuit");
+        }
+    };
+    let in_task = move |_| {
+        spawn(async { panic!("melted") });
+    };
+    let mut is_worn = use_signal(|| false);
+    use_effect(move || assert!(!is_worn(), "worn out"));
+    rsx! {
+        button { class: "press", onclick: move |_| presses += 1, "{presses} presses" }
+        button { class: "load", onclick: move |_| load += 1, "load {load}" }
+        button { class: "render", onclick: move |_| is_blown.set(true), "Overload" }
+        button { class: "handler", onclick: in_handler, "Short" }
+        button { class: "task", onclick: in_task, "Melt" }
+        button { class: "effect", onclick: move |_| is_worn.set(true), "Wear out" }
+        if is_blown() {
+            Panics {}
+        }
+    }
+}
+
 #[cfg(test)]
 #[cfg(server)]
 mod tests {
@@ -236,10 +266,15 @@ mod tests {
         fn produce() -> Report {
             let render = frosh::island::collect_islands(|| {
                 let host = HostsWidget(HostsWidgetProps { frosh_key: None });
+                let fuse = Fuse(FuseProps {
+                    load: IslandSignal::named("fuse_test", 2),
+                    frosh_key: None,
+                });
                 frosh::render_element(rsx! {
                     Gauge { level: f64::INFINITY }
                     BrowserOnly { shared: IslandSignal::named("failures_test", 4) }
                     {host}
+                    {fuse}
                 })
             });
             Report {
@@ -252,7 +287,12 @@ mod tests {
             if let Some(error) = error {
                 return Err(format!("an island fails on the server already: {error}"));
             }
-            for part in ["level=inf presses=0", "<b>server 4</b>", "<b>host</b>"] {
+            for part in [
+                "level=inf presses=0",
+                "<b>server 4</b>",
+                "<b>host</b>",
+                "load 2</button>",
+            ] {
                 if !html.contains(part) {
                     return Err(format!("{part} is missing: {html}"));
                 }

@@ -7,6 +7,8 @@ use std::rc::Rc;
 use dioxus::dioxus_vdom::ComponentFunction;
 use dioxus::prelude::*;
 #[cfg(target_arch = "wasm32")]
+use dioxus_web::WebMountHandle;
+#[cfg(target_arch = "wasm32")]
 use frosh_core::head::HeadHost;
 use frosh_core::island::FroshPageState;
 #[cfg(target_arch = "wasm32")]
@@ -29,7 +31,8 @@ type IslandMounter = Box<dyn Fn(Value, web_sys::Element, &Rc<IslandSource>) -> R
 
 /// Gives a mounted island the props and slots of a later response.
 #[cfg(target_arch = "wasm32")]
-type IslandUpdater = Rc<dyn Fn(Value, &Rc<IslandSource>) -> Result<(), String>>;
+type IslandUpdater =
+    Box<dyn Fn(&Rc<MountedIsland>, Value, &Rc<IslandSource>) -> Result<(), String>>;
 
 #[cfg(not(target_arch = "wasm32"))]
 type IslandMounter = Box<dyn Fn(Value) -> Result<String, String>>;
@@ -91,6 +94,13 @@ export function install_task_resumer(fn_val) {
     resume_tasks = fn_val;
 }
 
+// Answers the mount id of the island whose listener the browser is calling.
+export function handling_island() {
+    const place = window.event?.currentTarget;
+    if (!(place instanceof Element)) return;
+    return call(place, "closest", "[data-frosh-island]")?.__froshMountId;
+}
+
 export function report_error(message) {
     console.error(message);
 }
@@ -122,25 +132,40 @@ extern "C" {
     fn mount_id_of(el: &web_sys::Element) -> Option<u32>;
     fn attach_wasm_island_cleanup(el: &web_sys::Element, mount_id: u32);
     fn install_task_resumer(fn_val: &wasm_bindgen::JsValue);
+    fn handling_island() -> Option<u32>;
     fn report_error(message: &str);
     fn report_panic(message: &str);
     fn abandon_island(el: &web_sys::Element);
 }
 
-/// An island that renders what a response sent for it. A panic in that cannot
-/// be caught, so what it leaves behind is cleaned up afterwards.
 #[cfg(target_arch = "wasm32")]
-#[derive(Clone)]
-struct Rendering {
-    /// The end of "frosh: ..." if it panics.
-    failure: String,
+struct MountedIsland {
+    name: String,
     element: web_sys::Element,
     mount_id: u32,
-    abandoned: Rc<Cell<bool>>,
+    /// An option only so that `drop` can take it.
+    handle: Option<WebMountHandle>,
+    /// What the log says of a panic at this stage.
+    failure: Cell<&'static str>,
+    has_panicked: Cell<bool>,
+    update: IslandUpdater,
 }
 
 #[cfg(target_arch = "wasm32")]
-impl Rendering {
+impl MountedIsland {
+    /// Call `settle` after the render that may fail.
+    fn expect_render(&self, failure: &'static str) {
+        write_attribute(&self.element, "data-frosh-hydrated", "pending");
+        self.failure.set(failure);
+    }
+
+    fn settle(&self) {
+        if !self.has_panicked.get() {
+            write_attribute(&self.element, "data-frosh-hydrated", "1");
+            self.failure.set("stopped working");
+        }
+    }
+
     // [spec:frosh:req:islands.slot-events+1]
     fn give_up(&self) {
         unmount_island_by_id(self.mount_id);
@@ -149,54 +174,63 @@ impl Rendering {
 }
 
 #[cfg(target_arch = "wasm32")]
-thread_local! {
-    static RENDERING: RefCell<Option<Rendering>> = const { RefCell::new(None) };
-    /// Those that panicked and are still to be cleaned up.
-    static PANICKED: RefCell<Vec<Rendering>> = const { RefCell::new(Vec::new()) };
-    static UPDATERS: RefCell<HashMap<u32, IslandUpdater>> = RefCell::new(HashMap::new());
-}
-
-/// Queues an island's render with `queue`. All island work runs from one queue,
-/// in order, so the tasks before and after enclose the render.
-#[cfg(target_arch = "wasm32")]
-fn queue_render<R>(rendering: Rendering, queue: impl FnOnce() -> R) -> R {
-    write_attribute(&rendering.element, "data-frosh-hydrated", "pending");
-    wasm_bindgen_futures::spawn_local(async move {
-        RENDERING.with(|cell| cell.replace(Some(rendering)));
-    });
-    let queued = queue();
-    wasm_bindgen_futures::spawn_local(async {
-        if let Some(rendered) = RENDERING.with(|cell| cell.take()) {
-            write_attribute(&rendered.element, "data-frosh-hydrated", "1");
+impl Drop for MountedIsland {
+    fn drop(&mut self) {
+        if self.has_panicked.get() {
+            // Its task panicked, and waking it would panic again.
+            std::mem::forget(self.handle.take());
         }
-    });
-    queued
+    }
 }
 
+#[cfg(target_arch = "wasm32")]
+thread_local! {
+    static ISLANDS: RefCell<HashMap<u32, Rc<MountedIsland>>> = RefCell::new(HashMap::new());
+}
+
+/// A panic cannot be caught in the browser. The island that ran is lost, and is
+/// cleaned up afterwards. None ran if an event handler panicked, and its island
+/// goes on. The current runtime of Dioxus cannot tell which one that is: a panic
+/// leaves it behind, so it would name an island for every later panic.
 // [spec:frosh:req:islands.hydration-isolation]
+// [spec:frosh:req:islands.later-panics]
 #[cfg(target_arch = "wasm32")]
 fn report_panics() {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        let rendering = RENDERING.with(|cell| cell.try_borrow_mut().ok()?.take());
-        report_panic(&match &rendering {
-            Some(Rendering { failure, .. }) => format!("frosh: {failure}: {info}"),
-            None => format!("frosh: {info}"),
-        });
-        PANICKED.with(|cell| {
-            if let Ok(mut panicked) = cell.try_borrow_mut() {
-                panicked.extend(rendering);
+        let island = ISLANDS.with(|cell| {
+            let islands = cell.try_borrow().ok()?;
+            let lost = islands.values().find(|island| {
+                let is_running = island
+                    .handle
+                    .as_ref()
+                    .is_some_and(WebMountHandle::is_running);
+                is_running && !island.has_panicked.get()
+            });
+            if let Some(lost) = lost {
+                lost.has_panicked.set(true);
+                return Some(format!("island `{}` {}: ", lost.name, lost.failure.get()));
             }
+            let handling = islands.get(&handling_island()?)?;
+            Some(format!(
+                "island `{}` failed to handle an event: ",
+                handling.name
+            ))
         });
+        report_panic(&format!("frosh: {}{info}", island.unwrap_or_default()));
         previous(info);
     }));
 }
 
+// [spec:frosh:req:islands.later-panics]
 #[cfg(target_arch = "wasm32")]
 fn resume_after_panic() {
-    for rendering in PANICKED.take() {
-        rendering.abandoned.set(true);
-        rendering.give_up();
+    let lost: Vec<_> = ISLANDS.with_borrow(|islands| {
+        let lost = islands.values().filter(|island| island.has_panicked.get());
+        lost.cloned().collect()
+    });
+    for island in lost {
+        island.give_up();
     }
     wasm_bindgen_futures::spawn_local(async {});
 }
@@ -248,15 +282,13 @@ impl IslandRegistry {
         C: ComponentFunction<P, M> + Copy + 'static,
     {
         let name: String = name.into();
-        let failure = format!("island `{name}` failed to hydrate");
-        let update_failure = format!("island `{name}` failed to take its new props");
         let decode = Rc::new(move |mut wire: Value, source: &Rc<IslandSource>| {
             frosh_core::signal_ref::from_wire(&mut wire);
             let source = Rc::clone(source);
             read_slots_of(source, || decode(wire)).map_err(|e| e.to_string())
         });
         self.mounters.insert(
-            name,
+            name.clone(),
             Box::new(move |wire, root_el, source| {
                 let props = decode(wire.clone(), source)?;
                 sync_ssr_form_values(&root_el);
@@ -271,56 +303,55 @@ impl IslandRegistry {
                 let cfg = dioxus_web::Config::new()
                     .rootelement(root_el.clone())
                     .hydrate(true);
-                let abandoned = Rc::new(Cell::new(false));
                 let mount_id = store_island_lifecycle(lifecycle.clone());
-                let rendering = Rendering {
-                    failure: failure.clone(),
-                    element: root_el.clone(),
-                    mount_id,
-                    abandoned: Rc::clone(&abandoned),
-                };
-                let mount_handle = queue_render(rendering.clone(), || {
-                    let handle = dioxus_web::launch::launch_virtual_dom_mounted(vdom, cfg);
-                    let mounted = handle.mounted();
-                    wasm_bindgen_futures::spawn_local(async move {
-                        if let Err(err) = mounted.await
-                            && let Some(failed) = RENDERING.with(|cell| cell.take())
-                        {
-                            report_error(&format!("frosh: {}: {err}", failed.failure));
-                            failed.give_up();
-                        }
-                    });
-                    handle
-                });
                 lifecycle.on_unmount(move || {
-                    UPDATERS.with(|cell| cell.borrow_mut().remove(&mount_id));
-                    if abandoned.get() {
-                        // Its task panicked, and waking it would panic again.
-                        std::mem::forget(mount_handle);
-                    } else {
-                        mount_handle.unmount();
-                    }
+                    drop(ISLANDS.with_borrow_mut(|islands| islands.remove(&mount_id)));
                 });
                 attach_wasm_island_cleanup(&root_el, mount_id);
 
                 let decode = Rc::clone(&decode);
-                let update = Rendering {
-                    failure: update_failure.clone(),
-                    ..rendering
-                };
                 let shown = RefCell::new(wire);
-                let updater: IslandUpdater = Rc::new(move |wire, source| {
+                let update: IslandUpdater = Box::new(move |island, wire, source| {
                     let props = decode(wire.clone(), source)?;
                     let before = slots.move_to(source);
                     lifecycle.let_go_of(before.state().signals.keys());
                     let has_changed = *shown.borrow() != wire || names_slots(&wire);
                     shown.replace(wire);
                     if has_changed {
-                        queue_render(update.clone(), || live_props.set(props));
+                        island.expect_render("failed to take its new props");
+                        live_props.set(props);
+                        // One queue runs all tasks, in order.
+                        let island = Rc::clone(island);
+                        wasm_bindgen_futures::spawn_local(async move { island.settle() });
                     }
                     Ok(())
                 });
-                UPDATERS.with(|cell| cell.borrow_mut().insert(mount_id, updater));
+                let handle = dioxus_web::launch::launch_virtual_dom_mounted(vdom, cfg);
+                let mounted = handle.mounted();
+                let island = Rc::new(MountedIsland {
+                    name: name.clone(),
+                    element: root_el,
+                    mount_id,
+                    handle: Some(handle),
+                    failure: Cell::default(),
+                    has_panicked: Cell::default(),
+                    update,
+                });
+                island.expect_render("failed to hydrate");
+                ISLANDS.with_borrow_mut(|islands| islands.insert(mount_id, Rc::clone(&island)));
+                wasm_bindgen_futures::spawn_local(async move {
+                    match mounted.await {
+                        Ok(()) => island.settle(),
+                        Err(err) => {
+                            let MountedIsland { name, failure, .. } = &*island;
+                            report_error(&format!(
+                                "frosh: island `{name}` {}: {err}",
+                                failure.get()
+                            ));
+                            island.give_up();
+                        }
+                    }
+                });
                 Ok(())
             }),
         );
@@ -445,9 +476,11 @@ impl IslandRegistry {
                 continue;
             };
             if is_kept {
-                let updater = mount_id_of(&el)
-                    .and_then(|id| UPDATERS.with(|cell| cell.borrow().get(&id).cloned()));
-                if let Some(Err(err)) = updater.map(|give| give(instance.props.clone(), source)) {
+                let kept = mount_id_of(&el)
+                    .and_then(|id| ISLANDS.with_borrow(|islands| islands.get(&id).cloned()));
+                if let Some(island) = kept
+                    && let Err(err) = (island.update)(&island, instance.props.clone(), source)
+                {
                     report_error(&format!(
                         "frosh: island `{name}` ({id}) keeps its old props: {err}"
                     ));

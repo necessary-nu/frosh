@@ -5972,6 +5972,8 @@ children (
                     dioxus.hydration-mismatch-error
                     dioxus.ssr-error-boundary
                     dioxus.closure-outside-component
+                    dioxus.failed-element-in-rsx
+                    dioxus.failing-fallback-loop
                 )
                 log (
                     {

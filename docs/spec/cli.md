@@ -186,15 +186,16 @@
 > nearest `cargo` above it when a `rustc` wrapper starts the build script
 > from a process of its own.
 
-> [spec:frosh:req:cli.stale-assets-warning+1]
+> [spec:frosh:req:cli.stale-assets-warning+2]
 > Cargo reuses a build script's result, so `cargo build` after `cargo
 > check` passes the guard. `frosh build` and `frosh dev` MUST therefore
 > record in the manifest what the islands were built from:
 >
-> - each Rust file in an island folder, and each module of the crate that
->   the code of one refers to, directly or not, if it was compiled for the
->   browser;
-> - each JS island and what it imports by a relative path, directly or not.
+> - each Rust file in an island folder, and each module of the crate, or of
+>   another one that Cargo has from disk, that the code of one refers to,
+>   directly or not, if it was compiled for the browser;
+> - each JS island and what the bundler reads for it, except for installed
+>   packages.
 >
 > `ClientBootConfig::from_build_manifest` MUST warn when the server starts
 > if the manifest is missing, if the code in one of these files has

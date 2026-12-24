@@ -34,7 +34,7 @@ Under `frosh dev`, and nowhere else, the app adds a small script to its HTML pag
 
 Always build Frosh apps with `frosh build` (or `frosh dev`) rather than plain `cargo build` / `cargo run`. Plain `cargo build` skips WASM island compilation, `wasm-bindgen`, JS island bundling, and `dist/frosh-assets.json`, so `frosh_build::build()` rejects direct `cargo build` / `cargo run` early while continuing to allow `cargo check`, `cargo test`, `cargo clippy`, and `rust-analyzer`.
 
-Cargo remembers a build script's answer, so a `cargo build` that follows a `cargo check` still gets through. The server it makes warns when it starts if `dist/frosh-assets.json` is missing, or if code that islands use has changed since that build: the files in `islands/`, `js_islands/` and a route's `_islands/`, the modules of your crate that these refer to, and the scripts they import by a relative path. It stays silent about an edit it cannot connect to an island, such as one to another crate.
+Cargo remembers a build script's answer, so a `cargo build` that follows a `cargo check` still gets through. The server it makes warns when it starts if `dist/frosh-assets.json` is missing, or if code that islands use has changed since that build: the files in `islands/`, `js_islands/` and a route's `_islands/`, the modules that these refer to, in your crate and in others that it uses by path, and the scripts they import. It stays silent about an edit it cannot connect to an island.
 
 To build without the watcher:
 

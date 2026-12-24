@@ -8,6 +8,7 @@ use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 use frosh_server::{island_files, source_fingerprint};
 
 use crate::build::{BuildConfig, BuildPlan, sources_of};
+use crate::local_crates::local_crates;
 
 /// The fingerprint of each source by its path from the output directory. A file
 /// that has none is known, but the islands do not depend on what is in it.
@@ -16,22 +17,30 @@ pub(crate) type ClientSources = BTreeMap<String, Option<String>>;
 /// Names a module only if the code of an island refers to it and Cargo compiled
 /// it for the browser. Cargo compiles most of the crate for it, and a warning
 /// about every edit to the app's state, say, would soon be ignored.
-// [spec:frosh:req:cli.stale-assets-warning+1]
-pub(crate) fn client_sources(config: &BuildConfig, plan: &BuildPlan) -> io::Result<ClientSources> {
+// [spec:frosh:req:cli.stale-assets-warning+2]
+pub(crate) fn client_sources(
+    config: &BuildConfig,
+    plan: &BuildPlan,
+    scripts: &BTreeSet<PathBuf>,
+) -> io::Result<ClientSources> {
     let project = fs::canonicalize(&config.project_dir)?;
     let out_dir = fs::canonicalize(&config.out_dir)?;
     let known = island_files(&project);
     let is_rust = |file: &&PathBuf| file.extension().is_some_and(|ext| ext == "rs");
     let rust = known.iter().filter(is_rust).cloned().collect();
-    let mut used = frosh_build::modules_used_by(&project, rust);
-    if let Ok(compiled) = sources_of(&plan.wasm) {
-        let compiled = compiled
-            .iter()
-            .filter_map(|file| fs::canonicalize(file).ok());
-        let compiled: BTreeSet<PathBuf> = compiled.collect();
-        used.retain(|file| compiled.contains(file));
-    }
-    used.extend(frosh_build::js_island_sources(&project)?);
+    let mut used = match sources_of(&plan.wasm) {
+        Ok(compiled) => {
+            let compiled = compiled.iter();
+            let compiled = compiled.filter_map(|file| fs::canonicalize(file).ok());
+            let compiled = compiled.collect();
+            let crates = local_crates(&project, &compiled);
+            let mut used = frosh_build::modules_used_by(&project, rust, &crates);
+            used.retain(|file| compiled.contains(file));
+            used
+        }
+        Err(_) => frosh_build::modules_used_by(&project, rust, &[]),
+    };
+    used.extend(scripts.iter().cloned());
 
     let files: BTreeSet<&PathBuf> = known.iter().chain(&used).collect();
     let sources = files.into_iter().filter_map(|file| {
@@ -58,7 +67,107 @@ mod tests {
     use super::{ClientSources, client_sources};
     use crate::build::{BuildConfig, plan_build_commands};
 
-    // [spec:frosh:req:cli.stale-assets-warning+1/test]
+    // [spec:frosh:req:cli.stale-assets-warning+2/test]
+    #[test]
+    fn manifests_record_what_islands_have_from_elsewhere() -> Result<(), String> {
+        const FILES: [(&str, &str); 16] = [
+            (
+                "web/app/Cargo.toml",
+                "[package]\nname = \"demo\"\n[workspace]\n[dependencies]\n\
+                 shared-types = { path = \"../../shared/types\" }\n\
+                 kit = { path = \"../kit\", package = \"ui-kit\" }\n\
+                 patched = \"1\"\n[patch.crates-io]\npatched = { path = \"../patched\" }",
+            ),
+            ("web/app/src/lib.rs", ""),
+            (
+                "web/app/src/islands/list.rs",
+                "use shared_types::{Row, title}; use patched::fix::Fix;",
+            ),
+            (
+                "web/app/routes/blog/_islands/like.rs",
+                "use crate::colours; use kit::icon;",
+            ),
+            ("web/app/src/colours.rs", ""),
+            ("shared/Cargo.toml", "[workspace]\nmembers = [\"types\"]"),
+            (
+                "shared/types/Cargo.toml",
+                "[package]\nname = \"shared-types\"\n[lib]\npath = \"types.rs\"",
+            ),
+            (
+                "shared/types/types.rs",
+                "mod rows; pub use rows::Row; pub mod admin; pub fn title() {}",
+            ),
+            ("shared/types/rows.rs", ""),
+            ("shared/types/admin.rs", ""),
+            (
+                "web/kit/Cargo.toml",
+                "[package]\nname = \"ui-kit\"\n[workspace]",
+            ),
+            ("web/kit/src/lib.rs", "pub mod icon;"),
+            ("web/kit/src/icon.rs", ""),
+            (
+                "web/patched/Cargo.toml",
+                "[package]\nname = \"patched\"\nversion = \"1.0.1\"\n[workspace]",
+            ),
+            ("web/patched/src/lib.rs", "pub mod fix;"),
+            ("web/patched/src/fix.rs", ""),
+        ];
+
+        struct Report {
+            used: Vec<String>,
+        }
+
+        fn produce() -> Report {
+            let root = std::env::temp_dir().join(format!("frosh-elsewhere-{}", std::process::id()));
+            for (file, text) in FILES {
+                let file = root.join(file);
+                fs::create_dir_all(file.parent().unwrap()).unwrap();
+                fs::write(file, text).unwrap();
+            }
+            let root = fs::canonicalize(root).unwrap();
+            fs::write(root.join("mapped.ts"), "").unwrap();
+            let config = BuildConfig {
+                out_dir: root.join("out"),
+                ..BuildConfig::for_project(root.join("web/app"))
+            };
+            fs::create_dir_all(&config.out_dir).unwrap();
+            let mut plan = plan_build_commands(&config, "demo", None).unwrap();
+            plan.wasm = root.join("demo.wasm");
+            let compiled = FILES.iter().filter(|(file, _)| file.ends_with(".rs"));
+            let compiled = compiled.map(|(file, _)| root.join(file).display().to_string());
+            let compiled: Vec<String> = compiled.collect();
+            let dep_info = format!("demo.wasm: {}\n", compiled.join(" "));
+            fs::write(root.join("demo.d"), dep_info).unwrap();
+            let scripts = [root.join("mapped.ts")].into();
+            let sources = client_sources(&config, &plan, &scripts).unwrap();
+            let _ = fs::remove_dir_all(&root);
+            let used = sources.into_iter().filter(|(_, print)| print.is_some());
+            Report {
+                used: used.map(|(file, _)| file).collect(),
+            }
+        }
+
+        fn assert_report(Report { used }: Report) -> Result<(), String> {
+            let expected = [
+                "../mapped.ts",
+                "../shared/types/rows.rs",
+                "../shared/types/types.rs",
+                "../web/app/routes/blog/_islands/like.rs",
+                "../web/app/src/colours.rs",
+                "../web/app/src/islands/list.rs",
+                "../web/kit/src/icon.rs",
+                "../web/patched/src/fix.rs",
+            ];
+            if used != expected {
+                return Err(format!("the islands were built from {used:?}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:cli.stale-assets-warning+2/test]
     #[test]
     fn manifests_record_what_islands_depend_on() -> Result<(), String> {
         const FILES: [(&str, &str); 11] = [
@@ -101,7 +210,9 @@ mod tests {
             let compiled = compiled.map(|name| root.join(format!("src/{name}.rs")));
             let compiled = compiled.map(|file| file.display().to_string()).join(" ");
             fs::write(root.join("demo.d"), format!("demo.wasm: {compiled}\n")).unwrap();
-            let sources = client_sources(&config, &plan).unwrap();
+            let scripts = ["js_islands/Chart.ts", "lib/axis.ts"].map(|file| root.join(file));
+            let scripts = scripts.map(|file| fs::canonicalize(file).unwrap()).into();
+            let sources = client_sources(&config, &plan, &scripts).unwrap();
             let _ = fs::remove_dir_all(&root);
             Report { sources }
         }

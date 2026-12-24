@@ -5793,6 +5793,13 @@ children (
                         kind @note
                         text "The stale-assets warning compares the files of the app's own crate, so an edit to a shared crate of the workspace that islands use is missed, and possibly modules used through _islands folders beside routes (from reading only)."
                     }
+
+                    {
+                        at 2026-12-24T02:46:00.799127Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
                 )
             }
 

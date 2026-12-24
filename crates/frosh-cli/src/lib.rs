@@ -9,6 +9,7 @@ pub mod init;
 mod job;
 pub mod js_bundle;
 mod js_inputs;
+mod local_crates;
 mod precompress;
 mod runner;
 mod scaffold;

@@ -11,7 +11,7 @@ use crate::assets::content_hash;
 /// Nothing else notices that a server came from plain `cargo build`: Cargo
 /// reuses the build script result of an earlier `cargo check` or `cargo test`,
 /// and with it the script's permission to go on.
-// [spec:frosh:req:cli.stale-assets-warning+1]
+// [spec:frosh:req:cli.stale-assets-warning+2]
 pub(crate) fn warn_unless_current(manifest: &Path) {
     let Some(problem) = client_build_problem(manifest) else {
         return;
@@ -171,7 +171,7 @@ mod tests {
         log.0.lock().unwrap().join("\n")
     }
 
-    // [spec:frosh:req:cli.stale-assets-warning+1/test]
+    // [spec:frosh:req:cli.stale-assets-warning+2/test]
     #[test]
     fn missing_or_old_client_assets_are_reported() -> Result<(), String> {
         struct Report {
@@ -181,11 +181,12 @@ mod tests {
 
         /// What happens to an app after its client was built, and what of it the
         /// warning has to name.
-        const EDITS: [(&str, &str, Option<&str>); 9] = [
+        const EDITS: [(&str, &str, Option<&str>); 10] = [
             ("src/islands/counter.rs", "fn a() {}\n", None),
             ("src/islands/counter.rs", "// New.\n  fn  a()\n{ }", None),
             ("src/islands/counter.rs", "fn b() {}", Some("edited")),
             ("src/shared.rs", "fn c() {}", Some("edited")),
+            ("../words/src/lib.rs", "fn w() {}", Some("edited")),
             ("src/islands/server_side.rs", "fn d() {}", None),
             ("src/routes/blog/index.rs", "fn e() {}", None),
             ("src/routes/blog/_islands/like.rs", "", Some("added")),
@@ -194,10 +195,12 @@ mod tests {
         ];
 
         fn produce() -> Report {
-            let project: PathBuf =
+            let root: PathBuf =
                 std::env::temp_dir().join(format!("frosh_client_build_{}", std::process::id()));
-            let _ = fs::remove_dir_all(&project);
+            let _ = fs::remove_dir_all(&root);
+            let project = root.join("app");
             let manifest = project.join("dist/frosh-assets.json");
+            fs::create_dir_all(&project).unwrap();
             let missing = log_of_loading(&manifest);
 
             let write = |file: &str, contents: &str| {
@@ -214,6 +217,7 @@ mod tests {
                     "../src/islands/server_side.rs": null,
                     "../src/shared.rs": shared,
                     "../src/gone.rs": shared,
+                    "../../words/src/lib.rs": shared,
                 },
             });
             write("dist/frosh-assets.json", &manifest_json.to_string());
@@ -221,12 +225,13 @@ mod tests {
                 write("src/islands/counter.rs", "fn a() {}");
                 write("src/islands/server_side.rs", "");
                 write("src/shared.rs", "fn shared() {}");
+                write("../words/src/lib.rs", "fn shared() {}");
                 write(file, contents);
                 let log = log_of_loading(&manifest);
                 fs::remove_file(project.join(file)).unwrap();
                 (file, log)
             });
-            let _ = fs::remove_dir_all(&project);
+            let _ = fs::remove_dir_all(&root);
             Report {
                 missing,
                 logs: logs.into(),
@@ -240,7 +245,10 @@ mod tests {
             for ((file, log), (_, contents, change)) in logs.iter().zip(EDITS) {
                 let is_right = match change {
                     None => log.is_empty(),
-                    Some(change) => log.contains(&format!("{file} was {change}")),
+                    Some(change) => {
+                        let file = file.trim_start_matches("../");
+                        log.contains(&format!("{file} was {change}"))
+                    }
                 };
                 if !is_right || log.contains("dist/..") {
                     return Err(format!("{contents:?} in {file} gave {log:?}"));

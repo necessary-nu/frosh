@@ -17,7 +17,7 @@ pub use js_islands::{
     format_js_island_rerun_directives, generate_js_island_entry_shim, generate_js_islands_manifest,
     js_island_sources,
 };
-pub use module_uses::modules_used_by;
+pub use module_uses::{LocalCrate, modules_used_by};
 pub use routes::{
     ConventionKind, DiscoveredRoute, GENERATED_ROUTES_HEADER, ParsedSegment, RouteTree, Segment,
     detect_frosh_state_type, format_rerun_directives, generate_routes_manifest,

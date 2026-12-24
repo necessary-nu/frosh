@@ -181,7 +181,7 @@ impl<'a, P: ServerProcess> DevSession<'a, P> {
         let wasm = modified_at(&self.plan.wasm);
         let is_packaged = wasm.is_some() && wasm == self.packaged_wasm;
         // The second fails when the output directory has been deleted.
-        if !is_packaged || confirm_client(&self.build, &self.plan).is_err() {
+        if !is_packaged || confirm_client(&self.build, &self.plan, &self.scripts).is_err() {
             self.scripts = match package_client(&self.build, &self.plan, self.runner) {
                 Ok(client) => client.scripts,
                 Err(err) => {
@@ -300,7 +300,7 @@ mod tests {
     use super::{DevConfig, DevReaction, DevSession, ServerProcess, run_dev_loop};
     use crate::build::{
         BuildConfig, BuildManifest, CommandRunner, CommandSpec, Workspace, cargo_metadata,
-        run_build,
+        read_metadata, run_build,
     };
     use crate::client_sources::ClientSources;
 
@@ -446,7 +446,7 @@ mod tests {
             let server = session.server.running;
             let commands = runner.cmds.into_inner();
             let bindgen = commands.iter().rfind(|cmd| cmd.program == "wasm-bindgen");
-            let target = Workspace::read(&mut cargo_metadata(&member))
+            let target = read_metadata::<Workspace>(&mut cargo_metadata(&member))
                 .unwrap()
                 .target_dir;
             let _ = fs::remove_dir_all(&root);
@@ -838,7 +838,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:cli.stale-assets-warning+1/test]
+    // [spec:frosh:req:cli.stale-assets-warning+2/test]
     #[test]
     fn restarted_apps_find_their_assets_current() -> Result<(), String> {
         struct Report {

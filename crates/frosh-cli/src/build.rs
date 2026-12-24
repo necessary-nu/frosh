@@ -7,6 +7,7 @@ use std::process::Command;
 
 use frosh_build::{FROSH_EMBEDDED_ASSETS_ENV, JsFrameworkAdapter};
 use frosh_server::{client_runtime_js, content_hash};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use toml_edit::DocumentMut;
 
@@ -134,6 +135,17 @@ pub(crate) fn cargo_metadata(project_dir: &Path) -> Command {
     command
 }
 
+pub(crate) fn read_metadata<T: DeserializeOwned>(metadata: &mut Command) -> io::Result<T> {
+    let output = metadata.output()?;
+    if !output.status.success() {
+        return Err(io::Error::other(format!(
+            "`cargo metadata` failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        )));
+    }
+    serde_json::from_slice(&output.stdout).map_err(io::Error::other)
+}
+
 /// What a project's own manifest does not settle. `.cargo/config.toml` files
 /// and the environment have a say in where its builds go.
 #[derive(Clone, Debug, Deserialize)]
@@ -145,17 +157,6 @@ pub(crate) struct Workspace {
 }
 
 impl Workspace {
-    pub(crate) fn read(metadata: &mut Command) -> io::Result<Self> {
-        let output = metadata.output()?;
-        if !output.status.success() {
-            return Err(io::Error::other(format!(
-                "`cargo metadata` failed: {}",
-                String::from_utf8_lossy(&output.stderr).trim()
-            )));
-        }
-        serde_json::from_slice(&output.stdout).map_err(io::Error::other)
-    }
-
     /// Cargo ignores the profiles of every other manifest.
     fn has_wasm_release_profile(&self) -> bool {
         let manifest = fs::read_to_string(self.root.join("Cargo.toml")).unwrap_or_default();
@@ -204,7 +205,7 @@ pub fn plan_build_commands(
         "debug"
     };
     let lib_name = package_name.replace('-', "_");
-    let workspace = Workspace::read(&mut cargo_metadata(&config.project_dir))?;
+    let workspace: Workspace = read_metadata(&mut cargo_metadata(&config.project_dir))?;
     let wasm_input = workspace
         .target_dir
         .join("wasm32-unknown-unknown")
@@ -594,12 +595,13 @@ pub(crate) fn package_client(
         &work_dir.join("previous"),
     )?;
 
-    manifest.sources = client_sources(config, plan)?;
+    let scripts = scripts_of(config)?;
+    manifest.sources = client_sources(config, plan, &scripts)?;
     write_manifest(config, &manifest)?;
     Ok(PackagedClient {
         manifest,
         is_missing_wasm_opt,
-        scripts: scripts_of(config)?,
+        scripts,
     })
 }
 
@@ -619,12 +621,16 @@ fn write_manifest(config: &BuildConfig, manifest: &BuildManifest) -> io::Result<
 
 /// Records that the client is up to date with its sources as they are. An edit
 /// may leave it so, and a starting app would warn of it nonetheless.
-// [spec:frosh:req:cli.stale-assets-warning+1]
-pub(crate) fn confirm_client(config: &BuildConfig, plan: &BuildPlan) -> io::Result<()> {
+// [spec:frosh:req:cli.stale-assets-warning+2]
+pub(crate) fn confirm_client(
+    config: &BuildConfig,
+    plan: &BuildPlan,
+    scripts: &BTreeSet<PathBuf>,
+) -> io::Result<()> {
     let manifest = fs::read(config.out_dir.join(MANIFEST_FILE))?;
     let mut manifest: BuildManifest =
         serde_json::from_slice(&manifest).map_err(io::Error::other)?;
-    let sources = client_sources(config, plan)?;
+    let sources = client_sources(config, plan, scripts)?;
     if manifest.sources == sources {
         return Ok(());
     }
@@ -685,7 +691,7 @@ mod tests {
 
     use super::{
         BuildConfig, BuildManifest, CommandRunner, CommandSpec, Workspace, cargo_metadata,
-        detect_package_name, plan_build_commands, run_build,
+        detect_package_name, plan_build_commands, read_metadata, run_build,
     };
 
     static TEMP_SEQ: AtomicUsize = AtomicUsize::new(0);
@@ -1031,7 +1037,9 @@ mod tests {
                 metadata
                     .env_remove("CARGO_TARGET_DIR")
                     .env_remove("CARGO_BUILD_TARGET_DIR");
-                Workspace::read(&mut metadata).unwrap().target_dir
+                read_metadata::<Workspace>(&mut metadata)
+                    .unwrap()
+                    .target_dir
             });
             let _ = fs::remove_dir_all(&root);
             Report { root, found }

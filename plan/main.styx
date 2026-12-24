@@ -2622,6 +2622,7 @@ children (
                 id islands.react-new-props
                 title "Test new props for a real React island in Chrome"
                 kind @test
+                sealed true
                 log (
                     {
                         at 2026-12-24T00:50:09.733906Z
@@ -2635,6 +2636,13 @@ children (
                         author "brendan@necessary.nu"
                         kind @status
                         text "Todo → Doing (nplan worktree)"
+                    }
+
+                    {
+                        at 2026-12-24T04:11:29.439206Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }
@@ -2708,6 +2716,7 @@ children (
                 id islands.form-wrapper-names
                 title "Mount islands whose wrapper is a form"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T03:15:55.071409Z
@@ -2721,6 +2730,13 @@ children (
                         author "brendan@necessary.nu"
                         kind @status
                         text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-24T04:11:38.089828Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }
@@ -3742,6 +3758,7 @@ children (
                 id partials.document-named-elements
                 title "Read a document that named elements shadow"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T03:15:54.75281Z
@@ -3762,6 +3779,13 @@ children (
                         author "brendan@necessary.nu"
                         kind @note
                         text "What was seen in Chrome before the fix is a page with 13 named images that failed at `createTreeWalker`, the first of them that the runtime reads. That `body` and `head` break swaps, as the commit message says, is from reading the code and from the unit test in which every member is hidden."
+                    }
+
+                    {
+                        at 2026-12-24T04:11:37.998341Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }
@@ -5919,6 +5943,7 @@ children (
                 id cli.workspace-resolver
                 title "Say that a virtual workspace needs a resolver"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T03:15:55.226314Z
@@ -5933,6 +5958,13 @@ children (
                         kind @status
                         text "Todo → Doing (nplan start)"
                     }
+
+                    {
+                        at 2026-12-24T04:11:38.172059Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
+                    }
                 )
             }
 
@@ -5940,6 +5972,7 @@ children (
                 id cli.dev-watch-outside-import-maps
                 title "Watch an import map outside the project"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T03:15:55.378661Z
@@ -5954,6 +5987,13 @@ children (
                         kind @status
                         text "Todo → Doing (nplan start)"
                     }
+
+                    {
+                        at 2026-12-24T04:11:38.276258Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
+                    }
                 )
             }
 
@@ -5961,6 +6001,7 @@ children (
                 id cli.dev-watch-older-bun
                 title "Watch mapped scripts with a Bun without --metafile"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T03:15:55.530605Z
@@ -5975,6 +6016,13 @@ children (
                         kind @status
                         text "Todo → Doing (nplan start)"
                     }
+
+                    {
+                        at 2026-12-24T04:11:38.371012Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
+                    }
                 )
             }
 
@@ -5982,6 +6030,7 @@ children (
                 id cli.dev-static-during-packaging
                 title "Reload for static edits while assets are packaged"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T03:15:55.684564Z
@@ -5996,6 +6045,13 @@ children (
                         kind @status
                         text "Todo → Doing (nplan start)"
                     }
+
+                    {
+                        at 2026-12-24T04:11:38.459076Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
+                    }
                 )
             }
 
@@ -6003,6 +6059,7 @@ children (
                 id cli.dev-build-script-output
                 title "Reload once for what a build script writes"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T03:15:55.884145Z
@@ -6017,6 +6074,13 @@ children (
                         kind @status
                         text "Todo → Doing (nplan start)"
                     }
+
+                    {
+                        at 2026-12-24T04:11:38.554784Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
+                    }
                 )
             }
 
@@ -6024,6 +6088,7 @@ children (
                 id cli.stale-assets-indirect-modules
                 title "Follow re-exports for the stale-assets warning"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T03:15:56.041427Z
@@ -6037,6 +6102,13 @@ children (
                         author "brendan@necessary.nu"
                         kind @status
                         text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-24T04:11:38.633551Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }
@@ -6145,6 +6217,7 @@ children (
                 id kitchen-sink.media-seek-flake
                 title "Find out why the media seek test failed once"
                 kind @test
+                sealed true
                 log (
                     {
                         at 2026-12-24T00:50:10.010336Z
@@ -6165,6 +6238,13 @@ children (
                         author "brendan@necessary.nu"
                         kind @note
                         text "Nine runs of the check alone: seven ended within 0.3 s, four of them beside 60 busy processes on 18 cores. Two never ended (25 s): in both I had stopped Chrome's audio service process beforehand. The server had answered its range request at once, and Chrome never sent the one for the part it seeks to, because it asks the audio output first. So the failure can come from the audio output of the machine, and not from the byte range code; that this is what happened the one time is likely, not proven. Muting and --disable-audio-output do not avoid the wait. The test now asks for what needs ranges but no audio output: `seekable` (Chrome says 0 for a server without ranges) and the part itself."
+                    }
+
+                    {
+                        at 2026-12-24T04:11:37.904452Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

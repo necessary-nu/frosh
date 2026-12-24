@@ -554,16 +554,16 @@ assertions (
     {id ssr.unwind-safe-tls-and-expects, kind @complete, author "brendan@necessary.nu", at 2026-12-21T20:04:23.019074Z}
     {id ssr.zero-alloc-active-links, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:49:47.012044Z}
     {id ssr.zero-copy-noop-passes, kind @complete, author "brendan@necessary.nu", at 2026-12-21T19:56:26.685611Z}
-    {id islands.react-new-props, kind @doing, author "brendan@necessary.nu", at 2026-12-24T03:16:19.502202Z}
-    {id kitchen-sink.media-seek-flake, kind @doing, author "brendan@necessary.nu", at 2026-12-24T03:20:47.66326Z}
-    {id partials.document-named-elements, kind @doing, author "brendan@necessary.nu", at 2026-12-24T03:24:49.804108Z}
-    {id islands.form-wrapper-names, kind @doing, author "brendan@necessary.nu", at 2026-12-24T03:33:09.352932Z}
-    {id cli.workspace-resolver, kind @doing, author "brendan@necessary.nu", at 2026-12-24T03:38:19.291685Z}
-    {id cli.dev-watch-outside-import-maps, kind @doing, author "brendan@necessary.nu", at 2026-12-24T03:39:54.883458Z}
-    {id cli.dev-watch-older-bun, kind @doing, author "brendan@necessary.nu", at 2026-12-24T03:43:29.575064Z}
-    {id cli.dev-static-during-packaging, kind @doing, author "brendan@necessary.nu", at 2026-12-24T03:46:48.14304Z}
-    {id cli.dev-build-script-output, kind @doing, author "brendan@necessary.nu", at 2026-12-24T03:51:25.604165Z}
-    {id cli.stale-assets-indirect-modules, kind @doing, author "brendan@necessary.nu", at 2026-12-24T04:00:47.131928Z}
+    {id islands.react-new-props, kind @complete, author "brendan@necessary.nu", at 2026-12-24T04:11:29.439206Z}
+    {id kitchen-sink.media-seek-flake, kind @complete, author "brendan@necessary.nu", at 2026-12-24T04:11:37.904452Z}
+    {id partials.document-named-elements, kind @complete, author "brendan@necessary.nu", at 2026-12-24T04:11:37.998341Z}
+    {id islands.form-wrapper-names, kind @complete, author "brendan@necessary.nu", at 2026-12-24T04:11:38.089828Z}
+    {id cli.workspace-resolver, kind @complete, author "brendan@necessary.nu", at 2026-12-24T04:11:38.172059Z}
+    {id cli.dev-watch-outside-import-maps, kind @complete, author "brendan@necessary.nu", at 2026-12-24T04:11:38.276258Z}
+    {id cli.dev-watch-older-bun, kind @complete, author "brendan@necessary.nu", at 2026-12-24T04:11:38.371012Z}
+    {id cli.dev-static-during-packaging, kind @complete, author "brendan@necessary.nu", at 2026-12-24T04:11:38.459076Z}
+    {id cli.dev-build-script-output, kind @complete, author "brendan@necessary.nu", at 2026-12-24T04:11:38.554784Z}
+    {id cli.stale-assets-indirect-modules, kind @complete, author "brendan@necessary.nu", at 2026-12-24T04:11:38.633551Z}
 )
 
 impl_evidence (

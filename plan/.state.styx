@@ -502,6 +502,7 @@ assertions (
     {id ssr.streamed-partial-layout-panic, kind @complete, author "brendan@necessary.nu", at 2026-12-24T01:21:16.894793Z}
     {id partials.streamed-nav-head, kind @complete, author "brendan@necessary.nu", at 2026-12-24T01:25:04.899889Z}
     {id partials.left-page-scripts, kind @complete, author "brendan@necessary.nu", at 2026-12-24T01:32:04.258049Z}
+    {id partials.integrity-scripts, kind @complete, author "brendan@necessary.nu", at 2026-12-24T01:37:14.972668Z}
 )
 
 impl_evidence (

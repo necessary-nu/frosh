@@ -11,6 +11,9 @@ use frosh::serde_json::json;
 use crate::app::AppState;
 use crate::islands::head::HeadScript;
 
+/// Of the file that records `hashed`.
+const HASH: &str = "sha256-ruw+0nPtI7R+zdZtWrad3Ysu83TEZgCgbP+iheokPps=";
+
 pub fn add_script_routes(app: App<AppState>) -> App<AppState> {
     app.get("/lab/ran.js", |ctx| async move {
         let after = ctx.query_param("after").and_then(|ms| ms.parse().ok());
@@ -24,7 +27,7 @@ pub fn add_script_routes(app: App<AppState>) -> App<AppState> {
         let page = script_page(ctx.param("name").unwrap_or_default(), &nonce);
         let mut response = ctx.render(page);
         let policy = format!(
-            "script-src 'nonce-{nonce}' 'strict-dynamic' 'wasm-unsafe-eval'; \
+            "script-src 'nonce-{nonce}' '{HASH}' 'strict-dynamic' 'wasm-unsafe-eval'; \
              style-src 'nonce-{nonce}'; style-src-attr 'unsafe-inline'"
         );
         let policy = HeaderValue::try_from(policy).unwrap();
@@ -54,6 +57,8 @@ fn script_page(name: &str, nonce: &str) -> Element {
                 script { nonce, r#async: true, src: "/lab/ran.js?name=async" }
                 script { {ran("without a nonce")} }
                 script { src: "/lab/ran.js?name=file+without+a+nonce" }
+                script { src: "/lab/ran.js?name=hashed", integrity: HASH }
+                script { src: "/lab/ran.js?name=another+hash", integrity: "sha256-AAAA" }
                 script { nonce: "guess", {ran("with another nonce")} }
                 style { nonce, ":root {{ --signed: yes }}" }
             }
@@ -96,6 +101,7 @@ mod tests {
 
     use frosh::poem::http::header::CONTENT_SECURITY_POLICY;
 
+    use super::HASH;
     use crate::app::build_kitchen_sink_app;
 
     #[tokio::test]
@@ -135,6 +141,10 @@ mod tests {
             let nonce = strict
                 .and_then(|policy| policy.split("'nonce-").nth(1)?.split('\'').next())
                 .ok_or_else(|| format!("no strict policy in {policies:?}"))?;
+            let hashed = partial.contains(&format!("integrity=\"{HASH}\""));
+            if !hashed || !strict.is_some_and(|policy| policy.contains(&format!("'{HASH}'"))) {
+                return Err(format!("no file is allowed by its hash: {partial}"));
+            }
             let signed = format!("nonce=\"{nonce}\"");
             if partial.matches("<script").count() < 11 || partial.matches(&signed).count() != 8 {
                 return Err(format!(

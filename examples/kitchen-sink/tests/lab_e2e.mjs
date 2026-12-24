@@ -391,20 +391,20 @@ export async function checkHeadScripts(cdp, base) {
   };
   const isStyled = () =>
     cdp.eval(`getComputedStyle(document.documentElement).getPropertyValue("--signed") === "yes"`);
-  const inOrder = ["slow", "after slow", "quick", "deferred", "module"];
+  const inOrder = ["slow", "after slow", "quick", "hashed", "deferred", "module"];
 
   await open(cdp, `${base}/lab/scripts/all`);
-  assertOrder(await takeRun(6, "the scripts of a load"), inOrder);
+  assertOrder(await takeRun(7, "the scripts of a load"), inOrder);
   assert.ok(await isStyled(), "a load takes a style with the nonce");
 
   await open(cdp, `${base}/lab/scripts/start`);
   await show("all");
-  assertOrder(await takeRun(6, "the scripts of a navigation"), inOrder);
+  assertOrder(await takeRun(7, "the scripts of a navigation"), inOrder);
   assert.ok(await isStyled(), "a navigation takes a style with the nonce");
   await show("later");
   assert.deepEqual(await takeRun(1, "the script of a later page"), ["later"]);
   await show("all", () => cdp.eval("history.back()"));
-  assertOrder(await takeRun(5, "the scripts of a page gone back to"), inOrder.slice(1));
+  assertOrder(await takeRun(6, "the scripts of a page gone back to"), inOrder.slice(1));
 
   await show("extra", () => click(cdp, "#add-extra"));
   await cdp.eval(`document.querySelector("h1").textContent = ""`);

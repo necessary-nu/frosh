@@ -192,3 +192,25 @@ test("only the response's nonce earns the page's", () => {
   assert.deepEqual(strict.started(), ["trusted", "guessed", "signed"]);
   assert.deepEqual(strict.head(), ["trusted", "guessed", "plain", "signed"]);
 });
+
+// [spec:frosh:req:partials.head-scripts/test]
+test("a strict policy admits the files whose hashes it names", () => {
+  const run = (policy, integrity) => {
+    const page = openPage();
+    page.show([file("file", { integrity })], { policy });
+    return page.started().length === 1;
+  };
+  const strict = "script-src 'strict-dynamic' 'SHA256-a+/=' 'sha384-b'";
+  for (const integrity of ["sha256-a+/=", " sha256-a+/=?x  sha384-b\n", "sha384-b md5-c"]) {
+    assert.ok(run(strict, integrity), integrity);
+    assert.ok(run(`img-src 'self'; ${strict}, default-src 'self'`, integrity), integrity);
+  }
+  for (const integrity of ["", "md5-c", "sha256-A+/=", "sha384-b sha512-d", "sha256-"]) {
+    assert.ok(!run(strict, integrity), integrity);
+  }
+  const elsewhere = "script-src 'strict-dynamic'; style-src 'sha384-b'";
+  assert.ok(!run(elsewhere, "sha384-b"), "the hash of a style");
+  assert.ok(!run(`${strict}, script-src 'strict-dynamic'`, "sha384-b"), "each policy counts");
+  assert.ok(run(`${strict}; script-src-elem 'self'`, ""), "another directive is about elements");
+  assert.ok(!run("default-src 'strict-dynamic'", ""), "the fallback of a missing directive");
+});

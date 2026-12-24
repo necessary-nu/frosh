@@ -121,6 +121,40 @@ function exchangeNonce(el, policy) {
   el.nonce = el.nonce && policy.includes(`'nonce-${el.nonce}'`) ? pageNonce : "";
 }
 
+// What each of the response's policies says about scripts with a tag.
+function readScriptSources(policy) {
+  return policy.split(",").map((one) => {
+    const directives = one.split(";").map((directive) => directive.trim().split(/\s+/));
+    for (const wanted of ["script-src-elem", "script-src", "default-src"]) {
+      const found = directives.find(([name]) => name.toLowerCase() === wanted);
+      if (found) return found.slice(1);
+    }
+    return [];
+  });
+}
+
+const HASH_RE = /^sha(?:256|384|512)-(?=.)/i;
+
+// Whether `sources` have every hash in a script's `integrity`.
+function allowsHashes(sources, integrity) {
+  const spell = (hash) => hash.replace(HASH_RE, (algorithm) => algorithm.toLowerCase());
+  const allowed = new Set(sources.map((source) => spell(source.replace(/^'|'$/g, ""))));
+  const hashes = integrity.split(/\s+/).filter((hash) => HASH_RE.test(hash));
+  return hashes.length > 0 && hashes.every((hash) => allowed.has(spell(hash.split("?")[0])));
+}
+
+// Under 'strict-dynamic' the browser takes any file from a script that is
+// trusted, also one that it would refuse on a load, where the file needs a nonce
+// or an allowed hash of its own.
+function isRefusedOnLoad(script, policy) {
+  if (script.getAttribute("src") === null || script.nonce) return false;
+  const integrity = script.getAttribute("integrity") ?? "";
+  return readScriptSources(policy).some((sources) => {
+    const isStrict = sources.some((source) => source.toLowerCase() === "'strict-dynamic'");
+    return isStrict && !allowsHashes(sources, integrity);
+  });
+}
+
 const CLASSIC_TYPE_RE =
   /^(?:(?:application|text)\/(?:x-)?(?:ecma|java)script|text\/(?:javascript1\.[0-5]|jscript|livescript))$/i;
 
@@ -271,13 +305,9 @@ export function applyHeadDelta(
     stopScripts(doc, page, [...scriptsBefore].filter((script) => !kept.has(script)));
   }
 
-  // Under 'strict-dynamic' the browser takes any file from a script that is
-  // trusted, also one it would refuse on a load for its missing nonce.
-  const isRefused = (script) =>
-    script.getAttribute("src") !== null && !script.nonce && /'strict-dynamic'/i.test(policy);
   const isNew = (el) => el.localName === "script" && el.parentNode === head && !before.has(el);
   const scripts = [...shell.values(), ...incoming, ...placedForIslands].filter(isNew);
-  page.waiting.push(...scripts.filter((script) => !isRefused(script)));
+  page.waiting.push(...scripts.filter((script) => !isRefusedOnLoad(script, policy)));
   const isDeferred = (script) => scriptKind(script) === "deferred";
   page.waiting.sort((a, b) => isDeferred(a) - isDeferred(b));
   runScripts(doc, page);

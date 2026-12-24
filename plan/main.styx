@@ -3497,12 +3497,27 @@ children (
                 id partials.integrity-scripts
                 title "Run integrity-checked head scripts after navigation"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T00:50:10.846677Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Under 'strict-dynamic', a script file in a page's Head that the policy allows by its integrity hash runs on a full load but is left out after a client navigation (isRefused in js/page_head.js). Reported by an agent; reproduce first."
+                    }
+
+                    {
+                        at 2026-12-24T01:35:03.784488Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-24T01:37:14.972668Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

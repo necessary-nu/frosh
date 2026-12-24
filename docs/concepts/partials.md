@@ -119,7 +119,7 @@ The document stays the same across navigations, which a script can notice:
 - The browser evaluates a module file only once. To run code on every visit, call a function of that file from an inline module.
 - `document.write` erases the page.
 
-With a `Content-Security-Policy` that names a nonce, give your scripts and styles `ctx.csp_nonce()` as usual. Frosh exchanges it for the nonce of the page that is open, which the browser goes by.
+With a `Content-Security-Policy` that names a nonce, give your scripts and styles `ctx.csp_nonce()` as usual. Frosh exchanges it for the nonce of the page that is open, which the browser goes by. A script file that the new page's policy allows by the hash in its `integrity` runs under `'strict-dynamic'` too.
 
 A `<script>` in the content of a region is another matter: a navigation inserts it, but it never runs. Use an island, or put the script into `<Head>`.
 

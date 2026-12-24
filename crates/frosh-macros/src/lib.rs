@@ -130,10 +130,25 @@ fn expand_island(attr: TokenStream2, item: TokenStream2) -> syn::Result<TokenStr
         }
     };
 
-    let hydrate_props = if param_idents.is_empty() {
-        quote! { () }
+    let (wire_def, decode_props) = if param_idents.is_empty() {
+        (quote! {}, quote! { ::core::result::Result::Ok(()) })
     } else {
-        quote! { #inner_props_name { #(#param_idents: wire.#param_idents,)* } }
+        (
+            quote! {
+                #[allow(non_camel_case_types)]
+                #[derive(::frosh::serde::Deserialize)]
+                #[serde(crate = "::frosh::serde")]
+                #vis struct #wire_name {
+                    #(pub #param_idents: #param_types,)*
+                }
+            },
+            quote! {
+                let wire: #wire_name = props.read()?;
+                ::core::result::Result::Ok(
+                    #inner_props_name { #(#param_idents: wire.#param_idents,)* }
+                )
+            },
+        )
     };
 
     let ssr_wire_ref_def = if param_idents.is_empty() {
@@ -152,12 +167,7 @@ fn expand_island(attr: TokenStream2, item: TokenStream2) -> syn::Result<TokenStr
     Ok(quote! {
         #wrapper_check
 
-        #[allow(non_camel_case_types)]
-        #[derive(::frosh::serde::Deserialize)]
-        #[serde(crate = "::frosh::serde")]
-        #vis struct #wire_name {
-            #(pub #param_idents: #param_types,)*
-        }
+        #wire_def
 
         #[allow(non_snake_case)]
         #[::frosh::dioxus::prelude::component]
@@ -165,11 +175,9 @@ fn expand_island(attr: TokenStream2, item: TokenStream2) -> syn::Result<TokenStr
 
         #[allow(non_snake_case)]
         #vis fn #hydrate_name(
-            props_json: ::frosh::serde_json::Value,
-        ) -> ::core::result::Result<#inner_props_type, ::frosh::serde_json::Error> {
-            #[allow(unused_variables)]
-            let wire: #wire_name = ::frosh::serde_json::from_value(props_json)?;
-            ::core::result::Result::Ok(#hydrate_props)
+            #[allow(unused_variables)] props: &::frosh::json::Json,
+        ) -> ::core::result::Result<#inner_props_type, ::frosh::json::JsonError> {
+            #decode_props
         }
 
         #[allow(non_snake_case)]

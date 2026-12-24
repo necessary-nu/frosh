@@ -213,7 +213,7 @@ pub fn generate_island_registry(islands: &[DiscoveredIsland]) -> String {
          #[::frosh::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = ::frosh::wasm_bindgen)]\n\
          pub fn frosh_hydrate_root(\n\
              root: ::frosh::web_sys::Node,\n\
-             state_json: &str,\n\
+             state_json: &::frosh::wasm_bindgen::JsValue,\n\
          ) -> ::core::result::Result<usize, ::frosh::wasm_bindgen::JsValue> {\n\
              ::frosh::hydrate_root_with_json(&root, state_json)\n\
                  .map_err(|e| ::frosh::wasm_bindgen::JsValue::from_str(&e))\n\

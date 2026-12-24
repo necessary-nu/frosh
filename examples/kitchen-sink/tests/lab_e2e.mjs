@@ -219,7 +219,7 @@ export async function checkKeptIslands(cdp, base) {
   const reported = cdp.errors.splice(0).filter((error) => error.includes("frosh:"));
   assert.equal(reported.length, 3, reported.join("\n"));
   assert.ok(reported.some((error) => /`Fragile` failed to start again/.test(error)), reported.join("\n"));
-  assert.ok(reported.some((error) => /`Progress` .*keeps its old props: 101 is no percentage/.test(error)));
+  assert.ok(reported.some((error) => /`Progress` .*keeps its old props: `done`: 101 is no percentage/.test(error)));
   assert.ok(reported.some((error) => /`Fragile` failed to take its new props: .*level 3/s.test(error)));
   await click(cdp, "[data-frosh-key=progress] button");
   await waitForText(cdp, "[data-frosh-key=progress] button", "2% 1", "an island whose new props do not decode");

@@ -716,7 +716,7 @@ export async function hydrateJsIslands(root, state = null, manifest = null, opti
   const hub = ensureSignalHub(env);
   if (effectiveState.signals) hub.seed(effectiveState.signals);
   // A Rust island that opens a slot calls this for the JS islands in it.
-  env.__froshHydrateJsRoot = (el, json) => hydrateJsIslands(el, JSON.parse(json), manifest, options);
+  env.__froshHydrateJsRoot = (el, state) => hydrateJsIslands(el, state, manifest, options);
 
   const instances = Array.isArray(effectiveState.js_islands) ? effectiveState.js_islands : [];
   if (instances.length === 0) return 0;

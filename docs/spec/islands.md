@@ -122,6 +122,16 @@
 > its elements MUST be removed, and those they replaced MUST return. An
 > element that the page or another island has too MUST stay.
 
+> [spec:frosh:req:islands.client-json]
+> The client MUST leave it to the browser to parse and print JSON. It MUST
+> NOT contain `serde_json` or code that prints floats, unless an app's own
+> code uses them. Props and signal values of any `serde` type, other than the
+> `RawValue` of `serde_json`, MUST arrive in a Rust island as `serde_json`
+> would read them, with every digit of an integer, and in a JS island as
+> `JSON.parse` would read them. Two values of a signal MUST count as equal
+> when `serde_json` would make the same JSON of them. When props do not
+> decode, the error MUST name the field and the type that was expected.
+
 ## Server-Rendered Slots
 
 > [spec:frosh:def:islands.slot-type]

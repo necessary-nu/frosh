@@ -64,7 +64,7 @@ mod ssr_support {
     };
     use crate::markers::{MARKER_ATTR, Marker, RenderToken, disarm};
     use crate::partial::{CLOSE_COMMENT, OPEN_COMMENT};
-    use crate::signal_ref::{SLOT_KEY, to_wire};
+    use crate::signal_ref::{SLOT_KEY, to_page};
 
     /// The first ids a render hands out. A page rendered in several passes
     /// starts each pass at the ids the previous one stopped at, because the
@@ -217,7 +217,7 @@ mod ssr_support {
         /// `rsx!` serialises some props before the render that collects islands.
         // [spec:frosh:req:islands.signal-sync+1]
         fn extract_signal_values(&mut self, props: &mut Value) {
-            to_wire(props, &mut |id, value| self.add_signal(id, value));
+            to_page(props, &mut |id, value| self.add_signal(id, value));
         }
 
         fn add_signal(&mut self, id: &str, value: Value) -> Option<Value> {

@@ -2957,12 +2957,22 @@ children (
                 id islands.browser-json
                 title "Read and write JSON in the client with the browser's own parser"
                 kind @perf
+                implements {
+                    main ([spec:frosh:req:islands.client-json])
+                }
                 log (
                     {
                         at 2026-12-24T14:09:09.152739Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "In a fresh app's release client, serde_json and serde's decoding are about 65 KB of 423 KB before compression, in 227 functions. Another 14 KB is the Display of f64, whose only user is the text of serde's error \"invalid type: floating point\"; stubbing that out alone takes 8 KB off gzipped. Props, signals and the page state reach the client as JSON text in __FROSH_STATE__, in partial responses and over the JS signal bridge. The browser's JSON.parse can make JsValues of them, from which props are decoded without serde_json. serde_json has to be out of the client completely, or its error type brings most of it back. Props of apps are any serde type, and 64-bit integers, which a JS number cannot hold, have to arrive exactly."
+                    }
+
+                    {
+                        at 2026-12-24T14:09:34.967689Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan worktree)"
                     }
                 )
             }

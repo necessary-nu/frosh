@@ -1,3 +1,4 @@
+mod client_state;
 pub mod document;
 #[cfg(not(target_arch = "wasm32"))]
 mod error_boundary;
@@ -7,6 +8,7 @@ pub mod island;
 #[cfg(not(target_arch = "wasm32"))]
 mod island_html;
 pub mod js_island;
+pub mod json;
 pub mod lifecycle;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod markers;
@@ -18,6 +20,7 @@ mod signal_id;
 pub mod signal_ref;
 pub mod slot;
 
+pub use client_state::{ClientIsland, ClientState};
 use dioxus::prelude::*;
 pub use document::Document;
 pub use head::{

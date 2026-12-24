@@ -3,18 +3,23 @@
 //! Between the server, WASM and JS, `{"$frosh_signal": id}` is always a signal
 //! and `{"$frosh_slot": id}` a slot. Other data with such a key carries one more
 //! `$` on it. Inside a process an app can put them and a visitor's data into the
-//! same `Value`, so there they have a mark that only this process can make.
+//! same value, so there they have a mark that only this process can make.
 
 use std::collections::HashSet;
 use std::hash::{BuildHasher, RandomState};
 use std::sync::{LazyLock, OnceLock};
 
-use serde::Serialize;
-use serde_json::{Map, Value};
+use serde::{Serialize, Serializer};
 
-const SIGNAL_KEY: &str = "$frosh_signal";
+#[cfg(not(target_arch = "wasm32"))]
+pub use self::page::remove_marks;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use self::page::to_wire as to_page;
+use crate::json::{Fields, Json, JsonError, JsonRef, Node, Writer, tag};
+
+pub(crate) const SIGNAL_KEY: &str = "$frosh_signal";
 pub(crate) const SLOT_KEY: &str = "$frosh_slot";
-pub(crate) const INITIAL_KEY: &str = "initial";
+const INITIAL_KEY: &str = "initial";
 const MARK_KEY: &str = "$frosh_mark";
 
 static PROCESS_KEY: LazyLock<RandomState> = LazyLock::new(RandomState::new);
@@ -30,51 +35,58 @@ pub fn set_browser_key(random: u64) {
 /// A mark covers the value, so an app that shows a marked signal to a visitor
 /// has not given them the means to give any signal another value.
 // [spec:frosh:req:islands.signal-references+1]
-fn make_mark(key: &str, id: &Value, initial: Option<&Value>) -> u64 {
+fn make_mark(key: &str, id: JsonRef<'_>, initial: Option<JsonRef<'_>>) -> u64 {
     PROCESS_KEY.hash_one((BROWSER_KEY.get(), key, id, initial))
 }
 
-#[derive(Serialize)]
-pub(crate) struct SignalRef {
-    #[serde(rename = "$frosh_signal")]
-    id: Value,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    initial: Option<Value>,
-    #[serde(rename = "$frosh_mark")]
-    mark: u64,
+/// Serializes the signal or slot that `key` and `id` name.
+pub(crate) fn serialize_ref<S: Serializer>(
+    serializer: S,
+    key: &'static str,
+    id: &impl Serialize,
+    initial: Option<Json>,
+) -> Result<S::Ok, S::Error> {
+    let make = || -> Result<Json, JsonError> {
+        let id = Json::of(id)?;
+        let mark = make_mark(key, id.as_ref(), initial.as_ref().map(Json::as_ref));
+        let mut writer = Writer::default();
+        let open = writer.open(tag::OBJECT);
+        writer.key(key);
+        writer.value(id.as_ref());
+        if let Some(initial) = &initial {
+            writer.key(INITIAL_KEY);
+            writer.value(initial.as_ref());
+        }
+        writer.key(MARK_KEY);
+        writer.number(tag::UNSIGNED, &mark.to_le_bytes());
+        writer.close_object(open);
+        Ok(writer.finish())
+    };
+    let reference = make().map_err(serde::ser::Error::custom)?;
+    reference.serialize(serializer)
 }
 
-impl SignalRef {
-    pub(crate) fn new(id: String, initial: Option<Value>) -> Self {
-        let id = Value::from(id);
-        let mark = make_mark(SIGNAL_KEY, &id, initial.as_ref());
-        Self { id, initial, mark }
-    }
+/// The signal or slot, as `key` tells, that `value` is, with the value that a
+/// signal brings along.
+pub(crate) fn read_ref<'a>(
+    value: JsonRef<'a>,
+    key: &str,
+) -> Option<(JsonRef<'a>, Option<JsonRef<'a>>)> {
+    let Node::Object(fields) = value.node() else {
+        return None;
+    };
+    Some((genuine(&fields, key)?, fields.get(INITIAL_KEY)))
 }
 
-#[derive(Serialize)]
-pub(crate) struct SlotRef {
-    #[serde(rename = "$frosh_slot")]
-    id: Value,
-    #[serde(rename = "$frosh_mark")]
-    mark: u64,
-}
-
-impl SlotRef {
-    pub(crate) fn new(id: usize) -> Self {
-        let id = Value::from(id);
-        let mark = make_mark(SLOT_KEY, &id, None);
-        Self { id, mark }
-    }
-}
-
-pub(crate) fn genuine<'a>(fields: &'a Map<String, Value>, key: &str) -> Option<&'a Value> {
+fn genuine<'a>(fields: &Fields<'a>, key: &str) -> Option<JsonRef<'a>> {
     let id = fields.get(key)?;
-    let mark = fields.get(MARK_KEY)?.as_u64()?;
+    let Node::Unsigned(mark) = fields.get(MARK_KEY)?.node() else {
+        return None;
+    };
     (mark == make_mark(key, id, fields.get(INITIAL_KEY))).then_some(id)
 }
 
-pub(crate) fn genuine_id(fields: &Map<String, Value>) -> Option<&str> {
+fn genuine_id<'a>(fields: &Fields<'a>) -> Option<&'a str> {
     genuine(fields, SIGNAL_KEY)?.as_str()
 }
 
@@ -84,90 +96,132 @@ fn is_ref_key(key: &str) -> bool {
         .is_some_and(|prefix| !prefix.is_empty() && prefix.bytes().all(|byte| byte == b'$'))
 }
 
-fn rename_ref_keys(fields: &mut Map<String, Value>, rename: impl Fn(&str) -> String) {
-    if fields.keys().any(|key| is_ref_key(key)) {
-        let renamed = std::mem::take(fields).into_iter().map(|(key, value)| {
-            let key = if is_ref_key(&key) { rename(&key) } else { key };
-            (key, value)
-        });
-        *fields = renamed.collect();
-    }
-}
-
-/// Turns JSON of this process into what the page and the JS hub read.
-/// `take_initial` gets the value of each signal and returns it if it has to
-/// stay with the reference.
+/// Turns JSON of this process into what the JS hub reads. `take_initial` gets
+/// the value of each signal and returns it if it has to stay with the reference.
 // [spec:frosh:req:islands.signal-references+1]
 pub(crate) fn to_wire(
-    value: &mut Value,
-    take_initial: &mut dyn FnMut(&str, Value) -> Option<Value>,
+    value: JsonRef<'_>,
+    take_initial: &mut dyn FnMut(&str, Json) -> Option<Json>,
+) -> Json {
+    let mut writer = Writer::default();
+    write_wire(value, take_initial, &mut writer);
+    writer.finish()
+}
+
+fn write_wire(
+    value: JsonRef<'_>,
+    take_initial: &mut dyn FnMut(&str, Json) -> Option<Json>,
+    writer: &mut Writer,
 ) {
-    match value {
-        Value::Array(items) => {
+    match value.node() {
+        Node::Array(items) => {
+            let open = writer.open(tag::ARRAY);
             for item in items {
-                to_wire(item, take_initial);
+                write_wire(item, take_initial, writer);
             }
+            writer.close(open);
         }
-        Value::Object(fields) => {
-            if let Some(id) = genuine_id(fields).map(ToOwned::to_owned) {
-                fields.remove(MARK_KEY);
-                if let Some(mut initial) = fields.remove(INITIAL_KEY) {
-                    to_wire(&mut initial, take_initial);
-                    if let Some(initial) = take_initial(&id, initial) {
-                        fields.insert(INITIAL_KEY.to_owned(), initial);
+        Node::Object(fields) => {
+            let signal = genuine_id(&fields);
+            let is_ref = signal.is_some() || genuine(&fields, SLOT_KEY).is_some();
+            let open = writer.open(tag::OBJECT);
+            for (key, field) in fields {
+                if !is_ref {
+                    if is_ref_key(key) {
+                        writer.key(&["$", key].concat());
+                    } else {
+                        writer.key(key);
                     }
+                    write_wire(field, take_initial, writer);
+                } else if let (Some(id), INITIAL_KEY) = (signal, key) {
+                    let initial = to_wire(field, take_initial);
+                    if let Some(initial) = take_initial(id, initial) {
+                        writer.key(key);
+                        writer.value(initial.as_ref());
+                    }
+                } else if key != MARK_KEY {
+                    writer.key(key);
+                    writer.value(field);
                 }
-                return;
             }
-            if genuine(fields, SLOT_KEY).is_some() {
-                fields.remove(MARK_KEY);
-                return;
-            }
-            rename_ref_keys(fields, |key| format!("${key}"));
-            for field in fields.values_mut() {
-                to_wire(field, take_initial);
-            }
+            writer.close_object(open);
         }
-        _ => {}
+        _ => writer.value(value),
     }
 }
 
 /// Undoes `to_wire`. Never call it on JSON from anywhere else: it trusts every
 /// reference in there.
 // [spec:frosh:req:islands.signal-references+1]
-pub fn from_wire(value: &mut Value) {
-    match value {
-        Value::Array(items) => items.iter_mut().for_each(from_wire),
-        Value::Object(fields) => {
-            fields.values_mut().for_each(from_wire);
-            let mark = [SIGNAL_KEY, SLOT_KEY].into_iter().find_map(|key| {
-                let id = fields.get(key)?;
-                Some(make_mark(key, id, fields.get(INITIAL_KEY)))
-            });
-            if let Some(mark) = mark {
-                fields.insert(MARK_KEY.to_owned(), mark.into());
-            } else {
-                rename_ref_keys(fields, |key| key[1..].to_owned());
+pub fn from_wire(value: JsonRef<'_>) -> Json {
+    let mut writer = Writer::default();
+    read_wire(value, &mut writer);
+    writer.finish()
+}
+
+fn read_wire(value: JsonRef<'_>, writer: &mut Writer) {
+    match value.node() {
+        Node::Array(items) => {
+            let open = writer.open(tag::ARRAY);
+            for item in items {
+                read_wire(item, writer);
+            }
+            writer.close(open);
+        }
+        Node::Object(fields) => {
+            let is_named = |(key, _): &(&str, _)| [SIGNAL_KEY, SLOT_KEY].contains(key);
+            let reference = fields.clone().find(is_named);
+            let mut initial = None;
+            let open = writer.open(tag::OBJECT);
+            for (key, field) in fields {
+                if reference.is_none() && is_ref_key(key) {
+                    writer.key(&key[1..]);
+                } else {
+                    writer.key(key);
+                }
+                if key == INITIAL_KEY && reference.is_some() {
+                    let field = initial.insert(from_wire(field));
+                    writer.value(field.as_ref());
+                } else {
+                    read_wire(field, writer);
+                }
+            }
+            if let Some((key, id)) = reference {
+                let mark = make_mark(key, id, initial.as_ref().map(Json::as_ref));
+                writer.key(MARK_KEY);
+                writer.number(tag::UNSIGNED, &mark.to_le_bytes());
+            }
+            writer.close_object(open);
+        }
+        _ => writer.value(value),
+    }
+}
+
+pub(crate) fn collect_signal_ids(value: JsonRef<'_>, ids: &mut HashSet<String>) {
+    match value.node() {
+        Node::Array(items) => {
+            for item in items {
+                collect_signal_ids(item, ids);
+            }
+        }
+        Node::Object(fields) => {
+            ids.extend(genuine_id(&fields).map(ToOwned::to_owned));
+            for (_, field) in fields {
+                collect_signal_ids(field, ids);
             }
         }
         _ => {}
     }
 }
 
-pub(crate) fn collect_signal_ids(value: &Value, ids: &mut HashSet<String>) {
-    match value {
-        Value::Array(items) => {
-            for item in items {
-                collect_signal_ids(item, ids);
-            }
+/// Slots differ in every response, also where they have the same id.
+pub fn names_slots(value: JsonRef<'_>) -> bool {
+    match value.node() {
+        Node::Array(mut items) => items.any(names_slots),
+        Node::Object(mut fields) => {
+            fields.any(|(key, field)| key == SLOT_KEY || names_slots(field))
         }
-        Value::Object(fields) => {
-            ids.extend(genuine_id(fields).map(ToOwned::to_owned));
-            for field in fields.values() {
-                collect_signal_ids(field, ids);
-            }
-        }
-        _ => {}
+        _ => false,
     }
 }
 
@@ -183,17 +237,87 @@ pub(crate) fn is_unnamed(id: &str) -> bool {
     }
 }
 
-/// Use this on JSON that leaves the process by another way than a page.
-pub fn remove_marks(value: &mut Value) {
-    match value {
-        Value::Array(items) => items.iter_mut().for_each(remove_marks),
-        Value::Object(fields) => {
-            if genuine(fields, SIGNAL_KEY).is_some() || genuine(fields, SLOT_KEY).is_some() {
-                fields.remove(MARK_KEY);
+/// The same for what the server renders, which `serde_json` writes.
+#[cfg(not(target_arch = "wasm32"))]
+mod page {
+    use serde_json::{Map, Value};
+
+    use super::{INITIAL_KEY, MARK_KEY, SIGNAL_KEY, SLOT_KEY, is_ref_key, make_mark};
+    use crate::json::Json;
+
+    fn genuine<'a>(fields: &'a Map<String, Value>, key: &str) -> Option<&'a Value> {
+        let id = fields.get(key)?;
+        let mark = fields.get(MARK_KEY)?.as_u64()?;
+        let initial = fields.get(INITIAL_KEY).map(Json::of).transpose().ok()?;
+        let expected = make_mark(
+            key,
+            Json::of(id).ok()?.as_ref(),
+            initial.as_ref().map(Json::as_ref),
+        );
+        (mark == expected).then_some(id)
+    }
+
+    /// Turns the props of islands into what the page has. `take_initial` gets
+    /// the value of each signal and returns it if it has to stay with the
+    /// reference.
+    // [spec:frosh:req:islands.signal-references+1]
+    pub(crate) fn to_wire(
+        value: &mut Value,
+        take_initial: &mut dyn FnMut(&str, Value) -> Option<Value>,
+    ) {
+        match value {
+            Value::Array(items) => {
+                for item in items {
+                    to_wire(item, take_initial);
+                }
             }
-            fields.values_mut().for_each(remove_marks);
+            Value::Object(fields) => {
+                let signal = genuine(fields, SIGNAL_KEY).and_then(Value::as_str);
+                if let Some(id) = signal.map(ToOwned::to_owned) {
+                    fields.remove(MARK_KEY);
+                    if let Some(mut initial) = fields.remove(INITIAL_KEY) {
+                        to_wire(&mut initial, take_initial);
+                        if let Some(initial) = take_initial(&id, initial) {
+                            fields.insert(INITIAL_KEY.to_owned(), initial);
+                        }
+                    }
+                    return;
+                }
+                if genuine(fields, SLOT_KEY).is_some() {
+                    fields.remove(MARK_KEY);
+                    return;
+                }
+                if fields.keys().any(|key| is_ref_key(key)) {
+                    let renamed = std::mem::take(fields).into_iter().map(|(key, value)| {
+                        let key = if is_ref_key(&key) {
+                            format!("${key}")
+                        } else {
+                            key
+                        };
+                        (key, value)
+                    });
+                    *fields = renamed.collect();
+                }
+                for field in fields.values_mut() {
+                    to_wire(field, take_initial);
+                }
+            }
+            _ => {}
         }
-        _ => {}
+    }
+
+    /// Use this on JSON that leaves the process by another way than a page.
+    pub fn remove_marks(value: &mut Value) {
+        match value {
+            Value::Array(items) => items.iter_mut().for_each(remove_marks),
+            Value::Object(fields) => {
+                if genuine(fields, SIGNAL_KEY).is_some() || genuine(fields, SLOT_KEY).is_some() {
+                    fields.remove(MARK_KEY);
+                }
+                fields.values_mut().for_each(remove_marks);
+            }
+            _ => {}
+        }
     }
 }
 
@@ -202,9 +326,10 @@ mod tests {
     use dioxus::prelude::*;
     use serde_json::{Value, json};
 
-    use super::{SignalRef, from_wire, genuine_id, remove_marks};
+    use super::{SIGNAL_KEY, from_wire, read_ref, remove_marks};
     use crate::IslandSignal;
     use crate::island::{collect_islands, render_island_boundary, render_js_island_boundary};
+    use crate::json::Json;
 
     // [spec:frosh:req:islands.signal-references+1/test]
     #[test]
@@ -239,17 +364,20 @@ mod tests {
             });
             let state = page.state;
             let on_the_wire = serde_json::to_string(&state).unwrap();
-            let mut data_after = vec![
-                state.islands[0].props["a_data"].clone(),
-                state.js_islands[0].props[0]["a_data"].clone(),
-                state.signals["thread"].clone(),
+            let data_after = [
+                &state.islands[0].props["a_data"],
+                &state.js_islands[0].props[0]["a_data"],
+                &state.signals["thread"],
             ];
-            data_after.iter_mut().for_each(from_wire);
+            let data_after = data_after.map(|data| {
+                let data = Json::of(data).unwrap();
+                from_wire(data.as_ref()).read().unwrap()
+            });
             Report {
                 signals: json!([state.signals["real"], state.signals.len()]),
                 on_the_wire,
                 data_before: data,
-                data_after,
+                data_after: data_after.to_vec(),
             }
         }
 
@@ -293,13 +421,16 @@ mod tests {
         }
 
         fn produce() -> Report {
-            let made_here = json!(SignalRef::new("user".to_owned(), Some(json!("ada"))));
+            let made_here = json!(IslandSignal::named("user", "ada".to_owned()));
             let mut other_value = json!(IslandSignal::named("user", "ada".to_owned()));
             other_value["initial"] = json!("eve");
             let mut other_id = json!(IslandSignal::named("user", "ada".to_owned()));
             other_id["$frosh_signal"] = json!("admin");
-            let [made_here, other_value, other_id] = [made_here, other_value, other_id]
-                .map(|value| genuine_id(value.as_object().unwrap()).is_some());
+            let [made_here, other_value, other_id] =
+                [made_here, other_value, other_id].map(|value| {
+                    let value = Json::of(&value).unwrap();
+                    read_ref(value.as_ref(), SIGNAL_KEY).is_some()
+                });
             let slot = crate::Slot::placeholder(3);
             let mut unmarked = json!([IslandSignal::named("user", 1), { "$frosh_mark": 2 }, slot]);
             remove_marks(&mut unmarked);

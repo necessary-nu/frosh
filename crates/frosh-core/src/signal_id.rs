@@ -1,8 +1,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
-use serde_json::Value;
-
+use crate::json::Json;
 use crate::signal_hub::{SignalHold, forget_signal, hold_private_signal, publish_signal};
 
 /// The id that all clones of a signal handle share.
@@ -40,7 +39,7 @@ impl SignalId {
     /// Puts a private signal into the hub, where it stays with its handles.
     /// Returns `false` for a signal that something else has to keep.
     // [spec:frosh:req:islands.signal-lifetime+2]
-    pub(crate) fn claim(&self, initial: impl FnOnce() -> Value) -> bool {
+    pub(crate) fn claim(&self, initial: impl FnOnce() -> Json) -> bool {
         let is_private = self.is_private.load(Ordering::Relaxed);
         if is_private {
             self.hold
@@ -78,13 +77,13 @@ mod tests {
     use serde::{Deserialize, Serialize};
     use serde_json::{Value, json};
 
-    use crate::island::FroshPageState;
+    use crate::json::Json;
     use crate::signal_hub::{
         read_hub_signal, replace_signals_from_state, set_external_signal_notifier,
         subscribe_hub_signal_with_id, unsubscribe_hub_signal, with_live_signals, with_live_values,
         write_hub_signal,
     };
-    use crate::{IslandLifecycle, IslandSignal};
+    use crate::{ClientState, IslandLifecycle, IslandSignal};
 
     type Messages = Rc<RefCell<Vec<(String, Value)>>>;
 
@@ -92,7 +91,9 @@ mod tests {
         let messages = Messages::default();
         let recorded = Rc::clone(&messages);
         set_external_signal_notifier(move |id, value| {
-            recorded.borrow_mut().push((id.to_owned(), value.clone()));
+            recorded
+                .borrow_mut()
+                .push((id.to_owned(), value.read().unwrap()));
         });
         messages
     }
@@ -225,7 +226,7 @@ mod tests {
 
             let heard = made_by_a_component(2);
             let heard_id = heard.id.name().clone();
-            let listener = subscribe_hub_signal_with_id("other", Value::Null, move |_| {
+            let listener = subscribe_hub_signal_with_id("other", Json::default(), move |_| {
                 heard.set(3);
             });
             navigate();
@@ -242,9 +243,9 @@ mod tests {
             write_hub_signal("tasks", &[wire]);
             drop((handle, read_back));
             navigate();
-            let tasks = FroshPageState {
-                signals: [("tasks".to_owned(), Value::Null)].into(),
-                ..FroshPageState::default()
+            let tasks = ClientState {
+                signals: [("tasks".to_owned(), Json::default())].into(),
+                ..ClientState::default()
             };
             let for_a_slot = with_live_values(&tasks).signals.remove(&nested);
             let with_value = read_hub_signal(&nested).filter(|_| gone.is_none());
@@ -257,7 +258,7 @@ mod tests {
                 told_js: messages.take(),
                 nested,
                 is_same_signal,
-                for_a_slot,
+                for_a_slot: for_a_slot.map(|value| value.read().unwrap()),
             }
         }
 

@@ -73,7 +73,8 @@ async fn mount(
     let islands: Vec<_> = islands
         .map(|(id, name)| json!({ "id": id, "name": name, "props": {} }))
         .collect();
-    hydrate_root_with_json(&region, &json!({ "islands": islands }).to_string()).unwrap();
+    let state = json!({ "islands": islands }).to_string();
+    hydrate_root_with_json(&region, &state.into()).unwrap();
     next_task().await;
     region
 }

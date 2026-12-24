@@ -11,18 +11,23 @@ use dioxus::prelude::*;
 #[cfg(target_arch = "wasm32")]
 use dioxus_web::WebMountHandle;
 #[cfg(target_arch = "wasm32")]
-use frosh_core::head::HeadHost;
-use frosh_core::island::FroshPageState;
+use frosh_core::ClientIsland;
+use frosh_core::ClientState;
 #[cfg(target_arch = "wasm32")]
-use frosh_core::island::IslandInstance;
+use frosh_core::head::HeadHost;
+use frosh_core::json::{Json, JsonError};
 #[cfg(target_arch = "wasm32")]
 use frosh_core::page_events::EventHost;
+use frosh_core::signal_ref::from_wire;
+#[cfg(target_arch = "wasm32")]
+use frosh_core::signal_ref::names_slots;
 #[cfg(target_arch = "wasm32")]
 use frosh_core::slot::{SlotHost, read_slots_of};
-use serde_json::Value;
 
 #[cfg(target_arch = "wasm32")]
 use crate::client_head::DocumentHead;
+#[cfg(target_arch = "wasm32")]
+use crate::json_bridge::parse_state;
 #[cfg(target_arch = "wasm32")]
 use crate::live_props::LiveProps;
 #[cfg(target_arch = "wasm32")]
@@ -38,7 +43,7 @@ use crate::slot_reviver::{IslandSlots, IslandSource};
 
 #[cfg(target_arch = "wasm32")]
 type IslandMounter =
-    Box<dyn Fn(Value, web_sys::Element, &Rc<IslandSource>, Start) -> Result<(), String>>;
+    Box<dyn Fn(Json, web_sys::Element, &Rc<IslandSource>, Start) -> Result<(), String>>;
 
 #[cfg(target_arch = "wasm32")]
 enum Start {
@@ -52,11 +57,10 @@ enum Start {
 
 /// Gives a mounted island the props and slots of a later response.
 #[cfg(target_arch = "wasm32")]
-type IslandUpdater =
-    Box<dyn Fn(&Rc<MountedIsland>, Value, &Rc<IslandSource>) -> Result<(), String>>;
+type IslandUpdater = Box<dyn Fn(&Rc<MountedIsland>, Json, &Rc<IslandSource>) -> Result<(), String>>;
 
 #[cfg(not(target_arch = "wasm32"))]
-type IslandMounter = Box<dyn Fn(Value) -> Result<String, String>>;
+type IslandMounter = Box<dyn Fn(&Json) -> Result<String, String>>;
 
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
@@ -178,8 +182,7 @@ struct MountedIsland {
     has_failed_handler: Cell<bool>,
     runtime: Rc<Runtime>,
     has_rendered: Cell<bool>,
-    /// The current props.
-    wire: RefCell<Value>,
+    props: RefCell<Json>,
     slots: Rc<IslandSlots>,
     head: Rc<DocumentHead>,
     breaks: Vec<f64>,
@@ -244,7 +247,7 @@ impl MountedIsland {
         self.head.release();
         let former = Rc::new(Former::take_from(&self.element));
         let (name, element) = (self.name.clone(), self.element.clone());
-        let (wire, source) = (self.wire.borrow().clone(), self.slots.source());
+        let (props, source) = (self.props.borrow().clone(), self.slots.source());
         // One that still runs has to stop before the new one renders.
         drop(self);
         let again = Start::Again {
@@ -254,7 +257,7 @@ impl MountedIsland {
         let started = GLOBAL_REGISTRY.with_borrow(|registry| {
             let mounters = registry.as_ref().map(|registry| &registry.mounters);
             match mounters.and_then(|mounters| mounters.get(&name)) {
-                Some(mounter) => mounter(wire, element.clone(), &source, again),
+                Some(mounter) => mounter(props, element.clone(), &source, again),
                 None => Err("it is not registered".to_owned()),
             }
         });
@@ -385,20 +388,18 @@ impl IslandRegistry {
     where
         P: Clone + 'static,
         M: 'static,
-        D: Fn(Value) -> Result<P, serde_json::Error> + 'static,
+        D: Fn(&Json) -> Result<P, JsonError> + 'static,
         C: ComponentFunction<P, M> + Copy + 'static,
     {
         let name: String = name.into();
-        let decode = Rc::new(move |mut wire: Value, source: &Rc<IslandSource>| {
-            frosh_core::signal_ref::from_wire(&mut wire);
+        let decode = Rc::new(move |props: &Json, source: &Rc<IslandSource>| {
             let source = Rc::clone(source);
-            read_slots_of(source, || decode(wire)).map_err(|e| e.to_string())
+            read_slots_of(source, || decode(props)).map_err(|e| e.to_string())
         });
         self.mounters.insert(
             name.clone(),
-            Box::new(move |wire, root_el, source, start| {
-                let props = decode(wire.clone(), source)?;
-                let (live_props, mut vdom) = LiveProps::mount(component, props);
+            Box::new(move |props, root_el, source, start| {
+                let (live_props, mut vdom) = LiveProps::mount(component, decode(&props, source)?);
                 let is_hydrating = matches!(start, Start::Hydrate);
                 let (lifecycle, former, breaks) = match start {
                     Start::Hydrate => {
@@ -430,15 +431,16 @@ impl IslandRegistry {
                 attach_wasm_island_cleanup(&root_el, mount_id);
 
                 let decode = Rc::clone(&decode);
-                let update: IslandUpdater = Box::new(move |island, wire, source| {
-                    let props = decode(wire.clone(), source)?;
+                let update: IslandUpdater = Box::new(move |island, props, source| {
+                    let decoded = decode(&props, source)?;
                     let before = island.slots.move_to(source);
                     lifecycle.let_go_of(before.state().signals.keys());
-                    let has_changed = *island.wire.borrow() != wire || names_slots(&wire);
-                    island.wire.replace(wire);
+                    let has_changed =
+                        *island.props.borrow() != props || names_slots(props.as_ref());
+                    island.props.replace(props);
                     if has_changed {
                         island.expect_render("failed to take its new props");
-                        live_props.set(props);
+                        live_props.set(decoded);
                         // One queue runs all tasks, in order.
                         let island = Rc::clone(island);
                         wasm_bindgen_futures::spawn_local(async move { island.settle() });
@@ -457,7 +459,7 @@ impl IslandRegistry {
                     has_failed_handler: Cell::default(),
                     runtime,
                     has_rendered: Cell::default(),
-                    wire: RefCell::new(wire),
+                    props: RefCell::new(props),
                     slots,
                     head,
                     breaks,
@@ -493,16 +495,15 @@ impl IslandRegistry {
     where
         P: Clone + 'static,
         M: 'static,
-        D: Fn(Value) -> Result<P, serde_json::Error> + 'static,
+        D: Fn(&Json) -> Result<P, JsonError> + 'static,
         C: ComponentFunction<P, M> + Copy + 'static,
     {
         let label = name.into();
         let component_name = label.clone();
         self.mounters.insert(
             label,
-            Box::new(move |mut props_json| {
-                frosh_core::signal_ref::from_wire(&mut props_json);
-                let props = decode(props_json).map_err(|e| e.to_string())?;
+            Box::new(move |props| {
+                let props = decode(props).map_err(|e| e.to_string())?;
                 let mut vdom = VirtualDom::new_with_props(component, props);
                 let mount_id =
                     store_island_lifecycle(frosh_core::IslandLifecycle::hydrate(&mut vdom));
@@ -514,10 +515,7 @@ impl IslandRegistry {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn hydrate_from_state(
-        &self,
-        state: &FroshPageState,
-    ) -> Result<Vec<(usize, String)>, String> {
+    pub fn hydrate_from_state(&self, state: &ClientState) -> Result<Vec<(usize, String)>, String> {
         frosh_core::with_live_signals(|| {
             frosh_core::seed_signals_from_state(state);
             let _held = frosh_core::SignalHold::new(state.signals.keys());
@@ -527,7 +525,7 @@ impl IslandRegistry {
                     .mounters
                     .get(&instance.name)
                     .ok_or_else(|| format!("unregistered island `{}`", instance.name))?;
-                let mounted = mounter(instance.props.clone())?;
+                let mounted = mounter(&from_wire(instance.props.as_ref()))?;
                 hydrated.push((instance.id, mounted));
             }
             Ok(hydrated)
@@ -552,19 +550,19 @@ impl IslandRegistry {
     pub fn hydrate_in_root(
         &self,
         root: &web_sys::Node,
-        state: &FroshPageState,
+        state: ClientState,
     ) -> Result<usize, String> {
         let window = web_sys::window().ok_or("missing window")?;
         let document = window.document().ok_or("missing document")?;
         mark_page();
-        frosh_core::seed_signals_from_state(state);
+        frosh_core::seed_signals_from_state(&state);
         let page = PAGE_SOURCE.with(|cell| cell.borrow().clone());
         let source = match page.filter(|_| root.is_same_node(Some(&document))) {
             Some(page) => {
-                page.extend(&document, state.clone());
+                page.extend(&document, state);
                 page
             }
-            None => IslandSource::read(&document, state.clone()),
+            None => IslandSource::read(&document, state),
         };
         Ok(self.mount_islands(root, &source))
     }
@@ -578,7 +576,7 @@ impl IslandRegistry {
     #[cfg(target_arch = "wasm32")]
     fn mount_islands(&self, root: &web_sys::Node, source: &Rc<IslandSource>) -> usize {
         let state = source.state();
-        let by_id: HashMap<usize, &IslandInstance> =
+        let by_id: HashMap<usize, &ClientIsland> =
             state.islands.iter().map(|i| (i.id, i)).collect();
 
         let mut count = 0usize;
@@ -605,11 +603,12 @@ impl IslandRegistry {
             let Some(instance) = by_id.get(&id).filter(|instance| instance.name == name) else {
                 continue;
             };
+            let props = from_wire(instance.props.as_ref());
             if is_kept {
                 let kept = mount_id_of(&el)
                     .and_then(|id| ISLANDS.with_borrow(|islands| islands.get(&id).cloned()));
                 if let Some(island) = kept
-                    && let Err(err) = (island.update)(&island, instance.props.clone(), source)
+                    && let Err(err) = (island.update)(&island, props, source)
                 {
                     report_error(&format!(
                         "frosh: island `{name}` ({id}) keeps its old props: {err}"
@@ -618,9 +617,7 @@ impl IslandRegistry {
                 continue;
             }
             let mounted = match self.mounters.get(&name) {
-                Some(mounter) => {
-                    mounter(instance.props.clone(), el.clone(), source, Start::Hydrate)
-                }
+                Some(mounter) => mounter(props, el.clone(), source, Start::Hydrate),
                 None => Err("it is not registered".to_owned()),
             };
             match mounted {
@@ -677,14 +674,17 @@ pub fn hydrate_document_global() -> Result<usize, String> {
 
 // [spec:frosh:req:islands.client-boot]
 #[cfg(target_arch = "wasm32")]
-pub fn hydrate_root_with_json(root: &web_sys::Node, state_json: &str) -> Result<usize, String> {
-    let state = parse_frosh_state(state_json).map_err(|e| format!("invalid state JSON: {e}"))?;
+pub fn hydrate_root_with_json(
+    root: &web_sys::Node,
+    state_json: &wasm_bindgen::JsValue,
+) -> Result<usize, String> {
+    let state = parse_state(state_json).map_err(|e| format!("invalid state JSON: {e}"))?;
     GLOBAL_REGISTRY.with(|cell| {
         let borrow = cell.borrow();
         let reg = borrow
             .as_ref()
             .ok_or_else(|| "global IslandRegistry not installed".to_owned())?;
-        reg.hydrate_in_root(root, &state)
+        reg.hydrate_in_root(root, state)
     })
 }
 
@@ -700,49 +700,38 @@ pub(crate) fn mount_islands_in(target: &web_sys::Element, source: &Rc<IslandSour
     });
 }
 
-/// Slots differ in every response, also where they have the same id.
-#[cfg(target_arch = "wasm32")]
-fn names_slots(wire: &Value) -> bool {
-    match wire {
-        Value::Array(items) => items.iter().any(names_slots),
-        Value::Object(fields) => {
-            fields.contains_key("$frosh_slot") || fields.values().any(names_slots)
-        }
-        _ => false,
-    }
-}
-
-pub fn parse_frosh_state(json: &str) -> Result<FroshPageState, serde_json::Error> {
-    let trimmed = json.trim();
-    if trimmed.is_empty() {
-        return Ok(FroshPageState::default());
-    }
-    serde_json::from_str(trimmed)
-}
-
 /// Any element can carry the script's id, such as a heading in a user's text.
 // [spec:frosh:req:security.user-html]
 #[cfg(target_arch = "wasm32")]
-fn read_document_state(document: &web_sys::Document) -> Result<FroshPageState, String> {
+fn read_document_state(document: &web_sys::Document) -> Result<ClientState, String> {
     let scripts = find_all(document, "script[id=\"__FROSH_STATE__\"]");
     let Some(script) = scripts.item(0) else {
-        return Ok(FroshPageState::default());
+        return Ok(ClientState::default());
     };
-    let text = script.text_content().unwrap_or_default();
-    parse_frosh_state(&text).map_err(|e| format!("invalid __FROSH_STATE__: {e}"))
+    parse_state(&script).map_err(|e| format!("invalid __FROSH_STATE__: {e}"))
 }
 
 #[cfg(test)]
 #[cfg(not(target_arch = "wasm32"))]
 mod tests {
+    use std::collections::HashMap;
+
     use dioxus::prelude::*;
-    use frosh_core::IslandSignal;
+    use frosh_core::json::{Json, JsonError};
+    use frosh_core::serde::de::DeserializeOwned;
+    use frosh_core::{ClientState, IslandSignal};
     use serde_json::json;
 
-    use super::{
-        ISLAND_LIFECYCLES, IslandRegistry, parse_frosh_state, store_island_lifecycle,
-        unmount_island_by_id,
-    };
+    use super::{ISLAND_LIFECYCLES, IslandRegistry, store_island_lifecycle, unmount_island_by_id};
+
+    fn state_of(state: &serde_json::Value) -> ClientState {
+        ClientState::read(Json::of(state).unwrap().as_ref())
+    }
+
+    fn field<T: DeserializeOwned>(props: &Json, name: &str) -> Result<T, JsonError> {
+        let mut fields: HashMap<String, Json> = props.read()?;
+        fields.remove(name).unwrap_or_default().read()
+    }
 
     #[derive(Clone, PartialEq)]
     struct CounterProps {
@@ -760,10 +749,8 @@ mod tests {
         let mut registry = IslandRegistry::default();
         registry.register(
             "Counter",
-            |val| {
-                let initial = val["initial"].as_i64().ok_or_else(|| {
-                    serde_json::Error::io(std::io::Error::other("missing initial"))
-                })? as i32;
+            |props| {
+                let initial = field(props, "initial")?;
                 Ok(CounterProps { initial })
             },
             counter_island,
@@ -773,25 +760,16 @@ mod tests {
             "islands": [
                 { "id": 0, "name": "Counter", "props": { "initial": 12 } }
             ]
-        })
-        .to_string();
-        let state = parse_frosh_state(&payload).unwrap();
-        let hydrated = registry.hydrate_from_state(&state).unwrap();
+        });
+        let hydrated = registry.hydrate_from_state(&state_of(&payload)).unwrap();
         assert_eq!(hydrated, vec![(0, "Counter".to_owned())]);
         assert!(registry.contains("Counter"));
     }
 
     #[test]
-    fn parse_state_handles_empty_and_missing_islands() {
-        let empty = parse_frosh_state("   ").unwrap();
-        assert!(empty.is_empty());
-        assert!(parse_frosh_state("{invalid").is_err());
-
+    fn unregistered_islands_are_named() {
         let reg = IslandRegistry::default();
-        let state = parse_frosh_state(
-            &json!({ "islands": [{ "id": 0, "name": "Missing", "props": {} }] }).to_string(),
-        )
-        .unwrap();
+        let state = state_of(&json!({ "islands": [{ "id": 0, "name": "Missing", "props": {} }] }));
         let err = reg.hydrate_from_state(&state).unwrap_err();
         assert!(err.contains("Missing"));
     }
@@ -812,8 +790,8 @@ mod tests {
             let mut registry = IslandRegistry::default();
             registry.register(
                 "Counter",
-                move |val| {
-                    let shared: IslandSignal<i32> = serde_json::from_value(val["shared"].clone())?;
+                move |props| {
+                    let shared: IslandSignal<i32> = field(props, "shared")?;
                     let initial = shared.get();
                     decoded_ref.lock().unwrap().push(initial);
                     Ok(CounterProps { initial })
@@ -827,8 +805,7 @@ mod tests {
                     ],
                     "signals": { "n": value },
                 });
-                let state = parse_frosh_state(&state.to_string()).unwrap();
-                registry.hydrate_from_state(&state).unwrap();
+                registry.hydrate_from_state(&state_of(&state)).unwrap();
             }
             let decoded = decoded.lock().unwrap().clone();
             Report {
@@ -890,8 +867,8 @@ mod tests {
                 "Saver",
                 move |props| {
                     Ok(SaverProps {
-                        slotted_id: serde_json::from_value(props["slotted_id"].clone())?,
-                        count: serde_json::from_value(props["count"].clone())?,
+                        slotted_id: field(props, "slotted_id")?,
+                        count: field(props, "count")?,
                         reads: Arc::clone(&reads_ref),
                     })
                 },
@@ -903,8 +880,7 @@ mod tests {
                 "islands": [{ "id": 0, "name": "Saver", "props": props }],
                 "signals": { id: 1, slotted_id: 2 },
             });
-            let state = parse_frosh_state(&state.to_string()).unwrap();
-            registry.hydrate_from_state(&state).unwrap();
+            registry.hydrate_from_state(&state_of(&state)).unwrap();
             let after_navigation = reads.lock().unwrap().clone();
             Report { after_navigation }
         }
@@ -935,9 +911,9 @@ mod tests {
             registry.register(
                 "Counter",
                 move |props| {
-                    let shared: IslandSignal<i32> = serde_json::from_value(props["real"].clone())?;
+                    let shared: IslandSignal<i32> = field(props, "real")?;
                     let initial = shared.get();
-                    decoded_ref.lock().unwrap().push(props["data"].clone());
+                    decoded_ref.lock().unwrap().push(field(props, "data")?);
                     Ok(CounterProps { initial })
                 },
                 counter_island,
@@ -950,8 +926,7 @@ mod tests {
                 "islands": [{ "id": 0, "name": "Counter", "props": props }],
                 "signals": { "n": 1 },
             });
-            let state = parse_frosh_state(&state.to_string()).unwrap();
-            registry.hydrate_from_state(&state).unwrap();
+            registry.hydrate_from_state(&state_of(&state)).unwrap();
             let decoded = decoded.lock().unwrap().clone();
             Report { decoded }
         }
@@ -993,9 +968,9 @@ mod tests {
             let mut registry = IslandRegistry::default();
             registry.register(
                 "Reader",
-                move |shared| {
+                move |props| {
                     Ok(ReaderProps {
-                        shared: serde_json::from_value(shared)?,
+                        shared: props.read()?,
                         renders: Arc::clone(&renders_ref),
                     })
                 },
@@ -1008,8 +983,7 @@ mod tests {
                 ],
                 "signals": { "n": 1 },
             });
-            let state = parse_frosh_state(&state.to_string()).unwrap();
-            registry.hydrate_from_state(&state).unwrap();
+            registry.hydrate_from_state(&state_of(&state)).unwrap();
             let first_renders = renders.lock().unwrap().clone();
             Report { first_renders }
         }
@@ -1039,19 +1013,15 @@ mod tests {
             let mut registry = IslandRegistry::default();
             registry.register(
                 "Counter",
-                |val| {
-                    let initial = val["initial"].as_i64().ok_or_else(|| {
-                        serde_json::Error::io(std::io::Error::other("missing initial"))
-                    })? as i32;
+                |props| {
+                    let initial = field(props, "initial")?;
                     Ok(CounterProps { initial })
                 },
                 counter_island,
             );
-            let state = parse_frosh_state(
-                &json!({ "islands": [{ "id": 0, "name": "Counter", "props": { "initial": 1 } }] })
-                    .to_string(),
-            )
-            .unwrap();
+            let state = state_of(
+                &json!({ "islands": [{ "id": 0, "name": "Counter", "props": { "initial": 1 } }] }),
+            );
             let hydrated_count = registry.hydrate_from_state(&state).unwrap().len();
 
             let hits = Arc::new(Mutex::new(0usize));
@@ -1109,15 +1079,17 @@ mod tests {
 #[cfg(target_arch = "wasm32")]
 mod wasm_tests {
     use std::cell::Cell;
+    use std::collections::HashMap;
     use std::rc::Rc;
 
     use dioxus::prelude::*;
+    use frosh_core::json::Json;
     use serde_json::json;
     use wasm_bindgen_test::wasm_bindgen_test as test;
 
     use super::{
         IslandRegistry, PAGE_SOURCE, hydrate_document_global, hydrate_root_with_json,
-        install_global_registry, mount_islands_in, parse_frosh_state, store_island_lifecycle,
+        install_global_registry, mount_islands_in, parse_state, store_island_lifecycle,
         unmount_island_by_id,
     };
     use crate::own_markup::{read_attribute, set_server_html};
@@ -1202,7 +1174,7 @@ mod wasm_tests {
             Report {
                 on_page,
                 on_page_again,
-                in_partial: hydrate_root_with_json(&region, state).unwrap(),
+                in_partial: hydrate_root_with_json(&region, &state.into()).unwrap(),
             }
         }
 
@@ -1237,7 +1209,7 @@ mod wasm_tests {
         fn registry() -> IslandRegistry {
             let mut reg = IslandRegistry::default();
             reg.register("Dummy", |_| Ok(DummyProps), dummy_island);
-            let broken = |_| Err(serde_json::Error::io(std::io::Error::other("broken")));
+            let broken = |_: &Json| Json::default().read::<bool>().map(|_| DummyProps);
             reg.register("Broken", broken, dummy_island);
             reg
         }
@@ -1256,7 +1228,7 @@ mod wasm_tests {
                 islands.push(json!({ "id": id, "name": name, "props": {} }));
             }
             let json = json!({ "islands": islands }).to_string();
-            let state = parse_frosh_state(&json).unwrap();
+            let state = parse_state(&json.as_str().into()).unwrap();
 
             let document = web_sys::window().unwrap().document().unwrap();
             set_server_html(
@@ -1275,7 +1247,7 @@ mod wasm_tests {
             let sound = slot.query_selector("[data-frosh-island=Dummy]").unwrap();
             Report {
                 on_page: registry().hydrate_document().unwrap(),
-                in_partial: registry().hydrate_in_root(&region, &state).unwrap(),
+                in_partial: registry().hydrate_in_root(&region, state).unwrap(),
                 in_slot: mounted_in_slot.length(),
                 first_mark: sound.unwrap().get_attribute("data-frosh-hydrated"),
             }
@@ -1331,14 +1303,14 @@ mod wasm_tests {
                 .unwrap();
 
             let state = json!({ "islands": [{ "id": 0, "name": "Dummy", "props": {} }] });
-            let state = parse_frosh_state(&state.to_string()).unwrap();
+            let state = parse_state(&state.to_string().into()).unwrap();
             let source = IslandSource::read(&document, state.clone());
             let mounted = super::GLOBAL_REGISTRY.with(|cell| {
                 let registry = cell.borrow();
                 registry
                     .as_ref()
                     .unwrap()
-                    .hydrate_in_root(&region, &state)
+                    .hydrate_in_root(&region, state)
                     .unwrap()
             });
             let report = Report {
@@ -1397,8 +1369,8 @@ mod wasm_tests {
             let state = json!({ "islands": [instance(0), instance(1)] }).to_string();
             let around = region.last_element_child().unwrap();
             let islands = [form.last_element_child().unwrap(), around.clone()];
-            hydrate_root_with_json(&form, &state).unwrap();
-            hydrate_root_with_json(&around, &state).unwrap();
+            hydrate_root_with_json(&form, &state.as_str().into()).unwrap();
+            hydrate_root_with_json(&around, &state.as_str().into()).unwrap();
             let report = Report {
                 is_hidden: hidden.is_object() && !hidden.is_function(),
                 marks: islands.map(|island| read_attribute(&island, "data-frosh-hydrated")),
@@ -1429,9 +1401,9 @@ mod wasm_tests {
 
         fn produce() -> Report {
             let mut reg = IslandRegistry::default();
-            let decode = |props| match props {
-                serde_json::Value::Object(_) => Ok(DummyProps),
-                _ => Err(serde_json::Error::io(std::io::Error::other("no object"))),
+            let decode = |props: &Json| {
+                let props = props.read::<HashMap<String, Json>>();
+                props.map(|_| DummyProps)
             };
             reg.register("Broken", decode, dummy_island);
             install_global_registry(reg);
@@ -1444,7 +1416,7 @@ mod wasm_tests {
             let island = region.first_element_child().unwrap();
             let hydrate = |props| {
                 let state = json!({ "islands": [{ "id": 0, "name": "Broken", "props": props }] });
-                hydrate_root_with_json(&region, &state.to_string()).unwrap();
+                hydrate_root_with_json(&region, &state.to_string().into()).unwrap();
                 island.get_attribute("data-frosh-hydrated")
             };
             hydrate(json!({ "level": 1 }));
@@ -1505,7 +1477,7 @@ mod wasm_tests {
             );
             let state = json!({ "islands": [{ "id": 0, "name": "Titled", "props": {} }] });
             Report {
-                mounted: hydrate_root_with_json(&region, &state.to_string()).unwrap(),
+                mounted: hydrate_root_with_json(&region, &state.to_string().into()).unwrap(),
             }
         }
 
@@ -1549,11 +1521,11 @@ mod wasm_tests {
                 ),
             );
             reg.hydrate_document().unwrap();
-            let late = parse_frosh_state(&state(1)).unwrap();
-            reg.hydrate_in_root(&document, &late).unwrap();
+            let late = parse_state(&state(1).into()).unwrap();
+            reg.hydrate_in_root(&document, late.clone()).unwrap();
             let after_boundary = known();
             let region = document.create_element("div").unwrap();
-            reg.hydrate_in_root(&region, &late).unwrap();
+            reg.hydrate_in_root(&region, late).unwrap();
             Report {
                 after_boundary,
                 after_swap: known(),

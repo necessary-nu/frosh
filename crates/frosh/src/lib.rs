@@ -42,7 +42,7 @@ macro_rules! include_islands {
 #[cfg(target_arch = "wasm32")]
 pub use frosh_client::{
     IslandRegistry, hydrate_document_global, hydrate_root_with_json, install_global_registry,
-    parse_frosh_state, wasm_bindgen, web_sys,
+    wasm_bindgen, web_sys,
 };
 
 #[cfg(not(target_arch = "wasm32"))]

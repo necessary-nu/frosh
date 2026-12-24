@@ -4,9 +4,9 @@ use std::rc::Rc;
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use serde_json::Value;
 
-use crate::island::FroshPageState;
+use crate::client_state::ClientState;
+use crate::json::{Json, JsonRef};
 use crate::lifecycle::IslandLifecycle;
 use crate::signal_ref::{collect_signal_ids, from_wire, is_unnamed, to_wire};
 
@@ -18,13 +18,13 @@ pub(crate) enum Cause {
     Panic,
 }
 
-type SubscriberFn = Rc<dyn Fn(&Value, Cause)>;
-type ExternalNotifierFn = Rc<dyn Fn(&str, &Value)>;
+type SubscriberFn = Rc<dyn Fn(&Json, Cause)>;
+type ExternalNotifierFn = Rc<dyn Fn(&str, &Json)>;
 
 struct SignalEntry {
-    value: Value,
+    value: Json,
     /// The value the server last rendered with, while it differs from `value`.
-    rendered: Option<Value>,
+    rendered: Option<Json>,
     /// The `SignalHub::page` the value belongs to.
     page: u32,
     /// How many islands on the page have the signal. They may read and write it
@@ -54,7 +54,7 @@ struct SignalHub {
 impl SignalHub {
     /// Returns the listeners to call if the value changed. They read signals,
     /// so call them outside `with_hub`.
-    fn store(&mut self, id: &str, value: &Value) -> Option<Vec<SubscriberFn>> {
+    fn store(&mut self, id: &str, value: &Json) -> Option<Vec<SubscriberFn>> {
         let page = self.page;
         let Some(entry) = self.entries.get_mut(id) else {
             self.insert(id, value.clone());
@@ -69,7 +69,7 @@ impl SignalHub {
         Some(listeners.map(|(_, listener)| Rc::clone(listener)).collect())
     }
 
-    fn insert(&mut self, id: &str, value: Value) -> &mut SignalEntry {
+    fn insert(&mut self, id: &str, value: Json) -> &mut SignalEntry {
         let entry = SignalEntry {
             value,
             rendered: None,
@@ -87,7 +87,7 @@ impl SignalHub {
     /// No later response can ask for an unnamed signal of this page again, so
     /// it stays only while something on the page can still reach it.
     // [spec:frosh:req:islands.signal-lifetime+2]
-    fn drop_unused(&mut self, sent: &BTreeMap<String, Value>) {
+    fn drop_unused(&mut self, sent: &BTreeMap<String, Json>) {
         let is_kept = |id: &str, entry: &SignalEntry| {
             !is_unnamed(id) || entry.is_in_use() || sent.contains_key(id)
         };
@@ -100,7 +100,7 @@ impl SignalHub {
         while let Some(id) = unread.pop() {
             let mut nested = HashSet::new();
             if let Some(entry) = self.entries.get(&id) {
-                collect_signal_ids(&entry.value, &mut nested);
+                collect_signal_ids(entry.value.as_ref(), &mut nested);
             }
             for id in nested {
                 if used.insert(id.clone()) {
@@ -154,11 +154,10 @@ pub fn with_live_signals<R>(page: impl FnOnce() -> R) -> R {
 /// that is already live keeps its value: a late part of a page must not undo
 /// what the visitor did in the part before it.
 // [spec:frosh:req:islands.signal-sync+1]
-pub fn seed_signals_from_state(state: &FroshPageState) {
+pub fn seed_signals_from_state(state: &ClientState) {
     with_hub(|hub| {
         for (id, val) in &state.signals {
-            let mut val = val.clone();
-            from_wire(&mut val);
+            let val = from_wire(val.as_ref());
             match hub.entries.get_mut(id) {
                 Some(entry) => entry.rendered = (entry.value != val).then_some(val),
                 None => {
@@ -173,7 +172,7 @@ pub fn seed_signals_from_state(state: &FroshPageState) {
 /// it replace the live ones, in islands that stay as well. Any other signal
 /// is live on the new page only if an island that stayed has it.
 // [spec:frosh:req:partials.signal-values]
-pub fn replace_signals_from_state(state: &FroshPageState) {
+pub fn replace_signals_from_state(state: &ClientState) {
     let changed: Vec<_> = with_hub(|hub| {
         hub.page += 1;
         let page = hub.page;
@@ -185,8 +184,7 @@ pub fn replace_signals_from_state(state: &FroshPageState) {
         let values = state.signals.iter();
         let changed = values
             .filter_map(|(id, value)| {
-                let mut value = value.clone();
-                from_wire(&mut value);
+                let value = from_wire(value.as_ref());
                 Some((hub.store(id, &value)?, value))
             })
             .collect();
@@ -243,7 +241,7 @@ pub(crate) fn hold_signal(id: &String, island: &IslandLifecycle) {
     }
 }
 
-pub(crate) fn hold_private_signal(id: &String, initial: Value) -> SignalHold {
+pub(crate) fn hold_private_signal(id: &String, initial: Json) -> SignalHold {
     with_hub(|hub| {
         if !hub.entries.contains_key(id) {
             hub.insert(id, initial).is_private = true;
@@ -260,6 +258,11 @@ pub(crate) fn forget_signal(id: &str) {
     });
 }
 
+fn tell_js(notify: &ExternalNotifierFn, id: &str, value: &Json) {
+    let value = to_wire(value.as_ref(), &mut |_, initial| Some(initial));
+    notify(id, &value);
+}
+
 /// Call this before JS sees a reference to the signal, which has no value in it.
 pub(crate) fn publish_signal(id: &str) {
     let known = with_hub(|hub| {
@@ -267,9 +270,8 @@ pub(crate) fn publish_signal(id: &str) {
         entry.is_private = false;
         Some((entry.value.clone(), hub.external_notifier.clone()?))
     });
-    if let Some((mut value, notify)) = known {
-        to_wire(&mut value, &mut |_, initial| Some(initial));
-        notify(id, &value);
+    if let Some((value, notify)) = known {
+        tell_js(&notify, id, &value);
     }
 }
 
@@ -277,42 +279,44 @@ pub(crate) fn publish_signal(id: &str) {
 /// them over from here when the slot opens. That includes signals that are
 /// inside the value of another.
 // [spec:frosh:req:islands.signal-lifetime+2]
-pub fn with_live_values(state: &FroshPageState) -> FroshPageState {
-    let mut state = state.clone();
+pub fn with_live_values(state: &ClientState) -> ClientState {
+    let mut live = ClientState {
+        js_islands: state.js_islands.clone(),
+        ..ClientState::default()
+    };
     with_hub(|hub| {
         let mut unread: Vec<String> = state.signals.keys().cloned().collect();
         while let Some(id) = unread.pop() {
             let Some(entry) = hub.entries.get(&id) else {
+                if let Some(value) = state.signals.get(&id) {
+                    live.signals.insert(id, value.clone());
+                }
                 continue;
             };
-            let mut value = entry.value.clone();
             let mut nested = HashSet::new();
-            collect_signal_ids(&value, &mut nested);
-            to_wire(&mut value, &mut |id, initial| {
+            collect_signal_ids(entry.value.as_ref(), &mut nested);
+            let value = to_wire(entry.value.as_ref(), &mut |id, initial| {
                 (!hub.entries.contains_key(id)).then_some(initial)
             });
-            state.signals.insert(id, value);
-            unread.extend(
-                nested
-                    .into_iter()
-                    .filter(|id| !state.signals.contains_key(id)),
-            );
+            live.signals.insert(id, value);
+            let is_new = |id: &String| !live.signals.contains_key(id);
+            unread.extend(nested.into_iter().filter(is_new));
         }
     });
-    state
+    live
 }
 
 // [spec:frosh:req:islands.js-island]
 pub fn set_external_signal_notifier<F>(notifier: F)
 where
-    F: Fn(&str, &Value) + 'static,
+    F: Fn(&str, &Json) + 'static,
 {
     with_hub(|hub| hub.external_notifier = Some(Rc::new(notifier)));
 }
 
 // [spec:frosh:req:islands.js-island]
-pub fn write_hub_signal_from_external(id: &str, mut json_val: Value) {
-    from_wire(&mut json_val);
+pub fn write_hub_signal_from_external(id: &str, json_val: JsonRef<'_>) {
+    let json_val = from_wire(json_val);
     let listeners = with_hub(|hub| hub.store(id, &json_val));
     for listener in listeners.into_iter().flatten() {
         listener(&json_val, Cause::Change);
@@ -322,7 +326,7 @@ pub fn write_hub_signal_from_external(id: &str, mut json_val: Value) {
 pub fn read_hub_signal<T: DeserializeOwned>(id: &str) -> Option<T> {
     SIGNAL_HUB.with(|cell| {
         let hub = cell.borrow();
-        T::deserialize(&hub.as_ref()?.entries.get(id)?.value).ok()
+        hub.as_ref()?.entries.get(id)?.value.read().ok()
     })
 }
 
@@ -330,11 +334,11 @@ pub(crate) fn read_rendered_signal<T: DeserializeOwned>(id: &str) -> Option<T> {
     SIGNAL_HUB.with(|cell| {
         let hub = cell.borrow();
         let entry = hub.as_ref()?.entries.get(id)?;
-        T::deserialize(entry.rendered.as_ref().unwrap_or(&entry.value)).ok()
+        entry.rendered.as_ref().unwrap_or(&entry.value).read().ok()
     })
 }
 
-pub(crate) fn write_hub_signal_value(id: &str, mut json_val: Value) {
+pub(crate) fn write_hub_signal_value(id: &str, json_val: Json) {
     let changed = with_hub(|hub| {
         let listeners = hub.store(id, &json_val)?;
         let is_private = hub.entries.get(id)?.is_private;
@@ -348,8 +352,7 @@ pub(crate) fn write_hub_signal_value(id: &str, mut json_val: Value) {
         listener(&json_val, Cause::Change);
     }
     if let Some(notify) = notifier {
-        to_wire(&mut json_val, &mut |_, initial| Some(initial));
-        notify(id, &json_val);
+        tell_js(&notify, id, &json_val);
     }
 }
 
@@ -373,7 +376,7 @@ pub fn restore_signals() {
 }
 
 /// A signal that was left behind on an earlier page has no live value.
-pub(crate) fn live_value_after(id: &str, rendered: &Value) -> Option<Value> {
+pub(crate) fn live_value_after(id: &str, rendered: &Json) -> Option<Json> {
     with_hub(|hub| {
         let entry = hub.entries.get(id)?;
         let is_ahead = entry.page == hub.page && entry.value != *rendered;
@@ -383,22 +386,22 @@ pub(crate) fn live_value_after(id: &str, rendered: &Value) -> Option<Value> {
 
 // [spec:frosh:req:islands.signal-sync+1]
 pub fn write_hub_signal<T: Serialize>(id: &str, value: &T) {
-    let Ok(json_val) = serde_json::to_value(value) else {
+    let Ok(json_val) = Json::of(value) else {
         return;
     };
     write_hub_signal_value(id, json_val);
 }
 
-pub fn subscribe_hub_signal<F>(id: &str, initial: Value, listener: F)
+pub fn subscribe_hub_signal<F>(id: &str, initial: Json, listener: F)
 where
-    F: Fn(&Value) + 'static,
+    F: Fn(&Json) + 'static,
 {
     let _ = subscribe_hub_signal_with_id(id, initial, listener);
 }
 
-pub fn subscribe_hub_signal_with_id<F>(id: &str, initial: Value, listener: F) -> u64
+pub fn subscribe_hub_signal_with_id<F>(id: &str, initial: Json, listener: F) -> u64
 where
-    F: Fn(&Value) + 'static,
+    F: Fn(&Json) + 'static,
 {
     bind_hub_signal(id, initial, move |value, cause| {
         if cause == Cause::Change {
@@ -407,9 +410,9 @@ where
     })
 }
 
-pub(crate) fn bind_hub_signal<F>(id: &str, initial: Value, listener: F) -> u64
+pub(crate) fn bind_hub_signal<F>(id: &str, initial: Json, listener: F) -> u64
 where
-    F: Fn(&Value, Cause) + 'static,
+    F: Fn(&Json, Cause) + 'static,
 {
     with_hub(|hub| {
         hub.next_sub_id = hub.next_sub_id.wrapping_add(1);
@@ -447,8 +450,13 @@ mod tests {
         subscribe_hub_signal_with_id, unsubscribe_hub_signal, with_hub, with_live_signals,
         with_live_values, write_hub_signal, write_hub_signal_from_external,
     };
-    use crate::island::FroshPageState;
-    use crate::{IslandLifecycle, IslandSignal};
+    use crate::json::Json;
+    use crate::{ClientState, IslandLifecycle, IslandSignal};
+
+    fn state_with(signals: serde_json::Value) -> ClientState {
+        let state = serde_json::json!({ "signals": signals });
+        ClientState::read(Json::of(&state).unwrap().as_ref())
+    }
 
     // [spec:frosh:req:islands.signal-references+1/test]
     #[test]
@@ -475,17 +483,15 @@ mod tests {
             let to_js = Arc::new(Mutex::new(Vec::new()));
             let to_js_ref = Arc::clone(&to_js);
             set_external_signal_notifier(move |_, value| {
-                to_js_ref.lock().unwrap().push(value.clone());
+                to_js_ref.lock().unwrap().push(value.read().unwrap());
             });
             let task = serde_json::json!({
                 "note": { "$$frosh_signal": "done" },
                 "done": { "$frosh_signal": "done" },
             });
-            let state = FroshPageState::deserialize(serde_json::json!({
-                "signals": { "done": false, "task": task },
-            }))
-            .unwrap();
-            seed_signals_from_state(&state);
+            seed_signals_from_state(&state_with(
+                serde_json::json!({ "done": false, "task": task }),
+            ));
             let seeded = read_hub_signal::<Task>("task").unwrap();
             write_hub_signal("task", &seeded);
             let named = IslandSignal::named("done", true);
@@ -500,7 +506,8 @@ mod tests {
                     },
                 ],
             );
-            write_hub_signal_from_external("task", serde_json::json!({ "$$$frosh_signal": 1 }));
+            let from_js = Json::of(&serde_json::json!({ "$$$frosh_signal": 1 })).unwrap();
+            write_hub_signal_from_external("task", from_js.as_ref());
             let forged = serde_json::json!({ "$frosh_signal": "done" });
             Report {
                 from_js: read_hub_signal("task").unwrap(),
@@ -564,8 +571,7 @@ mod tests {
         }
 
         fn visit(signals: serde_json::Value) {
-            let state = serde_json::json!({ "signals": signals });
-            replace_signals_from_state(&FroshPageState::deserialize(state).unwrap());
+            replace_signals_from_state(&state_with(signals));
         }
 
         fn run_page() -> Report {
@@ -576,7 +582,7 @@ mod tests {
             let kept_island = IslandLifecycle::default();
             hold_signal(&held.id().to_owned(), &kept_island);
             hold_signal(&held.id().to_owned(), &kept_island);
-            let binding = subscribe_hub_signal_with_id(bound.id(), 0.into(), |_| {});
+            let binding = subscribe_hub_signal_with_id(bound.id(), Json::default(), |_| {});
             write_hub_signal("tasks", &[&nested]);
             write_hub_signal(nested.id(), &30);
             let read = || [&held, &bound, &nested].map(|signal| read_hub_signal(signal.id()));
@@ -589,8 +595,8 @@ mod tests {
                 hub_sizes.push(with_hub(|hub| hub.entries.len()));
             }
             let kept = read().to_vec();
-            let sent = serde_json::json!({ "signals": { "tasks": [], "not_live": 7 } });
-            let for_js = with_live_values(&FroshPageState::deserialize(sent).unwrap());
+            let sent = serde_json::json!({ "tasks": [], "not_live": 7 });
+            let for_js = with_live_values(&state_with(sent));
             kept_island.teardown();
             unsubscribe_hub_signal(bound.id(), binding);
             visit(serde_json::json!({ "tasks": [] }));
@@ -651,9 +657,9 @@ mod tests {
                 write_hub_signal(id, &value);
                 hold_signal(id, &island);
             }
-            let binding = subscribe_hub_signal_with_id(&ids[1], 0.into(), |_| {});
+            let binding = subscribe_hub_signal_with_id(&ids[1], Json::default(), |_| {});
             let visit = || {
-                replace_signals_from_state(&FroshPageState::default());
+                replace_signals_from_state(&ClientState::default());
                 signals
                     .each_ref()
                     .map(|signal| read_hub_signal(signal.id()))
@@ -714,7 +720,7 @@ mod tests {
             set_external_signal_notifier(move |_, _| {
                 *ext_ref.lock().unwrap() += 1;
             });
-            subscribe_hub_signal("dedup_sig", serde_json::json!(10), move |_| {
+            subscribe_hub_signal("dedup_sig", Json::of(&10).unwrap(), move |_| {
                 *sub_ref.lock().unwrap() += 1;
             });
 

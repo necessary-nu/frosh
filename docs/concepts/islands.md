@@ -129,6 +129,8 @@ Pages refer to a Rust island by the name of its component, so the build fails if
 
 Props must serialize to JSON. If an island's props fail to, for example because they contain a map whose keys are tuples, the page still shows the island's HTML, but the island is not interactive and the server logs an error that names it.
 
+A prop or a signal can have any type that `serde` writes and reads, except `RawValue` of `serde_json`. The browser parses the JSON, so `serde_json` is not in the download unless your own islands use it. A prop of type `serde_json::Value` adds about 5 KB of compressed WASM, and an island that parses text with `serde_json` about 15 KB.
+
 If an island fails in the browser, because its props do not decode or its first render panics, Frosh logs an error that names the island and leaves its server HTML in place, without event handlers. The other islands keep working. A common cause is a component that renders different elements on the server and in the browser: hydration needs the first render to be the same on both. An infinite `f64` does not decode either, because JSON turns it into `null`.
 
 An island that fails on the server fails the page, like [any other component](error-pages.md#panics-and-failing-components), unless it is in an `ErrorBoundary`. A panic in the browser ends the island even if a boundary in it is meant to take the error: the server's HTML stays as it was, with the fallback, and the islands in its slots work.

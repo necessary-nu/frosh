@@ -82,6 +82,7 @@ mod tests {
     use dioxus::prelude::*;
 
     use super::IslandLifecycle;
+    use crate::json::Json;
     use crate::signal::IslandSignal;
     use crate::signal_hub::{
         subscribe_hub_signal, subscribe_hub_signal_with_id, unsubscribe_hub_signal,
@@ -115,19 +116,18 @@ mod tests {
 
             let local_hits = Arc::new(Mutex::new(0usize));
             let local_ref = Arc::clone(&local_hits);
-            subscribe_hub_signal("manual_sig", serde_json::json!(0), move |_| {
+            subscribe_hub_signal("manual_sig", Json::default(), move |_| {
                 *local_ref.lock().unwrap() += 1;
             });
             let ext_hits = Arc::new(Mutex::new(0usize));
             let ext_ref = Arc::clone(&ext_hits);
-            let ext_id =
-                subscribe_hub_signal_with_id("manual_sig", serde_json::json!(0), move |_| {
-                    *ext_ref.lock().unwrap() += 1;
-                });
+            let ext_id = subscribe_hub_signal_with_id("manual_sig", Json::default(), move |_| {
+                *ext_ref.lock().unwrap() += 1;
+            });
 
             write_hub_signal("manual_sig", &2i32);
             unsubscribe_hub_signal("manual_sig", ext_id);
-            write_hub_signal_from_external("manual_sig", serde_json::json!(3));
+            write_hub_signal_from_external("manual_sig", Json::of(&3).unwrap().as_ref());
 
             let mut write_and_render = |value: i32| {
                 write_hub_signal("teardown_sig", &value);

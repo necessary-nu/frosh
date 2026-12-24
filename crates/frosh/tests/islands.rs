@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt::Debug;
 use std::sync::{Arc, Mutex};
 
+use frosh::json::Json;
 use frosh::prelude::*;
 use frosh::serde_json::Value;
 use tracing::field::Field;
@@ -103,10 +104,10 @@ async fn propless_islands_render_alone_and_nested() -> Result<(), String> {
             })
             .test_client();
         let page = client.get("/toolbar").send().await;
-        let props = frosh::serde_json::json!({});
+        let props = Json::of(&BTreeMap::<String, u8>::new()).unwrap();
         Report {
             html: page.0.into_body().into_string().await.unwrap(),
-            hydrated_props: __frosh_hydrate_ThemeToggle(props).map_err(|err| err.to_string()),
+            hydrated_props: __frosh_hydrate_ThemeToggle(&props).map_err(|err| err.to_string()),
         }
     }
 

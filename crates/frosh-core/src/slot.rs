@@ -11,11 +11,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use dioxus::prelude::*;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use serde_json::{Map, Value};
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::island::{CollectedRender, collect_islands, register_slot, render_element};
-use crate::signal_ref::{SLOT_KEY, SlotRef, genuine};
+use crate::json::{Json, Node};
+use crate::signal_ref::{SLOT_KEY, read_ref, serialize_ref};
 
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug)]
@@ -157,16 +157,16 @@ impl Slot {
 
 impl Serialize for Slot {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        SlotRef::new(self.id()).serialize(serializer)
+        serialize_ref(serializer, SLOT_KEY, &self.id(), None)
     }
 }
 
 impl<'de> Deserialize<'de> for Slot {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let fields = Map::<String, Value>::deserialize(deserializer)?;
-        match genuine(&fields, SLOT_KEY).and_then(Value::as_u64) {
-            Some(id) => Ok(Self::placeholder(id as usize)),
-            None => Err(serde::de::Error::custom(
+        let json = Json::deserialize(deserializer)?;
+        match read_ref(json.as_ref(), SLOT_KEY).map(|(id, _)| id.node()) {
+            Some(Node::Unsigned(id)) => Ok(Self::placeholder(id as usize)),
+            _ => Err(serde::de::Error::custom(
                 "expected a slot that `Slot` made, and got other data",
             )),
         }
@@ -278,7 +278,9 @@ mod tests {
         IslandInstance, SlotTemplate, append_slot_templates, collect_islands,
         render_island_boundary,
     };
+    use crate::json::Json;
     use crate::signal::IslandSignal;
+    use crate::signal_ref::{from_wire, remove_marks};
 
     #[derive(Clone, PartialEq)]
     struct ShellProps {
@@ -332,7 +334,7 @@ mod tests {
                 dioxus_ssr::render(&view)
             });
             let decoded: Slot = serde_json::from_value(wire.clone()).unwrap();
-            crate::signal_ref::remove_marks(&mut wire);
+            remove_marks(&mut wire);
             Report {
                 wire,
                 decoded_as_sent: decoded.eq(&Slot::placeholder(0)),
@@ -650,9 +652,9 @@ mod tests {
                 slots: slots.collect(),
                 after: props
                     .into_iter()
-                    .map(|mut props| {
-                        crate::signal_ref::from_wire(&mut props);
-                        props["data"].take()
+                    .map(|props| {
+                        let props = Json::of(&props["data"]).unwrap();
+                        from_wire(props.as_ref()).read().unwrap()
                     })
                     .collect(),
                 forged: Slot::deserialize(data.clone()).map_err(|err| err.to_string()),

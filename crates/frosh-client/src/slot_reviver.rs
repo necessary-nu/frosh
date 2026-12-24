@@ -9,12 +9,12 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use dioxus::prelude::MountedData;
-use frosh_core::island::FroshPageState;
 use frosh_core::slot::{Slot, SlotHost};
-use frosh_core::{SignalHold, with_live_values};
+use frosh_core::{ClientState, SignalHold, with_live_values};
 use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{Document, Element, HtmlTemplateElement, Node, NodeList};
 
+use crate::json_bridge::value_of;
 use crate::own_markup::{find_all, is_own, mark_node, mark_own};
 use crate::restart::Former;
 
@@ -45,9 +45,9 @@ export function mark_links(content) {
     if (typeof window.__froshMarkLinks === "function") window.__froshMarkLinks(content);
 }
 
-export function hydrate_js_islands(root, state_json) {
+export function hydrate_js_islands(root, state) {
     if (typeof window.__froshHydrateJsRoot === "function") {
-        window.__froshHydrateJsRoot(root, state_json);
+        window.__froshHydrateJsRoot(root, state);
     }
 }
 "#)]
@@ -55,7 +55,7 @@ extern "C" {
     pub(crate) fn unmount_islands(root: &Element);
     fn replace_nodes(target: &Element, content: &Node);
     fn mark_links(content: &Node);
-    fn hydrate_js_islands(root: &Element, state_json: &str);
+    fn hydrate_js_islands(root: &Element, state: JsValue);
 }
 
 type SlotTemplates = HashMap<usize, HtmlTemplateElement>;
@@ -64,19 +64,19 @@ type SlotTemplates = HashMap<usize, HtmlTemplateElement>;
 /// it, because a client navigation replaces the page's state and templates with
 /// others that use the same ids.
 pub(crate) struct IslandSource {
-    state: RefCell<FroshPageState>,
+    state: RefCell<ClientState>,
     slots: RefCell<SlotTemplates>,
 }
 
 impl IslandSource {
-    pub(crate) fn read(document: &Document, state: FroshPageState) -> Rc<Self> {
+    pub(crate) fn read(document: &Document, state: ClientState) -> Rc<Self> {
         Rc::new(Self {
             state: RefCell::new(state),
             slots: RefCell::new(templates_on(document)),
         })
     }
 
-    pub(crate) fn state(&self) -> Ref<'_, FroshPageState> {
+    pub(crate) fn state(&self) -> Ref<'_, ClientState> {
         self.state.borrow()
     }
 
@@ -92,7 +92,7 @@ impl IslandSource {
     /// Takes in a boundary of the same response that arrived later. A closed
     /// slot from before can hold the boundary's islands.
     // [spec:frosh:req:ssr.streaming-late-content]
-    pub(crate) fn extend(&self, document: &Document, late: FroshPageState) {
+    pub(crate) fn extend(&self, document: &Document, late: ClientState) {
         let mut state = self.state.borrow_mut();
         state.islands.extend(late.islands);
         state.js_islands.extend(late.js_islands);
@@ -188,10 +188,9 @@ impl IslandSlots {
         crate::registry::mount_islands_in(target, source);
         // A boundary may have brought more signals since the last time.
         self.hold_signals();
-        if find_all(target, "[data-frosh-js-island]").length() > 0
-            && let Ok(state) = frosh_core::serde_json::to_string(&with_live_values(&source.state()))
-        {
-            hydrate_js_islands(target, &state);
+        if find_all(target, "[data-frosh-js-island]").length() > 0 {
+            let state = with_live_values(&source.state()).for_js_islands();
+            hydrate_js_islands(target, value_of(state.as_bytes()));
         }
     }
 }
@@ -255,8 +254,9 @@ mod wasm_tests {
 
     use dioxus::html::RenderedElementBacking;
     use dioxus::prelude::MountedData;
-    use frosh_core::island::{FroshPageState, IslandInstance};
+    use frosh_core::json::Json;
     use frosh_core::slot::{Slot, SlotHost, read_slots_of};
+    use frosh_core::{ClientIsland, ClientState};
     use wasm_bindgen::JsValue;
     use wasm_bindgen::closure::Closure;
     use wasm_bindgen_test::wasm_bindgen_test as test;
@@ -299,7 +299,7 @@ mod wasm_tests {
                 &holder,
                 "<img name=\"querySelectorAll\"><template data-frosh-slot=\"3\"><p>mine</p></template>",
             );
-            let source = IslandSource::read(&document, FroshPageState::default());
+            let source = IslandSource::read(&document, ClientState::default());
             let slots = IslandSlots::new(&source, None);
             let slot = slot_of(&source, 3);
             set_server_html(
@@ -357,7 +357,7 @@ mod wasm_tests {
                         _ => format!("<template data-frosh-slot=\"0\">{content}</template>"),
                     },
                 );
-                IslandSource::read(&document, FroshPageState::default())
+                IslandSource::read(&document, ClientState::default())
             });
             let slots = IslandSlots::new(&sources[0], None);
             let element = document.create_element("div").unwrap();
@@ -406,7 +406,7 @@ mod wasm_tests {
                  </template></template>"
                 ),
             );
-            let source = IslandSource::read(&document, FroshPageState::default());
+            let source = IslandSource::read(&document, ClientState::default());
             let slots = IslandSlots::new(&source, None);
             let element = document.create_element("div").unwrap();
             let target = MountedData::new(Target(element.clone()));
@@ -456,18 +456,18 @@ mod wasm_tests {
             let (document, holder) = page();
             set_server_html(&holder, "<template data-frosh-slot=\"0\"></template>");
             let id = frosh_core::IslandSignal::new(1).id().to_owned();
-            let mut state = FroshPageState::default();
-            state.signals.insert(id.clone(), 1.into());
+            let mut state = ClientState::default();
+            state.signals.insert(id.clone(), Json::of(&1).unwrap());
             frosh_core::seed_signals_from_state(&state);
 
             let source = IslandSource::read(&document, state);
             let slots = IslandSlots::new(&source, None);
             let element = document.create_element("div").unwrap();
             slots.fill(&slot_of(&source, 0), &MountedData::new(Target(element)));
-            frosh_core::replace_signals_from_state(&FroshPageState::default());
+            frosh_core::replace_signals_from_state(&ClientState::default());
             let while_mounted = frosh_core::read_hub_signal(&id);
             slots.release_signals();
-            frosh_core::replace_signals_from_state(&FroshPageState::default());
+            frosh_core::replace_signals_from_state(&ClientState::default());
             holder.remove();
             Report {
                 while_mounted,
@@ -507,16 +507,15 @@ mod wasm_tests {
                 &holder,
                 "<template data-frosh-slot=\"0\"><i></i></template>",
             );
-            let source = IslandSource::read(&document, FroshPageState::default());
+            let source = IslandSource::read(&document, ClientState::default());
             let late = "<p>late</p><template data-frosh-slot=\"1\"><b>nested</b></template>";
             let closed = holder.first_element_child().unwrap();
             set_server_html(&closed, late);
-            let mut state = FroshPageState::default();
-            state.islands.push(IslandInstance {
+            let mut state = ClientState::default();
+            state.islands.push(ClientIsland {
                 id: 0,
                 name: "Late".to_owned(),
-                props: frosh_core::serde_json::Value::Null,
-                key: None,
+                props: Json::default(),
             });
             source.extend(&document, state);
 

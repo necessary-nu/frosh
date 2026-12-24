@@ -8,8 +8,8 @@ use dioxus::dioxus_vdom::{ReactiveContext, Runtime, Subscribers, current_scope_i
 use dioxus::prelude::*;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use serde_json::{Map, Value};
 
+use crate::json::{Json, JsonError};
 use crate::lifecycle::IslandLifecycle;
 use crate::signal_hub::{
     Cause, bind_hub_signal, has_live_signals, hold_signal, is_in_hub, live_value_after,
@@ -17,7 +17,7 @@ use crate::signal_hub::{
     write_hub_signal_value,
 };
 use crate::signal_id::SignalId;
-use crate::signal_ref::{INITIAL_KEY, SignalRef, genuine_id, is_unnamed};
+use crate::signal_ref::{SIGNAL_KEY, is_unnamed, read_ref, serialize_ref};
 
 /// There is none in a timer or another callback that runs outside Dioxus.
 fn current_island() -> Option<IslandLifecycle> {
@@ -128,8 +128,8 @@ impl<T: Clone + Serialize + DeserializeOwned + 'static> IslandSignal<T> {
         }
     }
 
-    fn initial_json(&self) -> Value {
-        serde_json::to_value(&self.initial).unwrap_or(Value::Null)
+    fn initial_json(&self) -> Json {
+        Json::of(&self.initial).unwrap_or_default()
     }
 
     // [spec:frosh:req:islands.signal-sync+1]
@@ -178,7 +178,7 @@ impl<T: Clone + Serialize + DeserializeOwned + 'static> IslandSignal<T> {
                 if is_known {
                     return;
                 }
-                if let Ok(parsed) = T::deserialize(val) {
+                if let Ok(parsed) = val.read() {
                     let apply = || {
                         replace_value(sig, parsed, &followers);
                         sub_in_step.store(true, Ordering::Relaxed);
@@ -207,8 +207,8 @@ impl<T: Clone + Serialize + DeserializeOwned + 'static> IslandSignal<T> {
                 former.end();
                 is_hydrating.set(false);
                 let live = self.get();
-                let shown = serde_json::to_value(&*sig.peek()).ok();
-                if shown != serde_json::to_value(&live).ok() {
+                let shown = Json::of(&*sig.peek()).ok();
+                if shown != Json::of(&live).ok() {
                     sig.set(live);
                     in_step.store(true, Ordering::Relaxed);
                 }
@@ -227,7 +227,7 @@ impl<T: Clone + Serialize + DeserializeOwned + 'static> IslandSignal<T> {
                     is_hydrating.set(false);
                     return;
                 }
-                serde_json::to_value(&*current).ok()
+                Json::of(&*current).ok()
             };
             let id = binding.borrow().as_ref().map(|bound| Arc::clone(&bound.id));
             let (Some(current_json), Some(id)) = (current_json, id) else {
@@ -235,7 +235,7 @@ impl<T: Clone + Serialize + DeserializeOwned + 'static> IslandSignal<T> {
             };
             if is_hydrating.replace(false)
                 && let Some(live) = live_value_after(id.name(), &current_json)
-                && let Ok(live) = T::deserialize(live)
+                && let Ok(live) = live.read()
             {
                 sig.set(live);
                 in_step.store(true, Ordering::Relaxed);
@@ -253,25 +253,34 @@ impl<T: Clone + Serialize + DeserializeOwned + 'static> IslandSignal<T> {
 impl<T: Serialize> Serialize for IslandSignal<T> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         self.id.publish();
-        let initial = if is_in_hub(self.id.name()) {
-            None
-        } else {
-            Some(serde_json::to_value(&self.initial).map_err(serde::ser::Error::custom)?)
+        let initial = match is_in_hub(self.id.name()) {
+            true => None,
+            false => Some(marked_json(&self.initial).map_err(serde::ser::Error::custom)?),
         };
-        SignalRef::new(self.id.name().clone(), initial).serialize(serializer)
+        serialize_ref(serializer, SIGNAL_KEY, self.id.name(), initial)
     }
+}
+
+/// On the server the value becomes part of a `Value`, and only `serde_json`
+/// knows how to write its own types into one, such as `RawValue`.
+fn marked_json(value: &impl Serialize) -> Result<Json, JsonError> {
+    #[cfg(not(target_arch = "wasm32"))]
+    let value = &serde_json::to_value(value).map_err(serde::ser::Error::custom)?;
+    Json::of(value)
 }
 
 impl<'de, T: DeserializeOwned> Deserialize<'de> for IslandSignal<T> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let mut fields = Map::<String, Value>::deserialize(deserializer)?;
-        let Some(name) = genuine_id(&fields).map(ToOwned::to_owned) else {
+        let json = Json::deserialize(deserializer)?;
+        let Some((name, initial)) = read_ref(json.as_ref(), SIGNAL_KEY)
+            .and_then(|(id, initial)| Some((id.as_str()?.to_owned(), initial)))
+        else {
             return Err(serde::de::Error::custom(
                 "expected a signal that `IslandSignal` made, and got other data",
             ));
         };
-        let initial = if let Some(inline) = fields.remove(INITIAL_KEY) {
-            serde_json::from_value(inline).map_err(serde::de::Error::custom)?
+        let initial = if let Some(inline) = initial {
+            T::deserialize(inline).map_err(serde::de::Error::custom)?
         } else if let Some(val) = read_rendered_signal::<T>(&name) {
             val
         } else {
@@ -326,17 +335,18 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use dioxus::prelude::*;
-    use serde::Deserialize;
+    use serde::Serialize;
 
     use super::{Each, If, IslandLifecycle, IslandSignal};
-    use crate::JsIsland;
-    use crate::island::{FroshPageState, collect_islands};
+    use crate::island::collect_islands;
+    use crate::json::Json;
     use crate::signal_hub::{
         is_in_hub, read_hub_signal, replace_signals_from_state, seed_signals_from_state,
         subscribe_hub_signal, subscribe_hub_signal_with_id, unsubscribe_hub_signal,
         with_live_signals, write_hub_signal, write_hub_signal_from_external,
     };
     use crate::signal_ref::from_wire;
+    use crate::{ClientState, JsIsland};
 
     // [spec:frosh:def:islands.shared-signal/test]
     // [spec:frosh:req:islands.signal-sync+1/test]
@@ -358,7 +368,7 @@ mod tests {
         assert_eq!(collected.state.signals["counter_sig"], 10);
 
         with_live_signals(|| {
-            seed_signals_from_state(&collected.state);
+            seed_signals_from_state(&state_of(collected.state));
             let wire = serde_json::json!({ "$frosh_signal": "counter_sig" });
             let [sig_a, sig_b] = [wire.clone(), wire].map(read_signal);
             assert_eq!(sig_a.get(), 10);
@@ -366,11 +376,8 @@ mod tests {
 
             let seen = Arc::new(Mutex::new(Vec::<i64>::new()));
             let seen_clone = Arc::clone(&seen);
-            subscribe_hub_signal("counter_sig", serde_json::json!(10), move |val| {
-                seen_clone
-                    .lock()
-                    .unwrap()
-                    .push(val.as_i64().unwrap_or_default());
+            subscribe_hub_signal("counter_sig", Json::default(), move |val| {
+                seen_clone.lock().unwrap().push(val.read().unwrap());
             });
 
             sig_a.set(42);
@@ -413,13 +420,17 @@ mod tests {
         }
     }
 
-    fn state_of(signals: serde_json::Value) -> FroshPageState {
-        FroshPageState::deserialize(serde_json::json!({ "signals": signals })).unwrap()
+    fn state_of(page: impl Serialize) -> ClientState {
+        ClientState::read(Json::of(&page).unwrap().as_ref())
     }
 
-    fn read_signal(mut wire: serde_json::Value) -> IslandSignal<i32> {
-        from_wire(&mut wire);
-        IslandSignal::deserialize(wire).unwrap()
+    fn state_with(signals: serde_json::Value) -> ClientState {
+        state_of(serde_json::json!({ "signals": signals }))
+    }
+
+    fn read_signal(wire: serde_json::Value) -> IslandSignal<i32> {
+        let wire = Json::of(&wire).unwrap();
+        from_wire(wire.as_ref()).read().unwrap()
     }
 
     // [spec:frosh:req:islands.signal-sync+1/test]
@@ -484,7 +495,7 @@ mod tests {
             after_other: [String; 2],
             after_own: [String; 2],
             /// What a listener that is no island was told.
-            heard: Vec<serde_json::Value>,
+            heard: Vec<Vec<i32>>,
         }
 
         #[component]
@@ -522,8 +533,8 @@ mod tests {
                 let heard = Rc::new(RefCell::new(Vec::new()));
                 let hears = Rc::clone(&heard);
                 let listener =
-                    subscribe_hub_signal_with_id("cart", serde_json::Value::Null, move |value| {
-                        hears.borrow_mut().push(value.clone());
+                    subscribe_hub_signal_with_id("cart", Json::default(), move |value| {
+                        hears.borrow_mut().push(value.read().unwrap());
                     });
                 leave_borrowed(own);
                 let restored = is_told.then(|| {
@@ -560,7 +571,7 @@ mod tests {
                     "the islands went apart: {after_other:?}, {after_own:?}"
                 ));
             }
-            if heard != [serde_json::json!([20]), serde_json::json!([300])] {
+            if heard != [[20], [300]] {
                 return Err(format!("the listener was told {heard:?}"));
             }
             Ok(())
@@ -681,7 +692,7 @@ mod tests {
 
         fn produce() -> Report {
             with_live_signals(|| {
-                seed_signals_from_state(&state_of(
+                seed_signals_from_state(&state_with(
                     serde_json::json!({ "id": "first", "first": 1, "second": 20, "added": 0 }),
                 ));
                 let mut island = hydrate(VirtualDom::new(page));
@@ -754,9 +765,9 @@ mod tests {
         }
 
         fn run_page() -> Report {
-            let state = state_of(serde_json::json!({ "late_shared": 1 }));
+            let state = state_with(serde_json::json!({ "late_shared": 1 }));
             seed_signals_from_state(&state);
-            write_hub_signal_from_external("late_shared", serde_json::json!(5));
+            write_hub_signal_from_external("late_shared", Json::of(&5).unwrap().as_ref());
 
             seed_signals_from_state(&state);
             let wire = serde_json::json!({ "$frosh_signal": "late_shared" });
@@ -823,7 +834,7 @@ mod tests {
 
         fn run_page() -> Report {
             let cart = serde_json::json!({ "$frosh_signal": "cart" });
-            seed_signals_from_state(&state_of(serde_json::json!({ "cart": 3 })));
+            seed_signals_from_state(&state_with(serde_json::json!({ "cart": 3 })));
             let mut kept = hydrate(reader(cart.clone()));
             let _theme = hydrate(named_reader("theme", 0));
             let step = hydrate(named_reader("step", 0));
@@ -832,7 +843,7 @@ mod tests {
             }
             step.lifecycle.teardown();
 
-            let next_page = state_of(serde_json::json!({ "cart": 4 }));
+            let next_page = state_with(serde_json::json!({ "cart": 4 }));
             replace_signals_from_state(&next_page);
             seed_signals_from_state(&next_page);
             let mut incoming = hydrate(reader(cart));
@@ -904,7 +915,7 @@ mod tests {
             write_hub_signal("is_open", &false);
             let closed = panel.settle();
 
-            replace_signals_from_state(&FroshPageState::default());
+            replace_signals_from_state(&ClientState::default());
             write_hub_signal("is_open", &true);
             let reopened = panel.settle();
             let only_set_value = only_set.get();

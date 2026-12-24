@@ -1679,7 +1679,7 @@ test("a Rust island hydrates the JS islands of a slot it opens", async () => {
   assert.equal(mounted.length, 0);
 
   const chart = el("frosh-js-island", { "data-frosh-js-island": "Chart", "data-frosh-js-id": "4" });
-  await env.__froshHydrateJsRoot(el("div", {}, [chart]), JSON.stringify(state));
+  await env.__froshHydrateJsRoot(el("div", {}, [chart]), state);
   assert.deepEqual(mounted, [[chart, "late"]]);
 });
 

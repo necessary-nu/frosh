@@ -9,19 +9,44 @@ const { applyHeadDelta } = await import("./page_head.js");
 delete globalThis.document;
 
 class Script {
+  #nonce;
   constructor(attrs = {}, textContent = "") {
-    Object.assign(this, { nodeType: 1, localName: "script", tagName: "SCRIPT", attrs, textContent });
-    this.nonce = attrs.nonce ?? "";
-    this.outcomes = {};
+    Object.assign(this, { attrs, textContent, outcomes: {} });
+    this.#nonce = attrs.nonce ?? "";
   }
-  getAttribute = (name) => this.attrs[name] ?? null;
-  getAttributeNames = () => Object.keys(this.attrs);
-  setAttribute = (name, value) => (this.attrs[name] = value);
-  removeAttribute = (name) => delete this.attrs[name];
-  addEventListener = (outcome, run) => (this.outcomes[outcome] = run);
-  cloneNode = () => new Script({ ...this.attrs }, this.textContent);
-  isEqualNode = (other) =>
-    JSON.stringify([this.attrs, this.textContent]) === JSON.stringify([other.attrs, other.textContent]);
+  get nodeType() {
+    return 1;
+  }
+  get localName() {
+    return "script";
+  }
+  get nonce() {
+    return this.#nonce;
+  }
+  set nonce(value) {
+    this.#nonce = value;
+  }
+  getAttribute(name) {
+    return this.attrs[name] ?? null;
+  }
+  getAttributeNames() {
+    return Object.keys(this.attrs);
+  }
+  setAttribute(name, value) {
+    this.attrs[name] = value;
+  }
+  removeAttribute(name) {
+    delete this.attrs[name];
+  }
+  addEventListener(outcome, run) {
+    this.outcomes[outcome] = run;
+  }
+  cloneNode() {
+    return new Script({ ...this.attrs }, this.textContent);
+  }
+  isEqualNode(other) {
+    return JSON.stringify([this.attrs, this.textContent]) === JSON.stringify([other.attrs, other.textContent]);
+  }
 }
 
 const inline = (text, attrs) => new Script(attrs, text);

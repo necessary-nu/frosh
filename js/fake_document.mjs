@@ -163,7 +163,7 @@ export function el(tag, attrs = {}, children = []) {
 export function formWithFields(attrs = {}, children = []) {
   const form = el("form", attrs, children);
   const names = Object.getOwnPropertyNames(MiniNode.prototype).filter((name) => name !== "constructor");
-  for (const name of [...names, "moveBefore", "ownerDocument"]) {
+  for (const name of [...names, "moveBefore", "nonce", "ownerDocument"]) {
     Object.defineProperty(form, name, { value: el("input", { name }) });
   }
   return form;

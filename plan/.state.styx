@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-24T15:31:18.066816Z
+last_sync_at 2026-12-24T15:42:05.291031Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -539,6 +539,7 @@ assertions (
     {id islands.empty-registry, kind @complete, author "brendan@necessary.nu", at 2026-12-10T11:39:12.809793Z}
     {id islands.form-wrapper-names, kind @complete, author "brendan@necessary.nu", at 2026-12-24T04:11:38.089828Z}
     {id islands.head-boundary-hydration, kind @complete, author "brendan@necessary.nu", at 2026-12-24T02:26:06.467547Z}
+    {id islands.head-form-fields, kind @complete, author "brendan@necessary.nu", at 2026-12-24T15:42:05.177863Z}
     {id islands.head-in-islands, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:51:04.803503Z}
     {id islands.head-keys-in-dom, kind @complete, author "brendan@necessary.nu", at 2026-12-24T15:11:45.194154Z}
     {id islands.hydration-isolation, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:32:09.794697Z}

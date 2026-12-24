@@ -7,7 +7,7 @@ use crate::app::AppState;
 use crate::islands::failures::{
     BrowserOnly, Fuse, Gauge, HostsWidget, Shortcuts, Stock, StockCount, StockTitle, Unsound,
 };
-use crate::islands::head::{PanelTitle, ThemeSheet, UnreadTitle};
+use crate::islands::head::{HeadForm, PanelTitle, ThemeSheet, UnreadTitle};
 use crate::islands::kept::{CartPanel, Fragile, Percent, Progress};
 use crate::islands::slots::{Disclosure, Note, SearchBox, SelectableCard, Tabs, ThemeToggle};
 use crate::islands::{Counter, SignalDisplay, SignalTrigger, SlotShell};
@@ -106,7 +106,8 @@ pub fn add_lab_routes(app: App<AppState>) -> App<AppState> {
 }
 
 /// `one` has head elements of its own and an island's, `also` has only that
-/// island, `two` only its own, and `bare` neither. The theme is on every page.
+/// island, `two` only its own, and `bare` neither. The theme and the form are on
+/// every page.
 fn head_navigation_page(name: &str) -> Element {
     rsx! {
         if name == "one" {
@@ -131,6 +132,7 @@ fn head_navigation_page(name: &str) -> Element {
                 a { id: "to-{target}", href: "/lab/heads/{target}", "{target}" }
             }
             ThemeSheet {}
+            HeadForm {}
         }
         Partial { name: "heads",
             h1 { "{name}" }
@@ -810,6 +812,37 @@ mod tests {
         }
 
         assert_report(produce().await)
+    }
+
+    #[test]
+    fn lab_heads_stay_whole_with_a_form() -> Result<(), String> {
+        struct Report {
+            pages: Vec<String>,
+        }
+
+        fn produce() -> Report {
+            let pages = ["one", "also", "two", "bare"].map(|name| {
+                let page = frosh::island::collect_islands(|| {
+                    frosh::render_element(super::head_navigation_page(name))
+                });
+                frosh::inject_head_into_document(format!("<head></head>{}", page.html), page.head)
+            });
+            Report {
+                pages: pages.to_vec(),
+            }
+        }
+
+        fn assert_report(Report { pages }: Report) -> Result<(), String> {
+            for page in pages {
+                let head = page.split("</head>").next().unwrap_or_default();
+                if head.contains("<form") || !page.contains("data-frosh-island=\"HeadForm\"") {
+                    return Err(format!("the form is the browser's to add: {page}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 
     #[tokio::test]

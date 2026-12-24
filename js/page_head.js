@@ -1,7 +1,9 @@
 // What a client navigation does to the document's head. Served joined to
 // runtime.js as one script.
 
-import { callDom, readDom } from "./own_markup.js";
+import { attributeOf, callDom, readDom, writeDom } from "./own_markup.js";
+
+const isElement = (node) => readDom(node, "nodeType") === 1;
 
 // HTML knows two spellings of a name as one only within ASCII.
 const lowercase = (name) => name?.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
@@ -11,33 +13,33 @@ const lowercase = (name) => name?.replace(/[A-Z]/g, (letter) => letter.toLowerCa
 // in frosh-client give the same names.
 // [spec:frosh:req:ssr.head-dedup+1]
 export function computeHeadKey(el) {
-  const tag = (el.tagName || "").toLowerCase();
+  const tag = readDom(el, "localName");
   if (tag === "title") return "title";
-  const key = el.getAttribute("data-frosh-key") || el.getAttribute("key");
+  const key = attributeOf(el, "data-frosh-key") || attributeOf(el, "key");
   if (key) return `key:${key}`;
-  const id = el.getAttribute("id");
+  const id = attributeOf(el, "id");
   if (id) return `id:${id}`;
   if (tag === "meta") {
-    const name = el.getAttribute("name");
+    const name = attributeOf(el, "name");
     if (name) return `meta:name:${lowercase(name)}`;
-    const prop = el.getAttribute("property");
+    const prop = attributeOf(el, "property");
     if (prop) return `meta:property:${lowercase(prop)}`;
-    const pragma = lowercase(el.getAttribute("http-equiv"));
+    const pragma = lowercase(attributeOf(el, "http-equiv"));
     // Every policy in the page applies, so one does not stand in for another.
     if (pragma && pragma !== "content-security-policy") return `meta:http-equiv:${pragma}`;
   }
-  if (tag === "link" && lowercase(el.getAttribute("rel")) === "canonical") return "link:canonical";
+  if (tag === "link" && lowercase(attributeOf(el, "rel")) === "canonical") return "link:canonical";
   return null;
 }
 
 // A nonce belongs to one response, and the browser hides it once it is in the page.
 function isSameElement(a, b) {
   const [left, right] = [a, b].map((el) => {
-    const copy = el.cloneNode(true);
-    copy.removeAttribute("nonce");
+    const copy = callDom(el, "cloneNode", true);
+    callDom(copy, "removeAttribute", "nonce");
     return copy;
   });
-  return left.isEqualNode(right);
+  return callDom(left, "isEqualNode", right);
 }
 
 function standsFor(a, b) {
@@ -92,7 +94,7 @@ function readPageHead(doc, parseElements) {
   // Without a `<head>` tag the browser puts the first comment outside.
   const [start, end] = [find("frosh-head"), find("/frosh-head")];
   const marked = start === end ? [] : nodes.slice(start + 1, end === -1 ? undefined : end);
-  const bases = marked.filter((node) => node.nodeType === 1).map((el) => readHeadLayers(el).base);
+  const bases = marked.filter(isElement).map((el) => readHeadLayers(el).base);
   const shell = parseElements(globalThis.__froshShellHead ?? "");
   return {
     own: new Set(bases.filter(Boolean)),
@@ -121,8 +123,9 @@ const pageNonce =
 // whose nonce the policy of their own response names get the nonce that counts
 // here. The others go without: on a load the browser would refuse them.
 function exchangeNonce(el, policy) {
-  if (el.nonce === pageNonce) return;
-  el.nonce = el.nonce && policy.includes(`'nonce-${el.nonce}'`) ? pageNonce : "";
+  const nonce = readDom(el, "nonce");
+  if (nonce === pageNonce) return;
+  writeDom(el, "nonce", nonce && policy.includes(`'nonce-${nonce}'`) ? pageNonce : "");
 }
 
 // What each of the response's policies says about scripts with a tag.
@@ -246,7 +249,7 @@ export function applyHeadDelta(
 ) {
   const head = readDom(doc, "head");
   if (!head) return;
-  const parseElements = (html) => parseFragment(doc, html).filter((node) => node.nodeType === 1);
+  const parseElements = (html) => parseFragment(doc, html).filter(isElement);
   const page = pageHeads.get(doc) ?? readPageHead(doc, parseElements);
   pageHeads.set(doc, page);
   const { own: ownBefore, shell } = page;

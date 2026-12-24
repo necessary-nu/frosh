@@ -51,6 +51,38 @@ pub fn HeadScript(nonce: String) -> Element {
     }
 }
 
+/// These hide what the form has from the DOM.
+const FIELDS: [&str; 9] = [
+    "cloneNode",
+    "getAttribute",
+    "isEqualNode",
+    "localName",
+    "nonce",
+    "parentNode",
+    "remove",
+    "removeAttribute",
+    "tagName",
+];
+
+/// Puts a form in the head. Only a script can do that: a browser that reads one
+/// in a page ends the head there.
+#[island]
+pub fn HeadForm() -> Element {
+    let mut is_hydrated = use_signal(|| false);
+    use_effect(move || is_hydrated.set(true));
+    rsx! {
+        if is_hydrated() {
+            Head {
+                form {
+                    for name in FIELDS {
+                        input { name }
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 #[cfg(server)]
 mod tests {
@@ -81,6 +113,37 @@ mod tests {
             let head = "<head><!--frosh-island-head--><title>(0) Inbox</title>";
             if !page.starts_with(head) || page.contains("Panel</title>") {
                 return Err(format!("the head should name the inbox: {page}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    #[test]
+    fn head_form_waits_for_the_browser() -> Result<(), String> {
+        struct Report {
+            html: String,
+            in_head: usize,
+        }
+
+        fn produce() -> Report {
+            let page = frosh::island::collect_islands(|| {
+                let form = HeadForm(HeadFormProps { frosh_key: None });
+                frosh::render_element(form)
+            });
+            Report {
+                html: page.html,
+                in_head: page.head.len(),
+            }
+        }
+
+        fn assert_report(Report { html, in_head }: Report) -> Result<(), String> {
+            if in_head != 0 || html.contains("<form") {
+                return Err(format!("a browser would end the head at it: {html}"));
+            }
+            if !html.contains("data-frosh-island=\"HeadForm\"") {
+                return Err(format!("no island to put it there: {html}"));
             }
             Ok(())
         }

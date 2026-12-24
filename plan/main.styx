@@ -3025,12 +3025,34 @@ children (
                 id islands.head-form-fields
                 title "Place a form in an island's head whatever its fields are called"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T15:15:26.29228Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Found by reading, not reproduced. is_same_element and place in crates/frosh-client/src/client_head.rs call cloneNode on the element itself, so a form in an island's Head with a field called cloneNode is probably never placed. The rule partials.form-field-names covers it. Either read these from the prototype as the neighbouring code does, or show that such a form cannot get there."
+                    }
+
+                    {
+                        at 2026-12-24T15:24:45.677793Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-24T15:42:05.065368Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Reproduced in Chrome 159 with an island whose Head holds a form. A field called cloneNode kept the form out of the head. With isEqualNode or remove the head stopped following the island, and the next change panicked. With parentNode each change added another form, which stayed after a navigation. js/page_head.js had the same fault: with a form in the head that has a field called getAttribute, tagName or removeAttribute, a navigation stopped half-way, with the old title and islands that never started. Both are fixed here."
+                    }
+
+                    {
+                        at 2026-12-24T15:42:05.177863Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

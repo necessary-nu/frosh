@@ -192,6 +192,32 @@ const navigate = (doc, delta, { body = "", isFragment = false } = {}) => {
   }
 };
 
+// A parser puts no form in the head, but islands and earlier navigations can.
+// [spec:frosh:req:partials.form-field-names+2/test]
+test("a form in the head stops no navigation", () => {
+  const doc = createDocWithPageHead();
+  const ofIsland = formWithFields();
+  ofIsland.__froshIslandHead = { users: 1, awaited: 0, below: null };
+  doc.head.appendChild(ofIsland);
+  const ofPage = formWithFields({ id: "page" });
+  const go = (title, nodes) =>
+    applyPartialResponse(doc, partialResponse(headDelta(title)), {
+      parseFragment: (_doc, html) => (html ? inFragment([el("title", {}, [text(html)]), ...nodes]) : []),
+    });
+  const contents = () => {
+    const forms = new Map([[ofIsland, "island's"], [ofPage, "page's"]]);
+    return doc.head.children.slice(1).map((node) => forms.get(node) ?? node.childNodes[0].textContent);
+  };
+
+  go("Two", [ofPage]);
+  assert.deepEqual(contents(), ["Two", "by a script {}", "island's", "page's"]);
+  go("Three", [formWithFields({ id: "page" })]);
+  assert.equal(contents()[0], "Three");
+  assert.equal(doc.head.children.length, 5, "one form of the page and one of the island");
+  go("Four", []);
+  assert.deepEqual(contents(), ["Four", "by a script {}", "island's"]);
+});
+
 // [spec:frosh:req:partials.page-head/test]
 test("a page takes its head elements along", () => {
   const doc = createDocWithPageHead();

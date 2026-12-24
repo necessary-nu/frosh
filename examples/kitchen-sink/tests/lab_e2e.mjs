@@ -551,6 +551,7 @@ export async function checkHeadsAcrossNavigation(cdp, base) {
   for (const page of ["one", "also", "two", "bare"]) {
     await open(cdp, `${base}/lab/heads/${page}`);
     await cdp.waitFor(`document.head.innerHTML.includes("scheme: dark")`, "the theme of a loaded page");
+    await cdp.waitFor(`document.head.querySelector("form") !== null`, "a form with fields named like the DOM's");
     heads[page] = await cdp.eval(readHead);
     assert.equal(heads[page].split("scheme:").length, 2, "two islands share a sheet");
   }

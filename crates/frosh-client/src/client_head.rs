@@ -21,12 +21,13 @@ use web_sys::{
 #[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
 // From the prototype, because the fields of a form hide what it has from the DOM.
 const read = (node, name) => Reflect.get(Object.getPrototypeOf(node), name, node);
+const call = (node, name, ...args) => read(node, name).apply(node, args);
 
 // The name under which an element stands in for another. On the server
 // `compute_head_dedup_key` in frosh-core gives the same names, and for a
 // navigation `computeHeadKey` in js/page_head.js.
 export function head_key(element) {
-    const attribute = (name) => read(element, "getAttribute").call(element, name);
+    const attribute = (name) => call(element, "getAttribute", name);
     const lowercase = (name) => attribute(name)?.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
     const tag = read(element, "localName");
     if (tag === "title") return "title";
@@ -44,11 +45,33 @@ export function head_key(element) {
     if (tag === "link" && lowercase("rel") === "canonical") return "link:canonical";
 }
 
+export function copy_of(element) {
+    return call(element, "cloneNode", true);
+}
+
+// A nonce belongs to one response, and the browser hides it once it is in the page.
+export function is_same_element(a, b) {
+    const [left, right] = [a, b].map((element) => {
+        const copy = copy_of(element);
+        call(copy, "removeAttribute", "nonce");
+        return copy;
+    });
+    return call(left, "isEqualNode", right);
+}
+
+export function has_same_tag(a, b) {
+    return read(a, "localName") === read(b, "localName");
+}
+
+export function is_child_of(node, parent) {
+    return read(node, "parentNode") === parent;
+}
+
 // `islandHead` in js/page_head.js tells what these records say. A navigation
 // reads and changes them.
 function record_of(node) {
     if (!node.__froshIslandHead) {
-        const mark = node.previousSibling;
+        const mark = read(node, "previousSibling");
         const is_from_island = mark?.nodeType === 8 && mark.data === "frosh-island-head";
         if (is_from_island) mark.remove();
         node.__froshIslandHead = { users: 0, awaited: 0, below: is_from_island ? null : node };
@@ -85,8 +108,8 @@ export function find_below(node) {
 // `stopScripts` in js/page_head.js tells why.
 export function leave_page(node) {
     const { users, below } = record_of(node);
-    const is_gone = users === 0 && below !== node && !node.parentNode;
-    if (is_gone && node.localName === "script") {
+    const is_gone = users === 0 && below !== node && !read(node, "parentNode");
+    if (is_gone && read(node, "localName") === "script") {
         // An image can be `document.implementation`.
         const implementation = Reflect.get(Document.prototype, "implementation", document);
         implementation.createHTMLDocument("").adoptNode(node);
@@ -101,6 +124,10 @@ extern "C" {
     // [spec:frosh:req:ssr.head-dedup+1]
     // [spec:frosh:req:partials.form-field-names+2]
     fn head_key(element: &Element) -> Option<String>;
+    fn copy_of(element: &Element) -> Element;
+    fn is_same_element(a: &Element, b: &Element) -> bool;
+    fn has_same_tag(a: &Element, b: &Element) -> bool;
+    fn is_child_of(node: &Element, parent: &Element) -> bool;
     fn count_users(node: &Element) -> u32;
     fn add_user(node: &Element);
     fn remove_user(node: &Element);
@@ -203,17 +230,6 @@ struct PlacedElement {
     node: Element,
 }
 
-/// A nonce belongs to one response, and the browser hides it once it is in the
-/// page.
-fn is_same_element(a: &Element, b: &Element) -> bool {
-    let without_nonce = |element: &Element| {
-        let copy = element.clone_node_with_deep(true).ok()?;
-        let _ = copy.unchecked_ref::<Element>().remove_attribute("nonce");
-        Some(copy)
-    };
-    without_nonce(a).is_some_and(|a| a.is_equal_node(without_nonce(b).as_ref()))
-}
-
 fn list(elements: &HtmlCollection) -> impl Iterator<Item = Element> {
     (0..elements.length()).filter_map(|index| elements.item(index))
 }
@@ -233,9 +249,7 @@ fn find_previous(before: &[PlacedElement], source: &Element, key: Option<&str>) 
     find(&|placed| placed.source.as_ref() == Some(source))
         .or_else(|| find(&|placed| is_same_element(&placed.node, source)))
         // The browser may have changed what the server rendered.
-        .or_else(|| {
-            find(&|placed| placed.source.is_none() && placed.node.tag_name() == source.tag_name())
-        })
+        .or_else(|| find(&|placed| placed.source.is_none() && has_same_tag(&placed.node, source)))
 }
 
 // [spec:frosh:req:islands.client-head+2]
@@ -304,7 +318,7 @@ impl HeadMirror {
         if let Some(previous) = &previous {
             remove_user(previous);
         }
-        let clone: Element = source.clone_node_with_deep(true).ok()?.unchecked_into();
+        let clone = copy_of(source);
         put_above(&clone, current.as_ref());
         match &current {
             Some(current) => self.head.replace_child(&clone, current),
@@ -331,7 +345,7 @@ impl HeadMirror {
     }
 
     fn holds(&self, element: &Element) -> bool {
-        element.parent_node().as_ref() == Some(self.head.as_ref())
+        is_child_of(element, &self.head)
     }
 
     fn is_only_ours(&self, node: &Element) -> bool {
@@ -361,7 +375,9 @@ impl HeadMirror {
             }
             // The document keeps the last title it had.
             None if key.as_deref() == Some("title") => {}
-            None => node.remove(),
+            None => {
+                let _ = self.head.remove_child(node);
+            }
         }
     }
 }
@@ -376,7 +392,8 @@ mod wasm_tests {
     use wasm_bindgen_test::wasm_bindgen_test as test;
     use web_sys::Element;
 
-    use super::{DocumentHead, HeadMirror, head_key};
+    use super::{DocumentHead, HeadMirror, head_key, list};
+    use crate::own_markup::read_attribute;
 
     struct Container(Element);
 
@@ -509,6 +526,89 @@ mod wasm_tests {
             }
             if released != format!("<title>Page</title>{style}") {
                 return Err(format!("the page's head was not restored: {released}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:partials.form-field-names+2/test]
+    #[test]
+    fn forms_reach_the_head_whatever_their_fields() -> Result<(), String> {
+        const FIELDS: [&str; 10] = [
+            "cloneNode",
+            "getAttribute",
+            "isEqualNode",
+            "localName",
+            "nonce",
+            "parentNode",
+            "previousSibling",
+            "remove",
+            "removeAttribute",
+            "tagName",
+        ];
+
+        struct Report {
+            shared: Vec<Vec<String>>,
+            sent: Vec<Vec<String>>,
+        }
+
+        fn form(title: &str) -> String {
+            let fields = FIELDS.map(|name| format!("<input name=\"{name}\">"));
+            format!("<form title=\"{title}\">{}</form>", fields.concat())
+        }
+
+        fn show(mirror: &mut HeadMirror, title: &str) -> Vec<String> {
+            mirror.container.set_inner_html(&form(title));
+            mirror.sync();
+            titles(mirror)
+        }
+
+        fn titles(mirror: &HeadMirror) -> Vec<String> {
+            let forms = mirror.head.children();
+            let titles = list(&forms).map(|form| read_attribute(&form, "title"));
+            titles.map(Option::unwrap_or_default).collect()
+        }
+
+        fn produce() -> Report {
+            let [mut first, mut second, mut third] = [(); 3].map(|()| mirror(""));
+            first.head.set_inner_html("");
+            let mut shared = vec![
+                show(&mut first, "one"),
+                show(&mut second, "one"),
+                show(&mut first, "two"),
+                show(&mut first, "three"),
+            ];
+            second.release_all();
+            shared.push(titles(&first));
+            first.release_all();
+            shared.push(titles(&first));
+
+            let from_server = mirror(&form("server's"));
+            let marked = format!("<!--frosh-island-head-->{}", form("server's"));
+            third.head.set_inner_html(&marked);
+            third.claim(&from_server.container.children());
+            let mut sent = vec![show(&mut third, "browser's")];
+            third.release_all();
+            sent.push(titles(&third));
+            Report { shared, sent }
+        }
+
+        fn assert_report(Report { shared, sent }: Report) -> Result<(), String> {
+            let wanted: [&[&str]; 6] = [
+                &["one"],
+                &["one"],
+                &["one", "two"],
+                &["one", "three"],
+                &["three"],
+                &[],
+            ];
+            if shared != wanted {
+                return Err(format!("two islands had these forms: {shared:?}"));
+            }
+            if sent != [&["browser's"][..], &[]] {
+                return Err(format!("the server's form did not give way: {sent:?}"));
             }
             Ok(())
         }

@@ -156,6 +156,12 @@ function saveAsFile(env, blob, disposition) {
   link.click();
 }
 
+// Whether a load of the page's address brings the same page. The answer to a form
+// is lost with it. A 307 or 308 took the form along, so what it led to is still
+// the answer.
+const canLoadAgain = ({ method }, { resp, answersForm }) =>
+  method !== "POST" || (resp.redirected && !answersForm);
+
 // A page of its own for a response that has no region here, or null when the
 // browser shows it instead.
 // [spec:frosh:req:partials.redirected-post-method]
@@ -167,10 +173,7 @@ async function openResponse(env, request, page) {
     sendFormOn(env, request, page.elsewhere);
     return null;
   }
-  const repeatable = request.method !== "POST";
-  // A 307 or 308 took the form along, so what it led to is still the answer.
-  const isNextPage = resp.redirected && !page.answersForm;
-  if (repeatable || isNextPage || page.elsewhere) {
+  if (canLoadAgain(request, page) || page.elsewhere) {
     if (page.html === null) void resp.body?.cancel();
     loadInFull(env, page.url);
     return null;
@@ -433,6 +436,24 @@ export function installClientNav(env = globalThis) {
   navigation?.addEventListener("navigate", onAnyNavigate);
   cleanups.push(() => navigation?.removeEventListener("navigate", onAnyNavigate));
 
+  // A reload would cancel a navigation that has started since.
+  const reloadPage = async (mine) => {
+    while (underWay.size > 0) await Promise.race(underWay);
+    if (mine === visit) env.location.reload();
+  };
+
+  // The address has changed by now, and a swap that fails leaves parts of two pages
+  // under it.
+  // [spec:frosh:req:partials.failed-swap]
+  const swapIn = async (mine, page, request) => {
+    try {
+      await showPage(env, page, request);
+    } catch (err) {
+      console.error(`frosh: ${page.url} could not be swapped in`, err);
+      if (canLoadAgain(request, page)) await reloadPage(mine);
+    }
+  };
+
   const restorePage = async (targetUrl, scroll) => {
     const mine = beginVisit();
     const page = await requestPage(env, { targetUrl }).catch(() => null);
@@ -440,11 +461,10 @@ export function installClientNav(env = globalThis) {
     if (page?.swappable && !page.resp.redirected) {
       const html = withoutModes(page.html);
       const viewTransition = isViewTransitionEnabled(readDom(doc, "body"));
-      await showPage(env, { ...page, html }, { viewTransition, arrive: settleAt(scroll, null) });
+      const arrive = settleAt(scroll, null);
+      await swapIn(mine, { ...page, html }, { method: "GET", viewTransition, arrive });
     } else {
-      // A reload would cancel a navigation that has started since.
-      while (underWay.size > 0) await Promise.race(underWay);
-      if (mine === visit) env.location.reload();
+      await reloadPage(mine);
     }
   };
 
@@ -520,9 +540,9 @@ export function installClientNav(env = globalThis) {
           if (page.url !== request.targetUrl) controller.redirect(page.url);
         },
         async handler() {
-          beginVisit();
+          const mine = beginVisit();
           markCurrentEntry();
-          await showPage(env, page, { ...request, arrive: settleAt(scroll, source) });
+          await swapIn(mine, page, { ...request, arrive: settleAt(scroll, source) });
         },
       });
     };
@@ -559,14 +579,14 @@ export function installClientNav(env = globalThis) {
       if (fullLoads === loadsBefore) end();
       return;
     }
-    beginVisit();
+    const mine = beginVisit();
     rememberScroll();
     // As the browser does, asking for the page one is on makes no new entry.
     const refreshes = request.method === "GET" && request.targetUrl === env.location.href;
     history[refreshes ? "replaceState" : "pushState"](froshState(null), "", page.url);
     shownUrl = page.url;
     const arrive = settleAt(() => scrollToPlace(env, page.url), request.source);
-    await showPage(env, page, { ...request, arrive });
+    await swapIn(mine, page, { ...request, arrive });
   };
 
   // Nothing else tells of a link or form that the browser follows itself. The

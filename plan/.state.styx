@@ -92,6 +92,7 @@ rule_versions (
     {id frosh:req:partials.cross-site-redirects, version 3}
     {id frosh:req:partials.f-partial-and-transitions, version 0}
     {id frosh:req:partials.f-partial-without-address, version 0}
+    {id frosh:req:partials.failed-swap, version 0}
     {id frosh:req:partials.form-submission, version 1}
     {id frosh:req:partials.history-entries, version 2}
     {id frosh:req:partials.indicator-and-active-links, version 2}
@@ -1185,6 +1186,13 @@ impl_evidence (
         {impl_name runtime, rule frosh:req:partials.cross-site-redirects}
     ), rule_versions_seen (
         {id frosh:req:partials.cross-site-redirects, version 3}
+    )}
+    {id partials.failed-swap-error, covered_rules (
+        frosh:req:partials.failed-swap
+    ), covered_claims (
+        {impl_name runtime, rule frosh:req:partials.failed-swap}
+    ), rule_versions_seen (
+        {id frosh:req:partials.failed-swap, version 0}
     )}
     {id partials.form-submission, covered_rules (
         frosh:req:partials.f-partial-without-address

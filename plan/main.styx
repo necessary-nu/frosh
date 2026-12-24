@@ -4305,12 +4305,22 @@ children (
                 id partials.failed-swap-error
                 title "Report a swap that fails in the console"
                 kind @fix
+                implements {
+                    runtime ([spec:frosh:req:partials.failed-swap])
+                }
                 log (
                     {
                         at 2026-12-24T15:48:58.383148Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "With the Navigation API, nobody reports an error from handler() in js/client_nav.js, so a navigation whose swap throws stops half-way and the console stays empty. To reproduce, check out d4318c2 and keep an island outside the Partial whose Head holds a form with a field called getAttribute, which the island adds in the browser after it has hydrated. Navigate: the title stays the old one, and nothing says why."
+                    }
+
+                    {
+                        at 2026-12-24T15:51:14.384563Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan worktree)"
                     }
                 )
             }

@@ -133,6 +133,8 @@ Anything else becomes an ordinary page load of the link's URL: a page without a 
 
 A `POST` is never sent twice. If its response has no matching region, Frosh shows it in place of the page, or saves it when it is a file. Scripts in such a page do not run, and islands do not hydrate unless they are inside a `<Partial>`. If the connection fails, the page and the form stay as they were and the error goes to the console. Set `f-client-nav="false"` on a form whose response is a new kind of page; the browser then submits it itself.
 
+If an error stops a swap half-way, Frosh logs it and loads the page in full. The load clears the console, so turn on **Preserve log** in the developer tools if links on your site unexpectedly load whole pages. The direct answer to a `POST` cannot be loaded again: the page then stays as far as the swap got.
+
 ### Forms
 
 A form inside `f-client-nav` sends what the browser would send without it, so the same handler serves both. A `POST` form is sent urlencoded, or as `multipart/form-data` when its `enctype` says so. The submit button's `name`, `formaction`, `formmethod` and `formenctype` count, and so does its own `f-partial`. The fields of a `GET` form go into the address, and are added to the `f-partial` URL if there is one:

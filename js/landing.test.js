@@ -100,7 +100,82 @@ async function fragmentOfTheOpenPageIsLoaded(navigationApi) {
   assert.equal(browser.requests.length, 1);
 }
 
+const answerOf = (init) =>
+  htmlResponse(partialResponse("<!--frosh-partial:main:replace--><p>new</p><!--/frosh-partial-->"), init);
+
+const wait = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+// [spec:frosh:req:partials.failed-swap/test]
+async function failedSwapLoadsThePage(navigationApi, t) {
+  const link = element("A", { ...clientNav, href: "/next#total" });
+  const form = element("FORM", { ...clientNav, action: "/pay", method: "post" });
+  const open = (respond) => {
+    const browser = openPage(navigationApi, respond);
+    installClientNav(browser.env);
+    inherit({ get head() { throw new Error("no head to change"); } }, browser.env.document);
+    return browser;
+  };
+  const reported = t.mock.method(console, "error", () => {});
+  const takeReports = () => {
+    const calls = reported.mock.calls.map(({ arguments: [message, err] }) => [message, err instanceof Error]);
+    reported.mock.resetCalls();
+    return calls;
+  };
+  const failed = (path) => [[`frosh: https://app.example${path} could not be swapped in`, true]];
+
+  const browser = open(() => answerOf());
+  await browser.click(link);
+  assert.deepEqual([browser.address(), browser.pageLoads], ["/next#total", ["reload"]], "a page is loaded in full");
+  assert.deepEqual(takeReports(), failed("/next#total"));
+  await browser.traverse(-1);
+  assert.deepEqual([browser.address(), browser.pageLoads], ["/cart", ["reload", "reload"]], "so is one gone back to");
+  assert.deepEqual(takeReports(), failed("/cart"));
+
+  const answers = [
+    [answerOf({ status: 422 }), "/pay", []],
+    [answerOf({ url: "/receipt" }), "/receipt", ["reload"]],
+  ];
+  for (const [answer, path, loads] of answers) {
+    const browser = open(() => answer);
+    await browser.submit(form);
+    assert.deepEqual([browser.address(), browser.pageLoads], [path, loads], "only a page after the form is loaded");
+    assert.deepEqual(browser.requests, ["POST /pay"], "the form is not sent again");
+    assert.deepEqual(takeReports(), failed(path));
+    assert.deepEqual(browser.errors, []);
+  }
+
+  const inPart = open(() => answerOf());
+  await inPart.click(element("BUTTON", { ...clientNav, "f-partial": "/more" }));
+  assert.deepEqual([inPart.address(), inPart.pageLoads], ["/cart", []], "regions alone bring no page");
+  assert.deepEqual(takeReports(), [["frosh: f-partial could not be loaded", true]]);
+}
+
+// [spec:frosh:req:partials.failed-swap/test]
+async function failedSwapLeavesTheNextPageAlone(navigationApi, t) {
+  let answerSlow;
+  const slow = new Promise((resolve) => (answerSlow = resolve));
+  const browser = openPage(navigationApi, (path) => (path === "/slow" ? slow : answerOf()));
+  installClientNav(browser.env);
+  t.mock.method(console, "error", () => {});
+  let endTransition;
+  const updateCallbackDone = new Promise((_, reject) => (endTransition = reject));
+  const startViewTransition = () => ({ ready: updateCallbackDone, updateCallbackDone });
+  inherit({ startViewTransition }, browser.env.document);
+  void browser.click(element("A", { ...clientNav, href: "/next", "f-view-transition": "true" }));
+  await wait();
+  assert.equal(browser.address(), "/next");
+  void browser.click(element("A", { ...clientNav, href: "/slow" }));
+  endTransition(new Error("the swap failed"));
+  await wait();
+  assert.deepEqual(browser.pageLoads, [], "a load would cancel the newer navigation");
+  answerSlow(htmlResponse("no region"));
+  await wait();
+  assert.deepEqual(browser.pageLoads, ["/slow"]);
+}
+
 const eitherWay = {
+  "a swap that fails is reported and the page loaded": failedSwapLoadsThePage,
+  "a swap that fails does not end the next navigation": failedSwapLeavesTheNextPageAlone,
   "a page's own history calls and reloads are no navigation": pageKeepsItsOwnHistory,
   "clicks and forms that lead elsewhere are the browser's": otherClicksAreTheBrowsers,
   "a refused form shows its answer": refusedFormShowsItsAnswer,

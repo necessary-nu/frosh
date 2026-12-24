@@ -52,6 +52,24 @@ async function walk(cdp, baseUrl, askedOtherSite, downloads) {
     "it is shown with its own head",
   );
 
+  // A swap that fails, on the way to a page and on the way back.
+  for (const [move, path] of [["document.querySelector('#to-fast').click()", "/nav/fast"], ["history.back()", "/nav"]]) {
+    await start();
+    if (path === "/nav") {
+      await click("#to-fast");
+      await arrived("/nav/fast", "fast", "a page to go back from");
+    }
+    await cdp.eval(`Node.prototype.isEqualNode = () => { throw new Error("cannot compare"); }`);
+    await cdp.eval(move);
+    await cdp.waitFor(
+      `location.pathname === "${path}" && window.sameDocument === undefined && document.readyState === "complete"`,
+      `a full load of ${path}`,
+    );
+    const reported = cdp.errors.splice(0).filter((err) => !err.includes("the server responded with a status of"));
+    assert.equal(reported.length, 1, `one error for ${path}: ${reported}`);
+    assert.match(reported[0], new RegExp(`frosh: ${baseUrl}${path} could not be swapped in .*cannot compare`));
+  }
+
   // The redirect ends on the page that is open, at a fragment of it.
   await start("/nav/once");
   await click("#to-once");

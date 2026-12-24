@@ -90,6 +90,14 @@
 > file. With no answer, or an empty one (`204`), the page stays as it
 > is.
 
+> [spec:frosh:req:partials.failed-swap]
+> An error while a response is swapped in MUST reach the console, with the
+> address that was asked for. It MUST NOT leave parts of two pages under the
+> new address: the browser MUST load that address in full, but MUST NOT end
+> a newer navigation with it. A `POST` whose answer has no address of its own
+> cannot be asked for again, so the page then stays as it is. So it does when
+> regions fail to load without a new address.
+
 > [spec:frosh:req:partials.navigation-order+3]
 > Starting a navigation MUST cancel the one in progress, and a response
 > that arrives after a newer navigation has taken its place MUST NOT

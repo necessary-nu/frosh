@@ -6626,6 +6626,13 @@ children (
                         kind @note
                         text "In the fork, targetId in packages/interpreter/src/ts/core.ts calls getAttribute and parentNode on the elements themselves, so in a form with a field of such a name it throws, and no handler of the form or above it runs. Other DOM calls of the interpreter and of packages/web on elements that can be forms need the same look."
                     }
+
+                    {
+                        at 2026-12-24T03:51:17.443698Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "The first part is cee6d2f4e in the fork: event targets, updates, hydration and LiveView. Left, to be done in one more commit: MountedData and queryElement on a form, value() on a form with a field named textContent, the Windows drag code, and members of document that named elements hide."
+                    }
                 )
             }
         )

@@ -1169,6 +1169,34 @@ children (
                     }
                 )
             }
+
+            {
+                id ssr.head-text
+                title "Say when text directly in a Head is dropped"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T16:33:58.92951Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "From reading the code, not tried: `Head { \"text\" }` is dropped by the server without a log. An element that a head cannot hold is logged since ssr.head-contents."
+                    }
+                )
+            }
+
+            {
+                id ssr.shell-head-contents
+                title "Say when an app's own head holds what ends it"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T16:33:59.02166Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "From reading the code, not tried: an element such as a <div> in the <head> that the app writes itself in _app.rs is not checked. The browser ends the head there, and what Frosh puts after it lands in the body. ssr.head-contents covers only the Head component."
+                    }
+                )
+            }
         )
     }
 
@@ -3124,6 +3152,20 @@ children (
                         author "brendan@necessary.nu"
                         kind @status
                         text "Doing → Done (nplan complete)"
+                    }
+                )
+            }
+
+            {
+                id islands.form-wrapper-marks
+                title "Mount an island whose wrapper is a form with fields named like Frosh's marks"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T16:33:58.824056Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Tried in Chrome: an island with wrapper = \"form\" that has a field named `__froshCleanup` or `__froshMountId` does not hydrate, and neither did the island after it. A JS island in such a form does not mount if the field is `__froshCleanup`. In a form, a property that Frosh sets on the element reads as the field. One shared WeakMap from the wrapper to its mount id and cleanup, like `__froshHeadRecords`, would do. Places: attach_wasm_island_cleanup, mount_id_of, handling_island and abandon_island in registry.rs, unmount_islands in slot_reviver.rs, unmountIslands and mountJsIsland in js/runtime.js, and the inline script in streaming.rs. The new name also goes into WINDOW_HANDLES in boot.rs and user_html in the kitchen sink."
                     }
                 )
             }
@@ -7224,6 +7266,34 @@ children (
                         author "brendan@necessary.nu"
                         kind @status
                         text "Todo → Doing (nplan worktree)"
+                    }
+                )
+            }
+
+            {
+                id cli.several-build-targets
+                title "Run the server for this machine when Cargo builds it for several"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T16:33:59.122703Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "With `target = [\"x86_64-apple-darwin\", \"aarch64-apple-darwin\"]` in Cargo's configuration, `frosh dev` starts the first server that Cargo reports. On an arm64 Mac that was the x86_64 one."
+                    }
+                )
+            }
+
+            {
+                id cli.moved-client-warning
+                title "Do not call a client outdated because its directory was moved"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T16:33:59.216903Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "The manifest names its sources relative to the output directory. To reproduce: `frosh build --out-dir ../out`, copy `../out` to `dist/` in the project, and start the server there. It warns that an island \"was added after they were built\". The islands work."
                     }
                 )
             }

@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-24T01:59:32.425997Z
+last_sync_at 2026-12-24T02:05:10.269894Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -115,7 +115,7 @@ rule_versions (
     {id frosh:req:security.cors, version 1}
     {id frosh:req:security.csp, version 2}
     {id frosh:req:security.csrf, version 4}
-    {id frosh:req:security.forged-markers, version 0}
+    {id frosh:req:security.forged-markers, version 1}
     {id frosh:req:security.ip-filter, version 1}
     {id frosh:req:security.trailing-slashes, version 0}
     {id frosh:req:security.user-html, version 0}
@@ -501,6 +501,7 @@ assertions (
     {id security.nested-csp-nonces, kind @complete, author "brendan@necessary.nu", at 2026-12-23T19:01:50.268543Z}
     {id security.open-redirect-hardening, kind @complete, author "brendan@necessary.nu", at 2026-12-22T01:13:46.332262Z}
     {id security.proxy-header-spoofing, kind @complete, author "brendan@necessary.nu", at 2026-12-22T01:13:46.750481Z}
+    {id security.string-layout-html, kind @complete, author "brendan@necessary.nu", at 2026-12-24T02:05:10.444035Z}
     {id security.trailing-slash-mounts, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:25:58.798416Z}
     {id security.trailing-slash-routes, kind @complete, author "brendan@necessary.nu", at 2026-12-23T19:52:11.059928Z}
     {id ssr.error-boundary, kind @complete, author "brendan@necessary.nu", at 2026-12-24T01:15:18.250975Z}

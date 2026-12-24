@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use dioxus::prelude::Element;
+use frosh_core::markers::wrap_html;
 
 use crate::context::Context;
 
@@ -80,21 +81,24 @@ impl LayoutChain {
     }
 
     // [spec:frosh:sem:app.layout-hooks]
-    pub fn apply(&self, mut html: String, config: &RouteConfig) -> String {
+    // [spec:frosh:req:security.forged-markers+1]
+    pub fn apply(&self, html: String, config: &RouteConfig) -> String {
         let Some(inner) = &self.inner else {
             return html;
         };
-        if !config.skip_inherited_layouts {
-            for layout in inner.layouts.iter().rev() {
-                html = layout(html);
-            }
+        let layouts = match config.skip_inherited_layouts {
+            true => &[][..],
+            false => &inner.layouts,
+        };
+        let wrapper = inner.app_wrapper.as_ref();
+        let wrapper = wrapper.filter(|_| !config.skip_app_wrapper);
+        if layouts.is_empty() && wrapper.is_none() {
+            return html;
         }
-        if !config.skip_app_wrapper
-            && let Some(wrapper) = &inner.app_wrapper
-        {
-            html = wrapper(html);
-        }
-        html
+        wrap_html(html, |html| {
+            let layouts = layouts.iter().rev().chain(wrapper);
+            layouts.fold(html, |html, layout| layout(html))
+        })
     }
 }
 
@@ -254,9 +258,14 @@ mod tests {
                 frosh_core::island::render_island_boundary("Themed", None, None, props, (), content)
             }
             let client = App::<()>::new()
-                .layout(|inner| {
-                    let head = "<title>Layout</title><style>layout {}</style>";
-                    format!("<template data-frosh-head=\"true\">{head}</template>{inner}")
+                .rsx_layout(|_ctx, page| {
+                    rsx! {
+                        Head {
+                            title { "Layout" }
+                            style { "layout {{}}" }
+                        }
+                        {page}
+                    }
                 })
                 .get("/", |ctx| async move {
                     ctx.render(rsx! {
@@ -359,11 +368,9 @@ mod tests {
                     })
             };
             let string_layout = App::<()>::new()
-                .layout(|inner| {
-                    format!("<!--frosh-partial:main:replace-->{inner}<!--/frosh-partial-->")
-                })
+                .layout(|inner| format!("<nav>Menu</nav><article>{inner}</article>"))
                 .page("/page", |_ctx| async {
-                    rsx! { p { "Content" } }
+                    rsx! { Partial { name: "main", p { "Content" } } }
                 });
             let without_regions = App::<()>::new()
                 .rsx_app_wrapper(|_ctx, children| {

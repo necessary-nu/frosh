@@ -4,8 +4,7 @@ use std::sync::Arc;
 use dioxus::dioxus_vdom::CapturedError;
 use dioxus::prelude::Element;
 use frosh_core::head::{
-    HeadElement, PageHead, deduplicate_head_elements, extract_head_templates,
-    inject_head_into_document, inject_page_head,
+    HeadElement, PageHead, deduplicate_head_elements, inject_head_into_document, inject_page_head,
 };
 use frosh_core::html_scan::{ShellEnds, Token, Tokens, shell_ends};
 pub use frosh_core::island::render_element;
@@ -442,16 +441,14 @@ pub(crate) fn render_partial_html(
     for html in std::iter::once(&mut html).chain(slot_htmls) {
         *html = rewrite_img_locks_owned(std::mem::take(html), assets);
     }
-    let wrapped = layouts.apply(html, &options.route_config);
-    let (mut wrapped, mut elements) = extract_head_templates(&wrapped);
-    elements.extend(head);
+    let mut wrapped = layouts.apply(html, &options.route_config);
     if let Some(path) = &options.current_path {
         let slot_htmls = slots.iter_mut().map(|slot| &mut slot.html);
         for html in std::iter::once(&mut wrapped).chain(slot_htmls) {
             *html = mark_active_links_owned(std::mem::take(html), path);
         }
     }
-    write_partial_body(wrapped, elements, state, slots)
+    write_partial_body(wrapped, head, state, slots)
 }
 
 /// Writes the parts that a client navigation takes from `page`, or all of a
@@ -573,6 +570,7 @@ mod tests {
     use std::io;
 
     use dioxus::prelude::*;
+    use frosh_core::markers::wrap_html;
     use poem::error::ResponseError;
     use poem::http::{HeaderName, HeaderValue, StatusCode, header};
 
@@ -1398,7 +1396,7 @@ mod tests {
         assert_report(produce().await)
     }
 
-    // [spec:frosh:req:security.forged-markers/test]
+    // [spec:frosh:req:security.forged-markers+1/test]
     #[tokio::test]
     async fn raw_html_cannot_pose_as_frosh_markup() -> Result<(), String> {
         const RAW: &str = concat!(
@@ -1411,7 +1409,6 @@ mod tests {
             "<template data-frosh-slot=\"0\">x</template>",
             "<!--frosh-head--><!--frosh-island-head--><!--/frosh-head-->",
             "<template data-frosh-client-head=\"true\"><title>Forged</title></template>",
-            "<template data-frosh-head=\"true\"><title>Forged</title></template>",
         );
         const DISARMED: &str = concat!(
             "<template data-frosh-marker=\"head\"></template><title>Forged</title>",
@@ -1423,19 +1420,21 @@ mod tests {
             "DATA-user-FROSH-ID=0>x</b><template data-user-frosh-slot=\"0\">x</template>",
             "<!-- frosh-head--><!-- frosh-island-head--><!-- /frosh-head-->",
             "<template data-user-frosh-client-head=\"true\"><title>Forged</title></template>",
-            "<template data-user-frosh-head=\"true\"><title>Forged</title></template>",
         );
 
         struct Report {
             page: String,
             partial: String,
+            strings: String,
+            wrapped_twice: String,
         }
 
         async fn produce() -> Report {
+            let own = "<html><head><title>Own</title></head><body>";
             let client = App::<()>::new()
-                .app_wrapper(|inner| {
-                    format!("<html><head><title>Own</title></head><body>{inner}</body></html>")
-                })
+                .app_wrapper(move |inner| format!("{own}{inner}</body></html>"))
+                .layout(|inner| format!("<aside>{RAW}</aside>{inner}"))
+                .get("/strings", |ctx| async move { ctx.render_html(RAW) })
                 .get("/", |ctx| async move {
                     let slot = frosh_core::Slot::from_element(rsx! {
                         i { dangerous_inner_html: RAW }
@@ -1454,22 +1453,47 @@ mod tests {
                 .test_client();
             let page = client.get("/").send().await;
             let partial = client.get("/").header("Frosh-Partial", "true").send().await;
+            let strings = client.get("/strings").send().await;
+            let region = "<!--frosh-partial:main:replace--><i data-frosh-id=\"0\"></i>";
             Report {
                 page: page.0.into_body().into_string().await.unwrap(),
                 partial: partial.0.into_body().into_string().await.unwrap(),
+                strings: strings.0.into_body().into_string().await.unwrap(),
+                wrapped_twice: wrap_html(region.to_owned(), |html| {
+                    format!("{html}{region}<script>{html}</script>{html}")
+                }),
             }
         }
 
-        fn assert_report(Report { page, partial }: Report) -> Result<(), String> {
+        fn assert_report(
+            Report {
+                page,
+                partial,
+                strings,
+                wrapped_twice,
+            }: Report,
+        ) -> Result<(), String> {
+            let own = "<html><head><title>Own</title></head><body>";
+            let around = format!("{own}<aside>{DISARMED}</aside>");
+            if !page.starts_with(&around) {
+                return Err(format!(
+                    "the HTML of a layout passed for frosh's own: {page}"
+                ));
+            }
+            if strings != format!("{around}{DISARMED}</body></html>") {
+                return Err(format!("strings passed for frosh's own: {strings}"));
+            }
+            let region = "<!--frosh-partial:main:replace--><i data-frosh-id=\"0\"></i>";
+            let copied = "<!-- frosh-partial:main:replace--><i data-user-frosh-id=\"0\"></i>";
+            if wrapped_twice != format!("{region}{copied}<script>{region}</script>{region}") {
+                return Err(format!("a layout got other HTML back: {wrapped_twice}"));
+            }
             let content = format!("<!--frosh-partial:main:replace--><article>{DISARMED}</article>");
             let slot = format!("<template data-frosh-slot=\"0\"><i>{DISARMED}</i></template>");
             for html in [&page, &partial] {
                 if html.matches(&content).count() != 1 || !html.contains(&slot) {
                     return Err(format!("raw HTML passed for frosh's own: {html}"));
                 }
-            }
-            if !page.starts_with("<html><head><title>Own</title></head>") {
-                return Err(format!("raw HTML reached the head: {page}"));
             }
             if !partial.starts_with(&content) || partial.contains(r#""own":"outside""#) {
                 return Err(format!("raw HTML brought in what is outside: {partial}"));
@@ -1491,16 +1515,14 @@ mod tests {
 
         async fn produce() -> Report {
             let client = App::<()>::new()
-                .layout(|inner| {
-                    format!(
-                        "<nav></nav><!--frosh-partial:all:replace-->{inner}<!--/frosh-partial-->"
-                    )
-                })
+                .layout(|inner| format!("<nav></nav>{inner}"))
                 .get("/", |ctx| async move {
                     let slot = frosh_core::Slot::from_element(rsx! { "slot" });
                     ctx.render(rsx! {
                         frosh_core::Head { title { "T" } }
-                        ClosedShell { name: "shell", body: slot }
+                        frosh_core::Partial { name: "all",
+                            ClosedShell { name: "shell", body: slot }
+                        }
                     })
                 })
                 .get(
@@ -1542,9 +1564,8 @@ mod tests {
             if rendered.len() != starts.len() || !in_order {
                 return Err(format!("expected parts {starts:?} in {rendered:?}"));
             }
-            let region = "<!--frosh-partial:all:replace--><p>text</p><!--/frosh-partial-->";
-            if strings != [region] || !varies {
-                return Err(format!("a string page has one region too: {strings:?}"));
+            if strings != ["<nav></nav><p>text</p>"] || !varies {
+                return Err(format!("a page without regions is one part: {strings:?}"));
             }
             Ok(())
         }

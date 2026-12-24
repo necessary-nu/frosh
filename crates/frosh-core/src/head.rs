@@ -235,38 +235,6 @@ pub fn deduplicate_head_elements(elements: Vec<HeadElement>) -> Vec<HeadElement>
         .collect()
 }
 
-const HEAD_MARKER: &str = "data-frosh-head";
-
-/// An app that wraps its pages in strings cannot render `Head` there, and
-/// writes these templates in its place.
-// [spec:frosh:req:ssr.html-scanning]
-fn take_head_templates(html: &str) -> Option<(String, Vec<HeadElement>)> {
-    if !html.contains(HEAD_MARKER) {
-        return None;
-    }
-    let mut edits = Edits::new(html);
-    let mut collected = Vec::new();
-    let mut tokens = Tokens::new(html);
-    while let Some(token) = tokens.next() {
-        let Token::Open(open) = token else {
-            continue;
-        };
-        if !open.is("template") || !open.attr(HEAD_MARKER).is_some_and(|a| a.value == "true") {
-            continue;
-        }
-        let Some(close) = tokens.close_of(open) else {
-            break;
-        };
-        collected.extend(split_head_elements(&html[open.end..close.start]));
-        edits.replace(open.start..close.end);
-    }
-    Some((edits.finish()?, collected))
-}
-
-pub fn extract_head_templates(html: &str) -> (String, Vec<HeadElement>) {
-    take_head_templates(html).unwrap_or_else(|| (html.to_owned(), Vec::new()))
-}
-
 #[derive(Debug, Default)]
 struct HeadPlace {
     /// The content of the page's `<head>`, or an empty range where the tags go
@@ -324,14 +292,9 @@ pub fn inject_page_head(html: String, collected: Vec<HeadElement>) -> PageHead {
 }
 
 // [spec:frosh:req:ssr.head-dedup+1]
-fn inject_head(html: String, collected: Vec<HeadElement>, [start, end]: [&str; 2]) -> PageHead {
+fn inject_head(page: String, collected: Vec<HeadElement>, [start, end]: [&str; 2]) -> PageHead {
     let mut replaced = String::new();
-    let (page, mut elements_written) = match take_head_templates(&html) {
-        Some(taken) => taken,
-        None => (html, Vec::new()),
-    };
-    elements_written.extend(collected);
-    if elements_written.is_empty() {
+    if collected.is_empty() {
         return PageHead {
             html: page,
             replaced,
@@ -341,7 +304,7 @@ fn inject_head(html: String, collected: Vec<HeadElement>, [start, end]: [&str; 2
     let place = find_head_place(&page);
     let mut elements = split_head_elements(&page[place.inner.clone()]);
     let shell_count = elements.len();
-    elements.extend(elements_written);
+    elements.extend(collected);
     let winners = find_winners(&elements);
     let mut edits = Edits::new(&page);
     let head = edits.replace(place.inner);
@@ -533,28 +496,22 @@ mod tests {
             "<meta name=\"description\" content=\"shell\"/>",
             "<link rel=\"canonical\" href=\"https://a.example/old\"/>",
             "<meta id=\"theme\" content=\"light\"/>",
-            "</head><body>",
-            "<template data-frosh-head=\"true\">",
+            "</head><body><main><h1>Hello</h1></main></body></html>"
+        )
+        .to_owned();
+        let collected = concat!(
             "<title>Layout Title</title>",
             "<meta property=\"og:title\" content=\"Layout OG\"/>",
             "<script data-frosh-key=\"analytics\" src=\"/a1.js\"></script>",
-            "</template>",
-            "<main>",
-            "<template data-frosh-head=\"true\">",
             "<title>Page Title</title>",
             "<meta name=\"description\" content=\"page\"/>",
             "<meta property=\"og:title\" content=\"Page OG\"/>",
             "<link rel=\"canonical\" href=\"https://a.example/new\"/>",
             "<meta id=\"theme\" content=\"dark\"/>",
             "<script data-frosh-key=\"analytics\" src=\"/a2.js\"></script>",
-            "</template>",
-            "<h1>Hello</h1>",
-            "</main></body></html>"
-        )
-        .to_owned();
+        );
 
-        let rendered = inject_head_into_document(html, Vec::new());
-        assert!(!rendered.contains("data-frosh-head"));
+        let rendered = inject_head_into_document(html, split_head_elements(collected));
         assert!(!rendered.contains("Shell Title"));
         assert!(!rendered.contains("Layout Title"));
         assert!(rendered.contains("<title>Page Title</title>"));
@@ -621,57 +578,6 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:ssr.html-scanning/test]
-    #[test]
-    fn head_templates_are_only_taken_from_markup() -> Result<(), String> {
-        struct Report {
-            pages: Vec<(String, &'static str)>,
-        }
-
-        fn produce() -> Report {
-            const TEXT: [&str; 4] = [
-                "<head></head><!-- <template data-frosh-head=\"true\"><title>x</title></template> -->",
-                "<head></head><style>/* <template data-frosh-head=\"true\"><title>x</title></template> */</style>",
-                "<head></head><script>t='<template data-frosh-head=\"true\"><title>x</title></template>'</script>",
-                "<head></head><p title='<template data-frosh-head=\"true\"><title>x</title></template>'>t</p>",
-            ];
-            const PAGE: (&str, &str) = (
-                concat!(
-                    "<HEAD><TITLE>Old</TITLE><meta name=description content='a > b'></HEAD>",
-                    "<template data-frosh-head=\"true\"><title>New</title>",
-                    "<meta name=\"description\" content=\"new\">",
-                    "<noscript><template><i>n</i></template></noscript></template><p>x</p>",
-                ),
-                concat!(
-                    "<HEAD><title>New</title><meta name=\"description\" content=\"new\">",
-                    "<noscript><template><i>n</i></template></noscript></HEAD><p>x</p>",
-                ),
-            );
-            let pages = [PAGE]
-                .into_iter()
-                .chain(TEXT.map(|html| (html, html)))
-                .map(|(page, expected)| {
-                    (
-                        inject_head_into_document(page.to_owned(), Vec::new()),
-                        expected,
-                    )
-                })
-                .collect();
-            Report { pages }
-        }
-
-        fn assert_report(Report { pages }: Report) -> Result<(), String> {
-            for (found, expected) in pages {
-                if found != expected {
-                    return Err(format!("expected {expected}\n     got {found}"));
-                }
-            }
-            Ok(())
-        }
-
-        assert_report(produce())
-    }
-
     // [spec:frosh:req:ssr.head-placement/test]
     #[test]
     fn head_tags_land_inside_any_document() -> Result<(), String> {
@@ -682,32 +588,29 @@ mod tests {
         fn produce() -> Report {
             let pages = [
                 (
-                    "<!doctype html><html lang=en><body><header>H</header>HEAD</body></html>",
+                    "<!doctype html><html lang=en><body><header>H</header></body></html>",
                     "<!doctype html><html lang=en><head><title>T</title></head><body><header>H</header></body></html>",
                 ),
                 (
-                    "<!doctype html><header>H</header>HEAD",
+                    "<!doctype html><header>H</header>",
                     "<!doctype html><title>T</title><header>H</header>",
                 ),
                 (
-                    "<header>H</header>HEAD",
+                    "<header>H</header>",
                     "<title>T</title><header>H</header>",
                 ),
                 (
-                    "<html><head><title>Old</title><body>HEAD</body></html>",
+                    "<html><head><title>Old</title><body></body></html>",
                     "<html><head><title>T</title><body></body></html>",
                 ),
                 (
-                    "<html><head><i>HEAD</html>",
+                    "<html><head><i></html>",
                     "<html><head><title>T</title><i></html>",
                 ),
             ]
             .map(|(page, expected)| {
-                let page = page.replace(
-                    "HEAD",
-                    "<template data-frosh-head=\"true\"><title>T</title></template>",
-                );
-                (inject_head_into_document(page, Vec::new()), expected)
+                let title = split_head_elements("<title>T</title>");
+                (inject_head_into_document(page.to_owned(), title), expected)
             })
             .to_vec();
             Report { pages }

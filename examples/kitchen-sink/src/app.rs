@@ -45,7 +45,7 @@ fn user_html(page: i32) -> String {
                __froshHydrateRoot __froshHydrateJsRoot __froshSignals __froshSignalValues \
                __froshHeldSignals __froshWasmWriteSignal __froshWasmReplaceSignals \
                __froshUnmountWasmIsland __froshJsManifest __froshReplaceNodes __froshShellHead \
-               __froshMarkLinks"
+               __froshMarkLinks __froshOwnNodes"
         .split_whitespace()
         .map(|id| format!("<a id=\"{id}\" href=\"mailto:<img class=forged src=x>\">{id}</a>"))
         .collect::<String>();
@@ -718,6 +718,11 @@ mod tests {
                 .and_then(|(_, rest)| rest.split_once(")if("))
                 .and_then(|(names, _)| frosh::serde_json::from_str::<Vec<String>>(names).ok())
                 .ok_or("the boot script claims no window handles")?;
+            if written[0].matches("id=\"__frosh").count() != handles.len() {
+                return Err(format!(
+                    "the user's HTML has names that are none of {handles:?}"
+                ));
+            }
             for handle in handles {
                 if !written[0].contains(&format!("id=\"{handle}\"")) {
                     return Err(format!("the user's HTML does not pose as {handle}"));

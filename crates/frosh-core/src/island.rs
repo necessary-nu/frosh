@@ -62,7 +62,7 @@ mod ssr_support {
     use crate::island_html::{
         RenderedIsland, RenderedJsIsland, write_js_wrapper_html, write_wrapper_html,
     };
-    use crate::markers::{MARKER_ATTR, Marker, RenderToken, disarm_tag, is_own_comment};
+    use crate::markers::{MARKER_ATTR, Marker, RenderToken, disarm};
     use crate::partial::{CLOSE_COMMENT, OPEN_COMMENT};
     use crate::signal_ref::{SLOT_KEY, to_wire};
 
@@ -630,7 +630,7 @@ mod ssr_support {
         /// one of frosh's. In a page a browser ignores a stray `</template>`,
         /// and closes an open template at the end.
         // [spec:frosh:req:ssr.balanced-templates]
-        // [spec:frosh:req:security.forged-markers]
+        // [spec:frosh:req:security.forged-markers+1]
         // [spec:frosh:req:ssr.html-scanning]
         fn finish_html(&self, html: &str, head: &mut Vec<HeadElement>) -> Option<String> {
             let mut edits = Edits::new(html);
@@ -647,17 +647,13 @@ mod ssr_support {
                         }
                         continue;
                     }
-                    Token::Comment { text, span } => {
-                        if is_own_comment(text) {
-                            let text_start = span.start + "<!--".len();
-                            edits.replace(text_start..text_start).push(' ');
-                        }
+                    other => {
+                        disarm(&other, &mut edits);
                         continue;
                     }
-                    _ => continue,
                 };
                 let Some(marker) = self.read_marker(&tag) else {
-                    disarm_tag(&tag, &mut edits);
+                    disarm(&token, &mut edits);
                     if tag.is("template") && !tag.is_empty {
                         open_templates += 1;
                     }
@@ -1169,7 +1165,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:security.forged-markers/test]
+    // [spec:frosh:req:security.forged-markers+1/test]
     #[test]
     fn only_islands_get_the_page_wide_numbers() -> Result<(), String> {
         #[component]

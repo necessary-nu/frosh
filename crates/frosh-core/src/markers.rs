@@ -9,7 +9,7 @@ use std::fmt::Display;
 
 use dioxus::prelude::*;
 
-use crate::html_scan::{Edits, Tag};
+use crate::html_scan::{Edits, Token, Tokens};
 use crate::partial::{CLOSE_COMMENT, OPEN_COMMENT};
 
 /// A random number that raw HTML cannot contain, because it is made after the
@@ -23,7 +23,7 @@ impl Default for RenderToken {
     }
 }
 
-// [spec:frosh:req:security.forged-markers]
+// [spec:frosh:req:security.forged-markers+1]
 impl RenderToken {
     pub fn sign(self, name: impl Display) -> String {
         format!("{name}-{:016x}", self.0)
@@ -54,9 +54,8 @@ pub(crate) fn Marker(
 
 /// What the server, `js/runtime.js` and the WASM module find islands and their
 /// data by.
-const OWN_ATTRS: [&str; 9] = [
+const OWN_ATTRS: [&str; 8] = [
     "data-frosh-client-head",
-    "data-frosh-head",
     "data-frosh-head-delta",
     "data-frosh-id",
     "data-frosh-island",
@@ -79,19 +78,61 @@ pub(crate) fn is_own_comment(text: &str) -> bool {
     text.starts_with(OPEN_COMMENT) || text == CLOSE_COMMENT || COMMENTS.contains(&text)
 }
 
-/// Renames the attributes of `tag` that only frosh may write. Taking them out
-/// instead could join what stands around them into another attribute.
-// [spec:frosh:req:security.forged-markers]
-pub(crate) fn disarm_tag(tag: &Tag<'_>, edits: &mut Edits<'_>) {
-    for attr in tag.attrs() {
-        if OWN_ATTRS
-            .iter()
-            .any(|own| attr.name.eq_ignore_ascii_case(own))
-        {
-            let at = attr.start + "data-".len();
-            edits.replace(at..at).push_str("user-");
+/// Where something can be put into the names that only frosh may write, so that
+/// they are others. Taking an attribute out instead could join what stands
+/// around it into another attribute.
+fn own_names(token: &Token<'_>) -> Vec<usize> {
+    match token {
+        Token::Open(tag) => tag
+            .attrs()
+            .filter(|attr| {
+                let mut own_attrs = OWN_ATTRS.iter();
+                own_attrs.any(|own| attr.name.eq_ignore_ascii_case(own))
+            })
+            .map(|attr| attr.start + "data-".len())
+            .collect(),
+        Token::Comment { text, span } if is_own_comment(text) => vec![span.start + "<!--".len()],
+        _ => Vec::new(),
+    }
+}
+
+// [spec:frosh:req:security.forged-markers+1]
+pub(crate) fn disarm(token: &Token<'_>, edits: &mut Edits<'_>) {
+    let addition = match token {
+        Token::Comment { .. } => " ",
+        _ => "user-",
+    };
+    for at in own_names(token) {
+        edits.replace(at..at).push_str(addition);
+    }
+}
+
+// [spec:frosh:req:security.forged-markers+1]
+pub fn disarm_html(html: String) -> String {
+    let mut edits = Edits::new(&html);
+    for token in Tokens::new(&html) {
+        disarm(&token, &mut edits);
+    }
+    edits.finish().unwrap_or(html)
+}
+
+/// Has `wrap` put an app's HTML around `html`, which frosh rendered, and
+/// disarms what `wrap` added. A number that is made for the call tells the two
+/// apart meanwhile.
+// [spec:frosh:req:security.forged-markers+1]
+pub fn wrap_html(html: String, wrap: impl FnOnce(String) -> String) -> String {
+    let seal = RenderToken::default().sign("frosh");
+    let mut edits = Edits::new(&html);
+    for token in Tokens::new(&html) {
+        for at in own_names(&token) {
+            edits.replace(at..at).push_str(&seal);
         }
     }
+    let Some(sealed) = edits.finish() else {
+        return disarm_html(wrap(html));
+    };
+    // Also where the app has made text of the markup.
+    disarm_html(wrap(sealed)).replace(&seal, "")
 }
 
 #[cfg(test)]
@@ -101,7 +142,7 @@ mod tests {
     use super::{Marker, MarkerProps, RenderToken};
     use crate::island::{collect_islands, render_element};
 
-    // [spec:frosh:req:security.forged-markers/test]
+    // [spec:frosh:req:security.forged-markers+1/test]
     #[test]
     fn markers_count_only_in_their_own_render() -> Result<(), String> {
         struct Report {

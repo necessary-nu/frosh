@@ -4623,12 +4623,27 @@ children (
                 id security.string-layout-html
                 title "Disarm frosh's markup in user HTML in string layouts"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T00:50:08.400969Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Strings given to app_wrapper, layout and render_html count as the app's own markup, so user HTML in them can pose as frosh's. rsx_app_wrapper and rsx_layout are safe, and the docs point to them."
+                    }
+
+                    {
+                        at 2026-12-24T02:00:47.985839Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-24T02:05:10.444035Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

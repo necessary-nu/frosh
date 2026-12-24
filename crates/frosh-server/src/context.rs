@@ -4,6 +4,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use dioxus::prelude::Element;
+use frosh_core::markers::disarm_html;
 use poem::error::ResponseError;
 use poem::http::{HeaderValue, StatusCode, Uri, header};
 use poem::{IntoResponse, Request, Response};
@@ -481,7 +482,7 @@ impl<S: Clone + Send + Sync + 'static> Context<S> {
     }
 
     pub fn render_html_with(&self, body: impl Into<String>, config: &RouteConfig) -> Response {
-        let mut html = self.layouts.apply(body.into(), config);
+        let mut html = self.layouts.apply(disarm_html(body.into()), config);
         if self.is_partial() {
             html = write_partial_body(html, Vec::new(), Default::default(), Vec::new());
         }

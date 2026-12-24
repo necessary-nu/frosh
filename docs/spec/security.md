@@ -62,13 +62,15 @@
 > them, and MUST NOT let such HTML stand in for any of these. A JavaScript
 > island MUST NOT load a module from another origin.
 
-> [spec:frosh:req:security.forged-markers]
+> [spec:frosh:req:security.forged-markers+1]
 > Raw HTML in a rendered page can hold every attribute, element and comment
-> that Frosh writes itself. The server MUST treat as islands, slots,
+> that Frosh writes itself, and so can the strings of an `app_wrapper`, a
+> `layout` and `ctx.render_html`. The server MUST treat as islands, slots,
 > `<Partial>` regions, `<Head>` elements, streamed boundaries and `<Document>`
-> only what its own components rendered in the same response. It MUST send
-> the look-alikes in a form that neither the client runtime nor the WASM
-> module takes for Frosh's, and leave the rest of the HTML as it is.
+> only what its own components rendered in the same response, also after a
+> layout has moved or repeated it. It MUST send the look-alikes in a form
+> that neither the client runtime nor the WASM module takes for Frosh's, and
+> leave the rest of the HTML as it is.
 
 > [spec:frosh:req:security.inserted-html]
 > HTML that an island, or a script, puts on the page after Frosh has started

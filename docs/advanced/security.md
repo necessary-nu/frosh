@@ -50,10 +50,9 @@ Text in RSX is always escaped. When you render HTML that a user wrote, with `dan
 
 Remove `<script>` elements, event handler attributes and `javascript:` URLs, as for any page. Your sanitiser may keep `id` attributes, `<template>` elements, comments and `data-*` attributes. Frosh knows its own islands, slots, `<Partial>` regions and `<Head>` elements from HTML that only looks like them. In such HTML it renames its attributes, for example `data-frosh-island` to `data-user-frosh-island`, and puts a space into comments like `<!--frosh-partial:...-->`.
 
-This covers what a page, a layout or an island renders on the server. In the browser, Frosh knows which nodes the server sent, and takes nothing for its own that an island or a script puts on the page later, not even a copy. It does not cover:
+This covers what a page, a layout or an island renders on the server, and the strings that you put into `app_wrapper(|inner| ...)`, `layout(|inner| ...)` and `ctx.render_html`. To write a region or head elements around a page, use the `Partial` and `Head` components in `rsx_app_wrapper` or `rsx_layout`. In the browser, Frosh knows which nodes the server sent, and takes nothing for its own that an island or a script puts on the page later, not even a copy.
 
-- HTML that a script of yours inserts while the page is still loading, before Frosh has started. Remove `data-frosh-*` attributes and comments from it.
-- The strings that you put into `app_wrapper(|inner| ...)`, `layout(|inner| ...)` and `ctx.render_html`. Frosh takes all of their markup for yours. Use `rsx_app_wrapper` and `rsx_layout` around HTML from users.
+It does not cover HTML that a script of yours inserts while the page is still loading, before Frosh has started. Remove `data-frosh-*` attributes and comments from it.
 
 ## CSRF Protection (`csrf`)
 

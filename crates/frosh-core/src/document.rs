@@ -33,7 +33,7 @@ mod tests {
     use crate::island::{collect_islands, render_element};
 
     // [spec:frosh:req:ssr.context-layouts/test]
-    // [spec:frosh:req:security.forged-markers/test]
+    // [spec:frosh:req:security.forged-markers+1/test]
     #[test]
     fn document_writes_the_page_around_its_children() -> Result<(), String> {
         struct Report {

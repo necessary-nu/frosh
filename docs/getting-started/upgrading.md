@@ -35,6 +35,7 @@ frosh build
 - **Exports that did nothing now work.** `pub fn middlewares()` in a `_middleware.rs`, and `config()`, `head` and `patch` in a route file, were ignored. Check that you still want what they do.
 - **An `ip_filter` refuses a client whose address is unknown**, even if it only has `deny` rules. Tests have no address: use `.trust_proxy(true)` and send `X-Forwarded-For`. Behind a proxy, the address is unknown if `Forwarded` and `X-Forwarded-For` disagree, so let the proxy remove the one it does not write. Better still, name your proxies with [`trust_proxies`](../advanced/security.md#ip-cidr-filtering-ip_filter--proxy-trust).
 - **`csrf` checks every method** except `GET`, `HEAD`, `OPTIONS` and `TRACE`, and accepts only tokens it has issued. A test cannot make one up: send the page's token and the cookie from `Set-Cookie`.
+- **Strings hold no markup of Frosh's.** In `app_wrapper`, `layout` and `ctx.render_html`, a `<!--frosh-partial:...-->` comment or a `data-frosh-*` attribute that you write yourself no longer counts, because it may come from a user. Use the `Partial` and `Head` components in `rsx_app_wrapper`, `rsx_layout` and `ctx.render`.
 - **Several `csp` policies all apply.** The one of a mounted app used to be replaced by the outer app's.
 
 ### Requests and Middleware

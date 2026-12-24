@@ -2863,6 +2863,21 @@ children (
                     }
                 )
             }
+
+            {
+                id islands.locked-signal
+                title "Give an IslandSignal its last value back when a handler panics while it uses it"
+                kind @fix
+                deps (dioxus.locked-signal)
+                log (
+                    {
+                        at 2026-12-24T11:23:49.613158Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Reproduced natively with a leaked guard, on e95beea. Two islands bind the same IslandSignal. A handler of the first panics while it writes it, or only reads it. When the second then sets the signal, the hub calls the first one's listener (crates/frosh-core/src/signal.rs:150), whose Signal::set panics inside the second one's effect, so the second island ends, against islands.later-panics. The hub still has the last whole value, so the first island's copy can be restored from it and neither has to end. Test it in the browser too, with a read guard, and with a client navigation that removes the first island."
+                    }
+                )
+            }
         )
     }
 
@@ -7373,6 +7388,20 @@ children (
                         author "brendan@necessary.nu"
                         kind @status
                         text "Doing → Done (nplan complete)"
+                    }
+                )
+            }
+
+            {
+                id dioxus.locked-signal
+                title "Let a signal that a panic left locked be given a new value"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T11:23:49.455081Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "In the browser a panic does not unwind, so a write or read guard that a handler had stays. Signal::set then panics, and so would drop_ref in packages/generational-box/src/unsync.rs, by which point_to and the end of the owner scope give up the old storage: it calls borrow_mut on it. The storage has to be left behind while it is locked, and Signal::point_to has to work from a locked signal without losing its subscribers. Needs a new revision in frosh and markdawn."
                     }
                 )
             }

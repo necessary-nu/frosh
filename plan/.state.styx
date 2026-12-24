@@ -286,6 +286,7 @@ derived_priorities (
     {id islands.head-form-fields, priority 0, derived_at 2026-12-24T15:15:30.846986Z}
     {id islands.head-in-islands, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
     {id islands.head-keys-in-dom, priority 0, derived_at 2026-12-24T14:09:10.634524Z}
+    {id islands.head-record-name, priority 0, derived_at 2026-12-24T15:48:59.946695Z}
     {id islands.hydrate, priority 3, derived_at 2026-12-06T16:43:30.950911Z}
     {id islands.hydration-isolation, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
     {id islands.js-bridge-docs, priority 9, derived_at 2026-12-23T15:53:32.182942Z}
@@ -347,6 +348,7 @@ derived_priorities (
     {id partials.cross-site-post-redirect, priority 0, derived_at 2026-12-23T18:30:00.619737Z}
     {id partials.document-named-elements, priority 0, derived_at 2026-12-24T03:16:15.839277Z}
     {id partials.f-partial-form-redirects, priority 0, derived_at 2026-12-24T11:35:40.720632Z}
+    {id partials.failed-swap-error, priority 0, derived_at 2026-12-24T15:48:59.946695Z}
     {id partials.form-named-inputs, priority 0, derived_at 2026-12-24T02:32:14.560268Z}
     {id partials.form-submission, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
     {id partials.forwarded-form-origin, priority 0, derived_at 2026-12-24T01:48:58.794098Z}
@@ -428,6 +430,7 @@ derived_priorities (
     {id security.user-event-ids, priority 2, derived_at 2026-12-24T02:32:14.560268Z}
     {id ssr.context-layouts, priority 5, derived_at 2026-12-06T19:25:38.471705Z}
     {id ssr.error-boundary, priority 0, derived_at 2026-12-24T00:50:28.233374Z}
+    {id ssr.form-in-head, priority 0, derived_at 2026-12-24T15:48:59.946695Z}
     {id ssr.head, priority 2, derived_at 2026-12-06T16:43:30.950911Z}
     {id ssr.html-scanning, priority 0, derived_at 2026-12-23T17:39:03.126388Z}
     {id ssr.markdown, priority 2, derived_at 2026-12-06T19:25:38.471705Z}

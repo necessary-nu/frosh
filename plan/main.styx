@@ -1138,6 +1138,20 @@ children (
                     }
                 )
             }
+
+            {
+                id ssr.form-in-head
+                title "Say what a form in a Head does to a page that the server renders"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T15:48:58.164481Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "The browser ends the head at an element that does not belong there, such as a form, so that element and everything after it land in the body. To reproduce, load a page with Head { form {} meta { name: \"after\" } }: Chrome shows both in the body. The server knows which elements a head can hold (title, meta, link, style, script, base, template, noscript) and could refuse others, or report them."
+                    }
+                )
+            }
         )
     }
 
@@ -3056,6 +3070,20 @@ children (
                     }
                 )
             }
+
+            {
+                id islands.head-record-name
+                title "Keep the records of head elements where no field can hide them"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T15:48:58.562818Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "client_head.rs and js/page_head.js keep what they know of a head element in its property __froshIslandHead. In a form with a field of that name Chrome refuses to set it, and the island's head panics. A WeakMap that both share, as with __froshOwnNodes, cannot be hidden. The same goes for the other __frosh properties that are set on elements, such as __froshMountId and __froshCleanup on the wrapper of an island, which can be a form."
+                    }
+                )
+            }
         )
     }
 
@@ -4269,6 +4297,20 @@ children (
                         author "brendan@necessary.nu"
                         kind @status
                         text "Doing → Done (nplan complete)"
+                    }
+                )
+            }
+
+            {
+                id partials.failed-swap-error
+                title "Report a swap that fails in the console"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T15:48:58.383148Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "With the Navigation API, nobody reports an error from handler() in js/client_nav.js, so a navigation whose swap throws stops half-way and the console stays empty. To reproduce, check out d4318c2 and keep an island outside the Partial whose Head holds a form with a field called getAttribute, which the island adds in the browser after it has hydrated. Navigate: the title stays the old one, and nothing says why."
                     }
                 )
             }

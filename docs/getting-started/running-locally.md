@@ -22,7 +22,7 @@ That includes files outside the project: those of the crates your app uses by pa
 
 Files that git ignores are left out, except in the source directories (`src/`, `assets/`, `static/`, ...) and `.env*` files. Have git ignore what your app writes into the project, such as a SQLite database: `frosh dev` would otherwise take every write for an edit, and restart the app for it.
 
-An edit that does not build is reported, and the last version that did keeps running. Edits made during a build, including the first, are picked up when it ends.
+An edit that does not build is reported, and the last version that did keeps running. Edits made during a build, including the first, are picked up when it ends. Only one to a static file shows at once, while Cargo is still compiling.
 
 ### Live reload
 

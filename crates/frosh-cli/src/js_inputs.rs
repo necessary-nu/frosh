@@ -14,7 +14,7 @@ use crate::js_bundle::{JsBundler, detect_deno_config, import_specifier, resolve_
 /// The scripts that the JavaScript islands are built from, except for installed
 /// packages. A bundler that is too old to list them leaves those that islands
 /// import by a relative path.
-// [spec:frosh:req:cli.smart-dev-watcher+5]
+// [spec:frosh:req:cli.smart-dev-watcher+6]
 pub(crate) fn js_sources(
     project_dir: &Path,
     work_dir: &Path,
@@ -139,7 +139,7 @@ mod tests {
     use super::js_sources;
     use crate::js_bundle::{JsBundler, tool_is_available};
 
-    // [spec:frosh:req:cli.smart-dev-watcher+5/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+6/test]
     #[test]
     fn bundlers_list_mapped_and_linked_scripts() -> Result<(), String> {
         const FILES: [(&str, &str); 10] = [

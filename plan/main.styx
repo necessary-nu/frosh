@@ -5800,6 +5800,13 @@ children (
                         kind @status
                         text "Todo → Doing (nplan start)"
                     }
+
+                    {
+                        at 2026-12-24T02:53:17.361675Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "The half about _islands folders does not reproduce for the app's own modules: every Rust file in such a folder was already recorded, and crate:: paths from one resolved. Paths from one into another crate are covered by the new test. Two limits remain: an item that sits in the root of another crate connects only that lib.rs and not the modules its code uses, and a `pub use` in the app's own lib.rs is not followed."
+                    }
                 )
             }
 
@@ -5813,6 +5820,13 @@ children (
                         author "brendan@necessary.nu"
                         kind @note
                         text "frosh dev handles one change at a time, so an edit under static/ waits for a running Cargo build, though it needs none."
+                    }
+
+                    {
+                        at 2026-12-24T02:53:17.523132Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
                     }
                 )
             }

@@ -44,12 +44,13 @@
 
 ## Smart Dev Server
 
-> [spec:frosh:req:cli.smart-dev-watcher+5]
+> [spec:frosh:req:cli.smart-dev-watcher+6]
 > `frosh dev` MUST act on every edit made after it starts, including those
 > made while it builds, and MUST do no more work than the edit needs:
 >
 > - A change under `static/` MUST trigger immediate live reload with zero
->   Cargo rebuilds.
+>   Cargo rebuilds, also while Cargo compiles another edit. The CSS that
+>   such a build makes of an edited SCSS file MUST wait for the restart.
 > - A Rust edit MUST be compiled for the server and for the browser, with
 >   Cargo deciding what is out of date. The hashed client assets MUST be
 >   rebuilt when the WASM has changed.
@@ -60,17 +61,18 @@
 >   lock file of the workspace, and every script that the bundler read for a
 >   JS island, also through an import map or a link in `node_modules`. The
 >   packages installed there MUST NOT count. A bundler that cannot list what
->   it read leaves what islands import by a relative path. A directory inside the project MUST NOT be left out for its name
->   when it is in one of the source directories, as `src/routes/dist/` is.
+>   it read leaves what islands import by a relative path.
+> - A directory inside the project MUST NOT be left out for its name when it
+>   is in one of the source directories, as `src/routes/dist/` is.
 > - A file that git ignores MUST NOT count as an edit, since the app may
 >   have written it, unless it is in one of the project's source directories
 >   or is an `.env` file.
 >
 > The server renders islands and names those assets in its pages, so it
 > MUST be restarted after either has been rebuilt. Every rebuild MUST
-> finish before the browser is told to reload. An edit that does not build
-> MUST be reported and MUST leave the running server and its assets in
-> place, and the next edit that does build MUST make up for it.
+> finish before the browser is told to reload for it. An edit that does
+> not build MUST be reported and MUST leave the running server and its
+> assets in place, and the next edit that does build MUST make up for it.
 
 > [spec:frosh:req:cli.dev-shutdown+1]
 > The server that `frosh dev` runs MUST end when `frosh dev` does, whatever

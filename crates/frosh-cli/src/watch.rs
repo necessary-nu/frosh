@@ -53,7 +53,7 @@ pub(crate) fn classify(path: &Path) -> ChangeKind {
 
 /// Whether builds and editors, and not people, write what is at `path`, which
 /// is relative to the project.
-fn is_byproduct(path: &Path) -> bool {
+pub(crate) fn is_byproduct(path: &Path) -> bool {
     let mut names = path.iter().filter_map(OsStr::to_str).peekable();
     let is_source = names.peek().is_some_and(|dir| SOURCE_DIRS.contains(dir));
     names.any(|name| {
@@ -94,7 +94,7 @@ impl Snapshot {
         Self(files.collect())
     }
 
-    fn differences(&self, next: &Self) -> Vec<PathBuf> {
+    pub(crate) fn differences(&self, next: &Self) -> Vec<PathBuf> {
         let paths: BTreeSet<_> = self.0.keys().chain(next.0.keys()).collect();
         let changed = paths
             .into_iter()
@@ -145,7 +145,7 @@ impl SourceWatch {
 
     /// Also finds edits to `outside`. A build that began at `since` read these
     /// files, so one that is newer has been edited.
-    // [spec:frosh:req:cli.smart-dev-watcher+5]
+    // [spec:frosh:req:cli.smart-dev-watcher+6]
     pub(crate) fn follow(&mut self, outside: BTreeSet<PathBuf>, since: SystemTime) {
         let outside: BTreeSet<PathBuf> = outside
             .into_iter()
@@ -170,7 +170,7 @@ impl SourceWatch {
         self.watching = start_watching(&self.project, &self.outside);
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+5]
+    // [spec:frosh:req:cli.smart-dev-watcher+6]
     pub(crate) fn next_changes(&mut self) -> Vec<PathBuf> {
         loop {
             if self.seen == self.capture() {
@@ -312,7 +312,7 @@ mod tests {
         fs::canonicalize(root).unwrap()
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+5/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+6/test]
     #[test]
     fn watches_find_edits_made_before_they_are_asked() -> Result<(), String> {
         struct Report {
@@ -367,7 +367,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+5/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+6/test]
     #[test]
     fn every_source_is_watched_and_no_output() -> Result<(), String> {
         struct Report {
@@ -420,6 +420,7 @@ mod tests {
             let build_began = SystemTime::now() - Duration::from_secs(1);
             write(&late, "");
             watch.follow(BTreeSet::from([shared, late]), build_began);
+            write(&root.join("shared/icon.ts"), "no longer a source");
             let edited_while_building = watch.next_changes();
             let _ = fs::remove_dir_all(&root);
             Report {
@@ -458,7 +459,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+5/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+6/test]
     #[test]
     fn files_the_app_writes_are_no_edits() -> Result<(), String> {
         struct Report {

@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-24T02:51:57.111185Z
+last_sync_at 2026-12-24T02:58:39.991601Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -53,7 +53,7 @@ rule_versions (
     {id frosh:req:cli.output-dir, version 0}
     {id frosh:req:cli.output-dir-guard, version 0}
     {id frosh:req:cli.single-binary-output, version 1}
-    {id frosh:req:cli.smart-dev-watcher, version 5}
+    {id frosh:req:cli.smart-dev-watcher, version 6}
     {id frosh:req:cli.staged-output, version 0}
     {id frosh:req:cli.stale-assets-warning, version 2}
     {id frosh:req:cli.wasm-release-profile, version 0}
@@ -420,6 +420,7 @@ assertions (
     {id cli.dev-island-reload, kind @complete, author "brendan@necessary.nu", at 2026-12-23T16:19:57.752834Z}
     {id cli.dev-os-watcher, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:23:11.109263Z}
     {id cli.dev-shutdown-windows, kind @complete, author "brendan@necessary.nu", at 2026-12-24T02:44:09.927384Z}
+    {id cli.dev-static-during-build, kind @doing, author "brendan@necessary.nu", at 2026-12-24T02:53:17.523132Z}
     {id cli.dev-watch-mapped-scripts, kind @complete, author "brendan@necessary.nu", at 2026-12-24T02:38:02.797686Z}
     {id cli.dev-watch-scope, kind @complete, author "brendan@necessary.nu", at 2026-12-23T21:41:03.717946Z}
     {id cli.dev-workspace-target, kind @complete, author "brendan@necessary.nu", at 2026-12-23T16:16:37.68812Z}
@@ -725,7 +726,7 @@ impl_evidence (
     ), covered_claims (
         {impl_name main, rule frosh:req:cli.stale-assets-warning}
     ), rule_versions_seen (
-        {id frosh:req:cli.stale-assets-warning, version 1}
+        {id frosh:req:cli.stale-assets-warning, version 2}
     )}
     {id cli.build-helper, covered_rules (
         frosh:req:cli.build-helper

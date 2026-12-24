@@ -31,6 +31,10 @@ pub fn add_lab_routes(app: App<AppState>) -> App<AppState> {
             let page = ctx.param("page").and_then(|page| page.parse().ok());
             ctx.render(kept_page(page.unwrap_or(1).clamp(1, 3)))
         })
+        .get("/lab/components/:page", |ctx| async move {
+            let page = ctx.param("page").and_then(|page| page.parse().ok());
+            ctx.render(components_page(page.unwrap_or(1)))
+        })
         .get("/lab/head", |ctx| async move { ctx.render(head_page()) })
         .get("/lab/stock-title", |ctx| async move {
             let nonce = ctx.csp_nonce().unwrap_or_default().to_owned();
@@ -186,6 +190,36 @@ fn kept_page(page: u8) -> Element {
                 Progress { done: Percent(done), frosh_key: "progress" }
                 Fragile { level: number, frosh_key: "fragile" }
                 UnreadTitle { name: currency, frosh_key: "title" }
+            }
+        }
+    }
+}
+
+/// The browser test bundles these from `tests/components`, with the packages.
+fn components_page(page: u8) -> Element {
+    let label = if page == 1 { "NOK" } else { "SEK" };
+    let on_server = format!(
+        "<button type=\"button\">{label}, first {label}, 0 clicks</button><input aria-label=\"note\">"
+    );
+    rsx! {
+        nav { "f-client-nav": "true",
+            for page in 1..=3 {
+                a { id: "components-{page}", href: "/lab/components/{page}", "{page}" }
+            }
+        }
+        Partial { name: "components",
+            h1 { "page {page}" }
+            if page < 3 {
+                for name in ["ReactNote", "PreactNote"] {
+                    for (key, ssr_html) in [("drawn", None), ("hydrated", Some(on_server.clone()))] {
+                        JsIsland {
+                            module: "/components/{name}.js",
+                            island_key: "{name}-{key}",
+                            props: json!({ "label": label }),
+                            ssr_html,
+                        }
+                    }
+                }
             }
         }
     }
@@ -521,6 +555,45 @@ mod tests {
                 if !html.contains(&format!(r#""currency":"{currency}""#)) {
                     return Err(format!("the carts should get {currency}: {html}"));
                 }
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    // [spec:frosh:req:partials.kept-island-props/test]
+    #[tokio::test]
+    async fn component_pages_bring_the_same_islands() -> Result<(), String> {
+        struct Report {
+            pages: Vec<String>,
+        }
+
+        async fn produce() -> Report {
+            let client = build_kitchen_sink_app(Path::new("static"), None, None).test_client();
+            let mut pages = Vec::new();
+            for page in 1..=3 {
+                let request = client.get(format!("/lab/components/{page}"));
+                let response = request.header("Frosh-Partial", "true").send().await.0;
+                pages.push(response.into_body().into_string().await.unwrap());
+            }
+            Report { pages }
+        }
+
+        fn assert_report(Report { pages }: Report) -> Result<(), String> {
+            for (html, label) in pages.iter().zip(["NOK", "SEK"]) {
+                for key in ["ReactNote-drawn", "PreactNote-hydrated"] {
+                    if !html.contains(&format!("data-frosh-key=\"{key}\"")) {
+                        return Err(format!("{key} is not on both pages: {html}"));
+                    }
+                }
+                let drawn = format!(">{label}, first {label}, 0 clicks</button>");
+                if html.matches(&drawn).count() != 2 {
+                    return Err(format!("two islands come with their HTML: {html}"));
+                }
+            }
+            if pages[2].contains("data-frosh-js-island") {
+                return Err(format!("the last page has islands: {}", pages[2]));
             }
             Ok(())
         }

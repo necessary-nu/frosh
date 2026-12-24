@@ -215,6 +215,39 @@ export async function checkKeptIslands(cdp, base) {
   await waitForText(cdp, "[data-frosh-key=progress] button", "1% 1", "props that decode again");
 }
 
+// With the packages themselves, in the shims that `frosh build` writes.
+export async function checkComponentIslands(cdp, base) {
+  await open(cdp, `${base}/lab/components/1`);
+  const keys = ["ReactNote", "PreactNote"].flatMap((name) => [`${name}-drawn`, `${name}-hydrated`]);
+  const button = (key) => `[data-frosh-key=${key}] button`;
+  for (const key of keys) {
+    await cdp.waitFor(`document.querySelector("[data-frosh-key=${key}]").dataset.froshJsHydrated === "1"`, `mount of ${key}`);
+    await waitForText(cdp, button(key), "NOK, first NOK, 0 clicks", key);
+    await click(cdp, button(key));
+    await waitForText(cdp, button(key), "NOK, first NOK, 1 clicks", `a click on ${key}`);
+  }
+  await cdp.eval(`(() => {
+    window.__inputs = ${all("[data-frosh-js-island] input")};
+    window.__inputs.forEach((input, index) => (input.value = "note " + index));
+    window.__inputs[0].focus();
+  })()`);
+
+  await click(cdp, "#components-2");
+  await waitForText(cdp, "h1", "page 2", "navigation to a page with the same components");
+  for (const key of keys) {
+    await waitForText(cdp, button(key), "SEK, first NOK, 1 clicks", `new props and old state of ${key}`);
+  }
+  assert.deepEqual(
+    await cdp.eval(`${all("[data-frosh-js-island] input")}.map((input, index) =>
+      [input === window.__inputs[index], input.value, input === document.activeElement])`),
+    [0, 1, 2, 3].map((index) => [true, `note ${index}`, index === 0]),
+    "the elements, text and focus of kept components",
+  );
+  await click(cdp, "#components-3");
+  await cdp.waitFor(`window.__leftNotes?.length === 4`, "the components to unmount");
+  assert.deepEqual(cdp.errors.splice(0), [], "neither React nor Preact complains");
+}
+
 export async function checkFailingIslands(cdp, base) {
   await cdp.send("Page.navigate", { url: `${base}/lab/failures` });
   const gauge = "#sound [data-frosh-island=Gauge]";

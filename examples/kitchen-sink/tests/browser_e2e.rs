@@ -9,7 +9,8 @@ use frosh::App;
 use frosh::poem::Server;
 use frosh::poem::listener::{Acceptor, Listener, TcpListener};
 use frosh::serde_json::Value;
-use frosh_cli::{BuildConfig, SystemRunner, run_build};
+use frosh_build::JsFrameworkAdapter;
+use frosh_cli::{BuildConfig, JsBundler, SystemRunner, bundle_js_islands, run_build};
 use kitchen_sink::app::{AppState, build_kitchen_sink_app};
 use tokio::task::JoinHandle;
 
@@ -89,6 +90,26 @@ fn build_wasm_tests(out_dir: &Path) {
     }
 }
 
+/// The islands in `tests/components` come with npm packages, which Deno gets
+/// when they are not in its cache, as Cargo does with crates.
+fn bundle_components(out_dir: &Path) {
+    let bundles = out_dir.with_extension("bundles");
+    let found = bundle_js_islands(
+        &manifest_dir().join("tests/components"),
+        &bundles,
+        JsBundler::Deno,
+        JsFrameworkAdapter::Auto,
+        false,
+        &SystemRunner,
+    );
+    let found = found.expect("this test needs Deno to bundle the component islands");
+    fs::create_dir_all(out_dir).unwrap();
+    for (_, file) in found {
+        fs::copy(&file, out_dir.join(file.file_name().unwrap())).unwrap();
+    }
+    fs::remove_dir_all(bundles).unwrap();
+}
+
 async fn serve(app: App<AppState>) -> (SocketAddr, JoinHandle<()>) {
     let acceptor = TcpListener::bind("127.0.0.1:0")
         .into_acceptor()
@@ -144,6 +165,7 @@ async fn live_frosh_build_and_headless_chrome_e2e() {
 
     write_silent_wav(&dist_dir.join("assets/silence.wav")).unwrap();
     build_wasm_tests(&dist_dir.join("assets/wasm-tests"));
+    bundle_components(&dist_dir.join("assets/components"));
 
     let static_dir = project.join("static");
     let app = || build_kitchen_sink_app(&static_dir, Some(&dist_dir), None);

@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-24T03:11:27.851034Z
+last_sync_at 2026-12-24T03:20:30.272589Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -554,6 +554,7 @@ assertions (
     {id ssr.unwind-safe-tls-and-expects, kind @complete, author "brendan@necessary.nu", at 2026-12-21T20:04:23.019074Z}
     {id ssr.zero-alloc-active-links, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:49:47.012044Z}
     {id ssr.zero-copy-noop-passes, kind @complete, author "brendan@necessary.nu", at 2026-12-21T19:56:26.685611Z}
+    {id islands.react-new-props, kind @doing, author "brendan@necessary.nu", at 2026-12-24T03:16:19.502202Z}
 )
 
 impl_evidence (

@@ -2629,6 +2629,13 @@ children (
                         kind @note
                         text "partials.kept-island-props was proven in Chrome with Preact, in an app that is not in the repo. The React shim was only tested against stand-in modules. Test both adapters with the real packages."
                     }
+
+                    {
+                        at 2026-12-24T03:16:19.502202Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan worktree)"
+                    }
                 )
             }
 

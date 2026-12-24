@@ -7310,12 +7310,34 @@ children (
                 id cli.moved-client-warning
                 title "Do not call a client outdated because its directory was moved"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T16:33:59.216903Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "The manifest names its sources relative to the output directory. To reproduce: `frosh build --out-dir ../out`, copy `../out` to `dist/` in the project, and start the server there. It warns that an island \"was added after they were built\". The islands work."
+                    }
+
+                    {
+                        at 2026-12-24T17:16:17.03363Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-24T17:23:06.466649Z
+                        author "brendan@necessary.nu"
+                        kind @decision
+                        text "The manifest now has `built_from`: the project's directory as seen from the output directory, and the sources as seen from the project. The server compares the sources in that directory and in the one it is started in, and goes by the one with more files as they were, or else with more of the files at all. With a tie it is the first. So a moved client is found by its contents, and one whose sources are nowhere gives no warning. The field is a new one instead of a changed `sources`, so that a CLI and a frosh that are not of the same commit give no warning rather than a false one. Nothing of this is in the server's binary."
+                    }
+
+                    {
+                        at 2026-12-24T17:23:06.603847Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

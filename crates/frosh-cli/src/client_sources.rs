@@ -6,18 +6,26 @@ use std::io;
 use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 
 use frosh_server::{island_files, source_fingerprint};
+use serde::{Deserialize, Serialize};
 
 use crate::build::{BuildConfig, BuildPlan, sources_of};
 use crate::local_crates::local_crates;
 
-/// The fingerprint of each source by its path from the output directory. A file
-/// that has none is known, but the islands do not depend on what is in it.
-pub(crate) type ClientSources = BTreeMap<String, Option<String>>;
+/// What a client was built from, by paths that still tell it once the client or the
+/// project has been moved.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClientSources {
+    /// The project's directory, from the output directory.
+    pub project: String,
+    /// The fingerprint of each source by its path from the project. A file that has
+    /// none is known, but the islands do not depend on what is in it.
+    pub files: BTreeMap<String, Option<String>>,
+}
 
 /// Names a module only if the code of an island refers to it and Cargo compiled
 /// it for the browser. Cargo compiles most of the crate for it, and a warning
 /// about every edit to the app's state, say, would soon be ignored.
-// [spec:frosh:req:cli.stale-assets-warning+3]
+// [spec:frosh:req:cli.stale-assets-warning+4]
 pub(crate) fn client_sources(
     config: &BuildConfig,
     plan: &BuildPlan,
@@ -47,12 +55,15 @@ pub(crate) fn client_sources(
     used.extend(scripts.iter().cloned());
 
     let files: BTreeSet<&PathBuf> = known.iter().chain(&used).collect();
-    let sources = files.into_iter().filter_map(|file| {
+    let files = files.into_iter().filter_map(|file| {
         let is_used = used.contains(&fs::canonicalize(file).ok()?);
         let fingerprint = is_used.then(|| Some(source_fingerprint(&fs::read(file).ok()?)));
-        Some((relative_path(&out_dir, file), fingerprint.flatten()))
+        Some((relative_path(&project, file), fingerprint.flatten()))
     });
-    Ok(sources.collect())
+    Ok(ClientSources {
+        project: relative_path(&out_dir, &project),
+        files: files.collect(),
+    })
 }
 
 fn relative_path(from: &Path, to: &Path) -> String {
@@ -65,13 +76,14 @@ fn relative_path(from: &Path, to: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::path::PathBuf;
 
     use frosh_server::source_fingerprint;
 
     use super::{ClientSources, client_sources};
     use crate::build::{BuildConfig, plan_build_commands};
 
-    // [spec:frosh:req:cli.stale-assets-warning+3/test]
+    // [spec:frosh:req:cli.stale-assets-warning+4/test]
     #[test]
     fn manifests_record_what_islands_have_from_elsewhere() -> Result<(), String> {
         const FILES: [(&str, &str); 17] = [
@@ -120,7 +132,7 @@ mod tests {
         ];
 
         struct Report {
-            used: Vec<String>,
+            used: Vec<PathBuf>,
         }
 
         fn produce() -> Report {
@@ -146,11 +158,14 @@ mod tests {
             fs::write(root.join("demo.d"), dep_info).unwrap();
             let scripts = [root.join("mapped.ts")].into();
             let sources = client_sources(&config, &plan, &scripts).unwrap();
+            let project = config.out_dir.join(sources.project);
+            let used = sources.files.into_iter();
+            let used = used.filter(|(_, print)| print.is_some());
+            let used = used.map(|(file, _)| fs::canonicalize(project.join(file)).unwrap());
+            let used = used.map(|file| file.strip_prefix(&root).unwrap().to_path_buf());
+            let used = used.collect();
             let _ = fs::remove_dir_all(&root);
-            let used = sources.into_iter().filter(|(_, print)| print.is_some());
-            Report {
-                used: used.map(|(file, _)| file).collect(),
-            }
+            Report { used }
         }
 
         fn assert_report(Report { used }: Report) -> Result<(), String> {
@@ -163,7 +178,7 @@ mod tests {
             let compiled = FILES.iter().map(|(file, _)| *file);
             let compiled = compiled.filter(|file| file.ends_with(".rs"));
             for file in compiled.chain(["mapped.ts"]) {
-                let is_used = used.contains(&format!("../{file}"));
+                let is_used = used.contains(&PathBuf::from(file));
                 if is_used == others.contains(&file) {
                     return Err(format!("{file} is recorded: {is_used}, in {used:?}"));
                 }
@@ -174,7 +189,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:cli.stale-assets-warning+3/test]
+    // [spec:frosh:req:cli.stale-assets-warning+4/test]
     #[test]
     fn the_root_of_an_app_can_be_anywhere() -> Result<(), String> {
         const FILES: [(&str, &str); 5] = [
@@ -219,8 +234,8 @@ mod tests {
             let sources = client_sources(&config, &plan, &Default::default()).unwrap();
             let _ = fs::remove_dir_all(&root);
             Report {
-                has_theme: sources.contains_key("../code/theme.rs"),
-                has_state: sources.contains_key("../code/state.rs"),
+                has_theme: sources.files.contains_key("code/theme.rs"),
+                has_state: sources.files.contains_key("code/state.rs"),
             }
         }
 
@@ -242,7 +257,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:cli.stale-assets-warning+3/test]
+    // [spec:frosh:req:cli.stale-assets-warning+4/test]
     #[test]
     fn manifests_record_what_islands_depend_on() -> Result<(), String> {
         const FILES: [(&str, &str); 11] = [
@@ -306,9 +321,13 @@ mod tests {
             let expected = depends_on.map(|(file, is_used)| {
                 let text = FILES.iter().find(|(name, _)| *name == file);
                 let fingerprint = source_fingerprint(text.map_or("", |file| file.1).as_bytes());
-                (format!("../../{file}"), is_used.then_some(fingerprint))
+                (file.to_owned(), is_used.then_some(fingerprint))
             });
-            if sources != ClientSources::from(expected) {
+            let expected = ClientSources {
+                project: "../..".to_owned(),
+                files: expected.into(),
+            };
+            if sources != expected {
                 return Err(format!("the manifest names {sources:?}"));
             }
             Ok(())

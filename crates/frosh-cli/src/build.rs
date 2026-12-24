@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::cargo_messages::compile_server;
 use crate::client_js::minify_client_js;
-use crate::client_sources::client_sources;
+use crate::client_sources::{ClientSources, client_sources};
 use crate::client_toolchain::{ChosenToolchain, ClientToolchain, choose_client_toolchain};
 use crate::dist_dir::elsewhere_note;
 use crate::island_parts::{IslandFiles, PARTS_DIR, add_loader, cut_out_islands, splits_islands};
@@ -88,10 +88,9 @@ pub struct ManifestEntry {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BuildManifest {
     pub entries: BTreeMap<String, ManifestEntry>,
-    /// Fingerprints of what the islands were built from, by path from the
-    /// manifest. A starting app warns if they have changed.
+    /// A starting app warns if any of it has changed.
     #[serde(default)]
-    pub sources: BTreeMap<String, Option<String>>,
+    pub built_from: ClientSources,
 }
 
 #[derive(Clone, Debug)]
@@ -636,7 +635,7 @@ pub(crate) fn stage_client(
         precompress_assets(&staged_dir, &mut manifest)?;
     }
     let scripts = scripts_of(config)?;
-    manifest.sources = client_sources(config, plan, &scripts)?;
+    manifest.built_from = client_sources(config, plan, &scripts)?;
     Ok(StagedClient {
         manifest,
         notes,
@@ -660,7 +659,7 @@ fn write_manifest(config: &BuildConfig, manifest: &BuildManifest) -> io::Result<
 
 /// Records that the client is up to date with its sources as they are. An edit
 /// may leave it so, and a starting app would warn of it nonetheless.
-// [spec:frosh:req:cli.stale-assets-warning+3]
+// [spec:frosh:req:cli.stale-assets-warning+4]
 pub(crate) fn confirm_client(
     config: &BuildConfig,
     plan: &BuildPlan,
@@ -670,10 +669,10 @@ pub(crate) fn confirm_client(
     let mut manifest: BuildManifest =
         serde_json::from_slice(&manifest).map_err(io::Error::other)?;
     let sources = client_sources(config, plan, scripts)?;
-    if manifest.sources == sources {
+    if manifest.built_from == sources {
         return Ok(());
     }
-    manifest.sources = sources;
+    manifest.built_from = sources;
     write_manifest(config, &manifest)
 }
 

@@ -1285,7 +1285,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:cli.stale-assets-warning+3/test]
+    // [spec:frosh:req:cli.stale-assets-warning+4/test]
     #[test]
     fn restarted_apps_find_their_assets_current() -> Result<(), String> {
         struct Report {
@@ -1310,7 +1310,7 @@ mod tests {
             Report {
                 packaged: cargo.packaged.get(),
                 starts: session.server.starts,
-                sources: manifest.sources,
+                sources: manifest.built_from,
             }
         }
 
@@ -1324,7 +1324,7 @@ mod tests {
             if (packaged, starts) != (1, 2) {
                 return Err(format!("packaged {packaged} times, started {starts} times"));
             }
-            if !sources.contains_key("../src/islands/unused.rs") {
+            if !sources.files.contains_key("src/islands/unused.rs") {
                 return Err(format!("the app would warn of a new file: {sources:?}"));
             }
             Ok(())

@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-24T17:14:36.586855Z
+last_sync_at 2026-12-24T17:23:06.779632Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -66,7 +66,7 @@ rule_versions (
     {id frosh:req:cli.single-binary-output, version 1}
     {id frosh:req:cli.smart-dev-watcher, version 12}
     {id frosh:req:cli.staged-output, version 0}
-    {id frosh:req:cli.stale-assets-warning, version 3}
+    {id frosh:req:cli.stale-assets-warning, version 4}
     {id frosh:req:cli.std-for-size, version 0}
     {id frosh:req:cli.wasm-release-profile, version 1}
     {id frosh:req:islands.client-boot, version 0}
@@ -665,6 +665,7 @@ assertions (
     {id ssr.zero-alloc-active-links, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:49:47.012044Z}
     {id ssr.zero-copy-noop-passes, kind @complete, author "brendan@necessary.nu", at 2026-12-21T19:56:26.685611Z}
     {id cli.several-build-targets, kind @complete, author "brendan@necessary.nu", at 2026-12-24T17:14:36.310729Z}
+    {id cli.moved-client-warning, kind @complete, author "brendan@necessary.nu", at 2026-12-24T17:23:06.603847Z}
 )
 
 impl_evidence (
@@ -869,7 +870,7 @@ impl_evidence (
     ), covered_claims (
         {impl_name main, rule frosh:req:cli.server-path}
     ), rule_versions_seen (
-        {id frosh:req:cli.server-path, version 0}
+        {id frosh:req:cli.server-path, version 1}
     )}
     {id cli.default-members, covered_rules (
         frosh:req:cli.app-package

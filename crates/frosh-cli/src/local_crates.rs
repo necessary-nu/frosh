@@ -10,7 +10,7 @@ use crate::metadata::{Dependency, Package, Workspace, cargo_metadata, read_metad
 
 /// The crates that the canonical paths in `compiled` belong to. `own` is the one
 /// in `project`.
-// [spec:frosh:req:cli.stale-assets-warning+3]
+// [spec:frosh:req:cli.stale-assets-warning+4]
 pub(crate) fn local_crates(
     project: &Path,
     own: Option<&Package>,

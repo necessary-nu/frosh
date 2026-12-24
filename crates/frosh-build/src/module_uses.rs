@@ -28,7 +28,7 @@ pub struct LocalCrate {
 /// path, and unlike items they include what is in a macro such as `rsx!`. The
 /// root of the project is left out: every module is below it, so an edit to it
 /// says nothing about any of them.
-// [spec:frosh:req:cli.stale-assets-warning+3]
+// [spec:frosh:req:cli.stale-assets-warning+4]
 pub fn modules_used_by(
     project_root: &Path,
     files: Vec<PathBuf>,
@@ -258,7 +258,7 @@ mod tests {
 
     use super::{LocalCrate, modules_used_by};
 
-    // [spec:frosh:req:cli.stale-assets-warning+3/test]
+    // [spec:frosh:req:cli.stale-assets-warning+4/test]
     #[test]
     fn modules_of_other_crates_are_found() -> Result<(), String> {
         const FILES: [(&str, &str); 17] = [
@@ -376,7 +376,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:cli.stale-assets-warning+3/test]
+    // [spec:frosh:req:cli.stale-assets-warning+4/test]
     #[test]
     fn names_in_a_root_lead_to_modules() -> Result<(), String> {
         const APP_ROOT: &str = "pub mod islands; pub mod state; mod style; pub mod unused;\n\
@@ -481,7 +481,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:cli.stale-assets-warning+3/test]
+    // [spec:frosh:req:cli.stale-assets-warning+4/test]
     #[test]
     fn modules_are_found_through_every_kind_of_path() -> Result<(), String> {
         struct Report {

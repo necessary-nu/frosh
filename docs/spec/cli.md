@@ -303,7 +303,7 @@
 > nearest `cargo` above it when a `rustc` wrapper starts the build script
 > from a process of its own.
 
-> [spec:frosh:req:cli.stale-assets-warning+3]
+> [spec:frosh:req:cli.stale-assets-warning+4]
 > Cargo reuses a build script's result, so `cargo build` after `cargo
 > check` passes the guard. `frosh build` and `frosh dev` MUST therefore
 > record in the manifest what the islands were built from:
@@ -321,6 +321,11 @@
 > changed, or if an island folder has a file that the build did not know,
 > and say to use `frosh build` or `frosh dev`. The warning MUST reach
 > standard error in an application without a `tracing` subscriber.
+>
+> A client can be moved after it was built, as from `--out-dir` to `dist/`.
+> The warning MUST then compare it with the project that the server is
+> started in, if the client was built from that, and MUST NOT appear when
+> what it was built from is not found.
 >
 > One that is wrong teaches people to ignore it, so it MUST go by contents
 > and not by dates, MUST ignore white space and lines that are only a

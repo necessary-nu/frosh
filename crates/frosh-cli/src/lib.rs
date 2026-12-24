@@ -30,6 +30,7 @@ pub use build::{
     SystemRunner, generate_embedded_module, plan_build_commands, run_build,
 };
 pub use client_js::minify_client_js;
+pub use client_sources::ClientSources;
 pub use client_toolchain::ClientToolchain;
 pub use dev::{DevConfig, DevReaction, DevSession};
 pub use dev_loop::run_dev_loop;

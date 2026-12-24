@@ -128,6 +128,8 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 frosh-build = { git = "https://github.com/necessary-nu/frosh", rev = "<commit>" }
 ```
 
+An app may have more binaries, such as `src/bin/migrate.rs`. Then add `default-run = "my-app"` under `[package]` to name the one that is the server. `frosh dev` runs that one.
+
 Replace `<commit>` with a full commit hash of [Frosh](https://github.com/necessary-nu/frosh/commits/main), the same in both places. Without `rev`, Cargo builds whatever was pushed last.
 
 The first build generates the grammars that Markdown code blocks are highlighted with. Cargo does not optimize code that runs during a build, which here can double the time it takes. Have it optimize the two crates that do the work:

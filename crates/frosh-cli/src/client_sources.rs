@@ -136,7 +136,7 @@ mod tests {
                 ..BuildConfig::for_project(root.join("web/app"))
             };
             fs::create_dir_all(&config.out_dir).unwrap();
-            let mut plan = plan_build_commands(&config, "demo", None).unwrap();
+            let mut plan = plan_build_commands(&config, None).unwrap();
             plan.wasm = root.join("demo.wasm");
             let compiled = FILES.iter().filter(|(file, _)| file.ends_with(".rs"));
             let compiled = compiled.map(|(file, _)| root.join(file).display().to_string());
@@ -208,7 +208,7 @@ mod tests {
                 ..BuildConfig::for_project(&root)
             };
             fs::create_dir_all(&config.out_dir).unwrap();
-            let mut plan = plan_build_commands(&config, "demo", None).unwrap();
+            let mut plan = plan_build_commands(&config, None).unwrap();
             plan.wasm = root.join("demo.wasm");
             let compiled = FILES[1..].iter().map(|(file, _)| root.join(file));
             let compiled: Vec<_> = compiled.map(|file| file.display().to_string()).collect();
@@ -276,7 +276,7 @@ mod tests {
                 ..BuildConfig::for_project(&root)
             };
             fs::create_dir_all(&config.out_dir).unwrap();
-            let mut plan = plan_build_commands(&config, "demo", None).unwrap();
+            let mut plan = plan_build_commands(&config, None).unwrap();
             plan.wasm = root.join("demo.wasm");
             // The browser gets neither `db` nor `queries`, but it does get `state`.
             let compiled = ["lib", "islands/counter", "labels", "state"];

@@ -100,8 +100,8 @@ mod tests {
     use std::fs;
 
     use super::mixes_features;
-    use crate::build::cargo_metadata;
     use crate::init::{InitConfig, run_init};
+    use crate::metadata::cargo_metadata;
 
     // [spec:frosh:req:cli.init-first-build+2/test]
     #[test]

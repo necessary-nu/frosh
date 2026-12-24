@@ -14,11 +14,11 @@ use serde::Deserialize;
 
 use crate::build::{
     BuildConfig, BuildPlan, CommandRunner, CommandSpec, check_out_dir, confirm_client,
-    detect_package_name, plan_build_commands, scripts_of, sources_of, stage_client,
-    sync_generated_routes_module,
+    plan_build_commands, scripts_of, sources_of, stage_client, sync_generated_routes_module,
 };
 use crate::js_inputs::config_files;
-use crate::local_crates::Package;
+use crate::metadata::Package;
+use crate::runner::start_error;
 use crate::watch::{ChangeKind, Snapshot, SourceWatch, classify, is_byproduct};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,7 +47,8 @@ impl ServerProcess for ChildServerProcess {
             .args(&spec.args)
             .current_dir(&spec.cwd)
             .envs(&spec.env)
-            .spawn()?;
+            .spawn()
+            .map_err(|err| start_error(&spec.program, &spec.cwd, err))?;
         #[cfg(windows)]
         match crate::job::Job::holding(&child) {
             Ok(job) => self.job = Some(job),
@@ -79,7 +80,6 @@ impl Drop for ChildServerProcess {
 pub struct DevConfig {
     pub project_dir: PathBuf,
     pub out_dir: PathBuf,
-    pub package_name: Option<String>,
     pub poll_interval: Duration,
 }
 
@@ -89,7 +89,6 @@ impl DevConfig {
         Self {
             out_dir: root.join("dist"),
             project_dir: root,
-            package_name: None,
             poll_interval: Duration::from_millis(200),
         }
     }
@@ -268,6 +267,7 @@ impl ScriptRuns<'_> {
 pub struct DevSession<'a, P: ServerProcess> {
     build: BuildConfig,
     plan: BuildPlan,
+    server_binary: PathBuf,
     runner: &'a dyn CommandRunner,
     server: P,
     pages: OpenPages,
@@ -284,17 +284,22 @@ pub struct DevSession<'a, P: ServerProcess> {
 
 impl<'a, P: ServerProcess> DevSession<'a, P> {
     pub fn new(config: DevConfig, runner: &'a dyn CommandRunner, server: P) -> io::Result<Self> {
-        let package_name = match config.package_name {
-            Some(name) => name,
-            None => detect_package_name(&config.project_dir)?,
-        };
         let build = BuildConfig {
             out_dir: config.out_dir,
             ..BuildConfig::for_project(config.project_dir)
         }
         .absolute()?;
         check_out_dir(&build)?;
-        let mut plan = plan_build_commands(&build, &package_name, None)?;
+        let mut plan = plan_build_commands(&build, None)?;
+        let server_binary = plan.server_binary.clone().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                format!(
+                    "the app in {} has no binary to run. Add src/main.rs, which starts the server",
+                    build.project_dir.display()
+                ),
+            )
+        })?;
         // Messages for `ScriptRuns`. People get to see what they always do.
         for command in [&mut plan.compile_server, &mut plan.compile_wasm] {
             let format = "--message-format=json-render-diagnostics";
@@ -311,6 +316,7 @@ impl<'a, P: ServerProcess> DevSession<'a, P> {
             poll_interval: config.poll_interval,
             build,
             plan,
+            server_binary,
             runner,
             server,
             running_server: None,
@@ -330,7 +336,7 @@ impl<'a, P: ServerProcess> DevSession<'a, P> {
         // that made it.
         self.pages.show(self.pages.static_files())?;
         self.server.start(&CommandSpec {
-            program: self.plan.server_binary.to_string_lossy().into_owned(),
+            program: self.server_binary.to_string_lossy().into_owned(),
             args: Vec::new(),
             cwd: self.build.project_dir.clone(),
             env: BTreeMap::from([(
@@ -338,7 +344,7 @@ impl<'a, P: ServerProcess> DevSession<'a, P> {
                 self.pages.version_file.to_string_lossy().into_owned(),
             )]),
         })?;
-        self.running_server = modified_at(&self.plan.server_binary);
+        self.running_server = modified_at(&self.server_binary);
         Ok(())
     }
 
@@ -387,7 +393,7 @@ impl<'a, P: ServerProcess> DevSession<'a, P> {
             self.packaged_wasm = wasm;
             return Ok(DevReaction::RebuiltClient);
         }
-        let server = modified_at(&self.plan.server_binary);
+        let server = modified_at(&self.server_binary);
         if server.is_some() && server == self.running_server {
             return Ok(DevReaction::Noop);
         }
@@ -398,7 +404,7 @@ impl<'a, P: ServerProcess> DevSession<'a, P> {
     /// registry or a repository.
     // [spec:frosh:req:cli.smart-dev-watcher+12]
     fn outside_sources(&self) -> BTreeSet<PathBuf> {
-        let artifacts = [&self.plan.server_binary, &self.plan.wasm];
+        let artifacts = [&self.server_binary, &self.plan.wasm];
         let compiled = artifacts.map(|artifact| sources_of(artifact).unwrap_or_default());
         let mut sources: BTreeSet<PathBuf> = compiled.into_iter().flatten().collect();
         // Cargo does not list the manifests it read.
@@ -493,12 +499,12 @@ mod tests {
     use frosh_server::PAGE_VERSION_FILE_ENV;
     use serde_json::json;
 
-    use super::{DevConfig, DevReaction, DevSession, ServerProcess, run_dev_loop};
-    use crate::build::{
-        BuildConfig, BuildManifest, CommandRunner, CommandSpec, Workspace, cargo_metadata,
-        read_metadata, run_build,
+    use super::{
+        ChildServerProcess, DevConfig, DevReaction, DevSession, ServerProcess, run_dev_loop,
     };
+    use crate::build::{BuildConfig, BuildManifest, CommandRunner, CommandSpec, run_build};
     use crate::client_sources::ClientSources;
+    use crate::metadata::{Workspace, cargo_metadata, read_metadata};
 
     static DEV_TMP_SEQ: AtomicUsize = AtomicUsize::new(0);
 
@@ -511,6 +517,7 @@ mod tests {
         fs::create_dir_all(root.join("islands")).unwrap();
         fs::create_dir_all(root.join("src")).unwrap();
         fs::write(root.join("src/lib.rs"), "").unwrap();
+        fs::write(root.join("src/main.rs"), "fn main() {}").unwrap();
         fs::write(
             root.join("Cargo.toml"),
             "[package]\nname = \"live-demo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
@@ -605,6 +612,96 @@ mod tests {
         assert_report(produce())
     }
 
+    // [spec:frosh:req:cli.server-binary/test]
+    #[test]
+    fn servers_that_cannot_run_are_named() -> Result<(), String> {
+        struct Report {
+            without_binary: String,
+            /// The binary was never made, or is gone.
+            binary: PathBuf,
+            missing_binary: String,
+        }
+
+        fn produce() -> Report {
+            let root = temp_dev_project();
+            let runner = RecordingRunner::default();
+            let start = || {
+                let config = DevConfig::for_project(&root);
+                let mut session = DevSession::new(config, &runner, ChildServerProcess::default())?;
+                session.initial_start()
+            };
+            let error = |outcome: io::Result<()>| outcome.unwrap_err().to_string();
+            let missing_binary = error(start());
+            let target = read_metadata::<Workspace>(&mut cargo_metadata(&root)).unwrap();
+            fs::remove_file(root.join("src/main.rs")).unwrap();
+            let without_binary = error(start());
+            let _ = fs::remove_dir_all(&root);
+            Report {
+                without_binary,
+                binary: target
+                    .target_dir
+                    .join(format!("debug/live-demo{EXE_SUFFIX}")),
+                missing_binary,
+            }
+        }
+
+        fn assert_report(
+            Report {
+                without_binary,
+                binary,
+                missing_binary,
+            }: Report,
+        ) -> Result<(), String> {
+            if !without_binary.contains("no binary") || !without_binary.contains("src/main.rs") {
+                return Err(format!("an app without a binary gave {without_binary:?}"));
+            }
+            if !missing_binary.contains(&format!("cannot start `{}`", binary.display())) {
+                return Err(format!("{binary:?} is not there, but {missing_binary:?}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:cli.server-binary/test]
+    #[test]
+    fn renamed_servers_keep_their_sources() -> Result<(), String> {
+        struct Report {
+            shared: PathBuf,
+            sources: BTreeSet<PathBuf>,
+        }
+
+        fn produce() -> Report {
+            let root = temp_dev_project();
+            let binary = "[[bin]]\nname = \"dev-server\"\npath = \"src/main.rs\"\n";
+            let manifest = fs::read_to_string(root.join("Cargo.toml")).unwrap();
+            fs::write(root.join("Cargo.toml"), manifest + binary).unwrap();
+            let runner = RecordingRunner::default();
+            let config = DevConfig::for_project(&root);
+            let mut session = DevSession::new(config, &runner, FakeServer::default()).unwrap();
+            // The environment may name another target directory, for real builds.
+            let binary = session.server_binary.file_name().unwrap();
+            session.server_binary = root.join(binary);
+
+            let shared = root.with_extension("shared").join("words.rs");
+            let dep_info = format!("dev-server: {}\n", shared.display());
+            fs::write(root.join("dev-server.d"), dep_info).unwrap();
+            let sources = session.outside_sources();
+            let _ = fs::remove_dir_all(&root);
+            Report { shared, sources }
+        }
+
+        fn assert_report(Report { shared, sources }: Report) -> Result<(), String> {
+            if !sources.contains(&shared) {
+                return Err(format!("edits of {shared:?} do not count: {sources:?}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
     #[test]
     fn workspace_members_run_from_the_workspace_target() -> Result<(), String> {
         struct Report {
@@ -623,6 +720,7 @@ mod tests {
             let member = root.join("apps/site");
             fs::create_dir_all(member.join("src")).unwrap();
             fs::write(member.join("src/lib.rs"), "").unwrap();
+            fs::write(member.join("src/main.rs"), "").unwrap();
             fs::write(
                 member.join("Cargo.toml"),
                 "[package]\nname = \"site\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
@@ -755,7 +853,7 @@ mod tests {
             )
             .unwrap();
             session.plan.wasm = self.root.join("target/app.wasm");
-            session.plan.server_binary = self.root.join("target/app");
+            session.server_binary = self.root.join("target/app");
             session.initial_start().unwrap();
             session
         }

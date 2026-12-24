@@ -3,20 +3,17 @@ use std::env::consts::EXE_SUFFIX;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use frosh_build::{FROSH_EMBEDDED_ASSETS_ENV, JsFrameworkAdapter};
 use frosh_server::{CLIENT_NAME, client_runtime_js, content_hash};
-use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use toml_edit::DocumentMut;
 
 use crate::client_js::minify_client_js;
 use crate::client_sources::client_sources;
 use crate::client_toolchain::{ChosenToolchain, ClientToolchain, choose_client_toolchain};
 use crate::js_bundle::{JsBundler, bundle_js_islands_detailed};
 use crate::js_inputs::js_sources;
-use crate::local_crates::Package;
+use crate::metadata::{Workspace, cargo_metadata, read_metadata};
 pub use crate::precompress::generate_embedded_module;
 use crate::precompress::precompress_assets;
 pub use crate::runner::{CommandRunner, CommandSpec, SystemRunner};
@@ -33,7 +30,6 @@ fn work_dir(out_dir: &Path) -> PathBuf {
 pub struct BuildConfig {
     pub project_dir: PathBuf,
     pub out_dir: PathBuf,
-    pub package_name: Option<String>,
     pub release: bool,
     pub embed: bool,
     pub static_dir: PathBuf,
@@ -55,7 +51,6 @@ impl BuildConfig {
             assets_dir: root.join("assets"),
             scss_entrypoints: Vec::new(),
             project_dir: root,
-            package_name: None,
             release: false,
             embed: false,
             runtime_js: None,
@@ -102,81 +97,9 @@ pub struct BuildOutput {
     pub manifest_path: PathBuf,
     pub manifest: BuildManifest,
     pub embedded_module_path: Option<PathBuf>,
-    pub server_binary: PathBuf,
+    pub server_binary: Option<PathBuf>,
     /// What kept a release larger than it has to be, each for people to read.
     pub notes: Vec<String>,
-}
-
-pub fn detect_package_name(project_dir: &Path) -> io::Result<String> {
-    let manifest_path = project_dir.join("Cargo.toml");
-    let contents = fs::read_to_string(&manifest_path)?;
-    let mut in_package = false;
-    for raw_line in contents.lines() {
-        let line = raw_line.trim();
-        if line.starts_with('[') {
-            in_package = line == "[package]";
-            continue;
-        }
-        if in_package
-            && let Some((k, v)) = line.split_once('=')
-            && k.trim() == "name"
-        {
-            let name = v.trim().trim_matches('"').trim_matches('\'');
-            if !name.is_empty() {
-                return Ok(name.to_owned());
-            }
-        }
-    }
-    Err(io::Error::new(
-        io::ErrorKind::InvalidData,
-        format!("missing [package] name in {}", manifest_path.display()),
-    ))
-}
-
-pub(crate) fn cargo_metadata(project_dir: &Path) -> Command {
-    let mut command = Command::new("cargo");
-    command
-        .args(["metadata", "--no-deps", "--format-version", "1"])
-        .current_dir(project_dir);
-    command
-}
-
-pub(crate) fn read_metadata<T: DeserializeOwned>(metadata: &mut Command) -> io::Result<T> {
-    let output = metadata.output()?;
-    if !output.status.success() {
-        return Err(io::Error::other(format!(
-            "`cargo metadata` failed: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        )));
-    }
-    serde_json::from_slice(&output.stdout).map_err(io::Error::other)
-}
-
-/// What a project's own manifest does not settle. `.cargo/config.toml` files
-/// and the environment have a say in where its builds go.
-#[derive(Clone, Debug, Deserialize)]
-pub(crate) struct Workspace {
-    #[serde(rename = "workspace_root")]
-    pub(crate) root: PathBuf,
-    #[serde(rename = "target_directory")]
-    pub(crate) target_dir: PathBuf,
-    pub(crate) packages: Vec<Package>,
-}
-
-impl Workspace {
-    pub(crate) fn package_in(&self, dir: &Path) -> Option<&Package> {
-        let dir = fs::canonicalize(dir).ok()?;
-        let mut packages = self.packages.iter();
-        packages.find(|package| package.dir().as_ref() == Some(&dir))
-    }
-
-    /// Cargo ignores the profiles of every other manifest.
-    fn has_wasm_release_profile(&self) -> bool {
-        let manifest = fs::read_to_string(self.root.join("Cargo.toml")).unwrap_or_default();
-        let manifest: DocumentMut = manifest.parse().unwrap_or_default();
-        let profile = manifest.get("profile");
-        profile.is_some_and(|profiles| profiles.get("wasm-release").is_some())
-    }
 }
 
 /// The steps of a build that run a command, in order.
@@ -195,7 +118,8 @@ pub struct BuildPlan {
     pub glue: PathBuf,
     pub optimize_wasm: Option<CommandSpec>,
     pub compile_server: CommandSpec,
-    pub server_binary: PathBuf,
+    /// `None` for an app that leaves its server to another crate.
+    pub server_binary: Option<PathBuf>,
     /// As those of `BuildOutput`.
     pub notes: Vec<String>,
     pub(crate) workspace: Workspace,
@@ -217,9 +141,9 @@ pub(crate) fn sources_of(artifact: &Path) -> io::Result<Vec<PathBuf>> {
 // [spec:frosh:req:cli.dual-target-build+2]
 // [spec:frosh:req:cli.wasm-release-profile+1]
 // [spec:frosh:req:cli.lib-name]
+// [spec:frosh:req:cli.server-binary]
 pub fn plan_build_commands(
     config: &BuildConfig,
-    package_name: &str,
     embedded_module: Option<&Path>,
 ) -> io::Result<BuildPlan> {
     let wasm_profile = if config.release {
@@ -228,9 +152,10 @@ pub fn plan_build_commands(
         "debug"
     };
     let workspace: Workspace = read_metadata(&mut cargo_metadata(&config.project_dir))?;
-    let package = workspace.package_in(&config.project_dir);
-    let lib_name = package.and_then(Package::library_name);
-    let lib_name = lib_name.unwrap_or(package_name).replace('-', "_");
+    let package = workspace.app_in(&config.project_dir)?;
+    let lib_name = package.library_name().replace('-', "_");
+    let server = package.server_binary()?;
+    let server = server.map(|name| format!("{name}{EXE_SUFFIX}"));
     let wasm_input = workspace
         .target_dir
         .join("wasm32-unknown-unknown")
@@ -350,10 +275,7 @@ pub fn plan_build_commands(
         glue: pkg_dir.join(format!("{CLIENT_NAME}.js")),
         optimize_wasm,
         compile_server,
-        server_binary: workspace
-            .target_dir
-            .join(profile)
-            .join(format!("{package_name}{EXE_SUFFIX}")),
+        server_binary: server.map(|file| workspace.target_dir.join(profile).join(file)),
         notes: note.into_iter().collect(),
         workspace,
     })
@@ -753,14 +675,10 @@ pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result
     check_out_dir(config)?;
     sync_generated_routes_module(&config.project_dir)?;
 
-    let package_name = match &config.package_name {
-        Some(name) => name.clone(),
-        None => detect_package_name(&config.project_dir)?,
-    };
     let embedded_module_path = config
         .embed
         .then(|| config.out_dir.join("embedded_assets.rs"));
-    let plan = plan_build_commands(config, &package_name, embedded_module_path.as_deref())?;
+    let plan = plan_build_commands(config, embedded_module_path.as_deref())?;
 
     compile_wasm(&plan, runner)?;
     let client = stage_client(config, &plan, runner)?;
@@ -789,6 +707,7 @@ pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
+    use std::env::consts::EXE_SUFFIX;
     use std::fs;
     use std::io;
     use std::path::{Path, PathBuf};
@@ -797,11 +716,11 @@ mod tests {
     use frosh_server::ClientBootConfig;
 
     use super::{
-        BuildConfig, BuildManifest, CommandRunner, CommandSpec, Workspace, cargo_metadata,
-        detect_package_name, plan_build_commands, read_metadata, run_build,
+        BuildConfig, BuildManifest, CommandRunner, CommandSpec, plan_build_commands, run_build,
     };
     use crate::client_toolchain::ClientToolchain;
     use crate::js_bundle::JsBundler;
+    use crate::metadata::{Workspace, cargo_metadata, read_metadata};
 
     static TEMP_SEQ: AtomicUsize = AtomicUsize::new(0);
 
@@ -868,7 +787,6 @@ mod tests {
     #[test]
     fn dual_target_build_runs_pipeline_and_manifest() {
         let root = temp_project("demo-app");
-        assert_eq!(detect_package_name(&root).unwrap(), "demo-app");
 
         let mut cfg = BuildConfig::for_project(&root);
         cfg.release = true;
@@ -1079,8 +997,7 @@ mod tests {
             Some(module_path.to_string_lossy().as_ref())
         );
 
-        let dev_plan =
-            plan_build_commands(&BuildConfig::for_project(&root), "demo-app", None).unwrap();
+        let dev_plan = plan_build_commands(&BuildConfig::for_project(&root), None).unwrap();
         assert!(dev_plan.optimize_wasm.is_none());
 
         let _ = fs::remove_dir_all(&root);
@@ -1456,6 +1373,90 @@ mod tests {
         assert_report(produce())
     }
 
+    // [spec:frosh:req:cli.server-binary/test]
+    #[test]
+    fn cargo_names_the_server_binary() -> Result<(), String> {
+        struct Report {
+            /// The server's binary, or why there is none, for each of `APPS`.
+            found: Vec<Result<Option<PathBuf>, String>>,
+            /// What a build in the root of a workspace says.
+            in_workspace: String,
+        }
+
+        const MAIN: &str = "src/main.rs";
+        const HELPER: &str = "src/bin/migrate.rs";
+        /// What a manifest says after `name = "my-app"`, and the app's binaries.
+        const APPS: [(&str, &[&str]); 5] = [
+            (" # the app", &[MAIN]),
+            (
+                "\n[[bin]]\nname = \"server\"\npath = \"src/main.rs\"",
+                &[MAIN],
+            ),
+            ("\ndefault-run = \"my-app\"", &[MAIN, HELPER]),
+            ("", &[MAIN, HELPER]),
+            ("", &[]),
+        ];
+
+        fn produce() -> Report {
+            let found = APPS.map(|(rest, binaries)| {
+                let root = temp_project("my-app");
+                let manifest = format!("[package]\nname = \"my-app\"{rest}\n");
+                fs::write(root.join("Cargo.toml"), manifest).unwrap();
+                fs::create_dir_all(root.join("src/bin")).unwrap();
+                for file in binaries {
+                    fs::write(root.join(file), "fn main() {}").unwrap();
+                }
+                let output = run_build(&BuildConfig::for_project(&root), &StubRunner::new());
+                let _ = fs::remove_dir_all(&root);
+                let output = output.map_err(|err| err.to_string())?;
+                let binary = output.server_binary.as_deref();
+                Ok(binary.map(|file| PathBuf::from(file.file_name().unwrap())))
+            });
+            let root = temp_project("site");
+            fs::write(root.join("Cargo.toml"), "[workspace]\n").unwrap();
+            let refusal = run_build(&BuildConfig::for_project(&root), &StubRunner::new());
+            let _ = fs::remove_dir_all(&root);
+            Report {
+                found: found.into(),
+                in_workspace: refusal.err().map(|err| err.to_string()).unwrap_or_default(),
+            }
+        }
+
+        fn assert_report(
+            Report {
+                found,
+                in_workspace,
+            }: Report,
+        ) -> Result<(), String> {
+            let file = |name: &str| Some(PathBuf::from(format!("{name}{EXE_SUFFIX}")));
+            let expected = [
+                Some(file("my-app")),
+                Some(file("server")),
+                Some(file("my-app")),
+                None,
+                Some(None),
+            ];
+            for ((app, found), expected) in APPS.iter().zip(found).zip(expected) {
+                let is_right = match (&found, &expected) {
+                    (Ok(found), Some(expected)) => found == expected,
+                    (Err(err), None) => ["migrate, my-app", "`default-run`"]
+                        .iter()
+                        .all(|part| err.contains(part)),
+                    _ => false,
+                };
+                if !is_right {
+                    return Err(format!("{app:?} has {found:?}"));
+                }
+            }
+            if !in_workspace.contains("--project-dir") {
+                return Err(format!("a workspace is no app: {in_workspace:?}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
     // [spec:frosh:req:cli.lib-name/test]
     #[test]
     fn libraries_may_have_names_of_their_own() -> Result<(), String> {
@@ -1472,7 +1473,7 @@ mod tests {
             let packaged = LIBRARIES.map(|library| {
                 fs::write(root.join("Cargo.toml"), format!("{manifest}{library}")).unwrap();
                 let config = BuildConfig::for_project(&root);
-                let plan = plan_build_commands(&config, "my-app", None).unwrap();
+                let plan = plan_build_commands(&config, None).unwrap();
                 (library, PathBuf::from(&plan.package_wasm.args[0]))
             });
             let _ = fs::remove_dir_all(&root);
@@ -1528,7 +1529,7 @@ mod tests {
             let nightly = ClientToolchain::Nightly("nightly-x".to_owned());
             let plan = |release| {
                 let config = config(release, nightly.clone());
-                plan_build_commands(&config, "app", None).unwrap()
+                plan_build_commands(&config, None).unwrap()
             };
             let text = |command: CommandSpec| {
                 let words = [&[command.program], &command.args[..]].concat();
@@ -1616,7 +1617,7 @@ mod tests {
             config.release = true;
             let args = |workspace: &str| {
                 fs::write(root.join("Cargo.toml"), workspace).unwrap();
-                let plan = plan_build_commands(&config, "member", None).unwrap();
+                let plan = plan_build_commands(&config, None).unwrap();
                 plan.compile_wasm.args.join(" ")
             };
             let workspace = "workspace.members = [\"member\"]\n";

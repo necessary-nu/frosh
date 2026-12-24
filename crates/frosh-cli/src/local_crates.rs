@@ -5,66 +5,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use frosh_build::LocalCrate;
-use serde::Deserialize;
-use serde_json::Value;
 
-use crate::build::{Workspace, cargo_metadata, read_metadata};
-
-#[derive(Clone, Debug, Deserialize)]
-pub(crate) struct Package {
-    /// The name that Cargo's messages have for it.
-    pub(crate) id: String,
-    name: String,
-    manifest_path: PathBuf,
-    targets: Vec<Target>,
-    dependencies: Vec<Dependency>,
-    metadata: Option<Value>,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-struct Target {
-    kind: Vec<String>,
-    name: String,
-    src_path: PathBuf,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-struct Dependency {
-    name: String,
-    rename: Option<String>,
-    /// `None` for one that every build needs.
-    kind: Option<String>,
-    path: Option<PathBuf>,
-}
-
-impl Package {
-    fn library(&self) -> Option<&Target> {
-        let is_other = |kind: &String| {
-            ["bin", "example", "test", "bench", "custom-build"].contains(&kind.as_str())
-        };
-        let mut targets = self.targets.iter();
-        targets.find(|target| !target.kind.iter().any(is_other))
-    }
-
-    /// The name in the names of the library's files, where it has no hyphen.
-    pub(crate) fn library_name(&self) -> Option<&str> {
-        Some(&self.library()?.name)
-    }
-
-    pub(crate) fn build_script(&self) -> Option<&Path> {
-        let is_script = |target: &&Target| target.kind.iter().any(|kind| kind == "custom-build");
-        Some(&self.targets.iter().find(is_script)?.src_path)
-    }
-
-    /// What the manifest has for `name` under `[package.metadata.frosh]`.
-    pub(crate) fn frosh_setting(&self, name: &str) -> Option<&Value> {
-        self.metadata.as_ref()?.get("frosh")?.get(name)
-    }
-
-    pub(crate) fn dir(&self) -> Option<PathBuf> {
-        fs::canonicalize(self.manifest_path.parent()?).ok()
-    }
-}
+use crate::metadata::{Dependency, Package, Workspace, cargo_metadata, read_metadata};
 
 /// The crates that the canonical paths in `compiled` belong to. `own` is the one
 /// in `project`.

@@ -13,6 +13,7 @@ mod job;
 pub mod js_bundle;
 mod js_inputs;
 mod local_crates;
+mod metadata;
 mod precompress;
 mod runner;
 mod scaffold;
@@ -20,7 +21,7 @@ mod watch;
 
 pub use build::{
     BuildConfig, BuildManifest, BuildOutput, BuildPlan, CommandRunner, CommandSpec, ManifestEntry,
-    SystemRunner, detect_package_name, generate_embedded_module, plan_build_commands, run_build,
+    SystemRunner, generate_embedded_module, plan_build_commands, run_build,
 };
 pub use client_js::minify_client_js;
 pub use client_toolchain::ClientToolchain;

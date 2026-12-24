@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, BufReader};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -31,6 +31,20 @@ pub trait CommandRunner {
     }
 }
 
+/// Names what the system's own error leaves out.
+// [spec:frosh:req:cli.server-binary]
+pub(crate) fn start_error(program: &str, cwd: &Path, err: io::Error) -> io::Error {
+    let is_path = Path::new(program).is_absolute();
+    let problem = match err.kind() {
+        io::ErrorKind::NotFound if !cwd.is_dir() => {
+            format!("there is no directory {}", cwd.display())
+        }
+        io::ErrorKind::NotFound if !is_path => "it is not on the PATH".to_owned(),
+        _ => err.to_string(),
+    };
+    io::Error::new(err.kind(), format!("cannot start `{program}`: {problem}"))
+}
+
 pub struct SystemRunner;
 
 impl SystemRunner {
@@ -41,14 +55,8 @@ impl SystemRunner {
     ) -> io::Result<()> {
         let mut cmd = Command::new(&spec.program);
         cmd.args(&spec.args).current_dir(&spec.cwd).envs(&spec.env);
-        let mut child = cmd.stdout(stdout).spawn().map_err(|err| {
-            let problem = match err.kind() {
-                io::ErrorKind::NotFound if spec.cwd.is_dir() => "it is not on the PATH".to_owned(),
-                _ => err.to_string(),
-            };
-            let problem = format!("cannot start `{}`: {problem}", spec.program);
-            io::Error::new(err.kind(), problem)
-        })?;
+        let child = cmd.stdout(stdout).spawn();
+        let mut child = child.map_err(|err| start_error(&spec.program, &spec.cwd, err))?;
         let was_read = read(&mut child);
         let status = child.wait()?;
         was_read?;
@@ -128,12 +136,15 @@ mod tests {
 
     use super::{CommandRunner, CommandSpec, SystemRunner};
 
+    // [spec:frosh:req:cli.server-binary/test]
     #[test]
     fn system_runner_reports_what_went_wrong() -> Result<(), String> {
         struct Report {
             ok_batch: bool,
             err_batch: bool,
             missing_program: io::Error,
+            missing_file: io::Error,
+            missing_dir: io::Error,
             /// What a command that fails has written before.
             read: Vec<String>,
             read_error: Option<String>,
@@ -153,6 +164,14 @@ mod tests {
                 program: "frosh-no-such-program".to_owned(),
                 ..make(&[])
             };
+            let missing_file = CommandSpec {
+                program: "/frosh/no/such/server".to_owned(),
+                ..make(&[])
+            };
+            let missing_dir = CommandSpec {
+                cwd: cwd.join("frosh-no-such-dir"),
+                ..make(&[])
+            };
             let mut read = Vec::new();
             let failing = make(&["-c", "echo one; printf 'tw\\377o\\n'; exit 1"]);
             let was_read =
@@ -163,6 +182,8 @@ mod tests {
                 ok_batch: SystemRunner.run_batch(&ok_specs).is_ok(),
                 err_batch: SystemRunner.run_batch(&err_specs).is_err(),
                 missing_program: SystemRunner.run(&missing).unwrap_err(),
+                missing_file: SystemRunner.run(&missing_file).unwrap_err(),
+                missing_dir: SystemRunner.run(&missing_dir).unwrap_err(),
             }
         }
 
@@ -171,6 +192,8 @@ mod tests {
                 ok_batch,
                 err_batch,
                 missing_program,
+                missing_file,
+                missing_dir,
                 read,
                 read_error,
             }: Report,
@@ -186,12 +209,17 @@ mod tests {
             if read != ["one", "tw\u{fffd}o"] || !read_error.as_ref().is_some_and(is_plain) {
                 return Err(format!("read {read:?}, then {read_error:?}"));
             }
-            if missing_program.kind() != io::ErrorKind::NotFound
-                || !missing_program
-                    .to_string()
-                    .contains("frosh-no-such-program")
-            {
-                return Err(format!("a missing program gave {missing_program:?}"));
+            for (err, named) in [
+                (
+                    missing_program,
+                    "`frosh-no-such-program`: it is not on the PATH",
+                ),
+                (missing_file, "`/frosh/no/such/server`"),
+                (missing_dir, "frosh-no-such-dir"),
+            ] {
+                if err.kind() != io::ErrorKind::NotFound || !err.to_string().contains(named) {
+                    return Err(format!("expected {named} to be missing: {err:?}"));
+                }
             }
             Ok(())
         }

@@ -49,6 +49,17 @@
 > `frosh build` and `frosh dev` MUST build an app whose library has another
 > name than its package.
 
+> [spec:frosh:req:cli.server-binary]
+> `frosh build` and `frosh dev` MUST take from Cargo which binary is the
+> app's server, and MUST NOT expect it to have the name of the package. Of
+> several, it is the one that `default-run` names. Without `default-run` both
+> MUST fail before they compile anything, list the binaries and say what to
+> set. `frosh build` MUST build an app without any, whose server is in
+> another crate, and `frosh dev` MUST refuse it and say why. Both MUST refuse
+> a directory without a package of its own. An error about a program that
+> cannot be started MUST name it, with its path if it has one, and MUST name
+> the directory to start it in when that is what is missing.
+
 > [spec:frosh:req:cli.client-name]
 > The script that starts an app's WASM module and the module itself MUST be
 > `/_frosh/client.js` and `/_frosh/client_bg.wasm` in the manifest and in the

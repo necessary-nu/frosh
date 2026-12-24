@@ -6,7 +6,7 @@ use std::process::Command;
 
 use serde_json::Value;
 
-use crate::local_crates::Package;
+use crate::metadata::Package;
 
 /// Only a nightly can compile the standard library, and each may break it. This
 /// one was tried with frosh.
@@ -31,7 +31,7 @@ pub(crate) struct ChosenToolchain {
 // [spec:frosh:req:cli.std-for-size]
 pub(crate) fn choose_client_toolchain(
     preferred: &ClientToolchain,
-    package: Option<&Package>,
+    package: &Package,
 ) -> io::Result<ChosenToolchain> {
     let chosen = |nightly| ChosenToolchain {
         nightly,
@@ -58,8 +58,8 @@ pub(crate) fn choose_client_toolchain(
 }
 
 // [spec:frosh:req:cli.std-for-size]
-fn named_nightly(package: Option<&Package>) -> io::Result<Option<String>> {
-    match package.and_then(|package| package.frosh_setting("client-nightly")) {
+fn named_nightly(package: &Package) -> io::Result<Option<String>> {
+    match package.frosh_setting("client-nightly") {
         None => Ok(Some(NIGHTLY.to_owned())),
         Some(Value::Bool(false)) => Ok(None),
         Some(Value::String(name)) if !name.is_empty() => Ok(Some(name.clone())),
@@ -102,7 +102,7 @@ mod tests {
     use std::io;
 
     use super::{NIGHTLY, missing_step, named_nightly};
-    use crate::build::{Workspace, cargo_metadata, read_metadata};
+    use crate::metadata::{Workspace, cargo_metadata, read_metadata};
 
     // [spec:frosh:req:cli.std-for-size/test]
     #[test]
@@ -130,7 +130,7 @@ mod tests {
                     format!("[package]\nname = \"app\"\n[package.metadata.frosh]\n{line}");
                 fs::write(dir.join("Cargo.toml"), manifest).unwrap();
                 let workspace: Workspace = read_metadata(&mut cargo_metadata(&dir)).unwrap();
-                (line, named_nightly(workspace.package_in(&dir)))
+                (line, named_nightly(workspace.package_in(&dir).unwrap()))
             });
             let _ = fs::remove_dir_all(&dir);
             Report {

@@ -47,7 +47,7 @@ pub fn generate_embedded_module(assets_dir: &Path, manifest: &BuildManifest) -> 
 // [spec:frosh:req:cli.single-binary-output+1]
 pub(crate) fn unused_embed_warning(output: &BuildOutput) -> Option<String> {
     let module = output.embedded_module_path.as_deref()?;
-    let sources = sources_of(&output.server_binary).ok()?;
+    let sources = sources_of(output.server_binary.as_deref()?).ok()?;
     let resolve = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let module = resolve(module);
     if sources.iter().any(|source| resolve(source) == module) {
@@ -194,11 +194,15 @@ fn compress_at_best(bytes: &[u8], encoding: ContentEncoding) -> io::Result<Vec<u
 mod tests {
     use std::collections::BTreeMap;
     use std::fs;
+    use std::io;
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    use crate::build::{BuildManifest, ManifestEntry};
+    use crate::build::{
+        BuildConfig, BuildManifest, BuildOutput, CommandRunner, CommandSpec, ManifestEntry,
+        run_build,
+    };
 
-    use super::precompress_assets;
+    use super::{precompress_assets, unused_embed_warning};
 
     #[test]
     fn precompress_assets_writes_compressed_siblings() -> Result<(), String> {
@@ -275,6 +279,73 @@ mod tests {
                 return Err("expected gzip encoding and .gz sibling".to_owned());
             }
             Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:cli.server-binary/test]
+    // [spec:frosh:req:cli.single-binary-output+1/test]
+    #[test]
+    fn embedding_is_checked_under_any_name() -> Result<(), String> {
+        struct NoCompiler;
+
+        impl CommandRunner for NoCompiler {
+            fn run(&self, _spec: &CommandSpec) -> io::Result<()> {
+                Ok(())
+            }
+        }
+
+        struct Report {
+            /// Of a server that is not named after its package.
+            renamed: Option<String>,
+            /// Of an app without a server.
+            library: Option<String>,
+        }
+
+        fn produce() -> Report {
+            let root = std::env::temp_dir().join(format!("frosh-embed-{}", std::process::id()));
+            fs::create_dir_all(root.join("src")).unwrap();
+            fs::write(root.join("src/lib.rs"), "").unwrap();
+            fs::write(root.join("src/server.rs"), "fn main() {}").unwrap();
+            let warning = |binary: &str| {
+                let manifest = format!("[package]\nname = \"shop\"\n{binary}");
+                fs::write(root.join("Cargo.toml"), manifest).unwrap();
+                let config = BuildConfig {
+                    embed: true,
+                    ..BuildConfig::for_project(&root)
+                };
+                let output = run_build(&config, &NoCompiler).unwrap();
+                // The environment may name another target directory, for real builds.
+                let binary = output.server_binary;
+                let server_binary = binary.map(|file| root.join(file.file_name().unwrap()));
+                // What Cargo leaves beside the binary, without the module in it.
+                let dep_info = "embedding-server: /app/src/main.rs\n";
+                fs::write(root.join("embedding-server.d"), dep_info).unwrap();
+                let output = BuildOutput {
+                    server_binary,
+                    ..output
+                };
+                unused_embed_warning(&output)
+            };
+            let report = Report {
+                renamed: warning(
+                    "[[bin]]\nname = \"embedding-server\"\npath = \"src/server.rs\"\n",
+                ),
+                library: warning(""),
+            };
+            let _ = fs::remove_dir_all(&root);
+            report
+        }
+
+        fn assert_report(Report { renamed, library }: Report) -> Result<(), String> {
+            if !renamed.is_some_and(|warning| warning.contains("--embed had no effect")) {
+                return Err("nothing says that the server embeds no assets".to_owned());
+            }
+            match library {
+                Some(warning) => Err(format!("an app without a server gave {warning:?}")),
+                None => Ok(()),
+            }
         }
 
         assert_report(produce())

@@ -158,7 +158,8 @@ async function walk(cdp, baseUrl, askedOtherSite) {
   await cdp.waitFor(`document.body.innerText.includes("results action=&")`, "the answer to that form");
   assert.equal(await inPlace(), true, "all of these are swapped");
   await cdp.eval("history.back()");
-  await cdp.waitFor("location.pathname === '/nav/part'", "back to the form");
+  // This page has no region for that response, so the browser loads it.
+  await cdp.waitFor("window.sameDocument === undefined && document.readyState === 'complete'", "back to the part");
 
   // Scroll and focus go where the reader expects them.
   await start();

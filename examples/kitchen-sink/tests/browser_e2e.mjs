@@ -637,16 +637,23 @@ try {
   assert.match(panic, /^RuntimeException: RuntimeError: unreachable/);
   assert.deepEqual(others, [], `Browser reported errors:\n${others.join("\n")}`);
 
-  // 9. Media seeks ahead of what has loaded, which takes range requests
+  // 9. Media can seek ahead of what has loaded, which takes range requests. A seek
+  // itself would also have to wait for the audio output of the machine.
   assert.equal(
     await cdp.eval(`new Promise((resolve) => {
       const audio = new Audio("/silence.wav");
-      audio.onloadedmetadata = () => { audio.currentTime = 200; };
-      audio.onseeked = () => resolve(audio.currentTime);
+      audio.onloadedmetadata = () => resolve(audio.seekable.end(0));
       audio.onerror = () => resolve(audio.error.message);
-      setTimeout(() => resolve("the seek never ended"), 10000);
+      setTimeout(() => resolve("the file never loaded"), 10000);
     })`),
-    200,
+    240,
+    "Chrome must take the whole file for seekable",
+  );
+  assert.deepEqual(
+    await cdp.eval(`fetch("/silence.wav", { headers: { Range: "bytes=17640044-17640047" } })
+      .then(async (r) => [r.status, r.headers.get("content-range"), (await r.arrayBuffer()).byteLength])`),
+    [206, "bytes 17640044-17640047/21168044", 4],
+    "and the server sends the part it is asked for",
   );
 
   // 16. Client navigation swaps a <Partial> that lives in a layout

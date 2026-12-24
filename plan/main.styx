@@ -6089,6 +6089,20 @@ children (
                         kind @note
                         text "The media check at the end of browser_e2e.mjs failed once with 'the seek never ended' after 10 s, at a load of 30 to 55, and has passed in every full run since. Load is suspected, not proven. Run it repeatedly under load, and fix the byte range code or the test."
                     }
+
+                    {
+                        at 2026-12-24T03:20:47.66326Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-24T03:24:34.645357Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Nine runs of the check alone: seven ended within 0.3 s, four of them beside 60 busy processes on 18 cores. Two never ended (25 s): in both I had stopped Chrome's audio service process beforehand. The server had answered its range request at once, and Chrome never sent the one for the part it seeks to, because it asks the audio output first. So the failure can come from the audio output of the machine, and not from the byte range code; that this is what happened the one time is likely, not proven. Muting and --disable-audio-output do not avoid the wait. The test now asks for what needs ranges but no audio output: `seekable` (Chrome says 0 for a server without ranges) and the part itself."
+                    }
                 )
             }
         )

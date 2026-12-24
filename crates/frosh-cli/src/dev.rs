@@ -146,7 +146,7 @@ impl OpenPages {
     }
 
     /// Shows them until `is_over` hangs up.
-    // [spec:frosh:req:cli.smart-dev-watcher+10]
+    // [spec:frosh:req:cli.smart-dev-watcher+11]
     fn follow_static_edits(
         &mut self,
         interval: Duration,
@@ -381,7 +381,7 @@ impl<'a, P: ServerProcess> DevSession<'a, P> {
 
     /// What the last builds read from anywhere, except for packages of a
     /// registry or a repository.
-    // [spec:frosh:req:cli.smart-dev-watcher+10]
+    // [spec:frosh:req:cli.smart-dev-watcher+11]
     fn outside_sources(&self) -> BTreeSet<PathBuf> {
         let artifacts = [&self.plan.server_binary, &self.plan.wasm];
         let compiled = artifacts.map(|artifact| sources_of(artifact).unwrap_or_default());
@@ -404,7 +404,7 @@ impl<'a, P: ServerProcess> DevSession<'a, P> {
         sources
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+10]
+    // [spec:frosh:req:cli.smart-dev-watcher+11]
     pub fn handle_changes(&mut self, changed_paths: &[PathBuf]) -> io::Result<DevReaction> {
         let project_dir = &self.build.project_dir;
         let kind_of = |path: &PathBuf| classify(path.strip_prefix(project_dir).unwrap_or(path));
@@ -538,7 +538,7 @@ mod tests {
         }
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+10/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+11/test]
     #[test]
     fn sessions_run_only_the_steps_an_edit_needs() -> Result<(), String> {
         struct Report {
@@ -755,7 +755,7 @@ mod tests {
         }
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+10/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+11/test]
     #[test]
     fn edits_reach_every_crate_they_are_compiled_into() -> Result<(), String> {
         struct Step {
@@ -999,7 +999,7 @@ mod tests {
         }
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+10/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+11/test]
     #[test]
     fn static_edits_during_a_build_show_at_once() -> Result<(), String> {
         /// Whether the browser is told before the build ends.
@@ -1226,7 +1226,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+10/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+11/test]
     #[test]
     fn sessions_know_their_sources_elsewhere() -> Result<(), String> {
         struct Report {
@@ -1242,6 +1242,8 @@ mod tests {
                 ("shared lib/macros/Cargo.toml", ""),
                 ("shared lib/macros/src/lib.rs", ""),
                 ("ui/word.js", ""),
+                ("ui/mapped.js", ""),
+                ("target/out/written.rs", ""),
                 ("ui/package.json", ""),
                 ("ui/tsconfig.json", "{ \"extends\": \"../base.json\" }"),
                 ("base.json", ""),
@@ -1267,8 +1269,10 @@ mod tests {
             fs::write(root.join("target/app.d"), dep_info).unwrap();
             let sources = session.outside_sources();
             // The machine may have a config above its folder for temporary files.
+            let is_there = |file: &&PathBuf| file.is_file() || file.ends_with("Cargo.lock");
             let sources = sources
                 .iter()
+                .filter(is_there)
                 .filter_map(|file| file.strip_prefix(&root).ok());
             let sources = sources.map(|file| file.display().to_string()).collect();
             let _ = fs::remove_dir_all(&cargo.root);
@@ -1345,7 +1349,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+10/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+11/test]
     #[test]
     fn invalid_routes_are_reported_until_they_are_fixed() -> Result<(), String> {
         struct Report {

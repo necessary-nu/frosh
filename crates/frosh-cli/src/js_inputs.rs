@@ -14,7 +14,7 @@ use crate::js_bundle::{JsBundler, detect_deno_config, import_specifier, resolve_
 /// The scripts that the JavaScript islands are built from, except for installed
 /// packages. A bundler that cannot list them leaves those that islands import by
 /// a relative path.
-// [spec:frosh:req:cli.smart-dev-watcher+10]
+// [spec:frosh:req:cli.smart-dev-watcher+11]
 pub(crate) fn js_sources(
     project_dir: &Path,
     work_dir: &Path,
@@ -41,8 +41,9 @@ pub(crate) fn js_sources(
     Ok(sources)
 }
 
-/// The files from which a bundler knows where the imports in `scripts` lead.
-// [spec:frosh:req:cli.smart-dev-watcher+10]
+/// The files from which a bundler knows where the imports in `scripts` lead, and
+/// those that would tell it if they were there.
+// [spec:frosh:req:cli.smart-dev-watcher+11]
 pub(crate) fn config_files(scripts: &BTreeSet<PathBuf>) -> BTreeSet<PathBuf> {
     const KINDS: [&[&str]; 4] = [
         &["deno.json", "deno.jsonc"],
@@ -51,6 +52,12 @@ pub(crate) fn config_files(scripts: &BTreeSet<PathBuf>) -> BTreeSet<PathBuf> {
         &["jsconfig.json"],
     ];
     let dirs: BTreeSet<&Path> = scripts.iter().filter_map(|file| file.parent()).collect();
+    let dirs_above: BTreeSet<&Path> = dirs.iter().flat_map(|dir| dir.ancestors()).collect();
+    let names = KINDS.concat();
+    let everywhere = dirs_above
+        .iter()
+        .flat_map(|dir| names.iter().map(|name| dir.join(name)));
+    let mut configs: BTreeSet<PathBuf> = everywhere.filter(|file| !file.exists()).collect();
     let mut pending = Vec::new();
     for (dir, names) in dirs.iter().flat_map(|dir| KINDS.map(|names| (dir, names))) {
         let candidates = dir
@@ -63,9 +70,9 @@ pub(crate) fn config_files(scripts: &BTreeSet<PathBuf>) -> BTreeSet<PathBuf> {
             fs::read_to_string(file).is_ok_and(|text| text.contains("\"workspace"))
         }));
     }
-    let mut configs = BTreeSet::new();
     while let Some(file) = pending.pop() {
-        let Ok(file) = fs::canonicalize(file) else {
+        let Ok(file) = fs::canonicalize(&file) else {
+            configs.insert(file);
             continue;
         };
         let text = fs::read_to_string(&file).unwrap_or_default();
@@ -80,10 +87,8 @@ pub(crate) fn config_files(scripts: &BTreeSet<PathBuf>) -> BTreeSet<PathBuf> {
                 .extension()
                 .is_some_and(|ext| ext == "json" || ext == "jsonc");
             let complete = PathBuf::from(format!("{}.json", file.display()));
-            [is_config.then_some(file), Some(complete)]
-                .into_iter()
-                .flatten()
-                .filter(|file| file.is_file())
+            let complete = complete.is_file().then_some(complete);
+            is_config.then_some(file).into_iter().chain(complete)
         }));
     }
     configs
@@ -199,12 +204,12 @@ fn read_by_deno(
 mod tests {
     use std::fs;
     use std::io;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     use super::{config_files, js_sources};
     use crate::js_bundle::{JsBundler, tool_is_available};
 
-    // [spec:frosh:req:cli.smart-dev-watcher+10/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+11/test]
     #[test]
     fn configs_are_found_around_the_scripts() -> Result<(), String> {
         const FILES: [(&str, &str); 16] = [
@@ -239,7 +244,8 @@ mod tests {
         ];
 
         struct Report {
-            configs: Vec<String>,
+            /// Those that are there, and those that are not.
+            configs: [Vec<String>; 2],
         }
 
         fn produce() -> Report {
@@ -256,7 +262,12 @@ mod tests {
             let configs = configs
                 .iter()
                 .filter_map(|file| file.strip_prefix(&root).ok());
-            let configs = configs.map(|file| file.display().to_string()).collect();
+            let is_there = |file: &&Path| root.join(file).is_file();
+            let (there, awaited): (Vec<_>, Vec<_>) = configs.partition(is_there);
+            let configs = [there, awaited].map(|files| {
+                let files = files.iter().map(|file| file.display().to_string());
+                files.collect()
+            });
             let _ = fs::remove_dir_all(&root);
             Report { configs }
         }
@@ -276,8 +287,21 @@ mod tests {
                 "web/package.json",
                 "web/tsconfig.json",
             ];
-            if configs != expected {
-                return Err(format!("the configs are {configs:?}"));
+            let [there, awaited] = configs;
+            if there != expected {
+                return Err(format!("the configs are {there:?}"));
+            }
+            for file in [
+                "jsconfig.json",
+                "ui/src/./gone.json",
+                "web/app/deno.json",
+                "web/app/js_islands/tsconfig.json",
+            ] {
+                if !awaited.contains(&file.to_owned()) {
+                    return Err(format!(
+                        "{file} could appear, but only {awaited:?} are awaited"
+                    ));
+                }
             }
             Ok(())
         }
@@ -285,7 +309,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+10/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+11/test]
     #[test]
     fn bundlers_list_mapped_and_linked_scripts() -> Result<(), String> {
         const FILES: [(&str, &str); 10] = [

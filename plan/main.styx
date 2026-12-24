@@ -6279,12 +6279,27 @@ children (
                 id cli.dev-watch-new-configs
                 title "Notice a new import map outside the project"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T04:12:02.560081Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "An import map or config that is created outside the project while frosh dev runs is not noticed until the next build (crates/frosh-cli/src/js_inputs.rs)."
+                    }
+
+                    {
+                        at 2026-12-24T04:26:58.115975Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-24T04:31:45.082004Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

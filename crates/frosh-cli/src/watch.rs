@@ -6,7 +6,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::mpsc;
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
@@ -113,7 +113,8 @@ pub(crate) struct SourceWatch {
     project: PathBuf,
     /// Directories that builds write to, wherever Cargo was told to put them.
     outputs: Vec<PathBuf>,
-    /// The files elsewhere that the app is built from.
+    /// The files elsewhere that the app is built from, or would be if they were
+    /// there.
     outside: BTreeSet<PathBuf>,
     interval: Duration,
     seen: Snapshot,
@@ -143,13 +144,13 @@ impl SourceWatch {
         Ok(watch)
     }
 
-    /// Also finds edits to `outside`. A build that began at `since` read these
-    /// files, so one that is newer has been edited.
-    // [spec:frosh:req:cli.smart-dev-watcher+10]
+    /// Also finds edits to `outside`, and files of it that appear. A build that
+    /// began at `since` read those there were, so one that is newer has been edited.
+    // [spec:frosh:req:cli.smart-dev-watcher+11]
     pub(crate) fn follow(&mut self, outside: BTreeSet<PathBuf>, since: SystemTime) {
         let outside: BTreeSet<PathBuf> = outside
             .into_iter()
-            .filter_map(|file| fs::canonicalize(file).ok())
+            .filter_map(|file| resolve_path(&file).ok())
             .filter(|file| !file.starts_with(&self.project) && !self.is_output(file))
             .collect();
         if outside == self.outside {
@@ -170,7 +171,7 @@ impl SourceWatch {
         self.watching = start_watching(&self.project, &self.outside);
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+10]
+    // [spec:frosh:req:cli.smart-dev-watcher+11]
     pub(crate) fn next_changes(&mut self) -> Vec<PathBuf> {
         loop {
             if self.seen == self.capture() {
@@ -217,9 +218,19 @@ impl SourceWatch {
             Ok(path) => !is_byproduct(path) && !self.is_output(&self.project.join(path)),
             Err(_) => true,
         };
+        // A directory above the project can be the whole disk, which nobody wants to
+        // watch for a file that may never come.
+        let awaited: Vec<_> = self.outside.iter().filter(|file| !file.is_file()).collect();
         loop {
-            let Ok(event) = events.recv() else {
-                return thread::sleep(self.interval);
+            let event = match events.recv_timeout(Duration::from_secs(1)) {
+                Ok(event) => event,
+                Err(RecvTimeoutError::Timeout) => {
+                    if awaited.iter().any(|file| file.is_file()) {
+                        return;
+                    }
+                    continue;
+                }
+                Err(RecvTimeoutError::Disconnected) => return thread::sleep(self.interval),
             };
             let paths = event.map(|event| event.paths).unwrap_or_default();
             // An event without a path stands for some that were lost.
@@ -236,7 +247,8 @@ fn start_watching(project: &Path, outside: &BTreeSet<PathBuf>) -> Option<Watchin
     let (tx, rx) = mpsc::channel();
     let mut watcher = notify::recommended_watcher(tx).ok()?;
     watcher.watch(project, RecursiveMode::Recursive).ok()?;
-    let dirs: BTreeSet<&Path> = outside.iter().filter_map(|file| file.parent()).collect();
+    let files = outside.iter().filter(|file| file.is_file());
+    let dirs: BTreeSet<&Path> = files.filter_map(|file| file.parent()).collect();
     for dir in dirs {
         watcher.watch(dir, RecursiveMode::NonRecursive).ok()?;
     }
@@ -312,7 +324,7 @@ mod tests {
         fs::canonicalize(root).unwrap()
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+10/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+11/test]
     #[test]
     fn watches_find_edits_made_before_they_are_asked() -> Result<(), String> {
         struct Report {
@@ -367,7 +379,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+10/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+11/test]
     #[test]
     fn every_source_is_watched_and_no_output() -> Result<(), String> {
         struct Report {
@@ -467,7 +479,43 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+10/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+11/test]
+    #[test]
+    fn a_file_that_is_awaited_can_appear() -> Result<(), String> {
+        struct Report {
+            root: PathBuf,
+            changes: Option<Vec<PathBuf>>,
+        }
+
+        fn produce() -> Report {
+            let root = temp_project();
+            write(&root.join("app/src/lib.rs"), "");
+            let mut watch = SourceWatch::start(&root.join("app"), &[], DEBOUNCE).unwrap();
+            let awaited = ["deno.json", "none/deno.json"].map(|file| root.join(file));
+            watch.follow(awaited.into(), SystemTime::now());
+            let (tx, rx) = mpsc::channel();
+            thread::spawn(move || tx.send(watch.next_changes()));
+            // It has begun to wait by then.
+            thread::sleep(Duration::from_millis(200));
+            write(&root.join("package.json"), "nobody waits for this");
+            write(&root.join("deno.json"), "{}");
+            let changes = rx.recv_timeout(Duration::from_secs(10)).ok();
+            let _ = fs::remove_dir_all(&root);
+            Report { root, changes }
+        }
+
+        fn assert_report(Report { root, changes }: Report) -> Result<(), String> {
+            let changes = changes.ok_or("the watch never noticed the new file")?;
+            if changes != [root.join("deno.json")] {
+                return Err(format!("the edits are {changes:?}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:cli.smart-dev-watcher+11/test]
     #[test]
     fn files_the_app_writes_are_no_edits() -> Result<(), String> {
         struct Report {

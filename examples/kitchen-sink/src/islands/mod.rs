@@ -34,18 +34,25 @@ pub fn TableRows(label: String) -> Element {
 }
 
 /// A form around its own fields, whose names hide what it has from the DOM.
-/// Dioxus reads others from the root of an island, such as `setAttribute`.
 #[island(wrapper = "form")]
 pub fn Signup(seats: i32) -> Element {
     let mut taken = use_signal(|| 0);
     let hidden = [
+        "addEventListener",
+        "childNodes",
         "contains",
+        "firstChild",
         "getAttribute",
         "hasAttribute",
+        "insertBefore",
         "isConnected",
         "matches",
+        "nextSibling",
+        "nodeType",
+        "parentNode",
         "querySelectorAll",
         "removeAttribute",
+        "setAttribute",
     ];
     rsx! {
         for name in hidden {

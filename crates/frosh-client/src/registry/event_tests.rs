@@ -10,7 +10,7 @@ use super::{
     IslandRegistry, PANICKED, Rendering, hydrate_root_with_json, install_global_registry,
     mount_id_of, resume_after_panic,
 };
-use crate::own_markup::set_server_html;
+use crate::own_markup::{find_all, set_server_html};
 
 #[derive(Clone, PartialEq)]
 struct DummyProps;
@@ -19,12 +19,33 @@ thread_local! {
     static CLICKS: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
 }
 
+/// Hide what giving up an island takes from it, if that is a form.
+const FIELDS: [&str; 4] = [
+    "closest",
+    "querySelectorAll",
+    "removeAttribute",
+    "setAttribute",
+];
+
 fn clickable(name: &'static str) -> Element {
     let log = move |_: MouseEvent| CLICKS.with(|cell| cell.borrow_mut().push(name));
     rsx! {
-        button { onclick: log, onmouseenter: log, "Press" }
+        for name in FIELDS {
+            input { name }
+        }
+        button { r#type: "button", onclick: log, onmouseenter: log, "Press" }
         div { "data-frosh-slot-target": "0" }
     }
+}
+
+fn clickable_html(tag: &str, name: &str, id: usize, slot: &str) -> String {
+    let fields = FIELDS.map(|name| format!("<input name=\"{name}\">"));
+    format!(
+        "<{tag} data-frosh-island=\"{name}\" data-frosh-id=\"{id}\">{}\
+         <button type=\"button\">Press</button>\
+         <div data-frosh-slot-target=\"0\">{slot}</div></{tag}>",
+        fields.concat()
+    )
 }
 
 fn outer_island(_props: DummyProps) -> Element {
@@ -64,7 +85,7 @@ async fn mount(
 }
 
 fn use_button(island: &web_sys::Element) -> Vec<&'static str> {
-    let button = island.query_selector("button").unwrap().unwrap();
+    let button = find_all(island, "button").item(0).unwrap();
     let button: web_sys::HtmlElement = button.unchecked_into();
     button.click();
     // Dioxus listens on the button itself for an event that does not bubble.
@@ -83,23 +104,16 @@ async fn an_island_that_failed_handles_no_events() -> Result<(), String> {
     }
 
     async fn produce() -> Report {
-        let island = |name, id, slot| {
-            format!(
-                "<div data-frosh-island=\"{name}\" data-frosh-id=\"{id}\"><button>Press\
-                 </button><div data-frosh-slot-target=\"0\">{slot}</div></div>"
-            )
-        };
-        let html = island("Outer", 0, island("Inner", 1, String::new()));
+        let inner = clickable_html("div", "Inner", 1, "");
+        let html = clickable_html("form", "Outer", 0, &inner);
         let region = mount(&html, &["Outer", "Inner"], |reg| {
             reg.register("Outer", |_| Ok(DummyProps), outer_island);
             reg.register("Inner", |_| Ok(DummyProps), inner_island);
         })
         .await;
         let outer = region.first_element_child().unwrap();
-        let inner = outer
-            .query_selector("[data-frosh-island]")
-            .unwrap()
-            .unwrap();
+        let inner = region.query_selector("div[data-frosh-island]");
+        let inner = inner.unwrap().unwrap();
         let before = use_button(&outer);
         let panicked = Rendering {
             failure: String::new(),
@@ -198,10 +212,9 @@ async fn an_island_with_other_html_is_given_up() -> Result<(), String> {
     }
 
     async fn produce() -> Report {
-        let html = "<div data-frosh-island=\"Broken\" data-frosh-id=\"0\"><b>server</b></div>\
-                    <div data-frosh-island=\"Inner\" data-frosh-id=\"1\"><button>Press\
-                    </button><div data-frosh-slot-target=\"0\"></div></div>";
-        let region = mount(html, &["Broken", "Inner"], |reg| {
+        let broken = "<div data-frosh-island=\"Broken\" data-frosh-id=\"0\"><b>server</b></div>";
+        let html = broken.to_owned() + &clickable_html("div", "Inner", 1, "");
+        let region = mount(&html, &["Broken", "Inner"], |reg| {
             reg.register("Broken", |_| Ok(DummyProps), outer_island);
             reg.register("Inner", |_| Ok(DummyProps), inner_island);
         })

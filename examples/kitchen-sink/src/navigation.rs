@@ -69,19 +69,25 @@ const DOM_NAMES: [&str; 26] = [
     "target",
 ];
 
-/// Names of images that hide what the document has from the DOM. Dioxus itself
-/// reads others, such as `createElement`.
-const DOCUMENT_NAMES: [&str; 13] = [
+/// Names of images that hide what the document has from the DOM.
+const DOCUMENT_NAMES: [&str; 20] = [
     "activeElement",
+    "addEventListener",
     "adoptNode",
     "baseURI",
     "body",
     "characterSet",
+    "createElement",
+    "createElementNS",
+    "createTextNode",
     "createTreeWalker",
+    "documentElement",
+    "getAttribute",
     "head",
     "implementation",
     "importNode",
     "nodeType",
+    "parentNode",
     "removeEventListener",
     "startViewTransition",
     "title",

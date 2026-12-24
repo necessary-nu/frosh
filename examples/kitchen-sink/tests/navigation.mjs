@@ -161,6 +161,18 @@ async function walk(cdp, baseUrl, askedOtherSite) {
   // This page has no region for that response, so the browser loads it.
   await cdp.waitFor("window.sameDocument === undefined && document.readyState === 'complete'", "back to the part");
 
+  // An image with a name hides what the document has from the DOM under it.
+  for (const isLoaded of [true, false]) {
+    await start(isLoaded ? "/nav/images" : "/nav");
+    if (!isLoaded) await click("#to-images");
+    await cdp.waitFor("document.body instanceof HTMLImageElement", "a page with named images");
+    await cdp.waitFor(`document.getElementById("greet-named").form.parentNode.querySelector("[data-frosh-hydrated='1']")`, "an island beside named images");
+    await cdp.eval(isLoaded ? `document.getElementById("to-long").click()` : `document.getElementById("greet-named").click()`);
+    const heading = isLoaded ? "long" : 'greet {"who": "Bo"}';
+    await cdp.waitFor(`document.querySelector("h1")?.textContent === ${JSON.stringify(heading)}`, "the page after named images");
+    assert.equal(await inPlace(), true, "a page with named images is swapped out");
+  }
+
   // Scroll and focus go where the reader expects them.
   await start();
   await click("#to-total");

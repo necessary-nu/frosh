@@ -1,5 +1,5 @@
 // Served joined to runtime.js as one script, without these imports.
-import { attributeOf, callDom, markOwn, markPage, readDom } from "./own_markup.js";
+import { attributeOf, callDom, markOwn, markPage, readDom, writeDom } from "./own_markup.js";
 import {
   PART_END_RE,
   _froshIndicator,
@@ -16,7 +16,7 @@ import {
 // names another host, and a blob: URL has this page's origin.
 function localUrl(raw, env) {
   try {
-    const url = new URL(raw, env.document.baseURI || env.location.href);
+    const url = new URL(raw, readDom(env.document, "baseURI") || env.location.href);
     const isWeb = url.protocol === "https:" || url.protocol === "http:";
     return isWeb && url.origin === env.location.origin ? url.href : null;
   } catch {
@@ -31,8 +31,9 @@ function countLoad(doc, change) {
   loadsInFlight += change;
   const loading = loadsInFlight > 0;
   _froshIndicator.value = loading;
-  if (loading) doc.documentElement.setAttribute("data-frosh-loading", "true");
-  else doc.documentElement.removeAttribute("data-frosh-loading");
+  const html = readDom(doc, "documentElement");
+  if (loading) html.setAttribute("data-frosh-loading", "true");
+  else html.removeAttribute("data-frosh-loading");
 }
 
 function hasMatchingRegion(doc, html) {
@@ -123,9 +124,9 @@ async function requestPage(env, request) {
 // the form with it.
 // [spec:frosh:req:partials.cross-site-redirects+2]
 function sendFormOn({ document: doc }, { body, formData }, action) {
-  const frame = doc.createElement("iframe");
+  const frame = callDom(doc, "createElement", "iframe");
   frame.hidden = true;
-  doc.body.append(frame);
+  readDom(doc, "body").append(frame);
   const inner = frame.contentDocument;
   const referrer = inner.createElement("meta");
   Object.assign(referrer, { name: "referrer", content: "no-referrer" });
@@ -143,7 +144,7 @@ function sendFormOn({ document: doc }, { body, formData }, action) {
 }
 
 function saveAsFile(env, blob, disposition) {
-  const link = env.document.createElement("a");
+  const link = callDom(env.document, "createElement", "a");
   link.href = URL.createObjectURL(blob);
   link.download = disposition.match(/filename="?([^";]+)/i)?.[1] || "";
   link.click();
@@ -218,12 +219,15 @@ function replacePage(env, html) {
   const { document: doc } = env;
   const answer = new env.DOMParser().parseFromString(html, "text/html");
   markOwn(answer, answer);
-  unmountIslands([doc.body]);
+  const body = readDom(doc, "body");
+  unmountIslands([body]);
   if (PART_END_RE.test(html)) {
-    if (answer.title) doc.title = answer.title;
-    doc.body.replaceWith(doc.adoptNode(answer.body));
+    const title = readDom(answer, "title");
+    if (title) writeDom(doc, "title", title);
+    body.replaceWith(callDom(doc, "adoptNode", readDom(answer, "body")));
   } else {
-    doc.replaceChild(doc.adoptNode(answer.documentElement), doc.documentElement);
+    const html = callDom(doc, "adoptNode", readDom(answer, "documentElement"));
+    callDom(doc, "replaceChild", html, readDom(doc, "documentElement"));
   }
 }
 
@@ -244,8 +248,8 @@ async function showPage(env, page, { viewTransition, arrive }) {
     env.__froshMarkLinks = (content) => updateActiveLinks(content, env.location.href);
     arrive?.();
   };
-  if (viewTransition && typeof doc.startViewTransition === "function") {
-    const transition = doc.startViewTransition(swap);
+  if (viewTransition && typeof readDom(doc, "startViewTransition") === "function") {
+    const transition = callDom(doc, "startViewTransition", swap);
     // A newer transition skips this one, which still swaps its page in.
     transition.ready.catch(() => {});
     await transition.updateCallbackDone;
@@ -258,10 +262,10 @@ async function showPage(env, page, { viewTransition, arrive }) {
 // the reader may be typing in the search form that asked for this page.
 // [spec:frosh:req:partials.scroll-and-focus]
 function resetFocus(doc, source) {
-  const focused = doc.activeElement;
-  if (focused && focused !== doc.body && focused !== source) return;
-  const target = doc.querySelector("[autofocus]") || doc.body;
-  const borrowed = target === doc.body && target.getAttribute("tabindex") === null;
+  const [focused, body] = [readDom(doc, "activeElement"), readDom(doc, "body")];
+  if (focused && focused !== body && focused !== source) return;
+  const target = callDom(doc, "querySelector", "[autofocus]") || body;
+  const borrowed = target === body && target.getAttribute("tabindex") === null;
   if (borrowed) target.setAttribute("tabindex", "-1");
   callDom(target, "focus", { preventScroll: true });
   if (borrowed) target.removeAttribute("tabindex");
@@ -278,7 +282,8 @@ function scrollToPlace(env, url, position) {
     // A stray % stands for itself.
   }
   const { document: doc } = env;
-  const target = id ? doc.getElementById(id) || doc.getElementById(decoded) : null;
+  const find = (name) => callDom(doc, "getElementById", name);
+  const target = id ? find(id) || find(decoded) : null;
   if (target && !position) callDom(target, "scrollIntoView", { behavior: "instant" });
   else env.scrollTo({ left: 0, top: 0, ...position, behavior: "instant" });
 }
@@ -306,7 +311,7 @@ function urlEncoded(formData) {
 
 // A script has no other encoder. UTF-16 is never used for a form.
 function isSentInUtf8(form, doc) {
-  const charsets = attributeOf(form, "accept-charset")?.trim() || doc.characterSet;
+  const charsets = attributeOf(form, "accept-charset")?.trim() || readDom(doc, "characterSet");
   for (const label of charsets?.split(/\s+/) ?? []) {
     try {
       return new TextDecoder(label).encoding.startsWith("utf-");
@@ -373,13 +378,8 @@ function withFroshMark(state) {
 }
 
 function opensClientNav(doc) {
-  if (isClientNavEnabled(doc.body)) return true;
-  const optedIn =
-    typeof doc.querySelectorAll === "function" ? doc.querySelectorAll("[f-client-nav]") : [];
-  for (const el of optedIn) {
-    if (isClientNavEnabled(el)) return true;
-  }
-  return false;
+  const optedIn = callDom(doc, "querySelectorAll", "[f-client-nav]");
+  return [readDom(doc, "body"), ...optedIn].some(isClientNavEnabled);
 }
 
 // [spec:frosh:req:partials.client-nav]
@@ -409,7 +409,7 @@ export function installClientNav(env = globalThis) {
     if (mine !== visit) return;
     if (page?.swappable && !page.resp.redirected) {
       const html = withoutModes(page.html);
-      const viewTransition = isViewTransitionEnabled(doc.body);
+      const viewTransition = isViewTransitionEnabled(readDom(doc, "body"));
       await showPage(env, { ...page, html }, { viewTransition, arrive: settleAt(scroll, null) });
     } else {
       env.location.reload();
@@ -448,8 +448,8 @@ export function installClientNav(env = globalThis) {
     if (navigates || !url) return;
     lastLoad = loadRegions(url, isViewTransitionEnabled(el), lastLoad);
   };
-  doc.addEventListener("click", onPartialClick);
-  cleanups.push(() => doc.removeEventListener("click", onPartialClick));
+  callDom(doc, "addEventListener", "click", onPartialClick);
+  cleanups.push(() => callDom(doc, "removeEventListener", "click", onPartialClick));
 
   // Without a precommit handler the address changes before the response is
   // known to be usable; the events below do better.
@@ -477,7 +477,7 @@ export function installClientNav(env = globalThis) {
       }
       // Another script's history.pushState or replaceState.
       if (event.destination.sameDocument) return;
-      const source = event.sourceElement || doc.body;
+      const source = event.sourceElement || readDom(doc, "body");
       const request = navigationRequest(env, source, event.destination.url, event.formData);
       if (!request) return;
       let page = null;
@@ -579,14 +579,14 @@ export function installClientNav(env = globalThis) {
     if (history.state === null && opensClientNav(doc)) history.replaceState(froshState(null), "");
   };
 
-  doc.addEventListener("click", onClick);
-  doc.addEventListener("submit", onSubmit);
+  callDom(doc, "addEventListener", "click", onClick);
+  callDom(doc, "addEventListener", "submit", onSubmit);
   env.addEventListener("popstate", onPopState);
   env.addEventListener("hashchange", onHashChange);
   env.addEventListener("scroll", rememberScroll, { passive: true });
   cleanups.push(
-    () => doc.removeEventListener("click", onClick),
-    () => doc.removeEventListener("submit", onSubmit),
+    () => callDom(doc, "removeEventListener", "click", onClick),
+    () => callDom(doc, "removeEventListener", "submit", onSubmit),
     () => env.removeEventListener("popstate", onPopState),
     () => env.removeEventListener("hashchange", onHashChange),
     () => env.removeEventListener("scroll", rememberScroll),

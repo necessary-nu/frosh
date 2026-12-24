@@ -318,18 +318,19 @@ fn format_boundary_chunk(name: &str, resolved_html: &str, csp_nonce: Option<&str
     // An island that hydrates later copies its slots from their templates, so
     // the content goes there as well as into the page. js/own_markup.js tells what
     // the set is for. No page has it before frosh has started, but any element can
-    // have its name.
+    // have its name. An image with a name can also be, say, `document.getElementById`.
     format!(
-        "<template id=\"__frosh_r_{name}\">{resolved_html}</template><script{nonce_attr}>(function(){{\
-         var t=document.getElementById(\"__frosh_r_{name}\");if(!t)return;\
-         (function swap(r){{r.querySelectorAll(\"#__frosh_s_{name}\").forEach(function(s){{\
+        "<template id=\"__frosh_r_{name}\">{resolved_html}</template><script{nonce_attr}>(function(d,D){{\
+         var t=D.getElementById.call(d,\"__frosh_r_{name}\");if(!t)return;\
+         function all(r,q){{return(r===d?D:r).querySelectorAll.call(r,q);}}\
+         (function swap(r){{all(r,\"#__frosh_s_{name}\").forEach(function(s){{\
          s.querySelectorAll(\"[data-frosh-island],[data-frosh-js-island]\").forEach(function(e){{\
          if(e.__froshCleanup)e.__froshCleanup();}});\
          var c=t.content.cloneNode(true),o=window.__froshOwnNodes;\
-         if(o instanceof WeakSet)for(var w=document.createTreeWalker(c,129);w.nextNode();)o.add(w.currentNode);\
+         if(o instanceof WeakSet)for(var w=D.createTreeWalker.call(d,c,129);w.nextNode();)o.add(w.currentNode);\
          s.replaceWith(c);}});\
-         r.querySelectorAll(\"template[data-frosh-slot]\").forEach(function(p){{swap(p.content);}});\
-         }})(document);t.remove();}})();</script>"
+         all(r,\"template[data-frosh-slot]\").forEach(function(p){{swap(p.content);}});\
+         }})(d);t.remove();}})(document,Document.prototype);</script>"
     )
 }
 
@@ -951,6 +952,10 @@ mod tests {
             }
             if page.matches(FORGED).count() != 2 || page.matches("<b>second</b>").count() != 1 {
                 return Err(format!("the page changed its content: {page}"));
+            }
+            // An image can have the name of any method.
+            if page.contains("document.") {
+                return Err(format!("the page calls methods of the document: {page}"));
             }
             Ok(())
         }

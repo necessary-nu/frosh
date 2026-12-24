@@ -22,6 +22,7 @@ fn page(title: &str, body: Element) -> Element {
             a { id: "to-once", href: "/nav/again#total", "Once again" }
             a { id: "to-partner", href: "/nav/partner", "Partner" }
             a { id: "to-named", href: "/nav/named", "Named fields" }
+            a { id: "to-images", href: "/nav/images", "Named images" }
             a { id: "to-fast", href: "/nav/fast", "Fast" }
             a { id: "to-total", href: "/nav/long#total", "f-view-transition": "true", "Total" }
             form { id: "live", action: "/nav/results",
@@ -66,6 +67,37 @@ const DOM_NAMES: [&str; 26] = [
     "tagName",
     "target",
 ];
+
+/// Names of images that hide what the document has from the DOM. Dioxus itself
+/// reads others, such as `createElement`.
+const DOCUMENT_NAMES: [&str; 13] = [
+    "activeElement",
+    "adoptNode",
+    "baseURI",
+    "body",
+    "characterSet",
+    "createTreeWalker",
+    "head",
+    "implementation",
+    "importNode",
+    "nodeType",
+    "removeEventListener",
+    "startViewTransition",
+    "title",
+];
+
+fn named_images() -> Element {
+    rsx! {
+        for name in DOCUMENT_NAMES {
+            img { "name": name, alt: "" }
+        }
+        a { id: "to-long", href: "/nav/long#total", "f-view-transition": "true", "Long" }
+        form { method: "post", action: "/nav/greet",
+            button { id: "greet-named", name: "who", value: "Bo", "Greet" }
+        }
+        Counter { initial: 5 }
+    }
+}
 
 fn named_form(part: &str) -> Element {
     rsx! {
@@ -235,6 +267,9 @@ pub fn add_navigation_routes(app: App<AppState>) -> App<AppState> {
     })
     .get("/nav/named", |ctx| async move {
         ctx.render(page("Named", named_form("first")))
+    })
+    .get("/nav/images", |ctx| async move {
+        ctx.render(page("Images", named_images()))
     })
     .get("/nav/part", |ctx| async move {
         ctx.render(rsx! {
@@ -473,32 +508,34 @@ mod tests {
         assert_report(produce().await)
     }
 
-    // [spec:frosh:req:partials.form-field-names/test]
+    // [spec:frosh:req:partials.form-field-names+1/test]
     #[tokio::test]
     async fn a_form_holds_a_region_and_an_island() -> Result<(), String> {
         struct Report {
             form: String,
             part: String,
+            images: String,
         }
 
         async fn produce() -> Report {
             let client = build_kitchen_sink_app(Path::new("static"), None, None).test_client();
             let mut bodies = Vec::new();
-            for url in ["/nav/named", "/nav/part"] {
+            for url in ["/nav/named", "/nav/part", "/nav/images"] {
                 let request = client.get(url).header("frosh-partial", "true");
                 let response = request.send().await.0;
                 bodies.push(response.into_body().into_string().await.unwrap());
             }
-            let [page, part] = bodies.try_into().unwrap();
+            let [page, part, images] = bodies.try_into().unwrap();
             let (_, form) = page.split_once("<form id=\"named\"").unwrap();
             let (form, _) = form.split_once("</form>").unwrap();
             Report {
                 form: form.to_owned(),
                 part,
+                images,
             }
         }
 
-        fn assert_report(Report { form, part }: Report) -> Result<(), String> {
+        fn assert_report(Report { form, part, images }: Report) -> Result<(), String> {
             for held in [
                 "name=\"getAttribute\"",
                 "<!--frosh-partial:nav:part:replace--><p>first part</p>",
@@ -510,6 +547,9 @@ mod tests {
             }
             if !part.contains("<!--frosh-partial:nav:part:replace--><p>second part</p>") {
                 return Err(format!("the part would load as a page: {part}"));
+            }
+            if !images.contains(" name=\"body\"") {
+                return Err(format!("nothing is named after the body: {images}"));
             }
             Ok(())
         }

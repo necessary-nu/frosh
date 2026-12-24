@@ -20,7 +20,7 @@ use crate::client_head::DocumentHead;
 #[cfg(target_arch = "wasm32")]
 use crate::live_props::LiveProps;
 #[cfg(target_arch = "wasm32")]
-use crate::own_markup::{is_own, mark_page};
+use crate::own_markup::{find_all, is_own, mark_page};
 #[cfg(target_arch = "wasm32")]
 use crate::slot_reviver::{IslandSlots, IslandSource, hydrate_islands_in, retarget_slot_events};
 
@@ -111,7 +111,7 @@ export function report_panic(message) {
 // boundaries, and hydration needs the same elements and text on the page.
 export function take_fallbacks(root) {
     const starts = [];
-    const comments = document.createTreeWalker(root, NodeFilter.SHOW_COMMENT);
+    const comments = call(document, "createTreeWalker", root, NodeFilter.SHOW_COMMENT);
     while (comments.nextNode()) {
         const comment = comments.currentNode;
         if (comment.data !== "frosh-fallback" || !window.__froshOwnNodes.has(comment)) continue;
@@ -448,7 +448,7 @@ impl IslandRegistry {
     // [spec:frosh:req:islands.hydration-isolation]
     // [spec:frosh:req:partials.kept-island-props]
     // [spec:frosh:req:security.inserted-html]
-    // [spec:frosh:req:partials.form-field-names]
+    // [spec:frosh:req:partials.form-field-names+1]
     #[cfg(target_arch = "wasm32")]
     fn mount_islands(&self, root: &web_sys::Node, source: &Rc<IslandSource>) -> usize {
         let state = source.state();
@@ -598,7 +598,8 @@ pub fn parse_frosh_state(json: &str) -> Result<FroshPageState, serde_json::Error
 // [spec:frosh:req:security.user-html]
 #[cfg(target_arch = "wasm32")]
 fn read_document_state(document: &web_sys::Document) -> Result<FroshPageState, String> {
-    let Ok(Some(script)) = document.query_selector("script[id=\"__FROSH_STATE__\"]") else {
+    let scripts = find_all(document, "script[id=\"__FROSH_STATE__\"]");
+    let Some(script) = scripts.item(0) else {
         return Ok(FroshPageState::default());
     };
     let text = script.text_content().unwrap_or_default();
@@ -1242,7 +1243,7 @@ mod wasm_tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:partials.form-field-names/test]
+    // [spec:frosh:req:partials.form-field-names+1/test]
     #[test]
     fn islands_in_a_form_mount_whatever_its_fields() -> Result<(), String> {
         struct Report {
@@ -1538,13 +1539,14 @@ mod wasm_tests {
             set_server_html(
                 &document.body().unwrap(),
                 &format!(
-                    "<h2 id=\"__FROSH_STATE__\">{}</h2>\
+                    "<img name=\"querySelectorAll\"><h2 id=\"__FROSH_STATE__\">{}</h2>\
                  <script id=\"__FROSH_STATE__\" type=\"application/json\">{}</script>",
                     state("Forged"),
                     state("Own"),
                 ),
             );
             let state = super::read_document_state(&document).unwrap();
+            document.body().unwrap().set_inner_html("");
             Report {
                 islands: state.islands.into_iter().map(|i| i.name).collect(),
             }

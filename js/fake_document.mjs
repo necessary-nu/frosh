@@ -1,5 +1,5 @@
 // The document of a page, as far as the runtime and its tests use one.
-import { createTreeWalker, inherit } from "./fake_browser.mjs";
+import { fakeDocument } from "./fake_browser.mjs";
 
 // Reads its own members by private names, which the fields of a form do not hide.
 class MiniNode {
@@ -215,14 +215,12 @@ export function createMockDoc() {
   const body = el("body", { "f-client-nav": "true" });
   htmlEl.appendChild(head);
   htmlEl.appendChild(body);
-  return inherit({
-    nodeType: 9,
+  return fakeDocument({
     documentElement: htmlEl,
     head,
     body,
     querySelectorAll: htmlEl.querySelectorAll.bind(htmlEl),
     importNode: (node) => node.cloneNode(true),
-    createTreeWalker,
     childNodes: [htmlEl],
     adoptNode: (node) => node.parentNode?.removeChild(node),
     implementation: { createHTMLDocument: createMockDoc },

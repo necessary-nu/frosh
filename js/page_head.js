@@ -1,6 +1,8 @@
 // What a client navigation does to the document's head. Served joined to
 // runtime.js as one script.
 
+import { callDom, readDom } from "./own_markup.js";
+
 // The name under which an element stands in for another. One without a name only
 // stands in for its equals. `compute_head_dedup_key` in frosh-core gives the
 // same names.
@@ -78,13 +80,14 @@ function putAtHeadBase(head, el, island, next) {
 // and a comment before what only an island has. A global holds the elements of
 // the shell that the page replaced.
 function readPageHead(doc, parseElements) {
-  const nodes = [...doc.head.childNodes];
+  const head = readDom(doc, "head");
+  const nodes = [...head.childNodes];
   const find = (data) => nodes.findIndex((node) => node.nodeType === 8 && node.data === data);
   for (const [index, node] of nodes.entries()) {
     const next = nodes[index + 1];
     if (node.nodeType !== 8 || node.data !== "frosh-island-head" || next?.nodeType !== 1) continue;
     next.__froshIslandHead ??= { users: 0, awaited: 0, below: null };
-    doc.head.removeChild(node);
+    head.removeChild(node);
   }
   // Without a `<head>` tag the browser puts the first comment outside.
   const [start, end] = [find("frosh-head"), find("/frosh-head")];
@@ -111,7 +114,8 @@ function holdForIsland(head, el) {
 // Read before any navigation: a response can put other scripts in the page, and
 // even replace its body.
 const pageNonce =
-  [...(globalThis.document?.querySelectorAll("script") ?? [])].find((script) => script.nonce)?.nonce ?? "";
+  (globalThis.document ? [...callDom(document, "querySelectorAll", "script")] : []).find((script) => script.nonce)
+    ?.nonce ?? "";
 
 // The browser checks elements against the policy of the page it loaded. Those
 // whose nonce the policy of their own response names get the nonce that counts
@@ -173,7 +177,7 @@ function scriptKind(script) {
 // The browser never runs a script that was parsed from a response, so this puts
 // a new one in its place.
 function startScript(doc, page, parsed) {
-  const script = doc.createElement("script");
+  const script = callDom(doc, "createElement", "script");
   for (const name of parsed.getAttributeNames()) script.setAttribute(name, parsed.getAttribute(name));
   script.nonce = parsed.nonce;
   script.textContent = parsed.textContent;
@@ -193,7 +197,7 @@ function startScript(doc, page, parsed) {
       });
     }
   }
-  doc.head.replaceChild(script, parsed);
+  readDom(doc, "head").replaceChild(script, parsed);
 }
 
 // Those that islands cover count too. A covered one can still be loading.
@@ -208,7 +212,7 @@ function scriptsIn(head) {
 // [spec:frosh:req:partials.head-scripts+1]
 function stopScripts(doc, page, scripts) {
   if (scripts.length === 0) return;
-  const other = doc.implementation.createHTMLDocument("");
+  const other = readDom(doc, "implementation").createHTMLDocument("");
   for (const script of scripts) {
     other.adoptNode(script);
     page.loading.delete(script);
@@ -219,7 +223,7 @@ function stopScripts(doc, page, scripts) {
 // still waiting, and nothing waits for its files.
 // [spec:frosh:req:partials.head-scripts+1]
 function runScripts(doc, page) {
-  const isInHead = (script) => script.parentNode === doc.head;
+  const isInHead = (script) => script.parentNode === readDom(doc, "head");
   while (page.waiting.length > 0) {
     const [script] = page.waiting;
     // The browser itself keeps blocking and deferred scripts in order.
@@ -240,7 +244,7 @@ export function applyHeadDelta(
   { headDelta, regions },
   { awaited, parseFragment, isFragment, policy },
 ) {
-  const { head } = doc;
+  const head = readDom(doc, "head");
   if (!head) return;
   const parseElements = (html) => parseFragment(doc, html).filter((node) => node.nodeType === 1);
   const page = pageHeads.get(doc) ?? readPageHead(doc, parseElements);
@@ -293,7 +297,7 @@ export function applyHeadDelta(
   for (const el of missing) {
     if (holdForIsland(head, el)) continue;
     const existing = findInHead(head, el);
-    const placed = doc.importNode(el, true);
+    const placed = callDom(doc, "importNode", el, true);
     placed.__froshIslandHead = { users: 1, awaited: 1, below: existing ?? null };
     if (existing) head.replaceChild(placed, existing);
     else head.appendChild(placed);

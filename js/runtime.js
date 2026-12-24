@@ -68,7 +68,7 @@ function linkPath(href, page) {
 export function updateActiveLinks(doc, pageUrl) {
   const page = new URL(pageUrl, "http://page.invalid");
   const current = comparablePath(page.pathname);
-  const links = doc.querySelectorAll("a[href]");
+  const links = callDom(doc, "querySelectorAll", "a[href]");
   for (const link of links) {
     const target = linkPath(link.getAttribute("href"), page);
     if (target === null) continue;
@@ -156,7 +156,7 @@ function isMounted(island) {
 // The elements of islands that have yet to hydrate. The delta leaves them out,
 // because only the page knows which of its islands stay.
 function readAwaitedHeads(doc) {
-  return [...doc.querySelectorAll("template[data-frosh-client-head]")]
+  return [...callDom(doc, "querySelectorAll", "template[data-frosh-client-head]")]
     .filter((template) => isOwn(template) && !isMounted(template.closest(ANY_ISLAND)))
     .flatMap((template) => [...template.content.children]);
 }
@@ -254,7 +254,7 @@ export function replaceNodes(parent, oldNodes, incomingNodes, end) {
 export function findPartialRanges(doc) {
   const ranges = new Map();
   const stack = [];
-  for (const node of commentsIn(doc, doc.body).filter(isOwn)) {
+  for (const node of commentsIn(doc, readDom(doc, "body")).filter(isOwn)) {
     const { data } = node;
     if (data.startsWith("frosh-partial:")) {
       const modeAt = data.lastIndexOf(":");
@@ -284,7 +284,7 @@ function nodesBetween(startComment, endComment) {
 }
 
 function defaultParseFragment(doc, html) {
-  const tpl = doc.createElement("template");
+  const tpl = callDom(doc, "createElement", "template");
   tpl.innerHTML = html;
   return [...tpl.content.childNodes];
 }
@@ -355,9 +355,10 @@ function bootOnceWasmLoads(boot) {
 }
 
 function replaceSlotTemplates(doc, slots, parseFragment) {
-  if (!slots || !doc.body) return;
+  const body = readDom(doc, "body");
+  if (!slots || !body) return;
   const existingSlots = new Map();
-  for (const existing of doc.body.children) {
+  for (const existing of body.children) {
     if (readDom(existing, "localName") === "template") {
       const id = existing.getAttribute("data-frosh-slot");
       if (id !== null && isOwn(existing)) existingSlots.set(id, existing);
@@ -367,10 +368,10 @@ function replaceSlotTemplates(doc, slots, parseFragment) {
     const slotId = node.nodeType === 1 ? node.getAttribute("data-frosh-slot") : null;
     if (slotId === null) continue;
     const prev = existingSlots.get(slotId);
-    if (prev && prev.parentNode === doc.body) {
-      doc.body.removeChild(prev);
+    if (prev && prev.parentNode === body) {
+      body.removeChild(prev);
     }
-    doc.body.appendChild(node);
+    body.appendChild(node);
   }
 }
 
@@ -633,8 +634,8 @@ const jsMounts = new WeakMap();
 
 // [spec:frosh:req:security.user-html]
 function readDocumentFroshState(root) {
-  if (!root || typeof root.querySelector !== "function") return null;
-  const script = root.querySelector('script[id="__FROSH_STATE__"]');
+  if (!root || typeof readDom(root, "querySelector") !== "function") return null;
+  const script = callDom(root, "querySelector", 'script[id="__FROSH_STATE__"]');
   if (!script) return null;
   const raw = script.textContent || "";
   if (!raw.trim()) return null;
@@ -710,7 +711,7 @@ function loadJsIslandModule(url, importer, useCache, inflight) {
 // [spec:frosh:req:islands.js-island]
 export async function hydrateJsIslands(root, state = null, manifest = null, options = {}) {
   const env = options.env || globalThis;
-  if (root?.nodeType === 9) markPage(root);
+  if (root && readDom(root, "nodeType") === 9) markPage(root);
   const effectiveState = state || readDocumentFroshState(root) || {};
   const hub = ensureSignalHub(env);
   if (effectiveState.signals) hub.seed(effectiveState.signals);

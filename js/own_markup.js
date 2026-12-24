@@ -1,10 +1,12 @@
 // Tells the markup that the server sent from the same in HTML that an island or
 // another script puts on the page. Served joined to runtime.js.
 
-// These read what an element has from the DOM. In a form, `node[name]` may be a
-// field with that name instead.
-// [spec:frosh:req:partials.form-field-names]
+// These reach what a node has from the DOM. In a form, `node[name]` may be a field
+// with that name instead, and in the document a form, image or frame.
+// [spec:frosh:req:partials.form-field-names+1]
 export const readDom = (node, name) => Reflect.get(Object.getPrototypeOf(node), name, node);
+export const writeDom = (node, name, value) =>
+  Reflect.set(Object.getPrototypeOf(node), name, value, node);
 export const callDom = (node, name, ...args) => readDom(node, name).apply(node, args);
 export const attributeOf = (el, name) => callDom(el, "getAttribute", name);
 
@@ -18,7 +20,7 @@ const OWN_ELEMENTS = [
 
 export function commentsIn(doc, root) {
   const comments = [];
-  const walker = doc.createTreeWalker(root, 128);
+  const walker = callDom(doc, "createTreeWalker", root, 128);
   while (walker.nextNode() !== null) comments.push(walker.currentNode);
   return comments;
 }
@@ -29,7 +31,7 @@ export function commentsIn(doc, root) {
 // [spec:frosh:req:security.inserted-html]
 export function markOwn(doc, root) {
   const own = (globalThis.__froshOwnNodes ??= new WeakSet());
-  for (const node of [...root.querySelectorAll(OWN_ELEMENTS), ...commentsIn(doc, root)]) own.add(node);
+  for (const node of [...callDom(root, "querySelectorAll", OWN_ELEMENTS), ...commentsIn(doc, root)]) own.add(node);
 }
 
 // Call this before anything of frosh runs on the page: until then, all of it is

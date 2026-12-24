@@ -4,7 +4,7 @@
 //! `js/own_markup.js` does this for the runtime. A page without client
 //! navigation or JavaScript islands does not load that one.
 
-use web_sys::Node;
+use web_sys::{Document, HtmlHeadElement, Node, NodeList};
 
 #[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
 const OWN_ELEMENTS = [
@@ -15,10 +15,22 @@ const OWN_ELEMENTS = [
     "template[data-frosh-slot]",
 ].join();
 
+// An image, form or frame with a name is a property of the document, in place of
+// what the document has from the DOM under that name.
+const read = (node, name) => Reflect.get(Object.getPrototypeOf(node), name, node);
+
+export function find_all(root, selector) {
+    return read(root, "querySelectorAll").call(root, selector);
+}
+
+export function head_of(page) {
+    return read(page, "head");
+}
+
 export function mark_own(root) {
     const own = (window.__froshOwnNodes ??= new WeakSet());
-    for (const element of root.querySelectorAll(OWN_ELEMENTS)) own.add(element);
-    const comments = document.createTreeWalker(root, NodeFilter.SHOW_COMMENT);
+    for (const element of find_all(root, OWN_ELEMENTS)) own.add(element);
+    const comments = read(document, "createTreeWalker").call(document, root, NodeFilter.SHOW_COMMENT);
     while (comments.nextNode()) own.add(comments.currentNode);
 }
 
@@ -37,7 +49,10 @@ export function is_own(node) {
 }
 "#)]
 // [spec:frosh:req:security.inserted-html]
+// [spec:frosh:req:partials.form-field-names+1]
 extern "C" {
+    pub(crate) fn find_all(root: &Document, selector: &str) -> NodeList;
+    pub(crate) fn head_of(page: &Document) -> Option<HtmlHeadElement>;
     pub(crate) fn mark_own(root: &Node);
     pub(crate) fn mark_page();
     pub(crate) fn mark_node(node: &Node);

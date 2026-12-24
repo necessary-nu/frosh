@@ -3742,6 +3742,13 @@ children (
                         kind @note
                         text "<form name=body> or <form name=head> replaces document.body or document.head, and <iframe name=querySelectorAll> replaces that method. Confirmed in Chrome on a plain page; that it breaks frosh is from reading: js/runtime.js, js/page_head.js, js/client_nav.js read these from the document itself. A user's HTML that keeps name attributes can do it. See partials.form-named-inputs, which solved the same for forms."
                     }
+
+                    {
+                        at 2026-12-24T03:24:49.804108Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
                 )
             }
         )

@@ -15,7 +15,7 @@ use frosh_core::{SignalHold, with_live_values};
 use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{Document, Element, HtmlTemplateElement, Node, NodeList};
 
-use crate::own_markup::{is_own, mark_node, mark_own};
+use crate::own_markup::{find_all, is_own, mark_node, mark_own};
 
 // [spec:frosh:req:islands.slot-events]
 #[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
@@ -157,8 +157,8 @@ const SLOT_TEMPLATES: &str = "template[data-frosh-slot]";
 
 // [spec:frosh:req:security.inserted-html]
 fn templates_on(document: &Document) -> SlotTemplates {
-    let templates = document.query_selector_all(SLOT_TEMPLATES);
-    find_templates(list(templates).filter(is_own))
+    let templates = find_all(document, SLOT_TEMPLATES);
+    find_templates(list(Ok(templates)).filter(is_own))
 }
 
 fn list(nodes: Result<NodeList, JsValue>) -> impl Iterator<Item = Node> {
@@ -339,7 +339,7 @@ mod wasm_tests {
             let (document, holder) = page();
             set_server_html(
                 &holder,
-                "<template data-frosh-slot=\"3\"><p>mine</p></template>",
+                "<img name=\"querySelectorAll\"><template data-frosh-slot=\"3\"><p>mine</p></template>",
             );
             let source = IslandSource::read(&document, FroshPageState::default());
             let slots = IslandSlots::new(&source);

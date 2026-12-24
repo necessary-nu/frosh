@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { installClientNav } from "./client_nav.js";
-import { element, openPage, partialResponse } from "./fake_browser.mjs";
+import { element, inherit, openPage, partialResponse } from "./fake_browser.mjs";
 
 const REGION = partialResponse("<!--frosh-partial:main:replace--><p>moved</p><!--/frosh-partial-->");
 const clientNav = { "f-client-nav": "true" };
@@ -79,7 +79,7 @@ async function keptPostGoesOnToTheOtherSite(navigationApi, t) {
   const reported = t.mock.method(console, "error", () => {});
   const sent = [];
   const { document: doc } = browser.env;
-  doc.createElement = () => createFrame(sent);
+  inherit({ createElement: () => createFrame(sent) }, doc);
   doc.body.append = (frame) => (frame.isInPage = true);
   const sentAfter = async (attrs, status, { from, ...headers } = {}) => {
     const named = { "Frosh-Location": "https://pay.example/x", "Frosh-Method": "POST" };
@@ -124,11 +124,12 @@ async function keptPostEndsOnItsAnswer(navigationApi) {
   const browser = openPage(navigationApi, () => answer);
   installClientNav(browser.env);
   const saved = [];
-  browser.env.document.createElement = () => ({
+  const createElement = () => ({
     click() {
       saved.push(this.download);
     },
   });
+  inherit({ createElement }, browser.env.document);
   const form = element("FORM", { ...clientNav, action: "/report/", method: "POST" });
   const endingAt = (url, headers) => {
     const disposition = { "content-disposition": "attachment; filename=report.csv" };

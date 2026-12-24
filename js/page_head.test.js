@@ -1,8 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
+import { inherit } from "./fake_browser.mjs";
+
 // The runtime looks for the page's nonce as soon as it loads.
-globalThis.document = { querySelectorAll: () => [{ nonce: "" }, { nonce: "page" }] };
+globalThis.document = inherit({ querySelectorAll: () => [{ nonce: "" }, { nonce: "page" }] });
 const { applyHeadDelta } = await import("./page_head.js");
 delete globalThis.document;
 
@@ -51,7 +53,7 @@ const openPage = () => {
       children.splice(children.indexOf(el), 1);
     },
   };
-  const doc = {
+  const doc = inherit({
     head,
     createElement: () => Object.assign(new Script(), { isNew: true }),
     implementation: {
@@ -60,7 +62,7 @@ const openPage = () => {
         return Object.assign(other, { adoptNode: (el) => (el.ownerDocument = other) });
       },
     },
-  };
+  });
   const named = (el) => el.getAttribute("src") ?? el.textContent;
   return {
     show: (headDelta, { policy = "", isFragment = false } = {}) =>

@@ -62,7 +62,9 @@ export function leave_page(node) {
     const { users, below } = record_of(node);
     const is_gone = users === 0 && below !== node && !node.parentNode;
     if (is_gone && node.localName === "script") {
-        document.implementation.createHTMLDocument("").adoptNode(node);
+        // An image can be `document.implementation`.
+        const implementation = Reflect.get(Document.prototype, "implementation", document);
+        implementation.createHTMLDocument("").adoptNode(node);
     }
 }
 
@@ -85,7 +87,7 @@ pub(crate) struct DocumentHead;
 impl HeadHost for DocumentHead {
     fn attach(&self, container: &MountedData) -> Option<Box<dyn Any>> {
         let container = container.downcast::<Element>()?.clone();
-        let head = web_sys::window()?.document()?.head()?;
+        let head = crate::own_markup::head_of(&web_sys::window()?.document()?)?;
         let template = container.parent_element()?;
         container.remove();
         let mut mirror = HeadMirror {
@@ -424,6 +426,9 @@ mod wasm_tests {
         fn produce() -> Report {
             let document = web_sys::window().unwrap().document().unwrap();
             let head = document.head().unwrap();
+            let images = document.create_element("div").unwrap();
+            images.set_inner_html("<img name=\"head\"><img name=\"implementation\">");
+            document.body().unwrap().append_child(&images).unwrap();
             let script = "<script src=\"data:text/javascript,1\"></script>";
             let new_island = || {
                 let island = document.create_element("div").unwrap();
@@ -447,13 +452,13 @@ mod wasm_tests {
                 drop(attached);
                 placed.owner_document().as_ref() != Some(&document)
             };
-            Report {
-                stopped: vec![
-                    ("left with its page", is_stopped(true, 0)),
-                    ("taken back on the page", is_stopped(false, 0)),
-                    ("left, but another island has it", is_stopped(true, 1)),
-                ],
-            }
+            let stopped = vec![
+                ("left with its page", is_stopped(true, 0)),
+                ("taken back on the page", is_stopped(false, 0)),
+                ("left, but another island has it", is_stopped(true, 1)),
+            ];
+            images.remove();
+            Report { stopped }
         }
 
         fn assert_report(Report { stopped }: Report) -> Result<(), String> {

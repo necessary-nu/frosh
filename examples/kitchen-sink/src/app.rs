@@ -281,6 +281,10 @@ pub fn build_kitchen_sink_app(
                 );
                 rsx! {
                     p { id: "__frosh_s_0", "data-frosh-suspense": "0", "A user's paragraph" }
+                    // Each hides what the document has under that name.
+                    for name in ["createTreeWalker", "currentScript", "getElementById", "hidden"] {
+                        img { "name": name, alt: "" }
+                    }
                     p { id: "__frosh_r_0", "Another" }
                     Counter { initial: 7, frosh_key: "shell-counter".to_owned() }
                     SignalTrigger { shared }

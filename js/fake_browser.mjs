@@ -1,6 +1,6 @@
 // One tab's session history, as client navigation sees it: through the
 // Navigation API, or through click, submit and popstate events without it.
-import { attributeOf } from "./own_markup.js";
+import { attributeOf, readDom } from "./own_markup.js";
 
 const ORIGIN = "https://app.example";
 
@@ -22,7 +22,7 @@ export const partialResponse = (...parts) =>
 
 /** The comments below `root`, as `document.createTreeWalker` finds them. */
 export function createTreeWalker(root) {
-  const below = (node) => (node.childNodes ?? []).flatMap((child) => [child, ...below(child)]);
+  const below = (node) => (readDom(node, "childNodes") ?? node.childNodes ?? []).flatMap((child) => [child, ...below(child)]);
   const comments = below(root).filter((node) => node.nodeType === 8);
   return {
     currentNode: root,
@@ -56,6 +56,36 @@ export const element = (tagName, attrs = {}, childNodes = []) =>
     },
   });
 
+/** A document with `members`, and nothing to find in it unless they say so. */
+export function fakeDocument(members) {
+  let focused = null;
+  const empty = {
+    nodeType: 9,
+    createTreeWalker,
+    getElementById: () => null,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    get activeElement() {
+      return focused;
+    },
+    set activeElement(el) {
+      focused = el;
+    },
+  };
+  return inherit(members, inherit(empty));
+}
+
+/** The same document with an image for every member, named after it. */
+export function withNamedImages(doc) {
+  const twin = Object.create(Object.getPrototypeOf(doc));
+  for (let from = doc; from !== Object.prototype; from = Object.getPrototypeOf(from)) {
+    for (const name of Object.getOwnPropertyNames(from)) {
+      Object.defineProperty(twin, name, { value: element("IMG", { name }), configurable: true });
+    }
+  }
+  return twin;
+}
+
 /**
  * A browser on /cart, a page with client navigation and a region named "main".
  * Its document has none of what a swap needs, so one that should not happen fails.
@@ -64,15 +94,13 @@ export function openPage(navigationApi, respond) {
   const markers = ["frosh-partial:main:replace", "/frosh-partial"];
   const body = element("BODY", { "f-client-nav": "true" }, markers.map((data) => ({ nodeType: 8, data })));
   const listeners = [];
-  const doc = {
+  const doc = fakeDocument({
     body,
     documentElement: element("HTML"),
     childNodes: [body],
-    createTreeWalker,
-    querySelectorAll: () => [],
     addEventListener: (type, run) => listeners.push([type, run]),
     dispatch: (type, event) => listeners.filter(([on]) => on === type).forEach(([, run]) => run(event)),
-  };
+  });
   return createBrowser(doc, { url: "/cart", navigationApi, respond });
 }
 
@@ -84,8 +112,6 @@ export function createBrowser(doc, { url, respond, onScroll, navigationApi = tru
   const requests = [];
   const pageLoads = [];
   const errors = [];
-  doc.getElementById ??= () => null;
-  doc.querySelector ??= () => null;
   const focus = () => {
     doc.activeElement = doc.body;
   };

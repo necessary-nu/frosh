@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 
 import { installClientNav } from "./client_nav.js";
 import { markPage } from "./own_markup.js";
-import { createBrowser, htmlResponse, inherit, partialResponse } from "./fake_browser.mjs";
+import { createBrowser, fakeDocument, htmlResponse, inherit, partialResponse, withNamedImages } from "./fake_browser.mjs";
 import { comment, createMockDoc, el, formWithFields, inFragment, parseMiniFragment, text } from "./fake_document.mjs";
 import {
   _froshIndicator,
@@ -340,7 +340,7 @@ test("page state is read from the server's script only", async () => {
   const doc = createMockDoc();
   doc.body.appendChild(island);
   doc.getElementById = () => ({ textContent: '{"js_islands":[{"id":0,"module":"/forged.js","props":{}}]}' });
-  doc.querySelector = (selector) => (selector.startsWith("script") ? script : null);
+  inherit({ querySelector: (selector) => (selector.startsWith("script") ? script : null) }, doc);
   const imported = [];
   const importer = async (url) => {
     imported.push(url);
@@ -453,7 +453,7 @@ test("a kept island gets the id of its new props without leaving the page", () =
   assert.deepEqual(unmounted, []);
 });
 
-// [spec:frosh:req:partials.form-field-names/test]
+// [spec:frosh:req:partials.form-field-names+1/test]
 test("a form in a region may have fields of any name", async () => {
   const doc = createMockDoc();
   const unmounted = [];
@@ -647,11 +647,12 @@ test("client nav handles opt-out, f-partial, transitions, indicator, and active 
   const unsub = _froshIndicator.subscribe((v) => indicatorStates.push(v));
 
   let transitions = 0;
-  doc.startViewTransition = (cb) => {
+  const startViewTransition = (cb) => {
     transitions += 1;
     cb();
     return { ready: Promise.resolve(), updateCallbackDone: Promise.resolve() };
   };
+  inherit({ startViewTransition }, doc);
 
   const browser = createBrowser(doc, {
     url: "/",
@@ -755,6 +756,45 @@ async function traversalSwapsBelowBody(navigationApi) {
   detach();
 }
 
+// [spec:frosh:req:partials.form-field-names+1/test]
+async function namedImagesHideNothing(navigationApi) {
+  const { doc, frame, link } = createInnerFrameDoc();
+  const form = el("form", { action: "/save", method: "post" });
+  frame.appendChild(form);
+  const replaced = [];
+  inherit(
+    {
+      title: "",
+      startViewTransition: (swap) => ({ ready: Promise.resolve(), updateCallbackDone: Promise.resolve(swap()) }),
+      adoptNode: (node) => node,
+      replaceChild: (node) => replaced.push(node),
+    },
+    doc,
+  );
+  link.setAttribute("f-view-transition", "true");
+  const browser = createBrowser(doc, {
+    url: "/ledger",
+    navigationApi,
+    respond: (url, { method }) =>
+      htmlResponse(method === "POST" ? "<p>saved</p>" : partialResponse(region(`<p>${url}</p>`), headDelta(""))),
+  });
+  browser.env.document = withNamedImages(doc);
+  browser.env.DOMParser = class {
+    parseFromString = () => withNamedImages(fakeDocument({ documentElement: "saved" }));
+  };
+  const detach = installClientNav(browser.env);
+  await browser.click(link);
+  assert.equal(regionText(frame), "/ledger/drafts/7");
+  assert.ok(doc.activeElement === doc.body);
+  await browser.traverse(-1);
+  assert.equal(regionText(frame), "/ledger");
+  await browser.submit(form);
+  assert.deepEqual(replaced, ["saved"]);
+  assert.equal(doc.documentElement.getAttribute("data-frosh-loading"), null);
+  assert.deepEqual([browser.pageLoads, browser.errors], [[], []]);
+  detach();
+}
+
 async function traversalIsLeftAlone(navigationApi) {
   const doc = createMockDoc();
   doc.body.removeAttribute("f-client-nav");
@@ -848,11 +888,12 @@ async function postIsSentOnce(navigationApi, t) {
   const form = el("form", { action: "/export", method: "POST" });
   doc.body.appendChild(form);
   const saved = [];
-  doc.createElement = () => ({
+  const createElement = () => ({
     click() {
       saved.push(this.download);
     },
   });
+  inherit({ createElement }, doc);
   let answer;
   const browser = createBrowser(doc, { url: "/", navigationApi, respond: () => answer() });
   const detach = installClientNav(browser.env);
@@ -1130,10 +1171,11 @@ async function pageScrollsOnceItIsShown(navigationApi) {
   const detach = installClientNav(browser.env);
   const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
   // The browser runs the callback in a later frame, also when it skips the transition.
-  doc.startViewTransition = (swap) => ({
+  const startViewTransition = (swap) => ({
     ready: Promise.reject(new DOMException("Skipped", "AbortError")),
     updateCallbackDone: settle().then(swap),
   });
+  inherit({ startViewTransition }, doc);
   browser.env.scrollY = 700;
   await browser.click(link);
   await settle();
@@ -1173,13 +1215,14 @@ async function typingKeepsFocus(navigationApi) {
     doc.activeElement = autofocus;
   };
   inherit({ focus }, autofocus);
-  doc.querySelector = (selector) => (selector === "[autofocus]" ? autofocus : null);
+  inherit({ querySelector: (selector) => (selector === "[autofocus]" ? autofocus : null) }, doc);
   await browser.click(link);
   assert.ok(doc.activeElement === autofocus);
   detach();
 }
 
 const eitherWay = {
+  "images with names hide nothing of the document": namedImagesHideNothing,
   "a traversal swaps the page when f-client-nav is set below body": traversalSwapsBelowBody,
   "a page without client navigation leaves traversals alone": traversalIsLeftAlone,
   "a region whose name contains a colon is swapped": colonNamedRegionIsSwapped,

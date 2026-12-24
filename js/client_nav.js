@@ -14,14 +14,18 @@ import {
 
 // Only a parsed URL tells: parsing drops tabs and newlines, so "/\t/evil.example"
 // names another host, and a blob: URL has this page's origin.
-function localUrl(raw, env) {
+function webUrl(raw, env) {
   try {
     const url = new URL(raw, readDom(env.document, "baseURI") || env.location.href);
-    const isWeb = url.protocol === "https:" || url.protocol === "http:";
-    return isWeb && url.origin === env.location.origin ? url.href : null;
+    return url.protocol === "https:" || url.protocol === "http:" ? url : null;
   } catch {
     return null;
   }
+}
+
+function localUrl(raw, env) {
+  const url = webUrl(raw, env);
+  return url?.origin === env.location.origin ? url.href : null;
 }
 
 let loadsInFlight = 0;
@@ -194,7 +198,7 @@ async function openResponse(env, request, page) {
 // Answers the page to show in place, or null when there is none: the browser
 // has taken over, or `request.signal` was aborted by a newer navigation.
 // [spec:frosh:req:partials.landing+1]
-// [spec:frosh:req:partials.navigation-order+2]
+// [spec:frosh:req:partials.navigation-order+3]
 async function requestNavigation(env, request) {
   try {
     const page = await requestPage(env, request);
@@ -404,12 +408,22 @@ export function installClientNav(env = globalThis) {
     resetFocus(doc, source);
   };
 
-  // Settles once the newest navigation is known to bring no page.
-  let newest = Promise.resolve();
+  // Navigations that may still bring another page. Each settles once it is known
+  // to bring none.
+  const underWay = new Set();
   const beginNavigation = () => {
-    let end;
-    newest = new Promise((resolve) => (end = resolve));
-    return end;
+    let settle;
+    const navigation = new Promise((resolve) => (settle = resolve));
+    underWay.add(navigation);
+    return () => {
+      underWay.delete(navigation);
+      settle();
+    };
+  };
+  const beginVisit = () => {
+    underWay.clear();
+    visit += 1;
+    return visit;
   };
 
   // The browser's own navigations count as well, where it tells of them. So do
@@ -417,16 +431,14 @@ export function installClientNav(env = globalThis) {
   // arrive as a file, so the page gone back to is not reloaded after one.
   const { navigation } = env;
   const onAnyNavigate = ({ destination, signal }) => {
-    if (destination.sameDocument) return;
+    if (destination.sameDocument || !webUrl(destination.url, env)) return;
     signal.addEventListener("abort", beginNavigation());
   };
   navigation?.addEventListener("navigate", onAnyNavigate);
   cleanups.push(() => navigation?.removeEventListener("navigate", onAnyNavigate));
 
   const restorePage = async (targetUrl, scroll) => {
-    visit += 1;
-    const mine = visit;
-    newest = Promise.resolve();
+    const mine = beginVisit();
     const page = await requestPage(env, { targetUrl }).catch(() => null);
     if (mine !== visit) return;
     if (page?.swappable && !page.resp.redirected) {
@@ -435,11 +447,7 @@ export function installClientNav(env = globalThis) {
       await showPage(env, { ...page, html }, { viewTransition, arrive: settleAt(scroll, null) });
     } else {
       // A reload would cancel a navigation that has started since.
-      let newer;
-      do {
-        newer = newest;
-        await newer;
-      } while (newer !== newest);
+      while (underWay.size > 0) await Promise.race(underWay);
       if (mine === visit) env.location.reload();
     }
   };
@@ -516,7 +524,7 @@ export function installClientNav(env = globalThis) {
           if (page.url !== request.targetUrl) controller.redirect(page.url);
         },
         async handler() {
-          visit += 1;
+          beginVisit();
           markCurrentEntry();
           await showPage(env, page, { ...request, arrive: settleAt(scroll, source) });
         },
@@ -555,7 +563,7 @@ export function installClientNav(env = globalThis) {
       if (fullLoads === loadsBefore) end();
       return;
     }
-    visit += 1;
+    beginVisit();
     rememberScroll();
     // As the browser does, asking for the page one is on makes no new entry.
     const refreshes = request.method === "GET" && request.targetUrl === env.location.href;
@@ -565,15 +573,24 @@ export function installClientNav(env = globalThis) {
     await showPage(env, page, { ...request, arrive });
   };
 
+  // Nothing else tells of a link or form that the browser follows itself. The
+  // listeners that come after this one may still prevent it.
+  const leaveToBrowser = (event, { url, target }) => {
+    if (opensElsewhere(target) || !webUrl(url, env)) return;
+    const end = beginNavigation();
+    setTimeout(() => event.defaultPrevented && end(), 0);
+  };
+
   const onClick = (event) => {
     const link = isPlainClick(event) && clicked(event, "a[href]");
-    if (!link || link.getAttribute("download") !== null) return;
+    if (!link) return;
     const href = link.getAttribute("href");
     const targetUrl = localUrl(href, env);
+    const isDownload = link.getAttribute("download") !== null;
     // A link into this same page only scrolls.
-    if (!targetUrl || (href.includes("#") && isSamePage(targetUrl, env.location.href))) return;
-    const request = navigationRequest(env, link, targetUrl);
-    if (!request) return;
+    if (targetUrl && href.includes("#") && isSamePage(targetUrl, env.location.href)) return;
+    const request = targetUrl && !isDownload ? navigationRequest(env, link, targetUrl) : null;
+    if (!request) return leaveToBrowser(event, { url: href, target: link.getAttribute("target") });
     event.preventDefault();
     void navigate(request);
   };
@@ -583,13 +600,16 @@ export function installClientNav(env = globalThis) {
     const source = event.submitter || event.target;
     const { form, attr } = submission(source);
     const method = (attr("method") || "get").toLowerCase();
-    const targetUrl = localUrl(attr("action") || env.location.href, env);
-    if (method === "dialog" || !targetUrl) return;
+    if (method === "dialog") return;
+    const action = attr("action") || env.location.href;
+    const targetUrl = localUrl(action, env);
+    const leave = () => leaveToBrowser(event, { url: action, target: attr("target") });
+    if (!targetUrl) return leave();
     const formData = new env.FormData(form, event.submitter);
     const url = new URL(targetUrl);
     if (method !== "post") url.search = urlEncoded(formData);
     const request = navigationRequest(env, source, url.href, method === "post" ? formData : null);
-    if (!request) return;
+    if (!request) return leave();
     event.preventDefault();
     void navigate(request);
   };

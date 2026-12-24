@@ -216,36 +216,47 @@ async function walk(cdp, baseUrl, askedOtherSite, downloads) {
   await cdp.eval(`document.body.setAttribute("f-client-nav", "true"); location.reload()`);
   await cdp.waitFor("window.sameDocument === undefined && document.readyState === 'complete'", "a real reload");
 
-  // The page gone back to has to be loaded, which must not end the next navigation.
-  // Only the Navigation API tells of one that is the browser's own.
-  const hasApi = await cdp.eval("Boolean(window.navigation)");
-  for (const clientNav of hasApi ? ["true", "false"] : ["true"]) {
+  // The page gone back to has to be loaded, which must not end what comes next.
+  const goBackToLoad = async () => {
     await start("/nav/once");
     await click("#to-fast");
     await arrived("/nav/fast", "fast", "a page to go back from");
     await cdp.eval("history.back()");
     await cdp.waitFor("location.pathname === '/nav/once'", "the address of the page gone back to");
-    await cdp.eval(`document.querySelector("#to-slow").setAttribute("f-client-nav", "${clientNav}")`);
-    await click("#to-slow");
-    await arrived("/nav/slow", "slow", `a link after going back, client navigation: ${clientNav}`);
-    assert.equal(await inPlace(), clientNav === "true");
+  };
+  const slowLink = `document.querySelector("#to-slow")`;
+  for (const [name, follow, isSwapped] of [
+    ["a link", `${slowLink}.click()`, true],
+    ["a link of the browser's", `${slowLink}.setAttribute("f-client-nav", "false"); ${slowLink}.click()`, false],
+    ["a form of the browser's", `(() => {
+      const form = document.querySelector("#live");
+      form.setAttribute("f-client-nav", "false");
+      form.setAttribute("action", "/nav/slow");
+      form.requestSubmit();
+    })()`, false],
+  ]) {
+    await goBackToLoad();
+    await cdp.eval(follow);
+    await cdp.waitFor(`location.pathname === "/nav/slow" && document.body.innerText.includes("slow")`, `${name} after going back`);
+    assert.equal(await inPlace(), isSwapped, name);
   }
 
+  // One that another script takes over brings no page.
+  await goBackToLoad();
+  await cdp.eval(`addEventListener("click", (event) => event.preventDefault(), { once: true });
+    document.querySelector("#to-slow").setAttribute("f-client-nav", "false")`);
+  await click("#to-slow");
+  await cdp.waitFor("window.sameDocument === undefined && document.body?.innerText.includes('once')", "the reload");
+
   // Nor may it end a download.
-  if (hasApi) {
-    await start("/nav/once");
-    await click("#to-fast");
-    await arrived("/nav/fast", "fast", "a page to go back from");
-    await cdp.eval("history.back()");
-    await cdp.waitFor("location.pathname === '/nav/once'", "the address of the page gone back to");
-    downloads.length = 0;
-    await click("#to-report");
-    await new Promise((resolve) => setTimeout(resolve, 800));
-    assert.deepEqual(downloads, ["completed"], "the report arrives");
-    assert.equal(await inPlace(), true, "nothing tells that it has, so there is no reload");
-    await click("#to-slow");
-    await arrived("/nav/slow", "slow", "the next navigation puts it right");
-  }
+  await goBackToLoad();
+  downloads.length = 0;
+  await click("#to-report");
+  await new Promise((resolve) => setTimeout(resolve, 800));
+  assert.deepEqual(downloads, ["completed"], "the report arrives");
+  assert.equal(await inPlace(), true, "nothing tells that it has, so there is no reload");
+  await click("#to-slow");
+  await arrived("/nav/slow", "slow", "the next navigation puts it right");
 
   // The slow page answers after the fast one it was given up for.
   await start();

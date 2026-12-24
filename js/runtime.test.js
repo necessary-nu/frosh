@@ -921,7 +921,7 @@ async function postIsSentOnce(navigationApi, t) {
   detach();
 }
 
-// [spec:frosh:req:partials.navigation-order+2/test]
+// [spec:frosh:req:partials.navigation-order+3/test]
 async function lateResponseIsIgnored(navigationApi) {
   const { doc, frame, link: slowLink } = createInnerFrameDoc();
   const fastLink = el("a", { href: "/fast" });
@@ -970,9 +970,10 @@ async function lateResponseIsIgnored(navigationApi) {
   detach();
 }
 
-// [spec:frosh:req:partials.navigation-order+2/test]
+// [spec:frosh:req:partials.navigation-order+3/test]
 async function reloadWaitsForNewerNavigation(navigationApi) {
-  const loadsAfter = async (newer) => {
+  // `attributes` make the link one that the browser follows itself.
+  const loadsAfter = async (newer, attributes) => {
     const { doc, frame, link } = createInnerFrameDoc();
     const answers = new Map();
     const browser = createBrowser(doc, {
@@ -991,15 +992,21 @@ async function reloadWaitsForNewerNavigation(navigationApi) {
     await answer("/ledger/drafts/7", page());
     void browser.traverse(-1);
     await settle();
+    for (const [name, value] of Object.entries(attributes ?? {})) link.setAttribute(name, value);
     void browser.click(link);
     await answer("/ledger", htmlResponse("<p>no region</p>"));
-    assert.deepEqual(browser.pageLoads, [], "the newer navigation goes on");
-    await answer("/ledger/drafts/7", newer ?? page());
+    if (!attributes) {
+      assert.deepEqual(browser.pageLoads, [], "the newer navigation goes on");
+      await answer("/ledger/drafts/7", newer ?? page());
+    }
     detach();
     return [browser.address(), regionText(frame), ...browser.pageLoads];
   };
   assert.deepEqual(await loadsAfter(), ["/ledger/drafts/7", "new"]);
   assert.deepEqual(await loadsAfter(new Response(null, { status: 204 })), ["/ledger", "new", "reload"]);
+  assert.deepEqual(await loadsAfter(null, { "f-client-nav": "false" }), ["/ledger", "new", "/ledger/drafts/7"]);
+  assert.deepEqual(await loadsAfter(null, { download: "" }), ["/ledger", "new", "/ledger/drafts/7"]);
+  assert.deepEqual(await loadsAfter(null, { href: "mailto:a@example.com" }), ["/ledger", "new", "mailto:a@example.com", "reload"]);
   const elsewhere = await loadsAfter(htmlResponse("<p>no region</p>"));
   assert.deepEqual(elsewhere, ["/ledger", "new", "/ledger/drafts/7"], "the browser loads that one");
 }

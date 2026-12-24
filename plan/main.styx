@@ -3968,12 +3968,34 @@ children (
                 id partials.reload-order-fallback
                 title "Keep a followed link without the Navigation API"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T04:40:45.464696Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Without the Navigation API only frosh's own navigations are seen, so after going back to a page that needs a reload, that reload can still cancel a link that the browser follows itself (restorePage in js/client_nav.js)."
+                    }
+
+                    {
+                        at 2026-12-24T04:51:59.045216Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-24T04:53:50.248399Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Links and forms can be known without the Navigation API, from the click or submit that starts them: whatever is left unprevented once all listeners have run, and leads to a web address in this window, is the browser's to follow. What stays unseen there is a script that sets the location, and a click that a listener keeps from reaching the document. beforeunload would tell of the first in desktop browsers, but was not added, since it could not be tried in one that lacks the Navigation API."
+                    }
+
+                    {
+                        at 2026-12-24T04:53:50.583036Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

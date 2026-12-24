@@ -1,4 +1,8 @@
 {
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "jsxImportSource": "react"
+  },
   "imports": {
     "preact": "npm:preact@10.29.8",
     "preact/": "npm:/preact@10.29.8/",

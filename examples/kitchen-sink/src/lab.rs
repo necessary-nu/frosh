@@ -211,6 +211,11 @@ fn components_page(page: u8) -> Element {
         Partial { name: "components",
             h1 { "page {page}" }
             if page < 3 {
+                JsIsland {
+                    module: "/components/ReactBadge.js",
+                    island_key: "ReactBadge",
+                    props: json!({ "label": label }),
+                }
                 for name in ["ReactNote", "PreactNote"] {
                     for (key, ssr_html) in [("drawn", None), ("hydrated", Some(on_server.clone()))] {
                         JsIsland {
@@ -594,7 +599,7 @@ mod tests {
 
         fn assert_report(Report { pages }: Report) -> Result<(), String> {
             for (html, label) in pages.iter().zip(["NOK", "SEK"]) {
-                for key in ["ReactNote-drawn", "PreactNote-hydrated"] {
+                for key in ["ReactBadge", "ReactNote-drawn", "PreactNote-hydrated"] {
                     if !html.contains(&format!("data-frosh-key=\"{key}\"")) {
                         return Err(format!("{key} is not on both pages: {html}"));
                     }

@@ -32,7 +32,7 @@ pub(crate) fn tool_is_available(program: &str) -> bool {
         .is_ok_and(|s| s.success())
 }
 
-// [spec:frosh:req:islands.js-bundle]
+// [spec:frosh:req:islands.js-bundle+1]
 pub fn resolve_js_bundler(preferred: JsBundler) -> JsBundler {
     match preferred {
         JsBundler::Auto => {
@@ -60,7 +60,7 @@ pub(crate) fn detect_deno_config(project_dir: &Path) -> Option<PathBuf> {
     None
 }
 
-// [spec:frosh:req:islands.js-bundle]
+// [spec:frosh:req:islands.js-bundle+1]
 pub fn plan_js_bundle_command(
     project_dir: &Path,
     entry_path: &Path,
@@ -135,7 +135,7 @@ pub fn plan_js_bundle_command(
     }
 }
 
-// [spec:frosh:req:islands.js-bundle]
+// [spec:frosh:req:islands.js-bundle+1]
 pub fn plan_js_split_bundle_command(
     project_dir: &Path,
     entries: &[PathBuf],
@@ -427,7 +427,7 @@ fn name_chunks_by_content(files: &mut [BundledJsFile]) -> io::Result<()> {
     Ok(())
 }
 
-// [spec:frosh:req:islands.js-bundle]
+// [spec:frosh:req:islands.js-bundle+1]
 pub(crate) fn bundle_js_islands_detailed(
     project_dir: &Path,
     out_dir: &Path,
@@ -557,7 +557,7 @@ pub(crate) fn bundle_js_islands_detailed(
     Ok(bundled)
 }
 
-// [spec:frosh:req:islands.js-bundle]
+// [spec:frosh:req:islands.js-bundle+1]
 pub fn bundle_js_islands(
     project_dir: &Path,
     out_dir: &Path,
@@ -629,7 +629,7 @@ mod tests {
         }
     }
 
-    // [spec:frosh:req:islands.js-bundle/test]
+    // [spec:frosh:req:islands.js-bundle+1/test]
     #[test]
     fn bundles_js_islands_with_shims_and_copy_fallback() {
         let unique = SystemTime::now()
@@ -831,7 +831,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:islands.js-bundle/test]
+    // [spec:frosh:req:islands.js-bundle+1/test]
     // [spec:frosh:req:cli.generated-names/test]
     #[test]
     fn bundlers_find_islands_under_any_path() -> Result<(), String> {
@@ -891,7 +891,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:islands.js-bundle/test]
+    // [spec:frosh:req:islands.js-bundle+1/test]
     #[test]
     fn components_are_bundled_without_a_warning() -> Result<(), String> {
         /// Runs a bundler for real and keeps what it prints.

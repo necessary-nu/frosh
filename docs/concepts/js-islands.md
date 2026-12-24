@@ -11,8 +11,10 @@ Place modules in `js_islands/` at the root of your project (`.js`, `.mjs`, `.ts`
 Frosh automatically detects how to mount each module in `js_islands/`:
 
 1. **Vanilla JS / Web Components:** Export `mount(el, props, ctx)` or a default function with the same parameters. It can return a cleanup function, or an object with [`update` and `unmount`](#new-props-after-a-navigation).
-2. **Preact:** `.tsx` and `.jsx` modules that export a component are automatically wrapped in a Preact hydrate/render shim, unless they import `react`.
-3. **React:** `.tsx` and `.jsx` modules that import `react` or `react-dom` are automatically wrapped in a React hydrate/render shim. A component that needs no import from either has to say so with a line `// @frosh-adapter react` at the top.
+2. **Preact:** `.tsx` and `.jsx` modules that export a component are automatically wrapped in a Preact hydrate/render shim, unless they are for React.
+3. **React:** `.tsx` and `.jsx` modules get a React hydrate/render shim if they import `react` or `react-dom`, or if their JSX is for React: by a `@jsxImportSource` comment, or by the setting in the project's `deno.json` or `tsconfig.json`.
+
+Where that guess is wrong, a line `// @frosh-adapter react` at the top of the module decides it. The other names are `preact` and `vanilla`.
 
 ### Example: Vanilla / Web Component Island (`js_islands/Chart.ts`)
 

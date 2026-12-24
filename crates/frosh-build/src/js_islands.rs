@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use walkdir::DirEntry;
 
 use crate::island_folders::island_folders;
+use crate::js_framework::detect_js_adapter;
 use crate::routes::routes_root;
 use crate::source_files::{entries_below, url_path};
 
@@ -42,38 +43,7 @@ fn is_js_island_file(path: &Path) -> bool {
     JS_EXTENSIONS.contains(&ext)
 }
 
-pub fn detect_js_adapter(source: &str, ext: &str) -> JsFrameworkAdapter {
-    for line in source.lines().take(24) {
-        let trimmed = line.trim();
-        if let Some(rest) = trimmed.strip_prefix("// @frosh-adapter") {
-            match rest.trim().to_ascii_lowercase().as_str() {
-                "preact" => return JsFrameworkAdapter::Preact,
-                "react" => return JsFrameworkAdapter::React,
-                "vanilla" => return JsFrameworkAdapter::Vanilla,
-                _ => {}
-            }
-        }
-    }
-    if source.contains("export function mount")
-        || source.contains("export async function mount")
-        || source.contains("export const mount")
-    {
-        return JsFrameworkAdapter::Vanilla;
-    }
-    if matches!(ext, "tsx" | "jsx") {
-        if source.contains("from \"react\"")
-            || source.contains("from 'react'")
-            || source.contains("from \"react-dom\"")
-            || source.contains("from 'react-dom'")
-        {
-            return JsFrameworkAdapter::React;
-        }
-        return JsFrameworkAdapter::Preact;
-    }
-    JsFrameworkAdapter::Vanilla
-}
-
-// [spec:frosh:req:islands.js-bundle]
+// [spec:frosh:req:islands.js-bundle+1]
 // [spec:frosh:req:islands.colocated-folders]
 pub fn discover_js_islands(project_root: &Path) -> io::Result<Vec<DiscoveredJsIsland>> {
     let mut dirs: Vec<(PathBuf, String)> = ["js_islands", "islands", "src/islands"]
@@ -101,7 +71,7 @@ pub fn discover_js_islands(project_root: &Path) -> io::Result<Vec<DiscoveredJsIs
             islands.push(DiscoveredJsIsland {
                 name,
                 rel_path: url_path(project_root, &file)?,
-                adapter: detect_js_adapter(&source, ext),
+                adapter: detect_js_adapter(&source, &file),
                 source_file: file,
             });
         }
@@ -152,7 +122,7 @@ fn imported_file(path: &Path) -> Option<PathBuf> {
     candidates.find(|path| path.is_file())
 }
 
-// [spec:frosh:req:islands.js-bundle]
+// [spec:frosh:req:islands.js-bundle+1]
 pub fn generate_js_islands_manifest(islands: &[DiscoveredJsIsland]) -> String {
     let mut out = String::from(
         "#[derive(Clone, Copy, Debug, PartialEq, Eq)]\npub struct JsIslandManifestEntry {\n    pub name: &'static str,\n    pub rel_path: &'static str,\n}\n\npub const JS_ISLAND_MANIFEST: &[JsIslandManifestEntry] = &[\n",
@@ -167,7 +137,7 @@ pub fn generate_js_islands_manifest(islands: &[DiscoveredJsIsland]) -> String {
     out
 }
 
-// [spec:frosh:req:islands.js-bundle]
+// [spec:frosh:req:islands.js-bundle+1]
 pub fn format_js_island_rerun_directives(
     project_root: &Path,
     islands: &[DiscoveredJsIsland],
@@ -196,7 +166,7 @@ pub fn format_js_island_rerun_directives(
 /// `import` is how the shim's bundler finds the island's source file. The shim
 /// takes exports that may not be there out of the module, since bundlers warn of
 /// `__mod.mount` if there is none.
-// [spec:frosh:req:islands.js-bundle]
+// [spec:frosh:req:islands.js-bundle+1]
 // [spec:frosh:req:islands.js-fallback]
 // [spec:frosh:req:partials.kept-island-props]
 pub fn generate_js_island_entry_shim(
@@ -268,7 +238,7 @@ mod tests {
         generate_js_island_entry_shim, generate_js_islands_manifest, js_island_sources,
     };
 
-    // [spec:frosh:req:islands.js-bundle/test]
+    // [spec:frosh:req:islands.js-bundle+1/test]
     #[test]
     fn discovers_js_islands_detects_adapters_and_emits_shims() {
         let unique = SystemTime::now()
@@ -330,6 +300,124 @@ mod tests {
         assert!(reruns.iter().any(|r| r.ends_with("js_islands")));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    // [spec:frosh:req:islands.js-bundle+1/test]
+    #[test]
+    fn frameworks_are_told_by_the_jsx_setting() -> Result<(), String> {
+        use JsFrameworkAdapter::{Preact, React, Vanilla};
+
+        const PLAIN: &str = "export default () => <b/>;";
+        const REACT: &str = "{ \"compilerOptions\": { \"jsxImportSource\": \"react\" } }";
+        /// The config of a project, if any, an island in it, and whose it is.
+        const ISLANDS: [(&str, &str, &str, JsFrameworkAdapter); 16] = [
+            ("", "", PLAIN, Preact),
+            ("deno.json", REACT, PLAIN, React),
+            ("../tsconfig.json", REACT, PLAIN, React),
+            (
+                "tsconfig.json",
+                "{ \"extends\": \"./base.json\" }",
+                PLAIN,
+                React,
+            ),
+            (
+                "deno.jsonc",
+                "{\n// \"jsxImportSource\": \"react\"\n\"jsxImportSource\": \"npm:preact@10\" }",
+                PLAIN,
+                Preact,
+            ),
+            // The transform is React's own unless it is told of another.
+            ("tsconfig.json", "{ \"jsx\": \"react-jsx\" }", PLAIN, React),
+            (
+                "deno.json",
+                REACT,
+                "import { h } from 'preact'; export default () => <b/>;",
+                Preact,
+            ),
+            (
+                "deno.json",
+                REACT,
+                "/** @jsxImportSource preact */ export default () => <b/>;",
+                Preact,
+            ),
+            (
+                "deno.json",
+                REACT,
+                "// @frosh-adapter preact\nexport default () => <b/>;",
+                Preact,
+            ),
+            ("deno.json", REACT, "export function mount(el) {}", Vanilla),
+            (
+                "",
+                "",
+                "/** @jsxImportSource react */ export default () => <b/>;",
+                React,
+            ),
+            (
+                "",
+                "",
+                "/* @jsxImportSource npm:react@19 */ export default () => <b/>;",
+                React,
+            ),
+            (
+                "",
+                "",
+                "/** @jsxImportSource preact */ import { useId } from \"react\";",
+                Preact,
+            ),
+            (
+                "",
+                "",
+                "import { motion } from \"motion/react\"; export default 1;",
+                React,
+            ),
+            (
+                "",
+                "",
+                "import { createRoot } from 'react-dom/client';",
+                React,
+            ),
+            (
+                "",
+                "",
+                "import { list } from './react/list.ts'; export default 1;",
+                Preact,
+            ),
+        ];
+
+        struct Report {
+            found: Vec<JsFrameworkAdapter>,
+        }
+
+        fn produce() -> Report {
+            let root = std::env::temp_dir().join(format!("frosh-jsx-{}", std::process::id()));
+            let found = ISLANDS.iter().map(|(config, setting, island, _)| {
+                let project = root.join("app");
+                fs::create_dir_all(project.join("js_islands")).unwrap();
+                fs::write(project.join("base.json"), REACT).unwrap();
+                fs::write(project.join("js_islands/One.tsx"), island).unwrap();
+                if !config.is_empty() {
+                    fs::write(project.join(config), setting).unwrap();
+                }
+                let islands = discover_js_islands(&project).unwrap();
+                fs::remove_dir_all(&root).unwrap();
+                islands[0].adapter
+            });
+            Report {
+                found: found.collect(),
+            }
+        }
+
+        fn assert_report(Report { found }: Report) -> Result<(), String> {
+            for ((config, setting, island, expected), found) in ISLANDS.iter().zip(found) {
+                if found != *expected {
+                    return Err(format!("{found:?} for {island} with {config:?}: {setting}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 
     // [spec:frosh:req:islands.js-fallback/test]

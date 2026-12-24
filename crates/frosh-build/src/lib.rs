@@ -1,5 +1,6 @@
 mod island_folders;
 pub mod islands;
+mod js_framework;
 pub mod js_islands;
 mod module_uses;
 mod root_names;
@@ -14,9 +15,8 @@ pub use islands::{
     DiscoveredIsland, discover_islands, generate_island_registry, generate_islands_manifest,
 };
 pub use js_islands::{
-    DiscoveredJsIsland, JsFrameworkAdapter, detect_js_adapter, discover_js_islands,
-    format_js_island_rerun_directives, generate_js_island_entry_shim, generate_js_islands_manifest,
-    js_island_sources,
+    DiscoveredJsIsland, JsFrameworkAdapter, discover_js_islands, format_js_island_rerun_directives,
+    generate_js_island_entry_shim, generate_js_islands_manifest, js_island_sources,
 };
 pub use module_uses::{LocalCrate, modules_used_by};
 pub use routes::{

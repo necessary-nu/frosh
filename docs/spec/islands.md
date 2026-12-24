@@ -197,14 +197,18 @@
 > with a message that names the module and points to `Slot`. A `<JsIsland>`
 > inside a `Slot` MUST mount whenever the slot is shown.
 
-> [spec:frosh:req:islands.js-bundle]
+> [spec:frosh:req:islands.js-bundle+1]
 > `frosh-build` MUST discover JS/TS/JSX/TSX island modules under
 > `js_islands/**` and `islands/**` (emitting a manifest and
 > `cargo:rerun-if-changed` directives), and `frosh build` MUST bundle
 > discovered JS islands (supporting `deno bundle`, `bun build`,
-> `esbuild`, or direct ESM copy, with automatic Preact/mount adapter
+> `esbuild`, or direct ESM copy, with automatic Preact/React/mount adapter
 > shimming) into fingerprinted `/_frosh/js/<name>.<hash>.js` assets
-> loaded by `ClientBootConfig`.
+> loaded by `ClientBootConfig`. What framework a component is for MUST be
+> taken from the first of these that tells: a `// @frosh-adapter` line, a
+> `@jsxImportSource` comment, its imports, and the JSX setting of the
+> nearest `deno.json` or `tsconfig.json` that has one. Without any, it is
+> Preact.
 
 > [spec:frosh:req:islands.js-asset-urls]
 > `ClientBootConfig` MUST know every bundled JS island by its name, whatever

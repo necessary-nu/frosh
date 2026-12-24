@@ -62,7 +62,7 @@ rule_versions (
     {id frosh:req:islands.discovery, version 1}
     {id frosh:req:islands.js-bridge-isolation, version 0}
     {id frosh:req:islands.js-bridge-packages, version 1}
-    {id frosh:req:islands.js-bundle, version 0}
+    {id frosh:req:islands.js-bundle, version 1}
     {id frosh:req:islands.js-fallback, version 0}
     {id frosh:req:islands.js-island, version 0}
     {id frosh:req:islands.js-server-bridge, version 0}
@@ -510,6 +510,7 @@ assertions (
     {id islands.one-line-attribute, kind @complete, author "brendan@necessary.nu", at 2026-12-23T21:09:37.354804Z}
     {id islands.panicked-fallback-slots, kind @complete, author "brendan@necessary.nu", at 2026-12-24T02:28:26.602462Z}
     {id islands.propless-macro, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:21:32.462372Z}
+    {id islands.react-detection, kind @complete, author "brendan@necessary.nu", at 2026-12-24T04:45:35.871597Z}
     {id islands.react-new-props, kind @complete, author "brendan@necessary.nu", at 2026-12-24T04:11:29.439206Z}
     {id islands.shim-bundler-warning, kind @complete, author "brendan@necessary.nu", at 2026-12-24T04:19:32.846462Z}
     {id islands.signal-and-slot-clones, kind @complete, author "brendan@necessary.nu", at 2026-12-21T19:56:26.795276Z}

@@ -587,7 +587,7 @@ pub(crate) fn stage_client(
         )?;
     }
 
-    // [spec:frosh:req:islands.js-bundle]
+    // [spec:frosh:req:islands.js-bundle+1]
     let bundled_js = bundle_js_islands_detailed(
         &config.project_dir,
         &work_dir,
@@ -993,7 +993,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:islands.js-bundle/test]
+    // [spec:frosh:req:islands.js-bundle+1/test]
     #[test]
     fn build_bundles_js_islands_into_client_boot_manifest() {
         let root = temp_project("js-island-app");

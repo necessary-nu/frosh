@@ -245,6 +245,10 @@ export async function checkComponentIslands(cdp, base) {
     await click(cdp, button(key));
     await waitForText(cdp, button(key), "NOK, first NOK, 1 clicks", `a click on ${key}`);
   }
+  const badge = "[data-frosh-key=ReactBadge]";
+  await waitForText(cdp, `${badge} b`, "NOK", "a component without an import");
+  const isReacts = `Object.keys(document.querySelector("${badge}")).some((key) => key.startsWith("__reactContainer"))`;
+  assert.equal(await cdp.eval(isReacts), true, "its framework is known from the config");
   await cdp.eval(`(() => {
     window.__inputs = ${all("[data-frosh-js-island] input")};
     window.__inputs.forEach((input, index) => (input.value = "note " + index));
@@ -256,6 +260,7 @@ export async function checkComponentIslands(cdp, base) {
   for (const key of keys) {
     await waitForText(cdp, button(key), "SEK, first NOK, 1 clicks", `new props and old state of ${key}`);
   }
+  await waitForText(cdp, `${badge} b`, "SEK", "its new props");
   assert.deepEqual(
     await cdp.eval(`${all("[data-frosh-js-island] input")}.map((input, index) =>
       [input === window.__inputs[index], input.value, input === document.activeElement])`),

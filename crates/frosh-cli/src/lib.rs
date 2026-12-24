@@ -1,6 +1,7 @@
 pub mod build;
 #[cfg(test)]
 mod build_script;
+mod cargo_messages;
 pub mod cli;
 mod client_js;
 mod client_sources;

@@ -59,6 +59,7 @@ rule_versions (
     {id frosh:req:cli.output-dir-guard, version 0}
     {id frosh:req:cli.server-binary, version 1}
     {id frosh:req:cli.server-features, version 0}
+    {id frosh:req:cli.server-path, version 0}
     {id frosh:req:cli.single-binary-output, version 1}
     {id frosh:req:cli.smart-dev-watcher, version 12}
     {id frosh:req:cli.staged-output, version 0}
@@ -852,6 +853,13 @@ impl_evidence (
         {impl_name main, rule frosh:req:cli.build-helper}
     ), rule_versions_seen (
         {id frosh:req:cli.build-helper, version 0}
+    )}
+    {id cli.build-target-config, covered_rules (
+        frosh:req:cli.server-path
+    ), covered_claims (
+        {impl_name main, rule frosh:req:cli.server-path}
+    ), rule_versions_seen (
+        {id frosh:req:cli.server-path, version 0}
     )}
     {id cli.default-members, covered_rules (
         frosh:req:cli.app-package

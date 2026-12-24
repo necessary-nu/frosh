@@ -113,6 +113,12 @@ pub(crate) struct Target {
     pub(crate) src_path: PathBuf,
 }
 
+impl Target {
+    pub(crate) fn is_binary(&self) -> bool {
+        self.kind.iter().any(|kind| kind == "bin")
+    }
+}
+
 #[derive(Clone, Debug, Deserialize)]
 pub(crate) struct Dependency {
     pub(crate) name: String,
@@ -158,8 +164,8 @@ impl Package {
     // [spec:frosh:req:cli.server-binary+1]
     // [spec:frosh:req:cli.server-features]
     pub(crate) fn server_binary(&self) -> io::Result<Option<&str>> {
-        let is_binary = |target: &&Target| target.kind.iter().any(|kind| kind == "bin");
-        let binaries: Vec<&Target> = self.targets.iter().filter(is_binary).collect();
+        let binaries = self.targets.iter().filter(|target| target.is_binary());
+        let binaries: Vec<&Target> = binaries.collect();
         let named = |name: &str| binaries.iter().copied().find(|target| target.name == name);
         let server = match (&self.default_run, &binaries[..]) {
             (Some(name), _) => named(name),

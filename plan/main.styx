@@ -7053,12 +7053,22 @@ children (
                 id cli.build-target-config
                 title "Find the server when the configuration names a build target"
                 kind @fix
+                implements {
+                    main ([spec:frosh:req:cli.server-path])
+                }
                 log (
                     {
                         at 2026-12-24T15:29:51.131498Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "With `[build] target = \"...\"` in .cargo/config.toml, or with CARGO_BUILD_TARGET, Cargo puts the server into target/<triple>/debug/. The CLI looks for it in target/debug/. `frosh dev` then fails with \"cannot start .../target/debug/shop\", or starts an older server if one is left there. To reproduce: frosh init shop, frosh build, change the title in src/routes/index.rs, then CARGO_BUILD_TARGET=<triple of this machine> frosh dev. The page has the old title. Without the first build, it fails. `frosh build` succeeds, but BuildOutput::server_binary is a path where nothing is. Read from the code and not tried: the warning that --embed had no effect is then missing, because it reads the .d file beside that path. The WASM step names its target itself and is not affected."
+                    }
+
+                    {
+                        at 2026-12-24T15:43:19.575004Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
                     }
                 )
             }

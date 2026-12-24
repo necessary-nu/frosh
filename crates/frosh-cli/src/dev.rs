@@ -10,12 +10,12 @@ use std::time::{Duration, Instant, SystemTime};
 
 use frosh_build::files_written_by;
 use frosh_server::PAGE_VERSION_FILE_ENV;
-use serde::Deserialize;
 
 use crate::build::{
     BuildConfig, BuildPlan, CommandRunner, CommandSpec, check_out_dir, confirm_client,
     plan_build_commands, scripts_of, sources_of, stage_client, sync_generated_routes_module,
 };
+use crate::cargo_messages::{CargoMessage, compile_server, run_cargo};
 use crate::js_inputs::config_files;
 use crate::metadata::Package;
 use crate::runner::start_error;
@@ -208,22 +208,12 @@ impl SeenRuns {
     }
 }
 
-/// What Cargo says when the script is done, or did not have to run again.
-#[derive(Deserialize)]
-struct ScriptMessage {
-    reason: String,
-    package_id: String,
-    out_dir: PathBuf,
-}
-
-impl ScriptMessage {
-    /// Cargo writes a file when it starts a script. It is not documented, and its
-    /// place depends on the version.
-    fn started_at(&self) -> Option<SystemTime> {
-        let places = ["../invoked.timestamp", "../run/invoked.timestamp"];
-        let mut found = places.iter().map(|place| self.out_dir.join(place));
-        found.find_map(|file| modified_at(&file))
-    }
+/// Cargo writes a file when it starts a script. It is not documented, and its place
+/// depends on the version.
+fn script_started_at(out_dir: &Path) -> Option<SystemTime> {
+    let places = ["../invoked.timestamp", "../run/invoked.timestamp"];
+    let mut found = places.iter().map(|place| out_dir.join(place));
+    found.find_map(|file| modified_at(&file))
 }
 
 impl ScriptRuns<'_> {
@@ -246,15 +236,21 @@ impl ScriptRuns<'_> {
         }
     }
 
-    fn compile(&self, runner: &dyn CommandRunner, spec: &CommandSpec) -> io::Result<()> {
+    /// Follows the messages of `compile`, which has Cargo compile the app once.
+    fn follow<T>(
+        &self,
+        compile: impl FnOnce(&mut dyn FnMut(&CargoMessage)) -> io::Result<T>,
+    ) -> io::Result<T> {
         let began = SystemTime::now();
         self.seen().may_run_now = true;
-        let compiled = runner.run_reading(spec, &mut |line| {
-            if let Ok(message) = serde_json::from_str::<ScriptMessage>(line)
-                && message.reason == "build-script-executed"
-                && Some(message.package_id.as_str()) == self.package_id
+        let compiled = compile(&mut |message| {
+            if let CargoMessage::BuildScriptExecuted {
+                package_id,
+                out_dir,
+            } = message
+                && Some(package_id.as_str()) == self.package_id
             {
-                self.note_end(began, message.started_at());
+                self.note_end(began, script_started_at(out_dir));
             }
         });
         if self.seen().may_run_now {
@@ -290,7 +286,7 @@ impl<'a, P: ServerProcess> DevSession<'a, P> {
         }
         .absolute()?;
         check_out_dir(&build)?;
-        let mut plan = plan_build_commands(&build, None)?;
+        let plan = plan_build_commands(&build, None)?;
         let server_binary = plan.server_binary.clone().ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::NotFound,
@@ -300,11 +296,6 @@ impl<'a, P: ServerProcess> DevSession<'a, P> {
                 ),
             )
         })?;
-        // Messages for `ScriptRuns`. People get to see what they always do.
-        for command in [&mut plan.compile_server, &mut plan.compile_wasm] {
-            let format = "--message-format=json-render-diagnostics";
-            command.args.push(format.to_owned());
-        }
         Ok(Self {
             pages: OpenPages {
                 project_dir: build.project_dir.clone(),
@@ -365,9 +356,10 @@ impl<'a, P: ServerProcess> DevSession<'a, P> {
         let is_built = |file: &Path| script.may_have_written(file);
         let (scripts, packaged_wasm) = (&self.scripts, self.packaged_wasm);
         sync_generated_routes_module(&build.project_dir)?;
+        let mut server_binary = None;
         let built = self.pages.while_building(self.poll_interval, is_built, || {
-            script.compile(runner, &plan.compile_server)?;
-            script.compile(runner, &plan.compile_wasm)?;
+            server_binary = script.follow(|follow| compile_server(runner, plan, follow))?;
+            script.follow(|follow| run_cargo(runner, &plan.compile_wasm, follow))?;
             let wasm = modified_at(&plan.wasm);
             let is_packaged = wasm.is_some() && wasm == packaged_wasm;
             // The second fails when the output directory has been deleted.
@@ -378,7 +370,11 @@ impl<'a, P: ServerProcess> DevSession<'a, P> {
         });
         let runs = script.seen.into_inner();
         self.script_runs = runs.unwrap_or_else(|e| e.into_inner());
-        if let Some((wasm, staged)) = built? {
+        let built = built?;
+        if let Some(server_binary) = server_binary {
+            self.server_binary = server_binary;
+        }
+        if let Some((wasm, staged)) = built {
             let client = match staged {
                 Ok(client) => client,
                 Err(err) => {

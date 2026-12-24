@@ -8,6 +8,7 @@ use frosh_build::{FROSH_EMBEDDED_ASSETS_ENV, JsFrameworkAdapter};
 use frosh_server::{CLIENT_NAME, client_runtime_js, content_hash};
 use serde::{Deserialize, Serialize};
 
+use crate::cargo_messages::compile_server;
 use crate::client_js::minify_client_js;
 use crate::client_sources::client_sources;
 use crate::client_toolchain::{ChosenToolchain, ClientToolchain, choose_client_toolchain};
@@ -118,7 +119,8 @@ pub struct BuildPlan {
     pub glue: PathBuf,
     pub optimize_wasm: Option<CommandSpec>,
     pub compile_server: CommandSpec,
-    /// `None` for an app that leaves its server to another crate.
+    /// Where the server is, unless Cargo says otherwise when it compiles it. `None`
+    /// for an app that leaves its server to another crate.
     pub server_binary: Option<PathBuf>,
     /// As those of `BuildOutput`.
     pub notes: Vec<String>,
@@ -697,7 +699,7 @@ pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result
         fs::write(module_path, module_src)?;
     }
 
-    runner.run(&plan.compile_server)?;
+    let server_binary = compile_server(runner, &plan, &mut |_| {})?;
 
     Ok(BuildOutput {
         pkg_dir: work_dir(&config.out_dir).join("pkg"),
@@ -705,7 +707,7 @@ pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result
         manifest_path: config.out_dir.join(MANIFEST_FILE),
         manifest,
         embedded_module_path,
-        server_binary: plan.server_binary,
+        server_binary: server_binary.or(plan.server_binary),
         notes: [plan.notes, client.notes].concat(),
     })
 }
@@ -832,7 +834,7 @@ mod tests {
             cmds[5].env.get("FROSH_CLI").map(String::as_str),
             Some("build")
         );
-        assert_eq!(cmds[5].args, vec!["build", "--release"]);
+        assert_eq!(cmds[5].args[..2], ["build", "--release"]);
 
         assert!(output.manifest_path.is_file());
         assert!(output.manifest.entries.contains_key("/_frosh/runtime.js"));

@@ -228,6 +228,7 @@ derived_priorities (
     {id cli.workspace-resolver, priority 0, derived_at 2026-12-24T03:16:15.839277Z}
     {id deps-alignment, priority 0, derived_at 2026-12-08T11:30:32.723058161Z}
     {id dioxus-fork, priority 1, derived_at 2026-12-12T02:33:55.74686Z}
+    {id dioxus.callback-panic, priority 0, derived_at 2026-12-24T05:14:43.66509Z}
     {id dioxus.closure-outside-component, priority 0, derived_at 2026-12-24T00:50:28.233374Z}
     {id dioxus.dev-pages-named-elements, priority 0, derived_at 2026-12-24T04:22:04.673683Z}
     {id dioxus.error-context-order, priority 0, derived_at 2026-12-24T02:17:30.167581Z}

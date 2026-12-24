@@ -7347,6 +7347,20 @@ children (
                     }
                 )
             }
+
+            {
+                id dioxus.callback-panic
+                title "Keep an island whose child's handler panics"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T05:14:41.750018Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Reproduced in Chrome. When an event handler that was passed to a child component as an EventHandler prop panics, the island survives, but its next render panics with 'RefCell already borrowed' and the island is given up, against the rule islands.later-panics. Callback::call in the fork (packages/vdom/src/events.rs:523) holds a write borrow while the handler runs, and in the browser a panic never releases it. Needs a new revision in frosh and markdawn, and a test in both the fork and frosh."
+                    }
+                )
+            }
         )
     }
 )

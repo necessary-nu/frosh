@@ -459,6 +459,7 @@ derived_priorities (
     {id ssr.safe-utf8-slicing-and-locks, priority 9, derived_at 2026-12-21T19:52:36.487104Z}
     {id ssr.script-escaping-and-stream-nonce, priority 0, derived_at 2026-12-22T01:05:24.773192Z}
     {id ssr.shared-layout-chains, priority 6, derived_at 2026-12-21T18:48:03.993628Z}
+    {id ssr.shell-head-comments, priority 0, derived_at 2026-12-24T17:37:02.989107Z}
     {id ssr.shell-head-contents, priority 0, derived_at 2026-12-24T16:34:04.649516Z}
     {id ssr.single-pass-html, priority 4, derived_at 2026-12-21T16:05:56.056638Z}
     {id ssr.streamed-partial-layout-panic, priority 0, derived_at 2026-12-24T00:50:28.233374Z}

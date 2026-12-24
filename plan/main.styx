@@ -1229,6 +1229,20 @@ children (
                     }
                 )
             }
+
+            {
+                id ssr.shell-head-comments
+                title "Keep the comments in an app's own head"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T17:37:01.654095Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "When a page has a `Head`, Frosh rebuilds the head that the app wrote itself and drops the comments in it, without a log. To reproduce, put `<!-- a -->` into the head of an app wrapper and request a page with a `Head`. A page without a `Head` keeps them."
+                    }
+                )
+            }
         )
     }
 

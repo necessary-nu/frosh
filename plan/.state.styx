@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-24T01:43:38.055087Z
+last_sync_at 2026-12-24T01:44:50.185671Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -984,7 +984,7 @@ impl_evidence (
         {impl_name main, rule frosh:req:partials.cross-site-redirects}
         {impl_name runtime, rule frosh:req:partials.cross-site-redirects}
     ), rule_versions_seen (
-        {id frosh:req:partials.cross-site-redirects, version 0}
+        {id frosh:req:partials.cross-site-redirects, version 1}
     )}
     {id partials.form-submission, covered_rules (
         frosh:req:partials.f-partial-without-address

@@ -44,13 +44,14 @@
 > right after the page's `<html>` tag. On a page without an `<html>` either,
 > they MUST go after its doctype, or first when it has none.
 
-> [spec:frosh:req:ssr.head-contents]
+> [spec:frosh:req:ssr.head-contents+1]
 > A browser ends the `<head>` of a page at an element that does not belong
-> there, such as `<form>` or `<div>`, and puts it and the rest of the head
-> into the body. The server MUST leave such an element of a `<Head>` out of
-> the page and of the answer to a `Frosh-Partial` request, and MUST log an
-> error that names it. The rest of the head MUST be sent. An island that has
-> the element in its `<Head>` MUST hydrate, and MAY add it in the browser.
+> there, such as `<form>` or `<div>`, and at text that is more than space. It
+> puts that and the rest of the head into the body. The server MUST leave
+> such an element or text of a `<Head>` out of the page and of the answer to
+> a `Frosh-Partial` request, and MUST log an error that names the element or
+> quotes the text. The rest of the head MUST be sent. An island that has the
+> element in its `<Head>` MUST hydrate, and MAY add it in the browser.
 
 ## Reading Rendered HTML
 

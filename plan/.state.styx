@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-24T17:23:16.892522Z
+last_sync_at 2026-12-24T17:26:14.011087Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -140,7 +140,7 @@ rule_versions (
     {id frosh:req:ssr.balanced-templates, version 0}
     {id frosh:req:ssr.context-layouts, version 0}
     {id frosh:req:ssr.failed-components, version 1}
-    {id frosh:req:ssr.head-contents, version 0}
+    {id frosh:req:ssr.head-contents, version 1}
     {id frosh:req:ssr.head-dedup, version 1}
     {id frosh:req:ssr.head-placement, version 0}
     {id frosh:req:ssr.html-scanning, version 0}
@@ -655,6 +655,7 @@ assertions (
     {id security.trailing-slash-routes, kind @complete, author "brendan@necessary.nu", at 2026-12-23T19:52:11.059928Z}
     {id security.user-event-ids, kind @complete, author "brendan@necessary.nu", at 2026-12-24T04:24:36.480701Z}
     {id ssr.error-boundary, kind @complete, author "brendan@necessary.nu", at 2026-12-24T01:15:18.250975Z}
+    {id ssr.head-text, kind @complete, author "brendan@necessary.nu", at 2026-12-24T17:24:17.693924Z}
     {id ssr.markdown-highlighter-cache, kind @complete, author "brendan@necessary.nu", at 2026-12-21T16:59:48.939239Z}
     {id ssr.markdown-warmup, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:52:04.358581Z}
     {id ssr.render-error-headers, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:30:32.750537Z}
@@ -1483,7 +1484,7 @@ impl_evidence (
     ), covered_claims (
         {impl_name main, rule frosh:req:ssr.head-contents}
     ), rule_versions_seen (
-        {id frosh:req:ssr.head-contents, version 0}
+        {id frosh:req:ssr.head-contents, version 1}
     )}
     {id ssr.head, covered_rules (
         frosh:def:ssr.head-component

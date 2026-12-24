@@ -1174,12 +1174,27 @@ children (
                 id ssr.head-text
                 title "Say when text directly in a Head is dropped"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T16:33:58.92951Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "From reading the code, not tried: `Head { \"text\" }` is dropped by the server without a log. An element that a head cannot hold is logged since ssr.head-contents."
+                    }
+
+                    {
+                        at 2026-12-24T17:22:24.68905Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-24T17:24:17.693924Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

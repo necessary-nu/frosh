@@ -234,7 +234,7 @@ pub fn HeadForm(name: String) -> Element {
     }
 }
 
-// [spec:frosh:req:ssr.head-contents/test]
+// [spec:frosh:req:ssr.head-contents+1/test]
 #[tokio::test]
 async fn heads_go_without_what_would_end_them() -> Result<(), String> {
     struct Report {
@@ -304,6 +304,69 @@ async fn heads_go_without_what_would_end_them() -> Result<(), String> {
             return Err(format!(
                 "one error for each element and response: {errors:?}"
             ));
+        }
+        Ok(())
+    }
+
+    assert_report(produce().await)
+}
+
+// [spec:frosh:req:ssr.head-contents+1/test]
+#[tokio::test]
+async fn heads_say_what_text_they_drop() -> Result<(), String> {
+    struct Report {
+        page: String,
+        errors: Vec<String>,
+    }
+
+    async fn produce() -> Report {
+        let recorder = Recorder::default();
+        let messages = Arc::clone(&recorder.messages);
+        let _guard = tracing::subscriber::set_default(recorder);
+        let client = App::<()>::new()
+            .app_wrapper(|inner| format!("<html><head></head><body>{inner}</body></html>"))
+            .get("/", |ctx| async move {
+                let long = "a < b and ".repeat(9);
+                ctx.render(rsx! {
+                    Head {
+                        " \n\t"
+                        title { "kept" }
+                        "stray \u{e9}"
+                        // A comment is no text, and neither is what an element holds.
+                        if false { b {} }
+                        style { "p {{}}" }
+                        "{long}"
+                    }
+                    Head { "\u{a0}" }
+                })
+            })
+            .test_client();
+        let page = client.get("/").send().await.0;
+        let mut errors = std::mem::take(&mut *messages.lock().unwrap());
+        errors.retain(|message| message.starts_with("ERROR"));
+        Report {
+            page: page.into_body().into_string().await.unwrap(),
+            errors,
+        }
+    }
+
+    fn assert_report(Report { page, errors }: Report) -> Result<(), String> {
+        let head = "<head><title>kept</title><style>p {}</style></head>";
+        if !page.contains(head) || page.contains("stray") {
+            return Err(format!("expected {head} in {page}"));
+        }
+        let expected = [
+            "\"stray \u{e9}\"",
+            "\"a < b and a < b and a < b and a < b and \"...",
+            "\"\\u{a0}\"",
+        ];
+        let expected = expected.map(|text| {
+            format!(
+                "ERROR: a <head> cannot hold text, so the page goes without this of a Head: {text}"
+            )
+        });
+        if errors != expected {
+            return Err(format!("one error for each text, and not {errors:?}"));
         }
         Ok(())
     }

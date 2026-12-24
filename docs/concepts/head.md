@@ -55,7 +55,7 @@ The tags go into the page's own `<head>`. If the page has none, Frosh adds one a
 
 ### What a Head Can Hold
 
-A browser keeps `<title>`, `<meta>`, `<link>`, `<style>`, `<script>`, `<base>`, `<template>` and `<noscript>` in the head. At any other element, such as a `<div>` or an `<img>`, it ends the head, and the tags after it would land in the body, where a search engine ignores a canonical link. So the server leaves such an element out of the page and logs an error that names it. Move it into the page's own markup.
+A browser keeps `<title>`, `<meta>`, `<link>`, `<style>`, `<script>`, `<base>`, `<template>` and `<noscript>` in the head. At any other element, such as a `<div>` or an `<img>`, it ends the head, and the tags after it would land in the body, where a search engine ignores a canonical link. So the server leaves such an element out of the page and logs an error that names it. Text directly in a `<Head>` would do the same, and is left out and logged too. Move both into the page's own markup.
 
 ## Client-Side `<Head>` in Islands & Partials
 

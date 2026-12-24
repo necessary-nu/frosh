@@ -161,32 +161,78 @@ pub fn compute_head_dedup_key(raw_element: &str) -> Option<String> {
     None
 }
 
-/// The elements at the top level of `fragment`. One that is never closed runs
-/// to the end of it, as it would in a browser.
-// [spec:frosh:req:ssr.html-scanning]
-pub fn split_head_elements(fragment: &str) -> Vec<HeadElement> {
-    let mut elements = Vec::new();
-    let mut tokens = Tokens::new(fragment);
-    while let Some(token) = tokens.next() {
-        let Token::Open(tag) = token else {
-            continue;
-        };
-        let end = if tag.is_empty {
-            tag.end
-        } else {
-            tokens
-                .close_of(tag)
-                .map_or(fragment.len(), |close| close.end)
-        };
-        let raw = fragment[tag.start..end].to_owned();
-        let dedup_key = compute_head_dedup_key(&raw);
-        elements.push(HeadElement {
-            raw,
-            dedup_key,
-            is_in_island: false,
-        });
+/// What stands at the top level of a head, besides space and comments.
+struct HeadPart<'a> {
+    /// There is none for text.
+    tag: Option<Tag<'a>>,
+    raw: &'a str,
+}
+
+/// The text in what `Tokens` passes over. A browser also finds comments there,
+/// such as `<?xml?>`.
+fn find_text(mut passed: &str) -> Option<&str> {
+    let is_space = |char: char| char.is_ascii_whitespace();
+    loop {
+        passed = passed.trim_matches(is_space);
+        if !["<!", "<?", "</"]
+            .iter()
+            .any(|start| passed.starts_with(start))
+        {
+            return (!passed.is_empty()).then_some(passed);
+        }
+        passed = passed.split_once('>')?.1;
     }
+}
+
+/// An element that is never closed runs to the end of `fragment`, as it would in
+/// a browser.
+// [spec:frosh:req:ssr.html-scanning]
+fn split_head(fragment: &str) -> Vec<HeadPart<'_>> {
+    let mut parts = Vec::new();
+    let mut tokens = Tokens::new(fragment);
+    let mut read = 0;
+    while let Some(token) = tokens.next() {
+        let span = match &token {
+            Token::Open(tag) if !tag.is_empty => {
+                let close = tokens.close_of(*tag);
+                tag.start..close.map_or(fragment.len(), |close| close.end)
+            }
+            Token::Open(tag) | Token::Close(tag) => tag.start..tag.end,
+            Token::Comment { span, .. } => span.clone(),
+            Token::Doctype { end } => read..*end,
+        };
+        let as_text = |raw| HeadPart { tag: None, raw };
+        parts.extend(find_text(&fragment[read..span.start]).map(as_text));
+        read = span.end;
+        if let Token::Open(tag) = token {
+            parts.push(HeadPart {
+                tag: Some(tag),
+                raw: &fragment[span],
+            });
+        }
+    }
+    let rest = find_text(&fragment[read..]);
+    parts.extend(rest.map(|raw| HeadPart { tag: None, raw }));
+    parts
+}
+
+impl HeadElement {
+    fn new(raw: &str, is_in_island: bool) -> Self {
+        Self {
+            raw: raw.to_owned(),
+            dedup_key: compute_head_dedup_key(raw),
+            is_in_island,
+        }
+    }
+}
+
+/// The elements at the top level of `fragment`.
+pub fn split_head_elements(fragment: &str) -> Vec<HeadElement> {
+    let parts = split_head(fragment).into_iter();
+    let elements = parts.filter(|part| part.tag.is_some());
     elements
+        .map(|part| HeadElement::new(part.raw, false))
+        .collect()
 }
 
 /// What the parser of a browser keeps in a head. It ends the head at any other
@@ -197,25 +243,36 @@ const HEAD_ELEMENTS: [&str; 11] = [
     "template", "title",
 ];
 
+/// The most characters of an app's text that go to the log.
+#[cfg(not(target_arch = "wasm32"))]
+const LONGEST_QUOTE: usize = 40;
+
 /// The elements that a `Head` with `content` adds to the page.
-// [spec:frosh:req:ssr.head-contents]
+// [spec:frosh:req:ssr.head-contents+1]
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn collect_head(content: &str, is_in_island: bool) -> Vec<HeadElement> {
-    let mut elements = split_head_elements(content);
-    elements.retain_mut(|element| {
-        element.is_in_island = is_in_island;
-        let name = first_tag(&element.raw).map_or("", |tag| tag.name);
-        let is_kept = HEAD_ELEMENTS
-            .iter()
-            .any(|kept| name.eq_ignore_ascii_case(kept));
-        if !is_kept {
+    let mut elements = Vec::new();
+    for HeadPart { tag, raw } in split_head(content) {
+        let Some(tag) = tag else {
+            let text = decode_attr(raw);
+            let quote: String = text.chars().take(LONGEST_QUOTE).collect();
+            let more = if quote.len() < text.len() { "..." } else { "" };
             tracing::error!(
                 target: "frosh::head",
-                "a <head> cannot hold <{name}>, so the page goes without this element of a Head"
+                "a <head> cannot hold text, so the page goes without this of a Head: {quote:?}{more}"
+            );
+            continue;
+        };
+        if HEAD_ELEMENTS.iter().any(|name| tag.is(name)) {
+            elements.push(HeadElement::new(raw, is_in_island));
+        } else {
+            tracing::error!(
+                target: "frosh::head",
+                "a <head> cannot hold <{}>, so the page goes without this element of a Head",
+                tag.name
             );
         }
-        is_kept
-    });
+    }
     elements
 }
 

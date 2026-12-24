@@ -6250,12 +6250,27 @@ children (
                 id cli.dev-static-during-build-script
                 title "Reload for static edits while a build script runs"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T04:12:02.435559Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "A static edit made while the app's own build script runs may wait for the end of the build. When the script started is read from a file of Cargo's that is not documented; without it, all the time since Cargo started counts (crates/frosh-cli/src/dev.rs)."
+                    }
+
+                    {
+                        at 2026-12-24T04:23:00.61796Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-24T04:26:34.074197Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

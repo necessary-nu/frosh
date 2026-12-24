@@ -102,6 +102,9 @@ struct OpenPages {
     /// may write some, which are no news once the server has restarted. `None`
     /// before the first server has started.
     shown: Option<[Snapshot; 2]>,
+    /// Static files that have changed when no build script ran. People edit these,
+    /// so they do it as well when one runs.
+    edited: BTreeSet<PathBuf>,
 }
 
 const STATIC_DIRS: [&str; 2] = ["static", "public"];
@@ -143,7 +146,7 @@ impl OpenPages {
     }
 
     /// Shows them until `is_over` hangs up.
-    // [spec:frosh:req:cli.smart-dev-watcher+9]
+    // [spec:frosh:req:cli.smart-dev-watcher+10]
     fn follow_static_edits(
         &mut self,
         interval: Duration,
@@ -160,16 +163,18 @@ impl OpenPages {
             let Some(shown) = &self.shown else {
                 return;
             };
-            let mut edited = (0..STATIC_DIRS.len()).flat_map(|index| {
+            let changed = (0..STATIC_DIRS.len()).flat_map(|index| {
                 let dir = self.project_dir.join(STATIC_DIRS[index]);
                 let files = shown[index].differences(&found[index]).into_iter();
                 files.map(move |file| dir.join(file))
             });
-            let is_news = edited.any(|file| !is_built(&file));
+            let is_edited = |file: &PathBuf| self.edited.contains(file) || !is_built(file);
+            let edited: Vec<PathBuf> = changed.filter(is_edited).collect();
             // An editor saves several files one after another.
             let is_settled = previous.as_ref() == Some(&found);
             previous = Some(found.clone());
-            if is_news && is_settled {
+            if !edited.is_empty() && is_settled {
+                self.edited.extend(edited);
                 // What fails here is tried again, and reported, after the build.
                 let _ = self.show(found);
             }
@@ -188,6 +193,16 @@ struct SeenRuns {
     /// From when to when it ran, once for each time Cargo compiled.
     over: Vec<(SystemTime, SystemTime)>,
     may_run_now: bool,
+}
+
+impl SeenRuns {
+    fn may_have_written(&self, file: &Path) -> bool {
+        let written = modified_at(file);
+        let is_during = |&(started, ended): &(SystemTime, SystemTime)| {
+            written.is_some_and(|written| (started..=ended).contains(&written))
+        };
+        self.may_run_now || self.over.iter().any(is_during)
+    }
 }
 
 /// What Cargo says when the script is done, or did not have to run again.
@@ -239,15 +254,6 @@ impl ScriptRuns<'_> {
         }
         compiled
     }
-
-    fn may_have_written(&self, file: &Path) -> bool {
-        let seen = self.seen();
-        let written = modified_at(file);
-        let is_during = |&(started, ended): &(SystemTime, SystemTime)| {
-            written.is_some_and(|written| (started..=ended).contains(&written))
-        };
-        seen.may_run_now || seen.over.iter().any(is_during)
-    }
 }
 
 pub struct DevSession<'a, P: ServerProcess> {
@@ -256,6 +262,8 @@ pub struct DevSession<'a, P: ServerProcess> {
     runner: &'a dyn CommandRunner,
     server: P,
     pages: OpenPages,
+    /// Those of the last build.
+    script_runs: SeenRuns,
     poll_interval: Duration,
     /// When Cargo made the running binary, and the WASM the client assets were
     /// built from. `None` is out of date whatever Cargo says.
@@ -288,7 +296,9 @@ impl<'a, P: ServerProcess> DevSession<'a, P> {
                 project_dir: build.project_dir.clone(),
                 version_file: build.out_dir.join("page-version"),
                 shown: None,
+                edited: BTreeSet::new(),
             },
+            script_runs: SeenRuns::default(),
             poll_interval: config.poll_interval,
             build,
             plan,
@@ -331,7 +341,7 @@ impl<'a, P: ServerProcess> DevSession<'a, P> {
             package_id: plan.workspace.package_id(&build.project_dir),
             seen: Mutex::default(),
         };
-        let is_built = |file: &Path| script.may_have_written(file);
+        let is_built = |file: &Path| script.seen().may_have_written(file);
         let (scripts, packaged_wasm) = (&self.scripts, self.packaged_wasm);
         sync_generated_routes_module(&build.project_dir)?;
         let built = self.pages.while_building(self.poll_interval, is_built, || {
@@ -345,6 +355,8 @@ impl<'a, P: ServerProcess> DevSession<'a, P> {
             }
             Ok(Some((wasm, stage_client(build, plan, runner))))
         });
+        let runs = script.seen.into_inner();
+        self.script_runs = runs.unwrap_or_else(|e| e.into_inner());
         if let Some((wasm, staged)) = built? {
             let client = match staged {
                 Ok(client) => client,
@@ -369,7 +381,7 @@ impl<'a, P: ServerProcess> DevSession<'a, P> {
 
     /// What the last builds read from anywhere, except for packages of a
     /// registry or a repository.
-    // [spec:frosh:req:cli.smart-dev-watcher+9]
+    // [spec:frosh:req:cli.smart-dev-watcher+10]
     fn outside_sources(&self) -> BTreeSet<PathBuf> {
         let artifacts = [&self.plan.server_binary, &self.plan.wasm];
         let compiled = artifacts.map(|artifact| sources_of(artifact).unwrap_or_default());
@@ -392,12 +404,16 @@ impl<'a, P: ServerProcess> DevSession<'a, P> {
         sources
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+9]
+    // [spec:frosh:req:cli.smart-dev-watcher+10]
     pub fn handle_changes(&mut self, changed_paths: &[PathBuf]) -> io::Result<DevReaction> {
         let project_dir = &self.build.project_dir;
-        let kinds = changed_paths
-            .iter()
-            .map(|path| classify(path.strip_prefix(project_dir).unwrap_or(path)));
+        let kind_of = |path: &PathBuf| classify(path.strip_prefix(project_dir).unwrap_or(path));
+        let kinds = changed_paths.iter().map(kind_of);
+        let is_static = |path: &&PathBuf| kind_of(path) == ChangeKind::Static;
+        let changed = changed_paths.iter().filter(is_static);
+        let changed = changed.map(|path| project_dir.join(path));
+        let edited = changed.filter(|file| !self.script_runs.may_have_written(file));
+        self.pages.edited.extend(edited);
         let rebuilt = match kinds.max() {
             None | Some(ChangeKind::Static) => Ok(DevReaction::Noop),
             Some(ChangeKind::Cargo) => self.rebuild(),
@@ -522,7 +538,7 @@ mod tests {
         }
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+9/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+10/test]
     #[test]
     fn sessions_run_only_the_steps_an_edit_needs() -> Result<(), String> {
         struct Report {
@@ -739,7 +755,7 @@ mod tests {
         }
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+9/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+10/test]
     #[test]
     fn edits_reach_every_crate_they_are_compiled_into() -> Result<(), String> {
         struct Step {
@@ -962,8 +978,9 @@ mod tests {
                 fs::write(out_dir.join("../invoked.timestamp"), "")?;
                 self.write_if(When::ByTheScript)?;
                 say_done("path+file:///elsewhere#other@1.0.0");
+                let is_told = self.patience.get() > Duration::from_secs(1);
                 self.watch(&shown, Duration::from_millis(200))?;
-                if self.reloaded.get() {
+                if self.reloaded.get() && !is_told {
                     return Err(io::Error::other("told before the script was done"));
                 }
                 say_done(&self.package_id);
@@ -982,11 +999,11 @@ mod tests {
         }
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+9/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+10/test]
     #[test]
     fn static_edits_during_a_build_show_at_once() -> Result<(), String> {
         /// Whether the browser is told before the build ends.
-        const WRITES: [(When, &str, bool); 7] = [
+        const WRITES: [(When, &str, bool); 10] = [
             (When::BeforeTheScript, "static/app.css", true),
             (When::ByTheScript, "static/styles.css", false),
             (When::ByTheScript, "public/routes.json", false),
@@ -994,9 +1011,14 @@ mod tests {
             (When::AfterTheScript, "static/.app.css.swp", false),
             (When::WhilePackaging, "static/icon.svg", true),
             (When::WhilePackaging, "static/icon.svg~", false),
+            // These are files that people edit.
+            (When::ByTheScript, "public/logo.svg", true),
+            (When::ByTheScript, "static/icon.svg", true),
+            // The script still writes this one alone.
+            (When::ByTheScript, "static/styles.css", false),
         ];
 
-        fn produce() -> [io::Result<bool>; 7] {
+        fn produce() -> [io::Result<bool>; 10] {
             let cargo = FakeCargo::new();
             fs::create_dir_all(cargo.root.join("public")).unwrap();
             let workspace: Workspace = read_metadata(&mut cargo_metadata(&cargo.root)).unwrap();
@@ -1022,13 +1044,16 @@ mod tests {
                 runner.reloaded.set(false);
                 let edited = root.join("assets/styles.scss");
                 let built = session.handle_changes(&[edited]);
-                built.map(|_| runner.reloaded.get())
+                let is_told = runner.reloaded.get();
+                // The watcher reports it afterwards, whoever wrote it.
+                session.handle_changes(&[root.join(file)])?;
+                built.map(|_| is_told)
             });
             let _ = fs::remove_dir_all(root);
             told
         }
 
-        fn assert_report(told: [io::Result<bool>; 7]) -> Result<(), String> {
+        fn assert_report(told: [io::Result<bool>; 10]) -> Result<(), String> {
             for ((when, file, expected), told) in WRITES.into_iter().zip(told) {
                 let told = told.map_err(|err| format!("{file} {when:?}: {err}"))?;
                 if told != expected {
@@ -1201,7 +1226,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+9/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+10/test]
     #[test]
     fn sessions_know_their_sources_elsewhere() -> Result<(), String> {
         struct Report {
@@ -1220,6 +1245,7 @@ mod tests {
                 ("ui/package.json", ""),
                 ("ui/tsconfig.json", "{ \"extends\": \"../base.json\" }"),
                 ("base.json", ""),
+                ("deno.jsonc", "// Nothing in it yet."),
                 ("app/js_islands/Hello.js", "import '../../ui/word.js'"),
             ] {
                 let file = root.join(file);
@@ -1255,6 +1281,7 @@ mod tests {
                 "Cargo.toml",
                 "app/js_islands/Hello.js",
                 "base.json",
+                "deno.jsonc",
                 "shared lib/Cargo.toml",
                 "shared lib/macros/Cargo.toml",
                 "shared lib/macros/src/lib.rs",
@@ -1318,7 +1345,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+9/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+10/test]
     #[test]
     fn invalid_routes_are_reported_until_they_are_fixed() -> Result<(), String> {
         struct Report {

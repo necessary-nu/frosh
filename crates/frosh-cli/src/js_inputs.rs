@@ -14,7 +14,7 @@ use crate::js_bundle::{JsBundler, detect_deno_config, import_specifier, resolve_
 /// The scripts that the JavaScript islands are built from, except for installed
 /// packages. A bundler that cannot list them leaves those that islands import by
 /// a relative path.
-// [spec:frosh:req:cli.smart-dev-watcher+9]
+// [spec:frosh:req:cli.smart-dev-watcher+10]
 pub(crate) fn js_sources(
     project_dir: &Path,
     work_dir: &Path,
@@ -42,7 +42,7 @@ pub(crate) fn js_sources(
 }
 
 /// The files from which a bundler knows where the imports in `scripts` lead.
-// [spec:frosh:req:cli.smart-dev-watcher+9]
+// [spec:frosh:req:cli.smart-dev-watcher+10]
 pub(crate) fn config_files(scripts: &BTreeSet<PathBuf>) -> BTreeSet<PathBuf> {
     const KINDS: [&[&str]; 4] = [
         &["deno.json", "deno.jsonc"],
@@ -204,10 +204,10 @@ mod tests {
     use super::{config_files, js_sources};
     use crate::js_bundle::{JsBundler, tool_is_available};
 
-    // [spec:frosh:req:cli.smart-dev-watcher+9/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+10/test]
     #[test]
     fn configs_are_found_around_the_scripts() -> Result<(), String> {
-        const FILES: [(&str, &str); 15] = [
+        const FILES: [(&str, &str); 16] = [
             ("package.json", "{ \"workspaces\": [\"web\"] }"),
             ("deno.json", "{ \"workspace\": [\"./web/app\"] }"),
             ("web/deno.json", "{ \"tasks\": {} }"),
@@ -229,7 +229,8 @@ mod tests {
             ("web/package.json", "{ \"workspaces\": [\"app\"] }"),
             ("web/app/package.json", "{}"),
             ("ui/package.json", "{}"),
-            ("ui/jsconfig.json", "{}"),
+            ("ui/jsconfig.json", "{ \"extends\": \"./common\" }"),
+            ("ui/common.json", "{}"),
             (
                 "ui/src/tsconfig.json",
                 "{ \"extends\": \"./gone.json\", in the middle of an edit",
@@ -265,6 +266,7 @@ mod tests {
                 "base.json",
                 "deno.json",
                 "package.json",
+                "ui/common.json",
                 "ui/jsconfig.json",
                 "ui/package.json",
                 "ui/src/tsconfig.json",
@@ -283,7 +285,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+9/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+10/test]
     #[test]
     fn bundlers_list_mapped_and_linked_scripts() -> Result<(), String> {
         const FILES: [(&str, &str); 10] = [

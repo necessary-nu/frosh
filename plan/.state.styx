@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-24T04:25:08.059564Z
+last_sync_at 2026-12-24T04:26:33.958426Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -53,7 +53,7 @@ rule_versions (
     {id frosh:req:cli.output-dir, version 0}
     {id frosh:req:cli.output-dir-guard, version 0}
     {id frosh:req:cli.single-binary-output, version 1}
-    {id frosh:req:cli.smart-dev-watcher, version 9}
+    {id frosh:req:cli.smart-dev-watcher, version 10}
     {id frosh:req:cli.staged-output, version 0}
     {id frosh:req:cli.stale-assets-warning, version 3}
     {id frosh:req:cli.wasm-release-profile, version 0}
@@ -441,6 +441,7 @@ assertions (
     {id cli.dev-os-watcher, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:23:11.109263Z}
     {id cli.dev-shutdown-windows, kind @complete, author "brendan@necessary.nu", at 2026-12-24T02:44:09.927384Z}
     {id cli.dev-static-during-build, kind @complete, author "brendan@necessary.nu", at 2026-12-24T04:12:17.012241Z}
+    {id cli.dev-static-during-build-script, kind @complete, author "brendan@necessary.nu", at 2026-12-24T04:26:34.074197Z}
     {id cli.dev-static-during-packaging, kind @complete, author "brendan@necessary.nu", at 2026-12-24T04:11:38.459076Z}
     {id cli.dev-watch-mapped-scripts, kind @complete, author "brendan@necessary.nu", at 2026-12-24T02:38:02.797686Z}
     {id cli.dev-watch-older-bun, kind @complete, author "brendan@necessary.nu", at 2026-12-24T04:11:38.371012Z}

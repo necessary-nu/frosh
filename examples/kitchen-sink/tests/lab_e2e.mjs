@@ -263,6 +263,21 @@ export async function checkErrorBoundaries(cdp, base) {
   assert.match(reported[0], /Unsound/);
 }
 
+export async function checkErrorBoundaryInHead(cdp, base) {
+  await open(cdp, `${base}/lab/stock-title`);
+  const head = `[document.title, ...["stock-of", "robots"].map((name) =>
+    [...document.head.querySelectorAll("meta[name=" + name + "]")].map((meta) => meta.content).join())].join("|")`;
+  await cdp.waitFor(`${head} === "Shoes: unknown|Shoes|noindex"`, "the fallback in the head").catch(async (err) => {
+    throw new Error(`${err.message}\ngot ${await cdp.eval(head)}`);
+  });
+  await cdp.eval("new Promise((resolve) => setTimeout(resolve, 100))");
+  assert.deepEqual(await cdp.eval("window.ran"), ["unknown"], "the fallback's script runs once");
+  await click(cdp, "[data-frosh-island=StockTitle] button");
+  await cdp.waitFor(`${head} === "Shoes: 3|Shoes|"`, "the children in the head").catch(async (err) => {
+    throw new Error(`${err.message}\ngot ${await cdp.eval(head)}`);
+  });
+}
+
 export async function checkMarkupInNotes(cdp, base) {
   await open(cdp, `${base}/lab/notes/one`);
   const counter = "#notes [data-frosh-island=Counter][data-frosh-key=count]";

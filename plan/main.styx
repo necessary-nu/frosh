@@ -2636,12 +2636,34 @@ children (
                 id islands.head-boundary-hydration
                 title "Hydrate an ErrorBoundary in a Head in an island"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T01:48:42.090903Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "An ErrorBoundary inside a Head inside an island may not hydrate, because its marks lie in a template that the search in crates/frosh-client/src/registry.rs does not enter. From reading only; reproduce first."
+                    }
+
+                    {
+                        at 2026-12-24T02:24:03.548688Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-24T02:26:06.341947Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Does not reproduce. The browser renders the Head of an island as an empty template until it has hydrated, so what the server put in there, marks included, is never compared. In Chrome such an island hydrates, the head keeps the fallback, a script in the fallback runs once, and clear_errors brings the children's elements. The browser test checkErrorBoundaryInHead and two server tests keep it that way; no code was changed."
+                    }
+
+                    {
+                        at 2026-12-24T02:26:06.467547Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

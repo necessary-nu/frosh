@@ -4,7 +4,9 @@ use frosh::prelude::*;
 use frosh::serde_json::json;
 
 use crate::app::AppState;
-use crate::islands::failures::{BrowserOnly, Gauge, HostsWidget, Stock, StockCount, Unsound};
+use crate::islands::failures::{
+    BrowserOnly, Gauge, HostsWidget, Stock, StockCount, StockTitle, Unsound,
+};
 use crate::islands::head::{PanelTitle, ThemeSheet, UnreadTitle};
 use crate::islands::kept::{CartPanel, Fragile, Percent, Progress};
 use crate::islands::slots::{Disclosure, Note, SearchBox, SelectableCard, Tabs, ThemeToggle};
@@ -30,6 +32,10 @@ pub fn add_lab_routes(app: App<AppState>) -> App<AppState> {
             ctx.render(kept_page(page.unwrap_or(1).clamp(1, 3)))
         })
         .get("/lab/head", |ctx| async move { ctx.render(head_page()) })
+        .get("/lab/stock-title", |ctx| async move {
+            let nonce = ctx.csp_nonce().unwrap_or_default().to_owned();
+            ctx.render(rsx! { StockTitle { item: "Shoes", nonce } })
+        })
         .get("/lab/theme", |ctx| async move {
             ctx.render(rsx! {
                 section { id: "first", ThemeSheet {} }
@@ -620,12 +626,14 @@ mod tests {
             titles: usize,
             placeholders: usize,
             late_templates: usize,
+            stock: String,
         }
 
         async fn produce() -> Report {
             let client = build_kitchen_sink_app(Path::new("static"), None, None).test_client();
             let page = client.get("/lab/head").send().await;
             let html = page.0.into_body().into_string().await.unwrap();
+            let stock = client.get("/lab/stock-title").send().await;
             let late_page = client.get("/lab/late-head").send().await;
             let late_html = late_page.0.into_body().into_string().await.unwrap();
             let title = "<title>(0) Inbox</title>";
@@ -634,6 +642,7 @@ mod tests {
                 titles: html.matches(title).count(),
                 placeholders: html.matches(&placeholder).count(),
                 late_templates: late_html.matches("<template data-frosh-").count(),
+                stock: stock.0.into_body().into_string().await.unwrap(),
             }
         }
 
@@ -642,8 +651,12 @@ mod tests {
                 titles,
                 placeholders,
                 late_templates,
+                stock,
             }: Report,
         ) -> Result<(), String> {
+            if !stock.contains("<!--frosh-island-head--><title>Shoes: unknown</title>") {
+                return Err(format!("the fallback is not in the head: {stock}"));
+            }
             if (titles, placeholders) != (2, 1) {
                 return Err(format!("{titles} titles, {placeholders} placeholders"));
             }

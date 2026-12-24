@@ -1,3 +1,6 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use frosh::prelude::*;
 
 #[island]
@@ -62,6 +65,42 @@ pub fn Stock(item: String) -> Element {
             StockCount { is_open: is_open() }
         }
         " today"
+    }
+}
+
+/// Has a part of its head that fails on the server and in the browser, until it
+/// is tried again.
+#[island]
+pub fn StockTitle(item: String, nonce: String) -> Element {
+    let mut is_open = use_signal(|| false);
+    let boundary = use_hook(|| Rc::new(RefCell::new(None::<ErrorContext>)));
+    let shown = Rc::clone(&boundary);
+    let unknown = format!("{item}: unknown");
+    rsx! {
+        Head {
+            meta { name: "stock-of", content: "{item}" }
+            ErrorBoundary {
+                handle_error: move |errors: ErrorContext| {
+                    shown.replace(Some(errors));
+                    rsx! {
+                        title { "{unknown}" }
+                        meta { name: "robots", content: "noindex" }
+                        script { nonce: nonce.clone(), "(window.ran ??= []).push('unknown');" }
+                    }
+                },
+                StockCount { is_open: is_open() }
+                title { "{item}: 3" }
+            }
+        }
+        button {
+            onclick: move |_| {
+                is_open.set(true);
+                if let Some(errors) = boundary.take() {
+                    errors.clear_errors();
+                }
+            },
+            "Ask about {item}"
+        }
     }
 }
 
@@ -135,6 +174,43 @@ mod tests {
                 if !html.contains(&part) {
                     return Err(format!("{part} is missing: {html}"));
                 }
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:ssr.error-boundaries/test]
+    #[test]
+    fn a_head_holds_the_fallback_of_its_boundary() -> Result<(), String> {
+        struct Report {
+            head: Vec<String>,
+            html: String,
+        }
+
+        fn produce() -> Report {
+            let render = frosh::island::collect_islands(|| {
+                frosh::render_element(StockTitle(StockTitleProps {
+                    item: "Shoes".to_owned(),
+                    nonce: "n1".to_owned(),
+                    frosh_key: None,
+                }))
+            });
+            Report {
+                head: render.head.into_iter().map(|element| element.raw).collect(),
+                html: render.html,
+            }
+        }
+
+        fn assert_report(Report { head, html }: Report) -> Result<(), String> {
+            let is_right = |raw: &String| !raw.contains("Shoes: 3");
+            if !head[1].contains("Shoes: unknown") || head.len() != 4 || !head.iter().all(is_right)
+            {
+                return Err(format!("the head holds {head:?}"));
+            }
+            if !html.contains("<template data-frosh-client-head=\"true\"><meta name=\"stock-of\"") {
+                return Err(format!("the island has no head of its own: {html}"));
             }
             Ok(())
         }

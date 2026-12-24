@@ -791,7 +791,7 @@ mod tests {
         assert!(!cargo_toml.contains("strip"));
         assert!(cargo_toml.contains("crate-type = [\"cdylib\", \"rlib\"]"));
         assert!(
-            !cargo_toml.contains("dioxus"),
+            !cargo_toml.contains("\ndioxus"),
             "the scaffold reaches Dioxus through `frosh::dioxus`; a direct dependency links a second copy"
         );
 

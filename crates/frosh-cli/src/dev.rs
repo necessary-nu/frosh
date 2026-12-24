@@ -612,7 +612,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:cli.server-binary/test]
+    // [spec:frosh:req:cli.server-binary+1/test]
     #[test]
     fn servers_that_cannot_run_are_named() -> Result<(), String> {
         struct Report {
@@ -664,7 +664,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:cli.server-binary/test]
+    // [spec:frosh:req:cli.server-binary+1/test]
     #[test]
     fn renamed_servers_keep_their_sources() -> Result<(), String> {
         struct Report {

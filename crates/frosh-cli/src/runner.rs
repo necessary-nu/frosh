@@ -32,7 +32,7 @@ pub trait CommandRunner {
 }
 
 /// Names what the system's own error leaves out.
-// [spec:frosh:req:cli.server-binary]
+// [spec:frosh:req:cli.server-binary+1]
 pub(crate) fn start_error(program: &str, cwd: &Path, err: io::Error) -> io::Error {
     let is_path = Path::new(program).is_absolute();
     let problem = match err.kind() {
@@ -136,7 +136,7 @@ mod tests {
 
     use super::{CommandRunner, CommandSpec, SystemRunner};
 
-    // [spec:frosh:req:cli.server-binary/test]
+    // [spec:frosh:req:cli.server-binary+1/test]
     #[test]
     fn system_runner_reports_what_went_wrong() -> Result<(), String> {
         struct Report {

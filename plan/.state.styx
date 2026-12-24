@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-24T15:22:22.924495Z
+last_sync_at 2026-12-24T15:29:12.045395Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -55,7 +55,7 @@ rule_versions (
     {id frosh:req:cli.minified-client-js, version 0}
     {id frosh:req:cli.output-dir, version 0}
     {id frosh:req:cli.output-dir-guard, version 0}
-    {id frosh:req:cli.server-binary, version 0}
+    {id frosh:req:cli.server-binary, version 1}
     {id frosh:req:cli.single-binary-output, version 1}
     {id frosh:req:cli.smart-dev-watcher, version 12}
     {id frosh:req:cli.staged-output, version 0}
@@ -847,7 +847,7 @@ impl_evidence (
     ), covered_claims (
         {impl_name main, rule frosh:req:cli.server-binary}
     ), rule_versions_seen (
-        {id frosh:req:cli.server-binary, version 0}
+        {id frosh:req:cli.server-binary, version 1}
     )}
     {id cli.dev-live-reload, covered_rules (
         frosh:req:cli.live-reload

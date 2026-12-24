@@ -284,7 +284,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:cli.server-binary/test]
+    // [spec:frosh:req:cli.server-binary+1/test]
     // [spec:frosh:req:cli.single-binary-output+1/test]
     #[test]
     fn embedding_is_checked_under_any_name() -> Result<(), String> {

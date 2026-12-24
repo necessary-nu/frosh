@@ -141,7 +141,7 @@ pub(crate) fn sources_of(artifact: &Path) -> io::Result<Vec<PathBuf>> {
 // [spec:frosh:req:cli.dual-target-build+2]
 // [spec:frosh:req:cli.wasm-release-profile+1]
 // [spec:frosh:req:cli.lib-name]
-// [spec:frosh:req:cli.server-binary]
+// [spec:frosh:req:cli.server-binary+1]
 pub fn plan_build_commands(
     config: &BuildConfig,
     embedded_module: Option<&Path>,
@@ -1373,7 +1373,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:cli.server-binary/test]
+    // [spec:frosh:req:cli.server-binary+1/test]
     #[test]
     fn cargo_names_the_server_binary() -> Result<(), String> {
         struct Report {
@@ -1386,21 +1386,27 @@ mod tests {
         const MAIN: &str = "src/main.rs";
         const HELPER: &str = "src/bin/migrate.rs";
         /// What a manifest says after `name = "my-app"`, and the app's binaries.
-        const APPS: [(&str, &[&str]); 5] = [
+        const APPS: [(&str, &[&str]); 6] = [
             (" # the app", &[MAIN]),
             (
                 "\n[[bin]]\nname = \"server\"\npath = \"src/main.rs\"",
                 &[MAIN],
             ),
-            ("\ndefault-run = \"my-app\"", &[MAIN, HELPER]),
+            ("\ndefault-run = \"migrate\"", &[MAIN, HELPER]),
             ("", &[MAIN, HELPER]),
+            (
+                "\n[[bin]]\nname = \"server\"\npath = \"src/main.rs\"",
+                &[MAIN, HELPER],
+            ),
             ("", &[]),
         ];
 
         fn produce() -> Report {
             let found = APPS.map(|(rest, binaries)| {
                 let root = temp_project("my-app");
-                let manifest = format!("[package]\nname = \"my-app\"{rest}\n");
+                // Edition 2015 finds no other binaries where a manifest lists one.
+                let manifest = "[package]\nedition = \"2024\"\nname = \"my-app\"";
+                let manifest = format!("{manifest}{rest}\n");
                 fs::write(root.join("Cargo.toml"), manifest).unwrap();
                 fs::create_dir_all(root.join("src/bin")).unwrap();
                 for file in binaries {
@@ -1432,6 +1438,7 @@ mod tests {
             let expected = [
                 Some(file("my-app")),
                 Some(file("server")),
+                Some(file("migrate")),
                 Some(file("my-app")),
                 None,
                 Some(None),
@@ -1439,7 +1446,7 @@ mod tests {
             for ((app, found), expected) in APPS.iter().zip(found).zip(expected) {
                 let is_right = match (&found, &expected) {
                     (Ok(found), Some(expected)) => found == expected,
-                    (Err(err), None) => ["migrate, my-app", "`default-run`"]
+                    (Err(err), None) => ["migrate", "server", "`default-run`"]
                         .iter()
                         .all(|part| err.contains(part)),
                     _ => false,

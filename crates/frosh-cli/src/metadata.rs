@@ -56,7 +56,7 @@ impl Workspace {
 
     /// Cargo looks for a manifest above `dir` too, and that of a workspace may be no
     /// package.
-    // [spec:frosh:req:cli.server-binary]
+    // [spec:frosh:req:cli.server-binary+1]
     pub(crate) fn app_in(&self, dir: &Path) -> io::Result<&Package> {
         self.package_in(dir).ok_or_else(|| {
             io::Error::new(
@@ -123,7 +123,7 @@ impl Package {
 
     /// The binary that is the app's server. An app can do without one, when
     /// another crate has its server.
-    // [spec:frosh:req:cli.server-binary]
+    // [spec:frosh:req:cli.server-binary+1]
     pub(crate) fn server_binary(&self) -> io::Result<Option<&str>> {
         if let Some(name) = &self.default_run {
             return Ok(Some(name));
@@ -134,6 +134,7 @@ impl Package {
         match binaries[..] {
             [] => Ok(None),
             [name] => Ok(Some(name)),
+            _ if binaries.contains(&self.name.as_str()) => Ok(Some(&self.name)),
             _ => Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!(

@@ -219,14 +219,18 @@ derived_priorities (
     {id deps-alignment, priority 0, derived_at 2026-12-08T11:30:32.723058161Z}
     {id dioxus-fork, priority 1, derived_at 2026-12-12T02:33:55.74686Z}
     {id dioxus.closure-outside-component, priority 0, derived_at 2026-12-24T00:50:28.233374Z}
+    {id dioxus.error-context-order, priority 0, derived_at 2026-12-24T02:17:30.167581Z}
     {id dioxus.failed-element-in-rsx, priority 0, derived_at 2026-12-24T01:48:58.794098Z}
     {id dioxus.failing-fallback-loop, priority 0, derived_at 2026-12-24T01:48:58.794098Z}
     {id dioxus.frosh-upgrade, priority 1, derived_at 2026-12-24T00:50:28.233374Z}
+    {id dioxus.hook-unwind-safety, priority 0, derived_at 2026-12-24T02:17:30.167581Z}
     {id dioxus.hydration-mismatch-error, priority 0, derived_at 2026-12-24T00:50:28.233374Z}
     {id dioxus.nested-root-events, priority 0, derived_at 2026-12-24T00:50:28.233374Z}
+    {id dioxus.nested-root-stop-propagation, priority 0, derived_at 2026-12-24T02:17:30.167581Z}
     {id dioxus.owner-unwind-safety, priority 0, derived_at 2026-12-24T00:50:28.233374Z}
     {id dioxus.reactive-context-unwind-safety, priority 0, derived_at 2026-12-24T00:50:28.233374Z}
     {id dioxus.ssr-error-boundary, priority 0, derived_at 2026-12-24T00:50:28.233374Z}
+    {id dioxus.streamed-hydration-mismatch, priority 0, derived_at 2026-12-24T02:17:30.167581Z}
     {id docs.example-corrections, priority 2, derived_at 2026-12-23T17:43:28.207715Z}
     {id islands.boot-manifest-and-preload, priority 9, derived_at 2026-12-21T18:48:03.993628Z}
     {id islands.boot-url-escaping, priority 0, derived_at 2026-12-22T01:05:24.773192Z}

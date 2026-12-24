@@ -5974,6 +5974,10 @@ children (
                     dioxus.closure-outside-component
                     dioxus.failed-element-in-rsx
                     dioxus.failing-fallback-loop
+                    dioxus.hook-unwind-safety
+                    dioxus.error-context-order
+                    dioxus.streamed-hydration-mismatch
+                    dioxus.nested-root-stop-propagation
                 )
                 log (
                     {
@@ -6009,6 +6013,62 @@ children (
                         author "brendan@necessary.nu"
                         kind @note
                         text "A fallback that returns an error throws it into its own ErrorBoundary (packages/vdom/src/runtime.rs:747, handle_element_return in scope_arena.rs), which renders it again. render_immediate never ended for such a tree when frosh tried it; in the browser it looks endless too, from reading only. Bounded in frosh by MAX_ATTEMPTS in crates/frosh-core/src/error_boundary.rs."
+                    }
+                )
+            }
+
+            {
+                id dioxus.hook-unwind-safety
+                title "Restore hook, transport and store state after a panic"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T02:17:18.697225Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Three more places in the fork set state, run user code and restore it without a guard: packages/hooks/src/use_effect.rs:34, packages/fullstack-core/src/transport.rs:85, packages/stores/src/subscriptions.rs:359. Same shape as dioxus.owner-unwind-safety."
+                    }
+                )
+            }
+
+            {
+                id dioxus.error-context-order
+                title "Keep the first error of an ErrorBoundary"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T02:17:18.922445Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "ErrorContext in packages/vdom/src/error_boundary.rs:145 keeps the last error that was thrown; its documentation promises the first. A later error is often a consequence of the first, which is then lost."
+                    }
+                )
+            }
+
+            {
+                id dioxus.streamed-hydration-mismatch
+                title "Handle a mismatch in a streamed suspense boundary"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T02:17:19.134227Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "When the HTML of a streamed suspense boundary does not match its components, packages/web/src/hydration/hydrate.rs:73 only logs it and leaves the boundary unbound: it shows, but nothing in it reacts. dioxus.hydration-mismatch-error reports the same thing for a whole root."
+                    }
+                )
+            }
+
+            {
+                id dioxus.nested-root-stop-propagation
+                title "Let a nested root stop an event"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T02:17:19.344689Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "stop_propagation in a handler of a nested Dioxus root does not keep the handlers of the root around it from running (packages/web/src/dom.rs), because each root listens for itself. In one root it does."
                     }
                 )
             }

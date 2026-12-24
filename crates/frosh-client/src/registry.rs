@@ -20,6 +20,8 @@ use crate::client_head::DocumentHead;
 #[cfg(target_arch = "wasm32")]
 use crate::live_props::LiveProps;
 #[cfg(target_arch = "wasm32")]
+use crate::own_markup::{is_own, mark_page};
+#[cfg(target_arch = "wasm32")]
 use crate::slot_reviver::{IslandSlots, IslandSource, retarget_slot_events};
 
 #[cfg(target_arch = "wasm32")]
@@ -94,7 +96,7 @@ export function take_fallbacks(root) {
     const comments = document.createTreeWalker(root, NodeFilter.SHOW_COMMENT);
     while (comments.nextNode()) {
         const comment = comments.currentNode;
-        if (comment.data !== "frosh-fallback") continue;
+        if (comment.data !== "frosh-fallback" || !window.__froshOwnNodes.has(comment)) continue;
         if (comment.parentElement.closest("[data-frosh-island]") === root) starts.push(comment);
     }
     const taken = [];
@@ -386,6 +388,7 @@ impl IslandRegistry {
     pub fn hydrate_document(&self) -> Result<usize, String> {
         let window = web_sys::window().ok_or("missing window")?;
         let document = window.document().ok_or("missing document")?;
+        mark_page();
         let source = IslandSource::read(&document, read_document_state(&document)?);
         frosh_core::seed_signals_from_state(&source.state());
         PAGE_SOURCE.with(|cell| cell.replace(Some(Rc::clone(&source))));
@@ -402,6 +405,7 @@ impl IslandRegistry {
     ) -> Result<usize, String> {
         let window = web_sys::window().ok_or("missing window")?;
         let document = window.document().ok_or("missing document")?;
+        mark_page();
         frosh_core::seed_signals_from_state(state);
         let page = PAGE_SOURCE.with(|cell| cell.borrow().clone());
         let source = match page.filter(|_| root.is_same_node(Some(&document))) {
@@ -418,6 +422,7 @@ impl IslandRegistry {
     /// kept their new props. One that fails is reported and left as it is.
     // [spec:frosh:req:islands.hydration-isolation]
     // [spec:frosh:req:partials.kept-island-props]
+    // [spec:frosh:req:security.inserted-html]
     #[cfg(target_arch = "wasm32")]
     fn mount_islands(&self, root: &web_sys::Node, source: &Rc<IslandSource>) -> usize {
         use wasm_bindgen::JsCast;
@@ -455,6 +460,7 @@ impl IslandRegistry {
         }
 
         let mut count = 0usize;
+        candidates.retain(|el| is_own(el));
         for el in candidates {
             // It was in the fallback of an island that has just been mounted.
             if !root.contains(Some(&el)) {
@@ -992,6 +998,7 @@ mod wasm_tests {
         IslandRegistry, PAGE_SOURCE, hydrate_document_global, hydrate_root_with_json, hydrate_slot,
         install_global_registry, parse_frosh_state, store_island_lifecycle, unmount_island_by_id,
     };
+    use crate::own_markup::set_server_html;
     use crate::slot_reviver::IslandSource;
 
     #[derive(Clone, PartialEq)]
@@ -1060,13 +1067,16 @@ mod wasm_tests {
             let document = web_sys::window().unwrap().document().unwrap();
             let island = "<div data-frosh-island=\"Dummy\" data-frosh-id=\"0\"></div>";
             let state = "{\"islands\":[{\"id\":0,\"name\":\"Dummy\",\"props\":{}}]}";
-            document.body().unwrap().set_inner_html(&format!(
-                "{island}<script id=\"__FROSH_STATE__\" type=\"application/json\">{state}</script>"
-            ));
+            set_server_html(
+                &document.body().unwrap(),
+                &format!(
+                    "{island}<script id=\"__FROSH_STATE__\" type=\"application/json\">{state}</script>"
+                ),
+            );
             let on_page = hydrate_document_global().unwrap();
             let on_page_again = hydrate_document_global().unwrap();
             let region = document.create_element("div").unwrap();
-            region.set_inner_html(island);
+            set_server_html(&region, island);
             Report {
                 on_page,
                 on_page_again,
@@ -1127,13 +1137,16 @@ mod wasm_tests {
             let state = parse_frosh_state(&json).unwrap();
 
             let document = web_sys::window().unwrap().document().unwrap();
-            document.body().unwrap().set_inner_html(&format!(
-                "{html}<script id=\"__FROSH_STATE__\" type=\"application/json\">{json}</script>"
-            ));
+            set_server_html(
+                &document.body().unwrap(),
+                &format!(
+                    "{html}<script id=\"__FROSH_STATE__\" type=\"application/json\">{json}</script>"
+                ),
+            );
             let region = document.create_element("div").unwrap();
-            region.set_inner_html(&html);
+            set_server_html(&region, &html);
             let slot = document.create_element("div").unwrap();
-            slot.set_inner_html(&html);
+            set_server_html(&slot, &html);
             install_global_registry(registry());
             hydrate_slot(&slot, &IslandSource::read(&document, state.clone()));
             let mounted_in_slot = slot.query_selector_all("[data-frosh-hydrated]").unwrap();
@@ -1168,6 +1181,72 @@ mod wasm_tests {
         assert_report(produce())
     }
 
+    // [spec:frosh:req:security.inserted-html/test]
+    #[test]
+    fn copies_of_islands_and_slots_stay_dead() -> Result<(), String> {
+        struct Report {
+            mounted: usize,
+            is_original: bool,
+            slot: String,
+        }
+
+        fn produce() -> Report {
+            let mut reg = IslandRegistry::default();
+            reg.register("Dummy", |_| Ok(DummyProps), dummy_island);
+            install_global_registry(reg);
+            let document = web_sys::window().unwrap().document().unwrap();
+            let region = document.create_element("div").unwrap();
+            document.body().unwrap().append_child(&region).unwrap();
+            let island = "<i data-frosh-island=\"Dummy\" data-frosh-id=\"0\"></i>";
+            let slot = "<template data-frosh-slot=\"7\">sent</template>";
+            set_server_html(&region, &format!("{island}{slot}"));
+            let original = region.first_element_child().unwrap();
+            let note = document.create_element("div").unwrap();
+            note.set_inner_html(&format!("{island}{}", slot.replace("sent", "copied")));
+            region.prepend_with_node_1(&note).unwrap();
+            region
+                .append_child(&note.clone_node_with_deep(true).unwrap())
+                .unwrap();
+
+            let state = json!({ "islands": [{ "id": 0, "name": "Dummy", "props": {} }] });
+            let state = parse_frosh_state(&state.to_string()).unwrap();
+            let source = IslandSource::read(&document, state.clone());
+            let mounted = super::GLOBAL_REGISTRY.with(|cell| {
+                let registry = cell.borrow();
+                registry
+                    .as_ref()
+                    .unwrap()
+                    .hydrate_in_root(&region, &state)
+                    .unwrap()
+            });
+            let report = Report {
+                mounted,
+                is_original: original.has_attribute("data-frosh-hydrated"),
+                slot: source.slot_text(7),
+            };
+            region.remove();
+            report
+        }
+
+        fn assert_report(
+            Report {
+                mounted,
+                is_original,
+                slot,
+            }: Report,
+        ) -> Result<(), String> {
+            if mounted != 1 || !is_original {
+                return Err(format!("{mounted} mounted, the original: {is_original}"));
+            }
+            if slot != "sent" {
+                return Err(format!("the slot shows what is {slot:?}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
     // [spec:frosh:req:ssr.error-boundaries/test]
     #[test]
     fn fallbacks_leave_an_island_until_it_fails() -> Result<(), String> {
@@ -1190,9 +1269,10 @@ mod wasm_tests {
             let document = web_sys::window().unwrap().document().unwrap();
             let new_region = || {
                 let region = document.create_element("div").unwrap();
-                region.set_inner_html(&format!(
-                    "<div data-frosh-island=\"Dummy\" data-frosh-id=\"0\">{SERVER}</div>"
-                ));
+                set_server_html(
+                    &region,
+                    &format!("<div data-frosh-island=\"Dummy\" data-frosh-id=\"0\">{SERVER}</div>"),
+                );
                 (region.first_element_child().unwrap(), region)
             };
             let (island, region) = new_region();
@@ -1254,7 +1334,10 @@ mod wasm_tests {
             install_global_registry(reg);
             let document = web_sys::window().unwrap().document().unwrap();
             let region = document.create_element("div").unwrap();
-            region.set_inner_html("<i data-frosh-island=\"Broken\" data-frosh-id=\"0\"></i>");
+            set_server_html(
+                &region,
+                "<i data-frosh-island=\"Broken\" data-frosh-id=\"0\"></i>",
+            );
             let island = region.first_element_child().unwrap();
             let hydrate = |props| {
                 let state = json!({ "islands": [{ "id": 0, "name": "Broken", "props": props }] });
@@ -1312,7 +1395,8 @@ mod wasm_tests {
             install_global_registry(reg);
             let document = web_sys::window().unwrap().document().unwrap();
             let region = document.create_element("div").unwrap();
-            region.set_inner_html(
+            set_server_html(
+                &region,
                 "<i data-frosh-island=\"Titled\" data-frosh-id=\"0\">\
                  <template data-frosh-client-head=\"true\"><title>Island</title></template></i>",
             );
@@ -1354,10 +1438,13 @@ mod wasm_tests {
             let mut reg = IslandRegistry::default();
             reg.register("Dummy", |_| Ok(DummyProps), dummy_island);
             let document = web_sys::window().unwrap().document().unwrap();
-            document.body().unwrap().set_inner_html(&format!(
-                "<script id=\"__FROSH_STATE__\" type=\"application/json\">{}</script>",
-                state(0)
-            ));
+            set_server_html(
+                &document.body().unwrap(),
+                &format!(
+                    "<script id=\"__FROSH_STATE__\" type=\"application/json\">{}</script>",
+                    state(0)
+                ),
+            );
             reg.hydrate_document().unwrap();
             let late = parse_frosh_state(&state(1)).unwrap();
             reg.hydrate_in_root(&document, &late).unwrap();
@@ -1399,12 +1486,15 @@ mod wasm_tests {
             let state = |name: &str| {
                 format!("{{\"islands\":[{{\"id\":0,\"name\":\"{name}\",\"props\":{{}}}}]}}")
             };
-            document.body().unwrap().set_inner_html(&format!(
-                "<h2 id=\"__FROSH_STATE__\">{}</h2>\
+            set_server_html(
+                &document.body().unwrap(),
+                &format!(
+                    "<h2 id=\"__FROSH_STATE__\">{}</h2>\
                  <script id=\"__FROSH_STATE__\" type=\"application/json\">{}</script>",
-                state("Forged"),
-                state("Own"),
-            ));
+                    state("Forged"),
+                    state("Own"),
+                ),
+            );
             let state = super::read_document_state(&document).unwrap();
             Report {
                 islands: state.islands.into_iter().map(|i| i.name).collect(),

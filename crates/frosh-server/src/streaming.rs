@@ -302,6 +302,7 @@ fn split_before_body_close(mut html: String) -> (String, String) {
 }
 
 // [spec:frosh:req:ssr.streaming-late-content]
+// [spec:frosh:req:security.inserted-html]
 fn format_boundary_chunk(name: &str, resolved_html: &str, csp_nonce: Option<&str>) -> String {
     let nonce_attr = match csp_nonce {
         Some(n) if !n.is_empty() => {
@@ -315,13 +316,18 @@ fn format_boundary_chunk(name: &str, resolved_html: &str, csp_nonce: Option<&str
         _ => String::new(),
     };
     // An island that hydrates later copies its slots from their templates, so
-    // the content goes there as well as into the page.
+    // the content goes there as well as into the page. js/own_markup.js tells what
+    // the set is for. No page has it before frosh has started, but any element can
+    // have its name.
     format!(
         "<template id=\"__frosh_r_{name}\">{resolved_html}</template><script{nonce_attr}>(function(){{\
          var t=document.getElementById(\"__frosh_r_{name}\");if(!t)return;\
          (function swap(r){{r.querySelectorAll(\"#__frosh_s_{name}\").forEach(function(s){{\
          s.querySelectorAll(\"[data-frosh-island],[data-frosh-js-island]\").forEach(function(e){{\
-         if(e.__froshCleanup)e.__froshCleanup();}});s.replaceWith(t.content.cloneNode(true));}});\
+         if(e.__froshCleanup)e.__froshCleanup();}});\
+         var c=t.content.cloneNode(true),o=window.__froshOwnNodes;\
+         if(o instanceof WeakSet)for(var w=document.createTreeWalker(c,129);w.nextNode();)o.add(w.currentNode);\
+         s.replaceWith(c);}});\
          r.querySelectorAll(\"template[data-frosh-slot]\").forEach(function(p){{swap(p.content);}});\
          }})(document);t.remove();}})();</script>"
     )
@@ -743,6 +749,7 @@ mod tests {
             for expected in [
                 "data-frosh-id=\"1\"",
                 "data-frosh-id=\"2\"",
+                "o.add(w.currentNode)",
                 r#"{\"id\":1,\"name\":\"Probe\",\"props\":{\"label\":\"late slot\"}}"#,
                 r#"{\"id\":2,\"name\":\"Probe\",\"props\":{\"label\":\"late\"}}"#,
                 "<script type=\"module\" async nonce=",

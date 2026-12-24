@@ -263,6 +263,24 @@ export async function checkErrorBoundaries(cdp, base) {
   assert.match(reported[0], /Unsound/);
 }
 
+export async function checkMarkupInNotes(cdp, base) {
+  await open(cdp, `${base}/lab/notes/one`);
+  const counter = "#notes [data-frosh-island=Counter][data-frosh-key=count]";
+  await cdp.eval(`${all(".note")}.forEach((button) => button.click())`);
+  await cdp.waitFor(`${all("#notes p")}.length === 1 && ${all("aside p")}.length === 1`, "both notes");
+  const real = `${all(`${counter} button`)}.find((button) => button.textContent !== "copied")`;
+  await cdp.eval(`${real}.click()`);
+  await cdp.waitFor(`${real}.textContent === "Count: 2"`, "the island beside a copy of it");
+  await click(cdp, "#to-two");
+  await waitForText(cdp, "#notes h1", "two", "a region beside copies of it");
+  await cdp.waitFor(`document.querySelectorAll("#notes [data-frosh-hydrated='1']").length === 3`, "the new islands");
+  assert.equal(await textOf(cdp, counter), "Count: 2", "the real island must stay");
+  assert.equal(await textOf(cdp, "aside p"), "copied", "nothing goes into the copy");
+  assert.equal(await textOf(cdp, "#copied"), null, "the copy adds nothing to the head");
+  await click(cdp, "#notes .disclosure button");
+  await waitForText(cdp, "#notes .disclosure p", "slot two", "a slot beside a copy of it");
+}
+
 export async function checkHeadInIslands(cdp, base) {
   await open(cdp, `${base}/lab/head`);
   const head = (selector) =>

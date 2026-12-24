@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { installClientNav } from "./client_nav.js";
-import { element, htmlResponse, openPage, partialResponse } from "./fake_browser.mjs";
+import { createTreeWalker, element, htmlResponse, openPage, partialResponse } from "./fake_browser.mjs";
 
 const clientNav = { "f-client-nav": "true" };
 
@@ -47,7 +47,8 @@ function watchReplacement(browser) {
   env.DOMParser = class {
     parseFromString(html, type) {
       seen.parsed.push([html, type]);
-      return { title: "", body: "its body", documentElement: "its document" };
+      const nodes = { childNodes: [], querySelectorAll: () => [], createTreeWalker };
+      return { ...nodes, title: "", body: "its body", documentElement: "its document" };
     }
   };
   doc.adoptNode = (node) => node;

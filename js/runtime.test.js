@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { installClientNav } from "./client_nav.js";
-import { createBrowser, htmlResponse, partialResponse } from "./fake_browser.mjs";
+import { markPage } from "./own_markup.js";
+import { createBrowser, createTreeWalker, htmlResponse, partialResponse } from "./fake_browser.mjs";
 import {
   _froshIndicator,
   applyPartialResponse,
@@ -135,20 +136,9 @@ class MiniNode {
 
   querySelectorAll(selector) {
     const out = [];
-    const match = (n) => {
-      if (n.nodeType !== 1) return false;
-      if (selector === "a[href]") return n.tagName === "A" && n.getAttribute("href") !== null;
-      if (selector === "[data-frosh-island]") return n.getAttribute("data-frosh-island") !== null;
-      if (selector === "template[data-frosh-client-head]") return n.getAttribute("data-frosh-client-head") !== null;
-      if (selector === "[f-client-nav]") return n.getAttribute("f-client-nav") !== null;
-      if (selector === "[data-frosh-island], [data-frosh-js-island]") {
-        return n.getAttribute("data-frosh-island") !== null || n.getAttribute("data-frosh-js-island") !== null;
-      }
-      if (selector === "[data-frosh-js-island][data-frosh-js-id]") {
-        return n.getAttribute("data-frosh-js-island") !== null && n.getAttribute("data-frosh-js-id") !== null;
-      }
-      return false;
-    };
+    const wanted = selector.split(",").map((one) => one.trim().match(/[\w-]+(?=\[)|\[[\w-]+(?=\])/g));
+    const has = (n, part) => (part[0] === "[" ? n.getAttribute(part.slice(1)) !== null : n.localName === part);
+    const match = (n) => n.nodeType === 1 && wanted.some((parts) => parts.every((part) => has(n, part)));
     const walk = (n) => {
       for (const c of n.childNodes) {
         if (match(c)) out.push(c);
@@ -173,14 +163,20 @@ class MiniNode {
   }
 }
 
+// What a test makes counts as sent by the server, but a clone does not.
+const ownNodes = (globalThis.__froshOwnNodes = new WeakSet());
+
 function el(tag, attrs = {}, children = []) {
   const node = new MiniNode(1, { tagName: tag, attrs });
+  ownNodes.add(node);
   for (const c of children) node.appendChild(c);
   return node;
 }
 
 function comment(data) {
-  return new MiniNode(8, { data });
+  const node = new MiniNode(8, { data });
+  ownNodes.add(node);
+  return node;
 }
 
 function text(s) {
@@ -229,6 +225,8 @@ function createMockDoc() {
     body,
     querySelectorAll: htmlEl.querySelectorAll.bind(htmlEl),
     importNode: (node) => node.cloneNode(true),
+    createTreeWalker,
+    childNodes: [htmlEl],
     adoptNode: (node) => node.parentNode?.removeChild(node),
     implementation: { createHTMLDocument: createMockDoc },
     addEventListener: body.addEventListener.bind(body),
@@ -581,6 +579,40 @@ function liveIsland(component, key, unmounted, children = []) {
 function incomingIsland(component, key, children = []) {
   return el("frosh-island", { "data-frosh-island": component, "data-frosh-key": key }, children);
 }
+
+// [spec:frosh:req:security.inserted-html/test]
+test("a copy of the server's markup stands in for nothing", async () => {
+  const doc = createMockDoc();
+  const live = liveIsland("Counter", "count", []);
+  const sent = [comment("frosh-partial:main:replace"), live, comment("/frosh-partial")];
+  const chart = el("frosh-js-island", { "data-frosh-js-island": "Chart", "data-frosh-js-id": "0" });
+  const template = el("template", { "data-frosh-client-head": "true" });
+  template.content = el("div", {}, [el("style", {}, [text("copied {}")])]);
+  const copyInto = (parent) => {
+    for (const node of [...sent, chart]) parent.appendChild(node.cloneNode());
+    const head = template.cloneNode();
+    head.content = template.content;
+    parent.appendChild(el("frosh-island", { "data-frosh-island": "Menu" })).appendChild(head);
+  };
+  markPage(doc);
+  const [note, aside] = [el("p"), el("aside")];
+  copyInto(note);
+  copyInto(aside);
+  for (const node of [sent[0], note, ...sent.slice(1), aside]) doc.body.appendChild(node);
+
+  const island = '<frosh-island data-frosh-island="Counter" data-frosh-key="count"></frosh-island>';
+  navigate(doc, "", { body: region(`${island}<h1>next</h1>`) });
+  const [start, first, second, end] = doc.body.childNodes;
+  assert.deepEqual([start, first, second.localName, end], [sent[0], live, "h1", sent[2]]);
+  assert.equal(aside.childNodes.length, 5, "the copied region stays as it is");
+  assert.ok(!readHead(doc).includes("copied {}"));
+
+  const imported = [];
+  const importer = async (url) => imported.push(url);
+  const state = { js_islands: [{ id: 0, module: "Chart", props: {} }] };
+  await hydrateJsIslands([aside], state, { Chart: "/chart.js" }, { env: {}, importer });
+  assert.deepEqual(imported, []);
+});
 
 // [spec:frosh:req:partials.island-reconciliation+2/test]
 test("a kept island keeps the islands in its slot", () => {

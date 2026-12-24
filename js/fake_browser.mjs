@@ -18,6 +18,20 @@ export function htmlResponse(html, { url, ...init } = {}) {
 export const partialResponse = (...parts) =>
   parts.map((part) => `${part}<!--frosh-part-0123456789abcdef-->`).join("");
 
+/** The comments below `root`, as `document.createTreeWalker` finds them. */
+export function createTreeWalker(root) {
+  const below = (node) => (node.childNodes ?? []).flatMap((child) => [child, ...below(child)]);
+  const comments = below(root).filter((node) => node.nodeType === 8);
+  return {
+    currentNode: root,
+    nextNode() {
+      const [node] = comments.splice(0, 1);
+      if (node) this.currentNode = node;
+      return node ?? null;
+    },
+  };
+}
+
 export function element(tagName, attrs = {}, childNodes = []) {
   const found = {
     nodeType: 1,
@@ -46,6 +60,8 @@ export function openPage(navigationApi, respond) {
   const doc = {
     body,
     documentElement: element("HTML"),
+    childNodes: [body],
+    createTreeWalker,
     querySelectorAll: () => [],
     addEventListener: (type, run) => listeners.push([type, run]),
     dispatch: (type, event) => listeners.filter(([on]) => on === type).forEach(([, run]) => run(event)),

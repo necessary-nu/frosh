@@ -70,6 +70,14 @@
 > the look-alikes in a form that neither the client runtime nor the WASM
 > module takes for Frosh's, and leave the rest of the HTML as it is.
 
+> [spec:frosh:req:security.inserted-html]
+> HTML that an island, or a script, puts on the page after Frosh has started
+> there can hold the same. Neither the client runtime nor the WASM module may
+> take any of it for an island, a slot, a slot's template, a `<Partial>`
+> region, the head of an island or a fallback. Only what arrived from the
+> server counts as such: the page itself, streamed boundaries, responses to
+> client navigation, and what the client copied from their slots.
+
 > [spec:frosh:req:security.trailing-slashes]
 > `trailing_slashes(TrailingSlash::Always | TrailingSlash::Never)` MUST
 > redirect non-conforming URL paths (preserving query strings and

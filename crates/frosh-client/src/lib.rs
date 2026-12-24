@@ -2,6 +2,8 @@
 mod client_head;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod live_props;
+#[cfg(target_arch = "wasm32")]
+mod own_markup;
 pub mod registry;
 #[cfg(target_arch = "wasm32")]
 mod signal_bridge;

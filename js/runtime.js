@@ -1,5 +1,6 @@
-// Served joined to page_head.js and client_nav.js as one script, without this
-// import.
+// Served joined to own_markup.js, page_head.js and client_nav.js as one script,
+// without these imports.
+import { commentsIn, isOwn, markOwn, markPage } from "./own_markup.js";
 import { applyHeadDelta } from "./page_head.js";
 
 function createIndicator() {
@@ -142,7 +143,7 @@ function collectIslands(nodes) {
     if (isAnyIsland(node)) islands.push(node);
     islands.push(...node.querySelectorAll(ANY_ISLAND));
   }
-  return islands;
+  return islands.filter(isOwn);
 }
 
 const HYDRATION = [
@@ -158,7 +159,7 @@ function isMounted(island) {
 // because only the page knows which of its islands stay.
 function readAwaitedHeads(doc) {
   return [...doc.querySelectorAll("template[data-frosh-client-head]")]
-    .filter((template) => !isMounted(template.closest(ANY_ISLAND)))
+    .filter((template) => isOwn(template) && !isMounted(template.closest(ANY_ISLAND)))
     .flatMap((template) => [...template.content.children]);
 }
 
@@ -254,8 +255,8 @@ export function replaceNodes(parent, oldNodes, incomingNodes, end) {
 export function findPartialRanges(doc) {
   const ranges = new Map();
   const stack = [];
-  const handleComment = (node) => {
-    const data = node.data || node.nodeValue || "";
+  for (const node of commentsIn(doc, doc.body).filter(isOwn)) {
+    const { data } = node;
     if (data.startsWith("frosh-partial:")) {
       const modeAt = data.lastIndexOf(":");
       const name = data.slice("frosh-partial:".length, modeAt);
@@ -269,28 +270,7 @@ export function findPartialRanges(doc) {
         end: node,
       });
     }
-  };
-
-  const root = doc.body || doc;
-  if (typeof doc.createTreeWalker === "function") {
-    const walker = doc.createTreeWalker(root, 128);
-    let cur;
-    while ((cur = walker.nextNode()) !== null) {
-      handleComment(cur);
-    }
-    return ranges;
   }
-
-  const visit = (node) => {
-    if (node.nodeType === 8) {
-      handleComment(node);
-    }
-    const children = node.childNodes;
-    if (children) {
-      for (let i = 0; i < children.length; i += 1) visit(children[i]);
-    }
-  };
-  visit(root);
   return ranges;
 }
 
@@ -387,7 +367,7 @@ function replaceSlotTemplates(doc, slots, parseFragment) {
   for (const existing of doc.body.children) {
     if (existing.tagName?.toLowerCase() === "template") {
       const id = existing.getAttribute("data-frosh-slot");
-      if (id !== null) existingSlots.set(id, existing);
+      if (id !== null && isOwn(existing)) existingSlots.set(id, existing);
     }
   }
   for (const node of parseFragment(doc, slots)) {
@@ -403,7 +383,12 @@ function replaceSlotTemplates(doc, slots, parseFragment) {
 
 // [spec:frosh:req:partials.swap-modes-and-head+3]
 export function applyPartialResponse(doc, html, options = {}, { isFragment = false, policy = "" } = {}) {
-  const parseFragment = options.parseFragment || defaultParseFragment;
+  markPage(doc);
+  const parseFragment = (doc, html) => {
+    const nodes = (options.parseFragment || defaultParseFragment)(doc, html);
+    if (nodes.length > 0) markOwn(doc, nodes[0].parentNode);
+    return nodes;
+  };
   const parsed = parsePartialResponse(html);
   const ranges = findPartialRanges(doc);
   const bootedContainers = [];
@@ -714,7 +699,7 @@ function collectJsIslandElements(root) {
       found.push(...item.querySelectorAll("[data-frosh-js-island][data-frosh-js-id]"));
     }
   }
-  return found;
+  return found.filter(isOwn);
 }
 
 function loadJsIslandModule(url, importer, useCache, inflight) {
@@ -736,6 +721,7 @@ function loadJsIslandModule(url, importer, useCache, inflight) {
 // [spec:frosh:req:islands.js-island]
 export async function hydrateJsIslands(root, state = null, manifest = null, options = {}) {
   const env = options.env || globalThis;
+  if (root?.nodeType === 9) markPage(root);
   const effectiveState = state || readDocumentFroshState(root) || {};
   const hub = ensureSignalHub(env);
   if (effectiveState.signals) hub.seed(effectiveState.signals);

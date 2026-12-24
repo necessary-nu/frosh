@@ -12,8 +12,10 @@ use dioxus::prelude::MountedData;
 use frosh_core::island::FroshPageState;
 use frosh_core::slot::{Slot, SlotHost};
 use frosh_core::{SignalHold, with_live_values};
-use wasm_bindgen::JsCast;
+use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{Document, Element, HtmlTemplateElement, Node, NodeList};
+
+use crate::own_markup::{is_own, mark_node, mark_own};
 
 // [spec:frosh:req:islands.slot-events]
 #[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
@@ -27,7 +29,7 @@ function slot_around_other_island(event, root) {
     for (const node of event.composedPath()) {
         if (node === root) break;
         if (node.nodeType !== 1) continue;
-        if (node.hasAttribute("data-frosh-slot-target")) {
+        if (window.__froshOwnNodes.has(node) && node.hasAttribute("data-frosh-slot-target")) {
             if (numbered) slot = node;
         } else if (node.hasAttribute("data-dioxus-id")) {
             numbered = true;
@@ -115,15 +117,23 @@ pub(crate) struct IslandSource {
 
 impl IslandSource {
     pub(crate) fn read(document: &Document, state: FroshPageState) -> Rc<Self> {
-        let templates = document.query_selector_all(SLOT_TEMPLATES).ok();
         Rc::new(Self {
             state: RefCell::new(state),
-            slots: RefCell::new(find_templates(templates)),
+            slots: RefCell::new(templates_on(document)),
         })
     }
 
     pub(crate) fn state(&self) -> Ref<'_, FroshPageState> {
         self.state.borrow()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn slot_text(&self, id: usize) -> String {
+        let slots = self.slots.borrow();
+        let content = slots.get(&id).map(HtmlTemplateElement::content);
+        content
+            .and_then(|content| content.text_content())
+            .unwrap_or_default()
     }
 
     /// Takes in a boundary of the same response that arrived later. A closed
@@ -135,7 +145,7 @@ impl IslandSource {
         state.js_islands.extend(late.js_islands);
         state.signals.extend(late.signals);
         let mut slots = self.slots.borrow_mut();
-        for (id, template) in find_templates(document.query_selector_all(SLOT_TEMPLATES).ok()) {
+        for (id, template) in templates_on(document) {
             slots.entry(id).or_insert(template);
         }
     }
@@ -143,14 +153,23 @@ impl IslandSource {
 
 const SLOT_TEMPLATES: &str = "template[data-frosh-slot]";
 
+// [spec:frosh:req:security.inserted-html]
+fn templates_on(document: &Document) -> SlotTemplates {
+    let templates = document.query_selector_all(SLOT_TEMPLATES);
+    find_templates(list(templates).filter(is_own))
+}
+
+fn list(nodes: Result<NodeList, JsValue>) -> impl Iterator<Item = Node> {
+    let nodes = nodes.ok();
+    let count = nodes.as_ref().map_or(0, NodeList::length);
+    (0..count).filter_map(move |index| nodes.as_ref()?.item(index))
+}
+
 /// The last template with an id counts, since a navigation adds its own at the
 /// end of the page. One inside another came with a boundary in a closed slot.
-fn find_templates(templates: Option<NodeList>) -> SlotTemplates {
+fn find_templates(templates: impl Iterator<Item = Node>) -> SlotTemplates {
     let mut found = SlotTemplates::new();
-    let Some(templates) = templates else {
-        return found;
-    };
-    for node in (0..templates.length()).filter_map(|idx| templates.item(idx)) {
+    for node in templates {
         let template: HtmlTemplateElement = node.unchecked_into();
         if let Some(id) = template.get_attribute("data-frosh-slot")
             && let Ok(id) = id.parse()
@@ -160,8 +179,8 @@ fn find_templates(templates: Option<NodeList>) -> SlotTemplates {
     }
     let outer: Vec<_> = found.values().cloned().collect();
     for template in outer {
-        let inner = template.content().query_selector_all(SLOT_TEMPLATES).ok();
-        for (id, template) in find_templates(inner) {
+        let inner = template.content().query_selector_all(SLOT_TEMPLATES);
+        for (id, template) in find_templates(list(inner)) {
             found.entry(id).or_insert(template);
         }
     }
@@ -218,6 +237,7 @@ fn slot_content(slot: &Slot) -> Option<(Rc<IslandSource>, Node)> {
     let source = slot.source()?.downcast::<IslandSource>().ok()?;
     let template = source.slots.borrow().get(&slot.id()).cloned()?;
     let content = template.content().clone_node_with_deep(true).ok()?;
+    mark_own(&content);
     mark_links(&content);
     Some((source, content))
 }
@@ -229,6 +249,7 @@ impl SlotHost for IslandSlots {
         let Some(target) = target.downcast::<Element>() else {
             return;
         };
+        mark_node(target);
         if target.has_child_nodes() {
             return;
         }
@@ -275,6 +296,7 @@ mod wasm_tests {
     use web_sys::{Document, DocumentFragment, Element, Event, EventInit};
 
     use super::{IslandSlots, IslandSource, retarget_slot_events};
+    use crate::own_markup::set_server_html;
 
     struct Target(Element);
 
@@ -306,11 +328,17 @@ mod wasm_tests {
 
         fn produce() -> Report {
             let (document, holder) = page();
-            holder.set_inner_html("<template data-frosh-slot=\"3\"><p>mine</p></template>");
+            set_server_html(
+                &holder,
+                "<template data-frosh-slot=\"3\"><p>mine</p></template>",
+            );
             let source = IslandSource::read(&document, FroshPageState::default());
             let slots = IslandSlots::new(&source);
             let slot = slot_of(&source, 3);
-            holder.set_inner_html("<template data-frosh-slot=\"3\"><p>other</p></template>");
+            set_server_html(
+                &holder,
+                "<template data-frosh-slot=\"3\"><p>other</p></template>",
+            );
 
             let element = document.create_element("div").unwrap();
             let target = MountedData::new(Target(element.clone()));
@@ -355,10 +383,13 @@ mod wasm_tests {
         fn produce() -> Report {
             let (document, holder) = page();
             let sources = ["<p>first</p>", "<p>second</p>", ""].map(|content| {
-                holder.set_inner_html(&match content {
-                    "" => String::new(),
-                    _ => format!("<template data-frosh-slot=\"0\">{content}</template>"),
-                });
+                set_server_html(
+                    &holder,
+                    &match content {
+                        "" => String::new(),
+                        _ => format!("<template data-frosh-slot=\"0\">{content}</template>"),
+                    },
+                );
                 IslandSource::read(&document, FroshPageState::default())
             });
             let slots = IslandSlots::new(&sources[0]);
@@ -401,10 +432,13 @@ mod wasm_tests {
         fn produce() -> Report {
             let (document, holder) = page();
             let link = "<a href=\"/\"></a>";
-            holder.set_inner_html(&format!(
-                "<template data-frosh-slot=\"0\">{link}<template data-frosh-slot=\"1\">{link}\
+            set_server_html(
+                &holder,
+                &format!(
+                    "<template data-frosh-slot=\"0\">{link}<template data-frosh-slot=\"1\">{link}\
                  </template></template>"
-            ));
+                ),
+            );
             let source = IslandSource::read(&document, FroshPageState::default());
             let slots = IslandSlots::new(&source);
             let element = document.create_element("div").unwrap();
@@ -453,7 +487,7 @@ mod wasm_tests {
 
         fn produce() -> Report {
             let (document, holder) = page();
-            holder.set_inner_html("<template data-frosh-slot=\"0\"></template>");
+            set_server_html(&holder, "<template data-frosh-slot=\"0\"></template>");
             let id = frosh_core::IslandSignal::new(1).id().to_owned();
             let mut state = FroshPageState::default();
             state.signals.insert(id.clone(), 1.into());
@@ -502,11 +536,14 @@ mod wasm_tests {
 
         fn produce() -> Report {
             let (document, holder) = page();
-            holder.set_inner_html("<template data-frosh-slot=\"0\"><i></i></template>");
+            set_server_html(
+                &holder,
+                "<template data-frosh-slot=\"0\"><i></i></template>",
+            );
             let source = IslandSource::read(&document, FroshPageState::default());
             let late = "<p>late</p><template data-frosh-slot=\"1\"><b>nested</b></template>";
             let closed = holder.first_element_child().unwrap();
-            closed.set_inner_html(late);
+            set_server_html(&closed, late);
             let mut state = FroshPageState::default();
             state.islands.push(IslandInstance {
                 id: 0,
@@ -556,7 +593,8 @@ mod wasm_tests {
 
         fn produce() -> Report {
             let (_, root) = page();
-            root.set_inner_html(
+            set_server_html(
+                &root,
                 "<b id=\"own\"></b><div id=\"slot\" data-frosh-slot-target=\"0\">\
                  <p id=\"text\"></p><div data-dioxus-id=\"0\"><i id=\"nested\" data-dioxus-id=\"1\">\
                  </i></div></div>",

@@ -1,4 +1,5 @@
-// Served joined to runtime.js as one script, without this import.
+// Served joined to runtime.js as one script, without these imports.
+import { markOwn, markPage } from "./own_markup.js";
 import {
   PART_END_RE,
   _froshIndicator,
@@ -203,6 +204,7 @@ function withoutModes(html) {
 function replacePage(env, html) {
   const { document: doc } = env;
   const answer = new env.DOMParser().parseFromString(html, "text/html");
+  markOwn(answer, answer);
   unmountIslands([doc.body]);
   if (PART_END_RE.test(html)) {
     if (answer.title) doc.title = answer.title;
@@ -352,6 +354,7 @@ function opensClientNav(doc) {
 export function installClientNav(env = globalThis) {
   const doc = env.document;
   if (!doc) return () => {};
+  markPage(doc);
 
   const cleanups = [];
   const clientNavOnLoad = opensClientNav(doc);

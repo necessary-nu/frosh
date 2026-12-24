@@ -15,6 +15,18 @@ pub fn Disclosure(start_open: bool, body: Slot) -> Element {
     }
 }
 
+/// Shows HTML from a user, which the browser puts on the page.
+#[island]
+pub fn Note(html: String) -> Element {
+    let mut is_shown = use_signal(|| false);
+    rsx! {
+        button { class: "note", onclick: move |_| is_shown.toggle(), "Note" }
+        if is_shown() {
+            div { dangerous_inner_html: html }
+        }
+    }
+}
+
 #[island]
 pub fn Tabs(first: Slot, second: Slot, #[props(default)] footer: Slot) -> Element {
     let mut on_second = use_signal(|| false);

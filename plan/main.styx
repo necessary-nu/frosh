@@ -4594,12 +4594,27 @@ children (
                 id security.island-inserted-html
                 title "Disarm frosh's markup in HTML an island inserts"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T00:50:08.130092Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "The server renames data-frosh-* attributes and comments in raw HTML, but HTML that an island puts into the page in the browser is not checked, so markup copied from frosh can pose as an island or a region at the next navigation. docs/advanced/security.md leaves it to the app today."
+                    }
+
+                    {
+                        at 2026-12-24T01:49:02.308728Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan worktree)"
+                    }
+
+                    {
+                        at 2026-12-24T01:59:32.560717Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

@@ -7,7 +7,7 @@ use crate::app::AppState;
 use crate::islands::failures::{BrowserOnly, Gauge, HostsWidget, Stock, StockCount, Unsound};
 use crate::islands::head::{PanelTitle, ThemeSheet, UnreadTitle};
 use crate::islands::kept::{CartPanel, Fragile, Percent, Progress};
-use crate::islands::slots::{Disclosure, SearchBox, SelectableCard, Tabs, ThemeToggle};
+use crate::islands::slots::{Disclosure, Note, SearchBox, SelectableCard, Tabs, ThemeToggle};
 use crate::islands::{Counter, SignalDisplay, SignalTrigger, SlotShell};
 
 pub fn add_lab_routes(app: App<AppState>) -> App<AppState> {
@@ -76,6 +76,9 @@ pub fn add_lab_routes(app: App<AppState>) -> App<AppState> {
                     }
                 }
             })
+        })
+        .get("/lab/notes/:name", |ctx| async move {
+            ctx.render(notes_page(ctx.param("name").unwrap_or_default()))
         })
         .get("/lab/late-nav", |ctx| async move {
             ctx.render_stream(late_nav_page)
@@ -237,6 +240,30 @@ fn boundaries_page(suspense: &SuspenseCollector) -> Element {
     }
 }
 
+/// The notes hold a copy of what frosh writes for the rest of the page.
+fn notes_page(name: &str) -> Element {
+    let html = "<!--frosh-partial:notes:replace--><p>copied</p><!--/frosh-partial-->\
+         <frosh-island data-frosh-island=\"Counter\" data-frosh-id=\"1\" data-frosh-key=\"count\" \
+         data-frosh-hydrated=\"1\"><button>copied</button></frosh-island>\
+         <div data-frosh-island=\"Menu\"><template data-frosh-client-head=\"true\">\
+         <style id=\"copied\">h1 { color: red }</style></template></div>\
+         <template data-frosh-slot=\"0\"><p>copied</p></template>";
+    rsx! {
+        nav { "f-client-nav": "true",
+            a { id: "to-two", href: "/lab/notes/two", "Two" }
+        }
+        section { id: "notes",
+            Partial { name: "notes",
+                h1 { "{name}" }
+                Note { html }
+                Counter { initial: 1, frosh_key: "count" }
+                Disclosure { start_open: false, body: Slot::from_element(rsx! { p { "slot {name}" } }) }
+            }
+        }
+        aside { Note { html } }
+    }
+}
+
 /// Only the boundary turns client navigation on.
 fn late_nav_page(suspense: &SuspenseCollector) -> Element {
     let links = suspense.boundary(rsx! { p { "Loading" } }, async {
@@ -370,6 +397,7 @@ mod tests {
     use std::path::Path;
 
     use crate::app::build_kitchen_sink_app;
+    use crate::islands::slots::{Note, NoteProps};
 
     #[tokio::test]
     async fn every_lab_slot_has_its_own_template() -> Result<(), String> {
@@ -656,6 +684,54 @@ mod tests {
             let (delta, _) = partial.split_once("</template>").unwrap_or_default();
             if !delta.contains("About one") || delta.contains("color-scheme") {
                 return Err(format!("not the head of the page alone: {delta}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    // [spec:frosh:req:security.inserted-html/test]
+    #[tokio::test]
+    async fn notes_copy_what_stands_beside_them() -> Result<(), String> {
+        struct Report {
+            page: String,
+            note: String,
+        }
+
+        async fn produce() -> Report {
+            let client = build_kitchen_sink_app(Path::new("static"), None, None).test_client();
+            let page = client.get("/lab/notes/one").send().await;
+            let note = frosh::island::collect_islands(|| {
+                frosh::render_element(Note(NoteProps {
+                    html: "<b>copied</b>".to_owned(),
+                    frosh_key: None,
+                }))
+            });
+            Report {
+                page: page.0.into_body().into_string().await.unwrap(),
+                note: note.html,
+            }
+        }
+
+        fn assert_report(Report { page, note }: Report) -> Result<(), String> {
+            if note.contains("copied") {
+                return Err(format!(
+                    "the server has the note on the page already: {note}"
+                ));
+            }
+            let (shown, state) = page.split_once("__FROSH_STATE__").unwrap_or_default();
+            for copied in [
+                "<!--frosh-partial:notes:replace-->",
+                "data-frosh-island=\"Counter\" data-frosh-id=\"1\" data-frosh-key=\"count\"",
+                "<template data-frosh-slot=\"0\">",
+            ] {
+                let in_note = format!("{copied:?}")
+                    .replace('<', "\\u003c")
+                    .replace('>', "\\u003e");
+                if !shown.contains(copied) || !state.contains(in_note.trim_matches('"')) {
+                    return Err(format!("{copied} is not in both: {page}"));
+                }
             }
             Ok(())
         }

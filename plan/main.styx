@@ -7095,12 +7095,22 @@ children (
                 id cli.required-features
                 title "Say why a server with required-features is not built"
                 kind @fix
+                implements {
+                    main ([spec:frosh:req:cli.server-features])
+                }
                 log (
                     {
                         at 2026-12-24T15:29:51.356005Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "`cargo build` skips a binary whose `required-features` are not on, without a word. To reproduce: frosh init shop, add `[features]` with `serve = []` and `required-features = [\"serve\"]` under `[[bin]]`, and run frosh dev. It ends with \"cannot start .../target/debug/shop: No such file or directory\", which does not tell why the file is missing. If an older server is left at that path, frosh dev would start that one, which was not tried. `cargo metadata` lists `required-features` with each target."
+                    }
+
+                    {
+                        at 2026-12-24T15:40:05.505598Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
                     }
                 )
             }

@@ -128,7 +128,7 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 frosh-build = { git = "https://github.com/necessary-nu/frosh", rev = "<commit>" }
 ```
 
-An app may have more binaries, such as `src/bin/migrate.rs`. Of several, the one with the name of the package is the server that `frosh dev` runs. Set `default-run` under `[package]` if it is another.
+An app may have more binaries, such as `src/bin/migrate.rs`. Of several, the one with the name of the package is the server that `frosh dev` runs. Set `default-run` under `[package]` if it is another. If the server has `required-features`, they have to be in `default` under `[features]`, since Cargo leaves it out otherwise.
 
 Replace `<commit>` with a full commit hash of [Frosh](https://github.com/necessary-nu/frosh/commits/main), the same in both places. Without `rev`, Cargo builds whatever was pushed last.
 

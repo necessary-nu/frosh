@@ -57,6 +57,7 @@ rule_versions (
     {id frosh:req:cli.output-dir, version 0}
     {id frosh:req:cli.output-dir-guard, version 0}
     {id frosh:req:cli.server-binary, version 1}
+    {id frosh:req:cli.server-features, version 0}
     {id frosh:req:cli.single-binary-output, version 1}
     {id frosh:req:cli.smart-dev-watcher, version 12}
     {id frosh:req:cli.staged-output, version 0}
@@ -958,6 +959,13 @@ impl_evidence (
         {impl_name main, rule frosh:req:cli.wasm-release-profile}
     ), rule_versions_seen (
         {id frosh:req:cli.wasm-release-profile, version 1}
+    )}
+    {id cli.required-features, covered_rules (
+        frosh:req:cli.server-features
+    ), covered_claims (
+        {impl_name main, rule frosh:req:cli.server-features}
+    ), rule_versions_seen (
+        {id frosh:req:cli.server-features, version 0}
     )}
     {id cli.staged-client-assets, covered_rules (
         frosh:req:cli.output-dir-guard

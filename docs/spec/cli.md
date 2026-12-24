@@ -67,6 +67,11 @@
 > path if it has one, and MUST name the directory to start it in when that
 > is what is missing.
 
+> [spec:frosh:req:cli.server-features]
+> Cargo leaves out a binary whose `required-features` are not on. When that
+> is the server, `frosh build` and `frosh dev` MUST fail before they compile
+> anything, and name the feature and where to turn it on.
+
 > [spec:frosh:req:cli.client-name]
 > The script that starts an app's WASM module and the module itself MUST be
 > `/_frosh/client.js` and `/_frosh/client_bg.wasm` in the manifest and in the

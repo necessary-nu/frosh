@@ -1,6 +1,7 @@
 //! What Cargo says about a project, whose manifests and configuration only it can
 //! read with all their rules.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -88,6 +89,8 @@ pub(crate) struct Package {
     targets: Vec<Target>,
     pub(crate) dependencies: Vec<Dependency>,
     default_run: Option<String>,
+    /// What each turns on.
+    features: BTreeMap<String, Vec<String>>,
     metadata: Option<Value>,
 }
 
@@ -95,6 +98,8 @@ pub(crate) struct Package {
 pub(crate) struct Target {
     kind: Vec<String>,
     crate_types: Vec<String>,
+    #[serde(default, rename = "required-features")]
+    required_features: Vec<String>,
     pub(crate) name: String,
     pub(crate) src_path: PathBuf,
 }
@@ -142,27 +147,57 @@ impl Package {
     /// The binary that is the app's server. An app can do without one, when
     /// another crate has its server.
     // [spec:frosh:req:cli.server-binary+1]
+    // [spec:frosh:req:cli.server-features]
     pub(crate) fn server_binary(&self) -> io::Result<Option<&str>> {
-        if let Some(name) = &self.default_run {
-            return Ok(Some(name));
-        }
         let is_binary = |target: &&Target| target.kind.iter().any(|kind| kind == "bin");
-        let binaries = self.targets.iter().filter(is_binary);
-        let binaries: Vec<&str> = binaries.map(|target| target.name.as_str()).collect();
-        match binaries[..] {
-            [] => Ok(None),
-            [name] => Ok(Some(name)),
-            _ if binaries.contains(&self.name.as_str()) => Ok(Some(&self.name)),
-            _ => Err(io::Error::new(
+        let binaries: Vec<&Target> = self.targets.iter().filter(is_binary).collect();
+        let named = |name: &str| binaries.iter().copied().find(|target| target.name == name);
+        let server = match (&self.default_run, &binaries[..]) {
+            (Some(name), _) => named(name),
+            (None, []) => return Ok(None),
+            (None, [only]) => Some(*only),
+            (None, _) => named(&self.name),
+        };
+        let refuse = |why: String| {
+            let manifest = self.manifest_path.display();
+            Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                format!(
-                    "{} has several binaries: {}. Set `default-run` under `[package]` to the name \
-                     of the one that is the server",
-                    self.manifest_path.display(),
-                    binaries.join(", ")
-                ),
+                format!("{manifest} {why}"),
+            ))
+        };
+        let Some(server) = server else {
+            let names: Vec<&str> = binaries.iter().map(|target| target.name.as_str()).collect();
+            return refuse(format!(
+                "has several binaries: {}. Set `default-run` under `[package]` to the name of the \
+                 one that is the server",
+                names.join(", ")
+            ));
+        };
+        let on = self.default_features();
+        let mut required = server.required_features.iter();
+        // One of a dependency, as in `serde/std`, is Cargo's to judge.
+        match required.find(|feature| !on.contains(feature.as_str()) && !feature.contains('/')) {
+            None => Ok(Some(&server.name)),
+            Some(feature) => refuse(format!(
+                "has `required-features` for the server `{}`, and `{feature}` is not on, so Cargo \
+                 does not build it. Add `{feature}` to `default` under `[features]`",
+                server.name
             )),
         }
+    }
+
+    /// Those that are on in a build that asks for none.
+    fn default_features(&self) -> BTreeSet<&str> {
+        let mut on = BTreeSet::new();
+        let mut pending = vec!["default"];
+        while let Some(feature) = pending.pop() {
+            if on.insert(feature) {
+                let turns_on = self.features.get(feature).into_iter().flatten();
+                // Turning on a feature of an optional dependency turns that on, too.
+                pending.extend(turns_on.map(|name| name.split('/').next().unwrap_or(name)));
+            }
+        }
+        on
     }
 
     pub(crate) fn build_script(&self) -> Option<&Path> {
@@ -246,6 +281,61 @@ mod tests {
                 };
                 if !is_right {
                     return Err(format!("{app:?} gave {plan:?}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:cli.server-features/test]
+    #[test]
+    fn servers_need_features_that_are_on() -> Result<(), String> {
+        struct Report {
+            /// The server's binary, or why Cargo makes none, by the app's features.
+            planned: Vec<(&'static str, io::Result<Option<PathBuf>>)>,
+        }
+
+        const FEATURES: [&str; 5] = [
+            "",
+            "default = [\"base\"]\nbase = []",
+            "default = [\"serve\"]",
+            "default = [\"base\"]\nbase = [\"all\"]\nall = [\"serve\", \"base\"]",
+            "default = [\"extra?/x\"]",
+        ];
+
+        fn produce() -> Report {
+            let planned = FEATURES.map(|features| {
+                let rest = format!(
+                    "[lib]\ncrate-type = [\"cdylib\"]\n\
+                     [[bin]]\nname = \"web\"\npath = \"src/web.rs\"\n\
+                     required-features = [\"serve\", \"extra/x\"]\n\
+                     [dependencies]\nextra = {{ path = \"extra\", optional = true }}\n\
+                     [features]\nserve = []\n{features}\n"
+                );
+                let root = app(&rest, &["src/lib.rs", "src/web.rs"]);
+                let plan = plan_build_commands(&BuildConfig::for_project(&root), None);
+                let _ = fs::remove_dir_all(&root);
+                (features, plan.map(|plan| plan.server_binary))
+            });
+            Report {
+                planned: planned.into(),
+            }
+        }
+
+        fn assert_report(Report { planned }: Report) -> Result<(), String> {
+            let are_on = [false, false, true, true, false];
+            for ((features, server), is_on) in planned.into_iter().zip(are_on) {
+                let is_right = match &server {
+                    Ok(server) => is_on && server.is_some(),
+                    Err(err) => {
+                        let err = err.to_string();
+                        !is_on && err.contains("`web`") && err.contains("Add `serve` to `default`")
+                    }
+                };
+                if !is_right {
+                    return Err(format!("with {features:?}, the server is {server:?}"));
                 }
             }
             Ok(())

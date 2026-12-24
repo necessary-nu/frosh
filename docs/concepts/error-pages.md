@@ -151,7 +151,8 @@ pub fn ReviewSection(product: u32) -> Element {
 }
 ```
 
-- The boundary also takes the errors of islands, and of the slots shown or passed on in it. Islands in its fallback hydrate like any others.
+- The boundary also takes the errors of islands, of the slots shown or passed on in it, and of a plain function that returns an `Element` and is called in it, as in `{latest_reviews()}`. Islands in its fallback hydrate like any others.
+- If several components fail, `errors.error()` is the first error.
 - Inside an island, a boundary shows its fallback on the server and in the browser. An event handler can call `errors.clear_errors()` to try the children again.
 - If the fallback fails, the next boundary around it takes that error. Without one, the page fails.
 - To show the fallback, the server renders the page once more from the start. A component must therefore not use up something that it can take only once.

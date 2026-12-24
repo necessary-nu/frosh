@@ -100,9 +100,9 @@ Pages refer to a Rust island by the name of its component, so the build fails if
 
 Props must serialize to JSON. If an island's props fail to, for example because they contain a map whose keys are tuples, the page still shows the island's HTML, but the island is not interactive and the server logs an error that names it.
 
-If an island fails in the browser, because its props do not decode or its first render panics, Frosh logs an error that names the island and leaves its server HTML in place. The other islands keep working. A common cause is a component that renders different elements on the server and in the browser: hydration needs the first render to be the same on both. An infinite `f64` does not decode either, because JSON turns it into `null`.
+If an island fails in the browser, because its props do not decode or its first render panics, Frosh logs an error that names the island and leaves its server HTML in place, without event handlers. The other islands keep working. A common cause is a component that renders different elements on the server and in the browser: hydration needs the first render to be the same on both. An infinite `f64` does not decode either, because JSON turns it into `null`.
 
-An island that fails on the server fails the page, like [any other component](error-pages.md#panics-and-failing-components), unless it is in an `ErrorBoundary`. A panic in the browser ends the island even if a boundary in it is meant to take the error: the server's HTML stays as it was, with the fallback, and the islands in its slots work.
+An island that fails on the server fails the page, like [any other component](error-pages.md#panics-and-failing-components), unless it is in an `ErrorBoundary`. A panic in the browser ends the island even if a boundary in it is meant to take the error: the server's HTML stays as it was, with the fallback, and the islands in its slots work. An island that panics later, when it takes the props of another page, keeps showing what it did and handles no more events.
 
 ## Island Options
 
@@ -183,7 +183,7 @@ pub fn Disclosure(body: Slot) -> Element {
 
 A slot starts from the server's HTML each time it is shown. Islands inside it unmount when it goes away and mount afresh when it comes back, so their local state is lost. Values in an `IslandSignal` are kept. To keep local state as well, hide the slot with CSS instead.
 
-Events bubble out of a slot as they do in the DOM: a click on slotted markup, or in an island inside the slot, also runs an `onclick` around the `SlotView`. For an event from an island inside the slot, the outer island sees the slot's element as the event's target. `stop_propagation()` on a Dioxus event only affects the island that handles it.
+Events bubble out of a slot as they do in the DOM: a click on slotted markup, or in an island inside the slot, also runs an `onclick` around the `SlotView`. To keep the event from the islands around it, call `stop_propagation()` in the handler that comes first. Other listeners on the page, such as those of your own scripts, get the event all the same.
 
 ## Cross-Island Shared State (`IslandSignal<T>`)
 

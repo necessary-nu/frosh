@@ -17,56 +17,7 @@ use web_sys::{Document, Element, HtmlTemplateElement, Node, NodeList};
 
 use crate::own_markup::{find_all, is_own, mark_node, mark_own};
 
-// [spec:frosh:req:islands.slot-events]
 #[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
-// Every Dioxus root numbers its elements from zero, and finds the handler for
-// an event by the first number above the event's target. An event that comes
-// from another island in a slot has to look as if it came from the slot, or it
-// runs whichever handler of the outer island happens to have that number.
-function slot_around_other_island(event, root) {
-    let numbered = false;
-    let slot = null;
-    for (const node of event.composedPath()) {
-        if (node === root) break;
-        if (!(node instanceof Element)) continue;
-        // A field of a form may hide the form's own method.
-        const has = Element.prototype.hasAttribute.bind(node);
-        if (window.__froshOwnNodes.has(node) && has("data-frosh-slot-target")) {
-            if (numbered) slot = node;
-        } else if (has("data-dioxus-id")) {
-            numbered = true;
-        }
-    }
-    return slot;
-}
-
-export function retarget_slot_events(root) {
-    const wrappers = new WeakMap();
-    const wrap = (handler) => {
-        if (typeof handler !== "function") return handler;
-        let wrapper = wrappers.get(handler);
-        if (!wrapper) {
-            wrapper = (event) => {
-                if (root.__froshAbandoned) return;
-                const slot = slot_around_other_island(event, root);
-                if (!slot) return handler.call(root, event);
-                Object.defineProperty(event, "target", { value: slot, configurable: true });
-                try {
-                    return handler.call(root, event);
-                } finally {
-                    delete event.target;
-                }
-            };
-            wrappers.set(handler, wrapper);
-        }
-        return wrapper;
-    };
-    for (const method of ["addEventListener", "removeEventListener"]) {
-        const native = root[method];
-        root[method] = (type, handler, options) => native.call(root, type, wrap(handler), options);
-    }
-}
-
 export function unmount_islands(root) {
     for (const el of root.querySelectorAll("[data-frosh-island], [data-frosh-js-island]")) {
         const cleanup = el.__froshCleanup;
@@ -100,7 +51,6 @@ export function hydrate_js_islands(root, state_json) {
 }
 "#)]
 extern "C" {
-    pub(crate) fn retarget_slot_events(root: &Element);
     fn unmount_islands(root: &Element);
     fn replace_nodes(target: &Element, content: &Node);
     fn mark_links(content: &Node);
@@ -223,21 +173,14 @@ impl IslandSlots {
     }
 
     fn hydrate(&self, target: &Element, source: &Rc<IslandSource>) {
-        hydrate_islands_in(target, source);
+        crate::registry::mount_islands_in(target, source);
         // A boundary may have brought more signals since the last time.
         self.hold_signals();
-    }
-}
-
-/// Hydrates what the client itself just put on the page.
-// [spec:frosh:req:islands.slot-reviver+2]
-// [spec:frosh:req:ssr.error-boundaries+1]
-pub(crate) fn hydrate_islands_in(target: &Element, source: &Rc<IslandSource>) {
-    crate::registry::mount_islands_in(target, source);
-    if find_all(target, "[data-frosh-js-island]").length() > 0
-        && let Ok(state) = frosh_core::serde_json::to_string(&with_live_values(&source.state()))
-    {
-        hydrate_js_islands(target, &state);
+        if find_all(target, "[data-frosh-js-island]").length() > 0
+            && let Ok(state) = frosh_core::serde_json::to_string(&with_live_values(&source.state()))
+        {
+            hydrate_js_islands(target, &state);
+        }
     }
 }
 
@@ -292,19 +235,18 @@ impl SlotHost for IslandSlots {
 #[cfg(test)]
 mod wasm_tests {
     use std::any::Any;
-    use std::cell::RefCell;
     use std::rc::Rc;
 
     use dioxus::html::RenderedElementBacking;
     use dioxus::prelude::MountedData;
     use frosh_core::island::{FroshPageState, IslandInstance};
     use frosh_core::slot::{Slot, SlotHost, read_slots_of};
+    use wasm_bindgen::JsValue;
     use wasm_bindgen::closure::Closure;
-    use wasm_bindgen::{JsCast, JsValue};
     use wasm_bindgen_test::wasm_bindgen_test as test;
-    use web_sys::{Document, DocumentFragment, Element, Event, EventInit};
+    use web_sys::{Document, DocumentFragment, Element};
 
-    use super::{IslandSlots, IslandSource, retarget_slot_events};
+    use super::{IslandSlots, IslandSource};
     use crate::own_markup::set_server_html;
 
     struct Target(Element);
@@ -586,52 +528,6 @@ mod wasm_tests {
                 return Err(format!(
                     "the page knows {islands} islands, not the late one"
                 ));
-            }
-            Ok(())
-        }
-
-        assert_report(produce())
-    }
-
-    // [spec:frosh:req:islands.slot-events/test]
-    #[test]
-    fn events_from_a_nested_island_target_its_slot() -> Result<(), String> {
-        struct Report {
-            targets: Vec<String>,
-        }
-
-        fn produce() -> Report {
-            let (_, root) = page();
-            set_server_html(
-                &root,
-                "<b id=\"own\"></b><div id=\"slot\" data-frosh-slot-target=\"0\">\
-                 <p id=\"text\"></p><form data-dioxus-id=\"0\"><input name=\"hasAttribute\">\
-                 <input name=\"nodeType\"><i id=\"nested\"></i></form></div>",
-            );
-            retarget_slot_events(&root);
-            let targets = Rc::new(RefCell::new(Vec::new()));
-            let seen = Rc::clone(&targets);
-            let listener = Closure::<dyn Fn(Event)>::new(move |event: Event| {
-                let target = event.target().unwrap().unchecked_into::<Element>();
-                seen.borrow_mut().push(target.id());
-            });
-            root.add_event_listener_with_callback("click", listener.as_ref().unchecked_ref())
-                .unwrap();
-            let bubbling = EventInit::new();
-            bubbling.set_bubbles(true);
-            for id in ["#own", "#text", "#nested"] {
-                let event = Event::new_with_event_init_dict("click", &bubbling).unwrap();
-                let origin = root.query_selector(id).unwrap().unwrap();
-                origin.dispatch_event(&event).unwrap();
-            }
-            Report {
-                targets: targets.take(),
-            }
-        }
-
-        fn assert_report(Report { targets }: Report) -> Result<(), String> {
-            if targets != ["own", "text", "slot"] {
-                return Err(format!("the outer island saw events from {targets:?}"));
             }
             Ok(())
         }

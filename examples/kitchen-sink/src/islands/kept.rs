@@ -62,7 +62,18 @@ pub fn Fragile(level: i32) -> Element {
     if IS_BROWSER && level > 2 {
         panic!("level {level} is too high");
     }
-    rsx! { b { "level {level}" } }
+    let mut events = use_signal(|| 0);
+    rsx! {
+        b { "level {level}" }
+        button {
+            onclick: move |event| {
+                event.prevent_default();
+                events += 1;
+            },
+            onfocus: move |_| events += 1,
+            "{events} events"
+        }
+    }
 }
 
 #[cfg(test)]

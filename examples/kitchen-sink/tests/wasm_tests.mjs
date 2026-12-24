@@ -24,6 +24,7 @@ export async function checkWasmTests(cdp, baseUrl, crates) {
     assert.ok(passed, `WASM tests of ${name} failed:\n${report}`);
   }
   const errors = cdp.errors.splice(0);
-  const unexpected = errors.filter((error) => !/island `(Broken|Unknown)`/.test(error));
+  const isExpected = (error) => /island `(Broken|Unknown)`|: Hydration failed:/.test(error);
+  const unexpected = errors.filter((error) => !isExpected(error));
   assert.deepEqual(unexpected, [], "WASM tests must only report the islands they break");
 }

@@ -173,12 +173,11 @@ mod tests {
             if let Some(error) = error {
                 return Err(format!("no boundary took this: {error}"));
             }
-            let marked = |text: &str| format!("<!--frosh-fallback-->{text}<!--/frosh-fallback-->");
-            let stock = marked("unknown <button>Ask again</button>");
+            let stock = "unknown <button>Ask again</button>";
             for part in [
                 format!("Shoes: {stock} today"),
-                "Machine: <!--frosh-fallback--><i>out of order</i><div ".to_owned(),
-                "</div><!--/frosh-fallback-->.".to_owned(),
+                "Machine: <i>out of order</i><div ".to_owned(),
+                "</div>.".to_owned(),
             ] {
                 if !html.contains(&part) {
                     return Err(format!("{part} is missing: {html}"));

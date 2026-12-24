@@ -92,6 +92,13 @@ export async function checkSlotEvents(cdp, base) {
   await waitForText(cdp, "#events output", "clicks=1 removals=1", "click on slot content");
   await click(cdp, "#events input");
   await waitForText(cdp, "#events output", "clicks=2 removals=1", "click in an island in a slot");
+
+  await cdp.eval(`document.addEventListener("click", () => { window.clicksOnPage = (window.clicksOnPage ?? 0) + 1; })`);
+  await click(cdp, "#events [data-frosh-island=SearchBox] button");
+  await waitForText(cdp, "#events [data-frosh-island=SearchBox] output", "keys=0", "a handler that stops its event");
+  assert.equal(await cdp.eval("window.clicksOnPage"), 1, "a stopped event must reach other listeners");
+  await click(cdp, "#events p");
+  await waitForText(cdp, "#events output", "clicks=3 removals=1", "only the click after the stopped one");
 }
 
 export async function checkSlotsAcrossNavigation(cdp, base) {
@@ -195,6 +202,16 @@ export async function checkKeptIslands(cdp, base) {
   await waitForText(cdp, "#kept > [data-frosh-island=SignalTrigger] button", "Bump (202)", "and writes to it");
   await waitForText(cdp, "[data-frosh-key=progress] button", "2% 0", "another kept island");
 
+  // Answers whether the click was handled: the handler prevents its default.
+  const useFragile = () =>
+    cdp.eval(`(() => {
+      const button = document.querySelector("[data-frosh-key=fragile] button");
+      button.dispatchEvent(new FocusEvent("focus"));
+      return !button.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    })()`);
+  assert.equal(await useFragile(), true, "an island that works handles events");
+  await waitForText(cdp, "[data-frosh-key=fragile]", "level 22 events", "an island before it breaks");
+
   await click(cdp, "#kept-3");
   await waitForText(cdp, `${cart} .pay`, "300 EUR", "props of the third page");
   await waitForText(cdp, `${cart} p`, "details 3", "a slot of the third page");
@@ -205,13 +222,15 @@ export async function checkKeptIslands(cdp, base) {
   assert.ok(reported.some((error) => /`Fragile` failed to take its new props: .*level 3/s.test(error)));
   await click(cdp, "[data-frosh-key=progress] button");
   await waitForText(cdp, "[data-frosh-key=progress] button", "2% 1", "an island whose new props do not decode");
-  assert.equal(await textOf(cdp, "[data-frosh-key=fragile]"), "level 2");
+  assert.equal(await useFragile(), false, "an island that broke handles no events");
   await click(cdp, `${closed} .add`);
   await waitForText(cdp, `${closed} .add`, "2 items", "an island beside one that broke");
+  assert.equal(await textOf(cdp, "[data-frosh-key=fragile]"), "level 22 events");
+  assert.deepEqual(cdp.errors, [], "an event on an island that broke");
 
   await click(cdp, "#kept-1");
   await waitForText(cdp, `${cart} .pay`, "100 NOK", "the first page again");
-  await waitForText(cdp, "[data-frosh-key=fragile]", "level 1", "a new island in place of the broken one");
+  await waitForText(cdp, "[data-frosh-key=fragile]", "level 10 events", "a new island in place of the broken one");
   await waitForText(cdp, "[data-frosh-key=progress] button", "1% 1", "props that decode again");
 }
 

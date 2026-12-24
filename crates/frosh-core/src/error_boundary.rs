@@ -1,200 +1,95 @@
 //! Shows the fallback of an `ErrorBoundary` in a page that is rendered once.
 //!
-//! In the browser a boundary renders again when it takes an error. On the server
-//! that would also start the tasks of other components, and those of an island
-//! may only work in a browser. So the tree is rendered anew, and a boundary that
-//! took an error has it from the start.
+//! Dioxus shows it by itself, but by then the islands and slots of what failed
+//! are in the state of the page. So the tree is rendered anew, and a boundary
+//! that took an error has it from the start.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::panic::Location;
 use std::rc::Rc;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
-use dioxus::dioxus_vdom::{
-    CapturedError, ReactiveContext, current_scope_id, has_context, provide_create_error_boundary,
-};
+use dioxus::dioxus_vdom::{CapturedError, provide_create_error_boundary};
 use dioxus::prelude::*;
 
-use crate::island::sign_marker;
-
-/// Bounds a fallback that holds another boundary with the same fallback.
-const MAX_ATTEMPTS: usize = 16;
-
-/// Finds a boundary again in the next attempt: its number in the boundary around
-/// it, after the path of that one. The outermost is the one Dioxus adds.
-type Path = Vec<usize>;
+/// Finds a boundary again in the next render: whether it is in the fallback of
+/// the boundary around it, and its number there, after the path of that one. The
+/// outermost is the one Dioxus adds.
+type Path = Vec<(bool, usize)>;
 
 struct Boundary {
     path: Path,
-    outer: Option<usize>,
-    inner_count: usize,
     errors: ErrorContext,
-    /// Of a boundary that shows its fallback: whether something wrote to
-    /// `errors` since.
-    is_written: Option<Arc<AtomicBool>>,
-}
-
-impl Boundary {
-    /// What failed in the children, or in the fallback if that is shown.
-    fn new_error(&self) -> Option<CapturedError> {
-        let is_written = self.is_written.as_ref();
-        let is_new = is_written.is_none_or(|written| written.load(Ordering::Relaxed));
-        self.errors.error().filter(|_| is_new)
-    }
-}
-
-/// Tells a fallback that passes on the error it was given from one that did not
-/// fail. The errors themselves are equal.
-fn watch_writes(errors: &ErrorContext) -> Arc<AtomicBool> {
-    let is_written = Arc::new(AtomicBool::new(false));
-    let written = Arc::clone(&is_written);
-    let watch = ReactiveContext::new_with_callback(
-        move || written.store(true, Ordering::Relaxed),
-        current_scope_id(),
-        Location::caller(),
-    );
-    watch.run_in(|| errors.error());
-    is_written
+    inner_counts: [usize; 2],
 }
 
 #[derive(Default)]
-struct Attempt {
-    taken: BTreeMap<Path, CapturedError>,
+struct Render {
+    taken: TakenErrors,
     boundaries: Vec<Boundary>,
 }
 
 #[derive(Clone, Copy)]
 struct BoundaryIndex(usize);
 
-#[derive(Clone, Copy)]
-struct ShowsFallback;
-
 /// Runs in the scope of the boundary.
 fn create_boundary() -> ErrorContext {
-    let attempt = consume_context::<Rc<RefCell<Attempt>>>();
-    let outer = try_consume_context().map(|BoundaryIndex(outer)| outer);
-    let mut attempt = attempt.borrow_mut();
-    let path = outer.map_or_else(Path::new, |outer| {
-        let outer = &mut attempt.boundaries[outer];
-        let mut path = outer.path.clone();
-        path.push(outer.inner_count);
-        outer.inner_count += 1;
-        path
-    });
-    let taken = attempt.taken.get(&path).cloned();
-    let shows_fallback = taken.is_some();
-    let errors = ErrorContext::new(taken);
-    if shows_fallback {
-        provide_context(ShowsFallback);
+    let render = consume_context::<Rc<RefCell<Render>>>();
+    let mut render = render.borrow_mut();
+    let mut path = Path::new();
+    if let Some(BoundaryIndex(outer)) = try_consume_context() {
+        let outer = &mut render.boundaries[outer];
+        let is_in_fallback = outer.errors.error().is_some();
+        let count = &mut outer.inner_counts[usize::from(is_in_fallback)];
+        path.clone_from(&outer.path);
+        path.push((is_in_fallback, *count));
+        *count += 1;
     }
-    provide_context(BoundaryIndex(attempt.boundaries.len()));
-    attempt.boundaries.push(Boundary {
+    let errors = ErrorContext::new(render.taken.0.get(&path).cloned());
+    provide_context(BoundaryIndex(render.boundaries.len()));
+    render.boundaries.push(Boundary {
         path,
-        outer,
-        inner_count: 0,
         errors: errors.clone(),
-        is_written: shows_fallback.then(|| watch_writes(&errors)),
+        inner_counts: [0; 2],
     });
     errors
 }
 
 #[derive(Default)]
-pub(crate) struct TakenErrors {
-    by_path: BTreeMap<Path, CapturedError>,
-    /// Also those of boundaries that are gone since.
-    pub(crate) all: Vec<CapturedError>,
-    attempts: usize,
-}
-
-pub(crate) enum Outcome {
-    /// Every boundary shows its children or its fallback.
-    Whole,
-    /// A boundary took an error, so it has to be rendered from the start.
-    Again,
-    /// No boundary took the error.
-    Failed(CapturedError),
-}
+pub(crate) struct TakenErrors(BTreeMap<Path, CapturedError>);
 
 impl TakenErrors {
+    /// Renders with the errors that boundaries took in the render before.
     // [spec:frosh:req:ssr.error-boundaries+1]
-    pub(crate) fn rebuild(&mut self, vdom: &mut VirtualDom) -> Outcome {
-        let attempt = Rc::new(RefCell::new(Attempt {
-            taken: std::mem::take(&mut self.by_path),
+    pub(crate) fn rebuild(vdom: &mut VirtualDom, taken: Self) -> Self {
+        let render = Rc::new(RefCell::new(Render {
+            taken,
             boundaries: Vec::new(),
         }));
         vdom.in_scope(ScopeId::ROOT, || {
-            provide_context(Rc::clone(&attempt));
+            provide_context(Rc::clone(&render));
             provide_create_error_boundary(create_boundary);
         });
         vdom.rebuild_in_place();
-        let Attempt { taken, boundaries } = attempt.take();
-        self.by_path = taken;
-        self.attempts += 1;
-        self.learn_from(&boundaries)
+        let boundaries = render.take().boundaries.into_iter();
+        Self(
+            boundaries
+                .filter_map(|it| Some((it.path, it.errors.error()?)))
+                .collect(),
+        )
     }
 
-    fn learn_from(&mut self, boundaries: &[Boundary]) -> Outcome {
-        let mut failed = BTreeMap::new();
-        for boundary in boundaries {
-            let Some(error) = boundary.new_error() else {
-                continue;
-            };
-            // A boundary does not take the errors of its own fallback.
-            let mut taker = boundary;
-            while let (Some(_), Some(outer)) = (&taker.is_written, taker.outer) {
-                taker = &boundaries[outer];
-            }
-            failed.entry(taker.path.clone()).or_insert(error);
-        }
-        if let Some(error) = failed.remove([].as_slice()) {
-            return Outcome::Failed(error);
-        }
-        let Some((_, last)) = failed.last_key_value() else {
-            return Outcome::Whole;
-        };
-        if self.attempts == MAX_ATTEMPTS {
-            return Outcome::Failed(last.clone());
-        }
-
-        let mut taker: Option<Path> = None;
-        for (path, error) in failed {
-            // What stood inside a boundary that shows its fallback is gone.
-            if taker.as_ref().is_some_and(|taker| path.starts_with(taker)) {
-                continue;
-            }
-            self.all.push(error.clone());
-            self.by_path.retain(|known, _| !known.starts_with(&path));
-            self.by_path.insert(path.clone(), error);
-            taker = Some(path);
-        }
-        Outcome::Again
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
     }
-}
 
-/// Renders an island with a mark at each end of its fallbacks. In the browser
-/// the island hydrates without them, since a boundary there shows its fallback
-/// only when it renders again.
-// [spec:frosh:req:ssr.error-boundaries+1]
-pub(crate) fn render_with_marks(vdom: &VirtualDom) -> String {
-    let mut renderer = dioxus_ssr::Renderer::new();
-    renderer.set_render_components(|renderer, out, vdom, scope| {
-        let is_fallback = vdom.in_scope(scope, has_context::<ShowsFallback>).is_some();
-        let mark = |out: &mut dyn std::fmt::Write, name| {
-            let signed = sign_marker(name);
-            write!(out, "<template data-frosh-marker=\"{signed}\"></template>")
-        };
-        if is_fallback {
-            mark(out, "fallback")?;
-        }
-        renderer.render_scope(out, vdom, scope)?;
-        if is_fallback {
-            mark(out, "/fallback")?;
-        }
-        Ok(())
-    });
-    renderer.render(vdom)
+    /// The error that no boundary of the page took.
+    pub(crate) fn untaken(&mut self) -> Option<CapturedError> {
+        self.0.remove(&Path::new())
+    }
+
+    pub(crate) fn into_errors(self) -> impl Iterator<Item = CapturedError> {
+        self.0.into_values()
+    }
 }
 
 #[cfg(test)]
@@ -225,13 +120,6 @@ mod tests {
                 Err(std::io::Error::other("no text"))?;
             }
             rsx! { b { "{text}" } }
-        })
-    }
-
-    #[component]
-    fn GuardedIsland() -> Element {
-        render_island_boundary("Guarded", None, None, json!({}), (), |_: ()| {
-            rsx! { "a" Guard { Failing {} } "b" }
         })
     }
 
@@ -315,6 +203,48 @@ mod tests {
                         "<div style=\"display:contents\" data-frosh-slot-target=\"0\"><i>x</i></div>",
                         outcome(|| rsx! { SlotView { slot } }),
                     ),
+                ],
+            }
+        }
+
+        fn assert_report(Report { pages }: Report) -> Result<(), String> {
+            match pages.iter().find(|(expected, html)| html != expected) {
+                Some((expected, html)) => Err(format!("expected {expected}\n     got {html}")),
+                None => Ok(()),
+            }
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:ssr.failed-components+1/test]
+    // [spec:frosh:req:ssr.error-boundaries+1/test]
+    #[test]
+    fn an_element_with_an_error_counts_as_failed() -> Result<(), String> {
+        struct Report {
+            pages: Pages,
+        }
+
+        fn helper() -> Element {
+            Err(std::io::Error::other("x"))?
+        }
+
+        fn produce() -> Report {
+            let guarded = rsx! {
+                Guard { p { "a" } {helper()} }
+            };
+            let listed = rsx! {
+                Guard { {["a", "b"].map(|_| helper()).into_iter()} }
+            };
+            let fallback = rsx! {
+                Guard { ErrorBoundary { handle_error: |_| rsx! { {helper()} }, Failing { error: "y" } } }
+            };
+            Report {
+                pages: vec![
+                    ("<i>x</i>", outcome(|| guarded)),
+                    ("<i>x</i>", outcome(|| listed)),
+                    ("<i>x</i>", outcome(|| fallback)),
+                    ("failed: x", outcome(|| rsx! { p { "a" } {helper()} })),
                 ],
             }
         }
@@ -559,36 +489,6 @@ mod tests {
             let shown = texts.map(|text| html.contains(&format!("><b>{text}</b></frosh-island>")));
             if shown != [true; 3] || html.contains("gone") {
                 return Err(format!("the page shows {html}"));
-            }
-            Ok(())
-        }
-
-        assert_report(produce())
-    }
-
-    // [spec:frosh:req:ssr.error-boundaries+1/test]
-    #[test]
-    fn fallbacks_have_marks_only_inside_islands() -> Result<(), String> {
-        struct Report {
-            island: String,
-            forged: String,
-        }
-
-        fn produce() -> Report {
-            let forged = "<!--frosh-fallback-->a<!--/frosh-fallback-->";
-            Report {
-                island: outcome(|| rsx! { GuardedIsland {} }),
-                forged: outcome(|| rsx! { p { dangerous_inner_html: forged } }),
-            }
-        }
-
-        fn assert_report(Report { island, forged }: Report) -> Result<(), String> {
-            let content = "a<!--frosh-fallback--><i>x</i><!--/frosh-fallback-->b";
-            if !island.contains(&format!(">{content}</frosh-island>")) {
-                return Err(format!("the island shows {island}"));
-            }
-            if forged != "<p><!-- frosh-fallback-->a<!-- /frosh-fallback--></p>" {
-                return Err(format!("raw HTML can hold the marks: {forged}"));
             }
             Ok(())
         }

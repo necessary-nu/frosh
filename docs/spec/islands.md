@@ -107,10 +107,12 @@
 > that came in the same response as its props, with the islands in it
 > hydrated. Hiding a slot MUST unmount the islands in it.
 
-> [spec:frosh:req:islands.slot-events]
+> [spec:frosh:req:islands.slot-events+1]
 > An event inside a slot MUST run the handlers of the islands around the
-> slot as if it bubbled there through the DOM, and MUST NOT run a handler
-> of an element outside its path.
+> slot as if it bubbled there through the DOM, unless a handler of an island
+> in the slot stops it. Stopping it MUST NOT keep it from the other listeners
+> on the page. An event MUST NOT run a handler of an element outside its
+> path, or of an island that has failed.
 
 ## Cross-Island Signals & Control Flow
 

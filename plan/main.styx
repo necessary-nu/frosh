@@ -6682,12 +6682,27 @@ children (
                     dioxus.streamed-hydration-mismatch
                     dioxus.nested-root-stop-propagation
                 )
+                sealed true
                 log (
                     {
                         at 2026-12-24T00:50:14.503731Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Bump the fork's rev in frosh and markdawn together (every crate must use one rev), then remove what the fixes make needless: drop_stale_owner and the message match in panics.rs, the owners in render_vdom, retarget_slot_events, and the queue restart in registry.rs. The regression tests for each stay."
+                    }
+
+                    {
+                        at 2026-12-24T03:02:07.891784Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan worktree)"
+                    }
+
+                    {
+                        at 2026-12-24T03:11:30.744068Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

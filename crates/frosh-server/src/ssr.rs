@@ -339,7 +339,7 @@ pub(crate) enum BrokenPage {
 impl BrokenPage {
     /// Also logs what each `ErrorBoundary` took, since such a page is whole.
     // [spec:frosh:req:ssr.suspended-components]
-    // [spec:frosh:req:ssr.failed-components]
+    // [spec:frosh:req:ssr.failed-components+1]
     // [spec:frosh:req:ssr.error-boundaries+1]
     pub(crate) fn check(render: &CollectedRender, path: Option<&str>) -> Option<Self> {
         for error in &render.taken_errors {

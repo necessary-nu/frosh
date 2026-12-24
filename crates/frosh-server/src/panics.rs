@@ -1,8 +1,6 @@
 use std::any::Any;
 use std::panic::AssertUnwindSafe;
 
-use dioxus::dioxus_vdom::with_owner;
-use dioxus::prelude::{AnyStorage, SyncStorage, UnsyncStorage};
 use futures_util::FutureExt;
 use poem::Request;
 use poem::http::{Method, Uri};
@@ -20,10 +18,6 @@ pub(crate) async fn catch<T>(code: impl Future<Output = T>) -> Result<T, Panicke
              move that markup into an `#[island]`, or into a `#[component]` if it is for the \
              server only",
         );
-        if hint.is_some() {
-            drop_stale_owner::<SyncStorage>();
-            drop_stale_owner::<UnsyncStorage>();
-        }
         Panicked { hint }
     })
 }
@@ -33,16 +27,6 @@ fn is_closure_outside_component(payload: &(dyn Any + Send)) -> bool {
     let text = payload.downcast_ref::<&str>().copied();
     let text = text.or_else(|| payload.downcast_ref::<String>().map(String::as_str));
     text.is_some_and(|text| text.starts_with(DIOXUS_SAYS))
-}
-
-/// Such a panic leaves the owner of the prop in a thread-local of Dioxus, which
-/// aborts the process if there is still a value in it when the thread ends.
-/// `with_owner` only puts back what it found when nothing unwinds through it,
-/// so this trades that owner for an empty one.
-fn drop_stale_owner<S: AnyStorage + 'static>() {
-    let _ = std::panic::catch_unwind(|| {
-        with_owner(S::owner(), || std::panic::resume_unwind(Box::new(())));
-    });
 }
 
 /// Runs what answers `asked`. A panic in it is an error like any other, except
@@ -154,7 +138,7 @@ mod tests {
     }
 
     // [spec:frosh:req:app.panics/test]
-    // [spec:frosh:req:ssr.failed-components/test]
+    // [spec:frosh:req:ssr.failed-components+1/test]
     #[tokio::test]
     async fn panics_reach_the_error_handlers() -> Result<(), String> {
         struct Report {
@@ -242,6 +226,14 @@ mod tests {
                         .page("/shop/x", |_ctx| async {
                             rsx! { "x" }
                         }),
+                    "404 seen:404 app: no such order",
+                ),
+                (
+                    "error of an element in the page",
+                    app().page("/shop/x", |_ctx| async {
+                        let refusing = Err(HttpError::not_found("no such order").into());
+                        rsx! { p { {refusing} } }
+                    }),
                     "404 seen:404 app: no such order",
                 ),
                 (

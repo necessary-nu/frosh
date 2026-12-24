@@ -193,7 +193,7 @@ impl BoundaryRenders {
 
     // [spec:frosh:req:app.panics]
     // [spec:frosh:req:ssr.suspended-components]
-    // [spec:frosh:req:ssr.failed-components]
+    // [spec:frosh:req:ssr.failed-components+1]
     async fn next(&mut self) -> Option<(usize, CollectedRender)> {
         loop {
             let Ok((id, rendered)) = self.tasks.join_next().await? else {

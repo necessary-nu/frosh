@@ -50,13 +50,13 @@ mod ssr_support {
     use std::sync::LazyLock;
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    use dioxus::dioxus_vdom::{CapturedError, ComponentFunction, with_owner};
+    use dioxus::dioxus_vdom::{CapturedError, ComponentFunction};
     use dioxus::prelude::*;
     use serde::Serialize;
     use serde_json::Value;
 
     use super::{FroshPageState, IslandInstance, JsIslandInstance};
-    use crate::error_boundary::{Outcome, TakenErrors, render_with_marks};
+    use crate::error_boundary::TakenErrors;
     use crate::head::{HeadElement, split_head_elements};
     use crate::html_scan::{Edits, Tag, Token, Tokens};
     use crate::island_html::{
@@ -166,47 +166,29 @@ mod ssr_support {
     /// Renders the tree that `build` makes until each `ErrorBoundary` that takes
     /// an error shows its fallback, and returns the error that none took. A
     /// component that suspends inside an island carries on in the browser.
-    // [spec:frosh:req:ssr.failed-components]
+    // [spec:frosh:req:ssr.failed-components+1]
     // [spec:frosh:req:ssr.error-boundaries+1]
     fn render_vdom(build: impl Fn() -> VirtualDom) -> (String, Option<CapturedError>) {
         let start = with_collector(|collector| collector.checkpoint());
-        let mut taken = TakenErrors::default();
-        loop {
-            let mut vdom = build();
-            // Dioxus keeps the owner of new signals in a thread-local, and a panic
-            // in the making of a prop leaves the prop's owner there. Without owners
-            // of their own, the signals of all later requests would stay in memory.
-            let sync_owner = SyncStorage::owner();
-            let owner = UnsyncStorage::owner();
-            let outcome = with_owner(sync_owner.clone(), || {
-                with_owner(owner.clone(), || taken.rebuild(&mut vdom))
-            });
-            let error = match outcome {
-                Outcome::Whole => None,
-                Outcome::Failed(error) => Some(error),
-                Outcome::Again => {
-                    // What a component does when it is dropped may still read its
-                    // signals.
-                    drop(vdom);
-                    if let Some(start) = &start {
-                        with_collector(|collector| collector.return_to(start));
-                    }
-                    continue;
-                }
-            };
-            let shows_fallbacks = !taken.all.is_empty();
-            with_collector(|collector| {
-                collector.suspended |= vdom.suspended_tasks_remaining() && collector.depth == 0;
-                collector.taken_errors.append(&mut taken.all);
-            });
-            let html = if is_inside_island() && shows_fallbacks {
-                render_with_marks(&vdom)
-            } else {
-                dioxus_ssr::render(&vdom)
-            };
+        let mut vdom = build();
+        let mut taken = TakenErrors::rebuild(&mut vdom, TakenErrors::default());
+        if !taken.is_empty() {
+            // What a component does when it is dropped may still read its signals.
             drop(vdom);
-            return (html, error);
+            if let Some(start) = &start {
+                with_collector(|collector| collector.return_to(start));
+            }
+            vdom = build();
+            taken = TakenErrors::rebuild(&mut vdom, taken);
         }
+        let error = taken.untaken();
+        with_collector(|collector| {
+            collector.suspended |= vdom.suspended_tasks_remaining() && collector.depth == 0;
+            collector.taken_errors.extend(taken.into_errors());
+        });
+        let html = dioxus_ssr::render(&vdom);
+        drop(vdom);
+        (html, error)
     }
 
     /// A browser page can hold the output of many renders, and of more than one
@@ -737,8 +719,6 @@ mod ssr_support {
                 "/partial" => {
                     let _ = write!(out, "<!--{CLOSE_COMMENT}-->");
                 }
-                "fallback" => out.push_str("<!--frosh-fallback-->"),
-                "/fallback" => out.push_str("<!--/frosh-fallback-->"),
                 "document" => {
                     out.push_str("<!DOCTYPE html><html");
                     for attr in tag.attrs().filter(|attr| attr.name != MARKER_ATTR) {
@@ -1083,7 +1063,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:ssr.failed-components/test]
+    // [spec:frosh:req:ssr.failed-components+1/test]
     #[test]
     fn failed_components_are_reported_wherever_they_are() -> Result<(), String> {
         #[component]

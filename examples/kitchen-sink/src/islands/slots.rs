@@ -59,6 +59,13 @@ pub fn SearchBox(label: String) -> Element {
         div {
             input { aria_label: "{label}", onkeydown: move |_| keys += 1 }
             output { "keys={keys}" }
+            button {
+                onclick: move |event| {
+                    event.stop_propagation();
+                    keys.set(0);
+                },
+                "Clear"
+            }
         }
     }
 }

@@ -65,17 +65,10 @@ const OWN_ATTRS: [&str; 8] = [
     "data-frosh-slot-target",
 ];
 
-/// What they find the regions of a page, the elements of its head and the
-/// fallbacks in an island by.
+/// What they find the regions of a page and the elements of its head by.
 pub(crate) fn is_own_comment(text: &str) -> bool {
-    const COMMENTS: [&str; 5] = [
-        "frosh-head",
-        "/frosh-head",
-        "frosh-island-head",
-        "frosh-fallback",
-        "/frosh-fallback",
-    ];
-    text.starts_with(OPEN_COMMENT) || text == CLOSE_COMMENT || COMMENTS.contains(&text)
+    const HEAD_COMMENTS: [&str; 3] = ["frosh-head", "/frosh-head", "frosh-island-head"];
+    text.starts_with(OPEN_COMMENT) || text == CLOSE_COMMENT || HEAD_COMMENTS.contains(&text)
 }
 
 /// Where something can be put into the names that only frosh may write, so that

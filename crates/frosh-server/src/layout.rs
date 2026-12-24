@@ -217,7 +217,7 @@ impl<S> RsxLayoutChain<S> {
 
     /// A page or layout that failed ends it: `rsx!` shows an element with an
     /// error as nothing.
-    // [spec:frosh:req:ssr.failed-components]
+    // [spec:frosh:req:ssr.failed-components+1]
     pub fn apply(&self, ctx: &Context<S>, mut element: Element, config: &RouteConfig) -> Element {
         let Some(inner) = &self.inner else {
             return element;

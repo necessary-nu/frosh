@@ -632,9 +632,9 @@ try {
     `document.querySelector('[data-frosh-key="shell-slot-counter"][data-frosh-hydrated="1"]') !== null`,
     "boundary hydration beside a broken shell island",
   );
-  const [broken, panic, ...others] = errors.splice(0);
-  assert.match(broken, /island `SlotShell` failed to hydrate: .*\n.*HydrationMismatch/);
-  assert.match(panic, /^RuntimeException: RuntimeError: unreachable/);
+  const [broken, island, ...others] = errors.splice(0);
+  assert.match(broken, /^Console\(error\): Hydration failed: the HTML is not/);
+  assert.match(island, /island `SlotShell` failed to hydrate: Hydration failed: the HTML is not/);
   assert.deepEqual(others, [], `Browser reported errors:\n${others.join("\n")}`);
 
   // 9. Media can seek ahead of what has loaded, which takes range requests. A seek

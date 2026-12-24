@@ -237,6 +237,32 @@ export async function checkFailingIslands(cdp, base) {
   }
 }
 
+export async function checkErrorBoundaries(cdp, base) {
+  await cdp.send("Page.navigate", { url: `${base}/lab/boundaries` });
+  await cdp.waitFor(`document.querySelectorAll("[data-frosh-hydrated='1']").length === 7`, "islands of the page", 15000);
+  for (const [section, initial] of [["on-page", 10], ["streamed", 20]]) {
+    const counters = `${all(`#${section} [data-frosh-island=Counter] button`)}.map((e) => e.textContent)`;
+    assert.equal(await textOf(cdp, `#${section} p`), "Not in stock");
+    await cdp.eval(`${all(`#${section} [data-frosh-island=Counter] button`)}.forEach((e) => e.click())`);
+    const wanted = JSON.stringify([initial + 1, initial + 2].map((count) => `Count: ${count}`));
+    await cdp.waitFor(`JSON.stringify(${counters}) === ${JSON.stringify(wanted)}`, `counters ${section}`);
+  }
+
+  await click(cdp, "#in-slot button");
+  for (const [section, item] of [["in-island", "Shoes"], ["in-slot", "Hats"], ["streamed", "Coats"]]) {
+    const stock = `#${section} [data-frosh-island=Stock]`;
+    await waitForText(cdp, stock, `${item}: unknown Ask again today`, "the fallback in an island");
+    await click(cdp, `${stock} button`);
+    await waitForText(cdp, stock, `${item}: 3 today`, "the children of a boundary that is reset");
+  }
+
+  await cdp.waitFor(`document.querySelector("#unsound [data-frosh-hydrated=failed]") !== null`, "an island that panics");
+  assert.equal(await textOf(cdp, "#unsound"), "Machine: out of order.", "the server's fallback must stay");
+  const reported = cdp.errors.splice(0).filter((error) => error.includes("frosh:"));
+  assert.equal(reported.length, 1, reported.join("\n"));
+  assert.match(reported[0], /Unsound/);
+}
+
 export async function checkHeadInIslands(cdp, base) {
   await open(cdp, `${base}/lab/head`);
   const head = (selector) =>

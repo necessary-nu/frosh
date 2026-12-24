@@ -1085,12 +1085,27 @@ children (
                 id ssr.error-boundary
                 title "Show an ErrorBoundary's fallback on the server"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T00:50:07.516881Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Reproduced: when a component inside ErrorBoundary fails on the server, the page goes out with a gap and status 200, and nothing reports the error. The boundary is marked for another render, but render_vdom in crates/frosh-core/src/island.rs renders once (rebuild_in_place). A second pass, vdom.render_immediate(&mut NoOpMutations), shows the fallback. Log the error too. See dioxus.ssr-error-boundary for the same defect in dioxus-ssr itself."
+                    }
+
+                    {
+                        at 2026-12-24T00:52:32.433178Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan worktree)"
+                    }
+
+                    {
+                        at 2026-12-24T01:15:18.250975Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

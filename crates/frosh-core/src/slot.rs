@@ -22,7 +22,10 @@ use crate::signal_ref::{SLOT_KEY, SlotRef, genuine};
 enum ServerSlot {
     /// Rendered content. It has no id of its own, because the same slot can be
     /// used in several renders: a page, another slot, or a streamed boundary.
-    Content { key: u64, content: CollectedRender },
+    Content {
+        key: u64,
+        content: Box<CollectedRender>,
+    },
     /// A slot read back from its wire form.
     Reference(usize),
 }
@@ -121,7 +124,7 @@ impl Slot {
         Self {
             inner: Arc::new(ServerSlot::Content {
                 key: NEXT_KEY.fetch_add(1, Ordering::Relaxed),
-                content,
+                content: Box::new(content),
             }),
         }
     }
@@ -214,6 +217,9 @@ pub fn SlotView(slot: Slot) -> Element {
     #[cfg(not(target_arch = "wasm32"))]
     {
         if let Some(id) = slot.register() {
+            if let Some(error) = crate::island::slot_error(id) {
+                return Err(error.into());
+            }
             return rsx! { crate::markers::Marker { name: "slot:{id}" } };
         }
         // Outside of a page, as in an app's own tests.

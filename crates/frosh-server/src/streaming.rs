@@ -204,7 +204,7 @@ impl BoundaryRenders {
                     continue;
                 }
             };
-            match BrokenPage::from_render(&rendered) {
+            match BrokenPage::check(&rendered, self.current_path.as_deref()) {
                 Some(BrokenPage::Suspended) => tracing::error!(
                     "a component in a streamed boundary suspended, so the boundary keeps its \
                      fallback: await the data in the boundary's future"
@@ -446,7 +446,7 @@ where
     let shell = with_asset_manifest(assets, || {
         collect_islands(|| render_element(build_shell(&renders.collector)))
     });
-    if let Some(broken) = BrokenPage::from_render(&shell) {
+    if let Some(broken) = BrokenPage::check(&shell, options.current_path.as_deref()) {
         return broken.into_response(&options);
     }
     renders.start(html_parts(&shell), shell.next_ids);

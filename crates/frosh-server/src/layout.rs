@@ -211,19 +211,22 @@ impl<S> RsxLayoutChain<S> {
             .is_some_and(|inner| inner.app_wrapper.is_some())
     }
 
+    /// A page or layout that failed ends it: `rsx!` shows an element with an
+    /// error as nothing.
+    // [spec:frosh:req:ssr.failed-components]
     pub fn apply(&self, ctx: &Context<S>, mut element: Element, config: &RouteConfig) -> Element {
         let Some(inner) = &self.inner else {
             return element;
         };
         if !config.skip_inherited_layouts {
             for layout in inner.layouts.iter().rev() {
-                element = layout(ctx, element);
+                element = layout(ctx, Ok(element?));
             }
         }
         if !config.skip_app_wrapper
             && let Some(wrapper) = &inner.app_wrapper
         {
-            element = wrapper(ctx, element);
+            element = wrapper(ctx, Ok(element?));
         }
         element
     }

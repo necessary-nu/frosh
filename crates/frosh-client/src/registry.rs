@@ -87,7 +87,49 @@ export function report_panic(message) {
     setTimeout(() => resume_tasks?.(), 0);
 }
 
-export function abandon_island(el) {
+// The browser renders an island at first without the fallbacks of its error
+// boundaries, and hydration needs the same elements and text on the page.
+export function take_fallbacks(root) {
+    const starts = [];
+    const comments = document.createTreeWalker(root, NodeFilter.SHOW_COMMENT);
+    while (comments.nextNode()) {
+        const comment = comments.currentNode;
+        if (comment.data !== "frosh-fallback") continue;
+        if (comment.parentElement.closest("[data-frosh-island]") === root) starts.push(comment);
+    }
+    const taken = [];
+    for (const start of starts) {
+        if (!root.contains(start)) continue; // It was in another fallback.
+        const nodes = [start];
+        let depth = 1;
+        while (depth > 0 && nodes.at(-1).nextSibling) {
+            const node = nodes.at(-1).nextSibling;
+            const text = node.nodeType === Node.COMMENT_NODE ? node.data : "";
+            if (text === "frosh-fallback") depth += 1;
+            if (text === "/frosh-fallback") depth -= 1;
+            nodes.push(node);
+        }
+        const place = { parent: start.parentNode, before: start.previousSibling, nodes };
+        const after = nodes.at(-1).nextSibling;
+        for (const node of nodes) node.remove();
+        if (place.before?.nodeType === Node.TEXT_NODE && after?.nodeType === Node.TEXT_NODE) {
+            place.offset = place.before.length;
+            place.before.appendData(after.data);
+            after.remove();
+        }
+        taken.push(place);
+    }
+    return taken;
+}
+
+function put_back({ parent, before, offset, nodes }) {
+    let after = before ? before.nextSibling : parent.firstChild;
+    if (offset !== undefined) after = before.splitText(Math.min(offset, before.length));
+    for (const node of nodes) parent.insertBefore(node, after);
+}
+
+export function abandon_island(el, fallbacks) {
+    fallbacks?.reverse().forEach(put_back);
     el.__froshCleanup = null;
     el.__froshAbandoned = true;
     // Not to be tried again when a later part of the page arrives.
@@ -102,7 +144,8 @@ extern "C" {
     fn install_task_resumer(fn_val: &wasm_bindgen::JsValue);
     fn report_error(message: &str);
     fn report_panic(message: &str);
-    fn abandon_island(el: &web_sys::Element);
+    fn take_fallbacks(root: &web_sys::Element) -> wasm_bindgen::JsValue;
+    fn abandon_island(el: &web_sys::Element, fallbacks: &wasm_bindgen::JsValue);
 }
 
 /// An island that renders what a response sent for it. A panic in that cannot
@@ -115,6 +158,8 @@ struct Rendering {
     element: web_sys::Element,
     mount_id: u32,
     abandoned: Rc<Cell<bool>>,
+    /// What `take_fallbacks` took from the island for this render.
+    fallbacks: wasm_bindgen::JsValue,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -168,7 +213,7 @@ fn resume_after_panic() {
     for rendering in PANICKED.take() {
         rendering.abandoned.set(true);
         unmount_island_by_id(rendering.mount_id);
-        abandon_island(&rendering.element);
+        abandon_island(&rendering.element, &rendering.fallbacks);
     }
     wasm_bindgen_futures::spawn_local(async {});
 }
@@ -249,6 +294,7 @@ impl IslandRegistry {
                     element: root_el.clone(),
                     mount_id,
                     abandoned: Rc::clone(&abandoned),
+                    fallbacks: take_fallbacks(&root_el),
                 };
                 let mount_handle = queue_render(rendering.clone(), || {
                     dioxus_web::launch::launch_virtual_dom_mounted(vdom, cfg)
@@ -267,6 +313,7 @@ impl IslandRegistry {
                 let decode = Rc::clone(&decode);
                 let update = Rendering {
                     failure: update_failure.clone(),
+                    fallbacks: wasm_bindgen::JsValue::UNDEFINED,
                     ..rendering
                 };
                 let shown = RefCell::new(wire);
@@ -409,6 +456,10 @@ impl IslandRegistry {
 
         let mut count = 0usize;
         for el in candidates {
+            // It was in the fallback of an island that has just been mounted.
+            if !root.contains(Some(&el)) {
+                continue;
+            }
             let mark = el.get_attribute("data-frosh-hydrated");
             let is_kept = mark.as_deref() == Some("kept");
             if is_kept {
@@ -1110,6 +1161,75 @@ mod wasm_tests {
                 return Err(format!(
                     "one sound island each, got {on_page} on the page, {in_partial} in a partial, {in_slot} in a slot"
                 ));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:ssr.error-boundaries/test]
+    #[test]
+    fn fallbacks_leave_an_island_until_it_fails() -> Result<(), String> {
+        const SERVER: &str = concat!(
+            "a<!--frosh-fallback-->x<!--frosh-fallback--><i>y</i><!--/frosh-fallback-->",
+            "<!--/frosh-fallback-->b<p><!--frosh-fallback--><i>z</i><!--/frosh-fallback--></p>",
+            "<div data-frosh-island=\"Inner\"><!--frosh-fallback-->w<!--/frosh-fallback--></div>",
+        );
+
+        struct Report {
+            hydrating: String,
+            nodes: u32,
+            after_failure: String,
+        }
+
+        fn produce() -> Report {
+            let mut reg = IslandRegistry::default();
+            reg.register("Dummy", |_| Ok(DummyProps), dummy_island);
+            install_global_registry(reg);
+            let document = web_sys::window().unwrap().document().unwrap();
+            let new_region = || {
+                let region = document.create_element("div").unwrap();
+                region.set_inner_html(&format!(
+                    "<div data-frosh-island=\"Dummy\" data-frosh-id=\"0\">{SERVER}</div>"
+                ));
+                (region.first_element_child().unwrap(), region)
+            };
+            let (island, region) = new_region();
+            let state = json!({ "islands": [{ "id": 0, "name": "Dummy", "props": {} }] });
+            hydrate_root_with_json(&region, &state.to_string()).unwrap();
+
+            let (failing, _) = new_region();
+            let rendering = super::Rendering {
+                failure: String::new(),
+                element: failing.clone(),
+                mount_id: 0,
+                abandoned: Rc::default(),
+                fallbacks: super::take_fallbacks(&failing),
+            };
+            super::PANICKED.with(|cell| cell.borrow_mut().push(rendering));
+            super::resume_after_panic();
+            Report {
+                hydrating: island.inner_html(),
+                nodes: island.child_nodes().length(),
+                after_failure: failing.inner_html(),
+            }
+        }
+
+        fn assert_report(
+            Report {
+                hydrating,
+                nodes,
+                after_failure,
+            }: Report,
+        ) -> Result<(), String> {
+            let inner = "<!--frosh-fallback-->w<!--/frosh-fallback-->";
+            let expected = format!("ab<p></p><div data-frosh-island=\"Inner\">{inner}</div>");
+            if hydrating != expected || nodes != 3 {
+                return Err(format!("{nodes} nodes hydrate: {hydrating}"));
+            }
+            if after_failure != SERVER {
+                return Err(format!("expected {SERVER}\n     got {after_failure}"));
             }
             Ok(())
         }

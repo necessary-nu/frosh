@@ -1,7 +1,11 @@
 pub mod document;
+#[cfg(not(target_arch = "wasm32"))]
+mod error_boundary;
 pub mod head;
 pub mod html_scan;
 pub mod island;
+#[cfg(not(target_arch = "wasm32"))]
+mod island_html;
 pub mod js_island;
 pub mod lifecycle;
 #[cfg(not(target_arch = "wasm32"))]

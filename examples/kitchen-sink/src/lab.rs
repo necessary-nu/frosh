@@ -4,7 +4,7 @@ use frosh::prelude::*;
 use frosh::serde_json::json;
 
 use crate::app::AppState;
-use crate::islands::failures::{BrowserOnly, Gauge, HostsWidget};
+use crate::islands::failures::{BrowserOnly, Gauge, HostsWidget, Stock, StockCount, Unsound};
 use crate::islands::head::{PanelTitle, ThemeSheet, UnreadTitle};
 use crate::islands::kept::{CartPanel, Fragile, Percent, Progress};
 use crate::islands::slots::{Disclosure, SearchBox, SelectableCard, Tabs, ThemeToggle};
@@ -22,6 +22,9 @@ pub fn add_lab_routes(app: App<AppState>) -> App<AppState> {
             "/lab/failures",
             |ctx| async move { ctx.render(failures_page()) },
         )
+        .get("/lab/boundaries", |ctx| async move {
+            ctx.render_stream(boundaries_page)
+        })
         .get("/lab/kept/:page", |ctx| async move {
             let page = ctx.param("page").and_then(|page| page.parse().ok());
             ctx.render(kept_page(page.unwrap_or(1).clamp(1, 3)))
@@ -198,6 +201,36 @@ fn failures_page() -> Element {
             SignalTrigger { shared }
             JsIsland { module: "/lab/widget.js", props: json!({ "label": "widget" }) }
         }
+    }
+}
+
+/// Parts that fail inside an `ErrorBoundary`: on the page, in an island, in a
+/// closed slot and in a streamed boundary.
+fn boundaries_page(suspense: &SuspenseCollector) -> Element {
+    let guarded = |initial: i32| {
+        rsx! {
+            ErrorBoundary {
+                handle_error: move |_| rsx! {
+                    p { "Not in stock" }
+                    Counter { initial }
+                },
+                Counter { initial: 1 }
+                StockCount { is_open: false }
+            }
+            Counter { initial: initial + 1 }
+        }
+    };
+    let late = suspense.boundary(rsx! { p { "Loading" } }, async move {
+        rsx! { {guarded(20)} Stock { item: "Coats" } }
+    });
+    rsx! {
+        section { id: "on-page", {guarded(10)} }
+        section { id: "in-island", Stock { item: "Shoes" } }
+        section { id: "in-slot",
+            Disclosure { start_open: false, body: Slot::from_element(rsx! { Stock { item: "Hats" } }) }
+        }
+        section { id: "streamed", {late} }
+        section { id: "unsound", Unsound {} }
     }
 }
 
@@ -480,6 +513,50 @@ mod tests {
         fn assert_report(Report { levels, js_islands }: Report) -> Result<(), String> {
             if levels != [1, 1] || js_islands != 3 {
                 return Err(format!("unexpected islands: {levels:?} {js_islands}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    #[tokio::test]
+    async fn lab_boundaries_show_fallbacks_everywhere() -> Result<(), String> {
+        struct Report {
+            texts: Vec<(String, usize)>,
+            islands: Vec<usize>,
+        }
+
+        async fn produce() -> Report {
+            let client = build_kitchen_sink_app(Path::new("static"), None, None).test_client();
+            let mut texts = Vec::new();
+            let mut islands = Vec::new();
+            for partial in ["false", "true"] {
+                let request = client.get("/lab/boundaries");
+                let page = request.header("Frosh-Partial", partial).send().await.0;
+                texts.push((page.status().to_string(), 0));
+                let html = page.into_body().into_string().await.unwrap();
+                for text in ["Not in stock", "Ask again", "<i>out of order</i>"] {
+                    texts.push((text.to_owned(), html.matches(text).count()));
+                }
+                islands.push(html.matches("data-frosh-island=\"Counter\"").count());
+            }
+            Report { texts, islands }
+        }
+
+        fn assert_report(Report { texts, islands }: Report) -> Result<(), String> {
+            let expected = [
+                ("200 OK", 0),
+                ("Not in stock", 2),
+                ("Ask again", 3),
+                ("<i>out of order</i>", 1),
+            ]
+            .map(|(text, count)| (text.to_owned(), count));
+            if texts != [expected.clone(), expected].concat() {
+                return Err(format!("the pages hold {texts:?}"));
+            }
+            if islands != [4, 4] {
+                return Err(format!("the pages have {islands:?} counters"));
             }
             Ok(())
         }

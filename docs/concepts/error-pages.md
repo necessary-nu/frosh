@@ -129,6 +129,33 @@ pub async fn page(_ctx: Context<AppState>) -> Element {
 }
 ```
 
+To lose only a part of the page, put that part into an `ErrorBoundary` of Dioxus. If a component in it fails, the page shows the fallback there and keeps its status, and Frosh logs the error with the path of the request:
+
+```rust
+// src/components/reviews.rs
+use frosh::prelude::*;
+
+#[component]
+fn Reviews(product: u32) -> Element {
+    Err(HttpError::internal(format!("No reviews of {product}")))?
+}
+
+#[component]
+pub fn ReviewSection(product: u32) -> Element {
+    rsx! {
+        ErrorBoundary {
+            handle_error: |_errors| rsx! { p { "The reviews are not available right now." } },
+            Reviews { product }
+        }
+    }
+}
+```
+
+- The boundary also takes the errors of islands, and of the slots shown or passed on in it. Islands in its fallback hydrate like any others.
+- Inside an island, a boundary shows its fallback on the server and in the browser. An event handler can call `errors.clear_errors()` to try the children again.
+- If the fallback fails, the next boundary around it takes that error. Without one, the page fails.
+- To show the fallback, the server renders the page once more from the start. A component must therefore not use up something that it can take only once.
+
 There are two limits:
 
 - The status of a streamed page is sent with its shell. A [boundary](forms-and-data-fetching.md#streaming-ssr-ctxrender_stream) that panics later keeps its fallback.

@@ -39,23 +39,6 @@ impl FroshPageState {
     }
 }
 
-pub fn escape_json_for_script(json: &str) -> String {
-    if !json.contains(['<', '>', '\u{2028}', '\u{2029}']) {
-        return json.to_owned();
-    }
-    let mut out = String::with_capacity(json.len() + 16);
-    for ch in json.chars() {
-        match ch {
-            '<' => out.push_str("\\u003c"),
-            '>' => out.push_str("\\u003e"),
-            '\u{2028}' => out.push_str("\\u2028"),
-            '\u{2029}' => out.push_str("\\u2029"),
-            other => out.push(other),
-        }
-    }
-    out
-}
-
 #[cfg(not(target_arch = "wasm32"))]
 mod ssr_support {
     use std::cell::RefCell;
@@ -63,6 +46,7 @@ mod ssr_support {
     use std::collections::{BTreeMap, HashMap};
     use std::hash::{BuildHasher, RandomState};
     use std::ops::Range;
+    use std::rc::Rc;
     use std::sync::LazyLock;
     use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -71,30 +55,16 @@ mod ssr_support {
     use serde::Serialize;
     use serde_json::Value;
 
-    use super::{FroshPageState, IslandInstance, JsIslandInstance, escape_json_for_script};
+    use super::{FroshPageState, IslandInstance, JsIslandInstance};
+    use crate::error_boundary::{Outcome, TakenErrors, render_with_marks};
     use crate::head::{HeadElement, split_head_elements};
-    use crate::html_scan::{Edits, Tag, Token, Tokens, is_wrapper_name, shell_ends};
+    use crate::html_scan::{Edits, Tag, Token, Tokens};
+    use crate::island_html::{
+        RenderedIsland, RenderedJsIsland, write_js_wrapper_html, write_wrapper_html,
+    };
     use crate::markers::{MARKER_ATTR, Marker, RenderToken, disarm_tag, is_own_comment};
     use crate::partial::{CLOSE_COMMENT, OPEN_COMMENT};
-    use crate::signal_ref::to_wire;
-
-    struct RenderedIsland {
-        id: usize,
-        name: String,
-        wrapper: Option<String>,
-        key: Option<String>,
-        html: String,
-    }
-
-    struct RenderedJsIsland {
-        id: usize,
-        module: String,
-        export: Option<String>,
-        wrapper: Option<String>,
-        key: Option<String>,
-        has_ssr: bool,
-        html: String,
-    }
+    use crate::signal_ref::{SLOT_KEY, to_wire};
 
     /// The first ids a render hands out. A page rendered in several passes
     /// starts each pass at the ids the previous one stopped at, because the
@@ -117,8 +87,33 @@ mod ssr_support {
         slots: Vec<SlotTemplate>,
         slot_heads: Vec<HeadElement>,
         slot_ids: HashMap<u64, usize>,
+        failed_slots: BTreeMap<usize, FailedSlot>,
+        taken_errors: Vec<CapturedError>,
+        /// In the order in which they came into `state`.
+        signal_ids: Vec<String>,
         suspended: bool,
         error: Option<CapturedError>,
+    }
+
+    /// A slot whose content failed. The component that shows it, or the island
+    /// it goes to, fails with it.
+    struct FailedSlot {
+        error: CapturedError,
+        is_reported: bool,
+    }
+
+    /// How much a collector held before an attempt at a render.
+    struct Checkpoint {
+        next: IslandIds,
+        islands: usize,
+        js_islands: usize,
+        rendered: usize,
+        rendered_js: usize,
+        slots: usize,
+        slot_heads: usize,
+        signals: usize,
+        taken_errors: usize,
+        suspended: bool,
     }
 
     thread_local! {
@@ -146,6 +141,11 @@ mod ssr_support {
         /// Why a component failed, unless an `ErrorBoundary` took the error. That
         /// of a panic does not hold its message.
         pub error: Option<CapturedError>,
+        pub taken_errors: Vec<CapturedError>,
+    }
+
+    fn with_collector<T>(run: impl FnOnce(&mut IslandCollector) -> T) -> Option<T> {
+        COLLECTOR.with(|cell| cell.borrow_mut().as_mut().map(run))
     }
 
     /// Renders server components to HTML. The server does not run what a
@@ -153,39 +153,60 @@ mod ssr_support {
     // [spec:frosh:req:ssr.render-html+1]
     // [spec:frosh:req:ssr.suspended-components]
     pub fn render_element(element: Element) -> String {
-        render_vdom(VirtualDom::new_with_props(
-            |element: Element| element,
-            element,
-        ))
+        let (html, error) = render_children(element);
+        with_collector(|collector| collector.error = collector.error.take().or(error));
+        html
     }
 
-    /// Tells the current render what became of the components. One that suspends
-    /// inside an island carries on in the browser.
+    /// Leaves it to the caller to fail with the error.
+    pub(crate) fn render_children(children: Element) -> (String, Option<CapturedError>) {
+        render_vdom(|| VirtualDom::new_with_props(|children: Element| children, children.clone()))
+    }
+
+    /// Renders the tree that `build` makes until each `ErrorBoundary` that takes
+    /// an error shows its fallback, and returns the error that none took. A
+    /// component that suspends inside an island carries on in the browser.
     // [spec:frosh:req:ssr.failed-components]
-    fn render_vdom(mut vdom: VirtualDom) -> String {
-        // Dioxus keeps the owner of new signals in a thread-local, and a panic in
-        // the making of a prop leaves the prop's owner there. Without owners of
-        // their own, the signals of all later requests would stay in memory.
-        let sync_owner = SyncStorage::owner();
-        let owner = UnsyncStorage::owner();
-        with_owner(sync_owner.clone(), || {
-            with_owner(owner.clone(), || vdom.rebuild_in_place());
-        });
-        let errors = vdom.in_scope(ScopeId::ROOT_ERROR_BOUNDARY, || {
-            try_consume_context::<ErrorContext>()
-        });
-        COLLECTOR.with(|cell| {
-            if let Some(collector) = cell.borrow_mut().as_mut() {
-                collector.suspended |= vdom.suspended_tasks_remaining() && collector.depth == 0;
-                if collector.error.is_none() {
-                    collector.error = errors.and_then(|errors| errors.error());
+    // [spec:frosh:req:ssr.error-boundaries]
+    fn render_vdom(build: impl Fn() -> VirtualDom) -> (String, Option<CapturedError>) {
+        let start = with_collector(|collector| collector.checkpoint());
+        let mut taken = TakenErrors::default();
+        loop {
+            let mut vdom = build();
+            // Dioxus keeps the owner of new signals in a thread-local, and a panic
+            // in the making of a prop leaves the prop's owner there. Without owners
+            // of their own, the signals of all later requests would stay in memory.
+            let sync_owner = SyncStorage::owner();
+            let owner = UnsyncStorage::owner();
+            let outcome = with_owner(sync_owner.clone(), || {
+                with_owner(owner.clone(), || taken.rebuild(&mut vdom))
+            });
+            let error = match outcome {
+                Outcome::Whole => None,
+                Outcome::Failed(error) => Some(error),
+                Outcome::Again => {
+                    // What a component does when it is dropped may still read its
+                    // signals.
+                    drop(vdom);
+                    if let Some(start) = &start {
+                        with_collector(|collector| collector.return_to(start));
+                    }
+                    continue;
                 }
-            }
-        });
-        let html = dioxus_ssr::render(&vdom);
-        // What a component does when it is dropped may still read its signals.
-        drop(vdom);
-        html
+            };
+            let shows_fallbacks = !taken.all.is_empty();
+            with_collector(|collector| {
+                collector.suspended |= vdom.suspended_tasks_remaining() && collector.depth == 0;
+                collector.taken_errors.append(&mut taken.all);
+            });
+            let html = if is_inside_island() && shows_fallbacks {
+                render_with_marks(&vdom)
+            } else {
+                dioxus_ssr::render(&vdom)
+            };
+            drop(vdom);
+            return (html, error);
+        }
     }
 
     /// A browser page can hold the output of many renders, and of more than one
@@ -208,21 +229,94 @@ mod ssr_support {
         })
     }
 
-    /// Moves the values that signal references carry into the page state, so
-    /// that each is sent once. Serialising a signal cannot do this, because
-    /// `rsx!` serialises some props before the render that collects islands.
-    // [spec:frosh:req:islands.signal-sync+1]
-    fn extract_signal_values(props: &mut Value, signals: &mut BTreeMap<String, Value>) {
-        to_wire(props, &mut |id, value| match signals.entry(id.to_owned()) {
-            Entry::Vacant(entry) => {
-                entry.insert(value);
-                None
+    impl IslandCollector {
+        /// Moves the values that signal references carry into the page state, so
+        /// that each is sent once. Serialising a signal cannot do this, because
+        /// `rsx!` serialises some props before the render that collects islands.
+        // [spec:frosh:req:islands.signal-sync+1]
+        fn extract_signal_values(&mut self, props: &mut Value) {
+            to_wire(props, &mut |id, value| self.add_signal(id, value));
+        }
+
+        fn add_signal(&mut self, id: &str, value: Value) -> Option<Value> {
+            match self.state.signals.entry(id.to_owned()) {
+                Entry::Vacant(entry) => {
+                    entry.insert(value);
+                    self.signal_ids.push(id.to_owned());
+                    None
+                }
+                // Two signals with one name can be given different values. The
+                // browser hydrates the later island with the value its HTML was
+                // rendered with.
+                Entry::Occupied(sent) => (*sent.get() != value).then_some(value),
             }
-            // Two signals with one name can be given different values. The
-            // browser hydrates the later island with the value its HTML was
-            // rendered with.
-            Entry::Occupied(sent) => (*sent.get() != value).then_some(value),
-        });
+        }
+
+        fn checkpoint(&self) -> Checkpoint {
+            Checkpoint {
+                next: self.next,
+                islands: self.state.islands.len(),
+                js_islands: self.state.js_islands.len(),
+                rendered: self.rendered.len(),
+                rendered_js: self.rendered_js.len(),
+                slots: self.slots.len(),
+                slot_heads: self.slot_heads.len(),
+                signals: self.signal_ids.len(),
+                taken_errors: self.taken_errors.len(),
+                suspended: self.suspended,
+            }
+        }
+
+        /// Forgets what came after `start`, so that nothing of a component that
+        /// a fallback replaced reaches the browser.
+        // [spec:frosh:req:ssr.error-boundaries]
+        fn return_to(&mut self, start: &Checkpoint) {
+            self.next = start.next;
+            self.state.islands.truncate(start.islands);
+            self.state.js_islands.truncate(start.js_islands);
+            self.rendered.truncate(start.rendered);
+            self.rendered_js.truncate(start.rendered_js);
+            self.slots.truncate(start.slots);
+            self.slot_heads.truncate(start.slot_heads);
+            self.slot_ids.retain(|_, id| *id < start.next.slots);
+            self.failed_slots.retain(|id, _| *id < start.next.slots);
+            for id in self.signal_ids.drain(start.signals..) {
+                self.state.signals.remove(&id);
+            }
+            self.taken_errors.truncate(start.taken_errors);
+            self.suspended = start.suspended;
+        }
+
+        fn failed_slot_in(&mut self, props: &Value) -> Option<CapturedError> {
+            if self.failed_slots.is_empty() {
+                return None;
+            }
+            match props {
+                Value::Object(fields) => {
+                    let id = fields.get(SLOT_KEY).and_then(Value::as_u64);
+                    id.and_then(|id| self.report_slot(id as usize))
+                        .or_else(|| fields.values().find_map(|props| self.failed_slot_in(props)))
+                }
+                Value::Array(items) => items.iter().find_map(|props| self.failed_slot_in(props)),
+                _ => None,
+            }
+        }
+
+        fn report_slot(&mut self, id: usize) -> Option<CapturedError> {
+            let slot = self.failed_slots.get_mut(&id)?;
+            slot.is_reported = true;
+            Some(slot.error.clone())
+        }
+    }
+
+    /// Why the content of a slot failed. Inside an island nothing may fail for
+    /// it, since the island would not fail in the browser.
+    // [spec:frosh:req:ssr.error-boundaries]
+    pub(crate) fn slot_error(id: usize) -> Option<CapturedError> {
+        with_collector(|collector| match collector.depth {
+            0 => collector.report_slot(id),
+            _ => None,
+        })?
     }
 
     impl IslandIds {
@@ -300,12 +394,10 @@ mod ssr_support {
                 base.rebase_slot_refs(&mut js_island.props);
                 collector.state.js_islands.push(js_island);
             }
-            for (k, v) in &content.state.signals {
-                collector
-                    .state
-                    .signals
-                    .entry(k.clone())
-                    .or_insert_with(|| v.clone());
+            for (id, value) in &content.state.signals {
+                if !collector.state.signals.contains_key(id) {
+                    collector.add_signal(id, value.clone());
+                }
             }
             for slot in &content.slots {
                 collector.slots.push(SlotTemplate {
@@ -314,9 +406,8 @@ mod ssr_support {
                 });
             }
             collector.suspended |= content.suspended;
-            if collector.error.is_none() {
-                collector.error.clone_from(&content.error);
-            }
+            let taken_errors = content.taken_errors.iter().cloned();
+            collector.taken_errors.extend(taken_errors);
             collector.slot_heads.extend(content.head.iter().cloned());
             collector.next.islands += content.next_ids.islands;
             collector.next.js_islands += content.next_ids.js_islands;
@@ -325,12 +416,29 @@ mod ssr_support {
             let id = collector.next.slots;
             collector.next.slots += 1;
             collector.slot_ids.insert(key, id);
+            if let Some(error) = &content.error {
+                let failed = FailedSlot {
+                    error: error.clone(),
+                    is_reported: false,
+                };
+                collector.failed_slots.insert(id, failed);
+            }
             collector.slots.push(SlotTemplate {
                 id,
                 html: base.rebase_html(&content.html),
             });
             Some(id)
         })
+    }
+
+    /// Fails when a slot in the props failed, as a component that shows it does.
+    // [spec:frosh:req:ssr.error-boundaries]
+    fn prepare_props(props: &mut Value) -> Result<(), CapturedError> {
+        let failed_slot = with_collector(|collector| {
+            collector.extract_signal_values(props);
+            collector.failed_slot_in(props)
+        });
+        failed_slot.flatten().map_or(Ok(()), Err)
     }
 
     // [spec:frosh:req:islands.js-island]
@@ -343,12 +451,12 @@ mod ssr_support {
         inner_html: String,
         has_ssr: bool,
     ) -> Element {
+        prepare_props(&mut props_json)?;
         let outcome: Result<usize, String> = COLLECTOR.with(|cell| {
             let mut borrow = cell.borrow_mut();
             if let Some(collector) = borrow.as_mut() {
                 let id = collector.next.js_islands;
                 collector.next.js_islands += 1;
-                extract_signal_values(&mut props_json, &mut collector.state.signals);
                 collector.state.js_islands.push(JsIslandInstance {
                     id,
                     module: module.to_owned(),
@@ -432,15 +540,23 @@ mod ssr_support {
         });
         let depth_guard = IslandDepthGuard;
 
-        let inner_html = render_vdom(VirtualDom::new_with_props(component, props));
+        let props = Rc::new(props);
+        let (inner_html, error) = render_vdom(|| {
+            let (component, props) = (component.clone(), Rc::clone(&props));
+            let root = move || component.rebuild(props.as_ref().clone());
+            VirtualDom::new_with_props(root, ())
+        });
         drop(depth_guard);
+        if let Some(error) = error {
+            return Err(error.into());
+        }
+        prepare_props(&mut props_json)?;
 
         let outcome: Result<usize, String> = COLLECTOR.with(|cell| {
             let mut borrow = cell.borrow_mut();
             if let Some(collector) = borrow.as_mut() {
                 let id = collector.next.islands;
                 collector.next.islands += 1;
-                extract_signal_values(&mut props_json, &mut collector.state.signals);
                 collector.state.islands.push(IslandInstance {
                     id,
                     name: name.to_owned(),
@@ -471,100 +587,6 @@ mod ssr_support {
                 }
             },
         }
-    }
-
-    fn write_escaped_attr(out: &mut String, value: &str) {
-        if !value.contains(['&', '"', '<', '>']) {
-            out.push_str(value);
-            return;
-        }
-        for ch in value.chars() {
-            match ch {
-                '&' => out.push_str("&amp;"),
-                '"' => out.push_str("&quot;"),
-                '<' => out.push_str("&lt;"),
-                '>' => out.push_str("&gt;"),
-                other => out.push(other),
-            }
-        }
-    }
-
-    /// The wrapper goes into the page as it is, so one that is not a usable name
-    /// must not get there. It may come from data, so the page renders without it.
-    // [spec:frosh:req:islands.wrapper-names]
-    fn usable_wrapper<'a>(wrapper: Option<&'a str>, island: &str) -> Option<&'a str> {
-        let usable = wrapper.filter(|name| is_wrapper_name(name));
-        if usable != wrapper {
-            tracing::error!(
-                island,
-                wrapper,
-                "an island's wrapper must be the lowercase name of an element that holds markup; \
-                 using the default"
-            );
-        }
-        usable
-    }
-
-    fn write_wrapper_html(out: &mut String, island: &RenderedIsland, html: &str) {
-        use std::fmt::Write;
-        let wrapper = usable_wrapper(island.wrapper.as_deref(), &island.name);
-        let tag = wrapper.unwrap_or("frosh-island");
-        out.push('<');
-        out.push_str(tag);
-        out.push_str(" data-frosh-island=\"");
-        write_escaped_attr(out, &island.name);
-        let _ = write!(out, "\" data-frosh-id=\"{}\"", island.id);
-        if let Some(k) = &island.key
-            && !k.is_empty()
-        {
-            out.push_str(" data-frosh-key=\"");
-            write_escaped_attr(out, k);
-            out.push('"');
-        }
-        if wrapper.is_none() {
-            out.push_str(" style=\"display:contents\"");
-        }
-        out.push('>');
-        out.push_str(html);
-        out.push_str("</");
-        out.push_str(tag);
-        out.push('>');
-    }
-
-    fn write_js_wrapper_html(out: &mut String, island: &RenderedJsIsland, html: &str) {
-        use std::fmt::Write;
-        let wrapper = usable_wrapper(island.wrapper.as_deref(), &island.module);
-        let tag = wrapper.unwrap_or("frosh-js-island");
-        out.push('<');
-        out.push_str(tag);
-        out.push_str(" data-frosh-js-island=\"");
-        write_escaped_attr(out, &island.module);
-        let _ = write!(out, "\" data-frosh-js-id=\"{}\"", island.id);
-        if let Some(e) = &island.export
-            && !e.is_empty()
-        {
-            out.push_str(" data-frosh-js-export=\"");
-            write_escaped_attr(out, e);
-            out.push('"');
-        }
-        if island.has_ssr {
-            out.push_str(" data-frosh-js-ssr=\"true\"");
-        }
-        if let Some(k) = &island.key
-            && !k.is_empty()
-        {
-            out.push_str(" data-frosh-key=\"");
-            write_escaped_attr(out, k);
-            out.push('"');
-        }
-        if wrapper.is_none() {
-            out.push_str(" style=\"display:contents\"");
-        }
-        out.push('>');
-        out.push_str(html);
-        out.push_str("</");
-        out.push_str(tag);
-        out.push('>');
     }
 
     /// Gives a marker's name the token of the render that is running. Outside
@@ -719,6 +741,8 @@ mod ssr_support {
                 "/partial" => {
                     let _ = write!(out, "<!--{CLOSE_COMMENT}-->");
                 }
+                "fallback" => out.push_str("<!--frosh-fallback-->"),
+                "/fallback" => out.push_str("<!--/frosh-fallback-->"),
                 "document" => {
                     out.push_str("<!DOCTYPE html><html");
                     for attr in tag.attrs().filter(|attr| attr.name != MARKER_ATTR) {
@@ -777,10 +801,13 @@ mod ssr_support {
     ) -> CollectedRender {
         let guard = CollectorGuard::enter(first_ids);
         let html = render_fn();
-        let collector = guard.finish();
+        let mut collector = guard.finish();
         let mut head = Vec::new();
         let finished = collector.finish_html(&html, &mut head);
         head.extend(collector.slot_heads);
+        let mut failed_slots = collector.failed_slots.into_values();
+        let error = collector.error.take();
+        let error = error.or_else(|| Some(failed_slots.find(|slot| !slot.is_reported)?.error));
         CollectedRender {
             html: finished.unwrap_or(html),
             state: collector.state,
@@ -788,59 +815,24 @@ mod ssr_support {
             head,
             next_ids: collector.next,
             suspended: collector.suspended,
-            error: collector.error,
-        }
-    }
-
-    fn insert_at_body_end(mut html: String, piece: &str) -> String {
-        html.insert_str(shell_ends(&html).body.unwrap_or(html.len()), piece);
-        html
-    }
-
-    // [spec:frosh:req:islands.slot-reviver+2]
-    pub fn append_slot_templates(html: String, slots: &[SlotTemplate]) -> String {
-        use std::fmt::Write;
-        if slots.is_empty() {
-            return html;
-        }
-        let mut templates = String::new();
-        for SlotTemplate { id, html } in slots {
-            let _ = write!(
-                &mut templates,
-                "<template data-frosh-slot=\"{id}\">{html}</template>"
-            );
-        }
-        insert_at_body_end(html, &templates)
-    }
-
-    pub fn format_state_script(state: &FroshPageState) -> Option<String> {
-        if state.is_empty() {
-            return None;
-        }
-        let json = serde_json::to_string(state).unwrap_or_else(|_| "{}".to_owned());
-        let safe = escape_json_for_script(&json);
-        Some(format!(
-            "<script id=\"__FROSH_STATE__\" type=\"application/json\">{safe}</script>"
-        ))
-    }
-
-    pub fn inject_state_script(html: String, state: &FroshPageState) -> String {
-        match format_state_script(state) {
-            Some(script) => insert_at_body_end(html, &script),
-            None => html,
+            error,
+            taken_errors: collector.taken_errors,
         }
     }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use ssr_support::sign_marker;
+pub use crate::island_html::{
+    append_slot_templates, escape_json_for_script, format_state_script, inject_state_script,
+};
 #[cfg(not(target_arch = "wasm32"))]
 pub use ssr_support::{
-    CollectedRender, IslandIds, SlotTemplate, append_slot_templates, collect_islands,
-    collect_islands_from, format_state_script, inject_state_script, is_inside_island,
-    next_signal_id, register_slot, render_element, render_island_boundary,
+    CollectedRender, IslandIds, SlotTemplate, collect_islands, collect_islands_from,
+    is_inside_island, next_signal_id, register_slot, render_element, render_island_boundary,
     render_js_island_boundary, serialize_island_props,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use ssr_support::{render_children, sign_marker, slot_error};
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {

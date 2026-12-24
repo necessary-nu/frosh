@@ -18,7 +18,10 @@ pub fn JsIsland(
         assert!(!crate::island::is_inside_island(), "{}", nested(&module));
         let (inner_html, has_ssr) = match ssr_html {
             Some(html) => (html, true),
-            None => (crate::island::render_element(children), false),
+            None => match crate::island::render_children(children) {
+                (html, None) => (html, false),
+                (_, Some(error)) => return Err(error.into()),
+            },
         };
         crate::island::render_js_island_boundary(
             &module, export, wrapper, island_key, props, inner_html, has_ssr,

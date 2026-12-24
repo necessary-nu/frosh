@@ -247,7 +247,7 @@ pub(crate) fn compose_page(
     options: &RenderOptions,
 ) -> ComposedPage {
     let collected = with_asset_manifest(assets, || collect_islands(|| render_element(build())));
-    let broken = BrokenPage::from_render(&collected);
+    let broken = BrokenPage::check(&collected, options.current_path.as_deref());
     let with_slots = append_slot_templates(collected.html, &collected.slots);
     let locked = rewrite_img_locks_owned(with_slots, assets);
     let wrapped = layouts.apply(locked, &options.route_config);
@@ -334,9 +334,17 @@ pub(crate) enum BrokenPage {
 }
 
 impl BrokenPage {
+    /// Also logs what each `ErrorBoundary` took, since such a page is whole.
     // [spec:frosh:req:ssr.suspended-components]
     // [spec:frosh:req:ssr.failed-components]
-    pub(crate) fn from_render(render: &CollectedRender) -> Option<Self> {
+    // [spec:frosh:req:ssr.error-boundaries]
+    pub(crate) fn check(render: &CollectedRender, path: Option<&str>) -> Option<Self> {
+        for error in &render.taken_errors {
+            tracing::error!(
+                path,
+                "an `ErrorBoundary` shows its fallback, because a component in it failed: {error:#}"
+            );
+        }
         let failed = render.error.clone().map(Self::Failed);
         failed.or_else(|| render.suspended.then_some(Self::Suspended))
     }
@@ -404,7 +412,7 @@ pub fn render_partial_response(
     options: RenderOptions,
 ) -> Response {
     let collected = with_asset_manifest(assets, || collect_islands(|| render_element(element)));
-    if let Some(broken) = BrokenPage::from_render(&collected) {
+    if let Some(broken) = BrokenPage::check(&collected, options.current_path.as_deref()) {
         return broken.into_response(&options);
     }
     let html = render_partial_html(collected, layouts, assets, &options);

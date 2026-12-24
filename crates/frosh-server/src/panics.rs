@@ -226,6 +226,25 @@ mod tests {
                     "404 seen:404 app: no such order",
                 ),
                 (
+                    "error of a page in a layout",
+                    app()
+                        .rsx_layout(|_ctx, page| rsx! { main { {page} } })
+                        .page("/shop/x", |_ctx| async {
+                            Err(HttpError::not_found("no such order"))?
+                        }),
+                    "404 seen:404 app: no such order",
+                ),
+                (
+                    "error of a layout in the app shell",
+                    app()
+                        .rsx_app_wrapper(|_ctx, page| rsx! { main { {page} } })
+                        .rsx_layout(|_ctx, _page| Err(HttpError::not_found("no such order"))?)
+                        .page("/shop/x", |_ctx| async {
+                            rsx! { "x" }
+                        }),
+                    "404 seen:404 app: no such order",
+                ),
+                (
                     "event handler outside a component",
                     app().page("/shop/x", |_ctx| async {
                         rsx! { button { onclick: |_| {}, "x" } }
@@ -498,6 +517,79 @@ mod tests {
                 }
                 if path != "/shop/boundary" && !line.contains(path) {
                     return Err(format!("{path}: which request was it? {line}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    #[component]
+    fn Guarded(children: Element) -> Element {
+        rsx! {
+            ErrorBoundary { handle_error: |_| rsx! { i { "fallback" } }, {children} }
+        }
+    }
+
+    // [spec:frosh:req:ssr.error-boundaries/test]
+    #[tokio::test]
+    async fn errors_that_boundaries_take_are_logged() -> Result<(), String> {
+        struct Report {
+            answers: Vec<(&'static str, String)>,
+        }
+
+        #[component]
+        fn Reflected() -> Element {
+            // Rendered twice, and still one error.
+            rsx! { JsIsland { module: "Chart", Guarded { Refusing {} } } Guarded { Refusing {} } }
+        }
+
+        async fn produce() -> Report {
+            let client = App::<()>::new()
+                .page("/page", |_ctx| async {
+                    rsx! { Guarded { Refusing {} } }
+                })
+                .page("/js-island", |_ctx| async {
+                    rsx! { Reflected {} }
+                })
+                .page("/panic", |_ctx| async {
+                    rsx! { Guarded { Broken {} } }
+                })
+                .get("/stream", |ctx| async move {
+                    ctx.render_stream(|suspense| {
+                        suspense.boundary(rsx! { "..." }, async {
+                            rsx! { Guarded { Refusing {} } }
+                        })
+                    })
+                })
+                .test_client();
+            let _second = tracing::Dispatch::new(Log::default());
+            let log = Log::default();
+            let logging = tracing::subscriber::set_default(log.clone());
+            let mut answers = Vec::new();
+            for path in ["/page", "/js-island", "/panic", "/stream"] {
+                for partial in ["false", "true"] {
+                    let request = client.get(path).header("Frosh-Partial", partial);
+                    let answer = request.send().await.0;
+                    let status = answer.status().as_u16();
+                    let body = answer.into_body().into_string().await.unwrap();
+                    let shown = body.matches("<i>fallback</i>").count();
+                    let lines = std::mem::take(&mut *log.0.lock().unwrap());
+                    let logged = |text: &str| lines.iter().filter(|l| l.contains(text)).count();
+                    let causes = logged("no such order") + logged("Encountered panic");
+                    answers.push((path, format!("{status}: {shown} shown, {causes} logged")));
+                }
+            }
+            drop(logging);
+            Report { answers }
+        }
+
+        fn assert_report(Report { answers }: Report) -> Result<(), String> {
+            for (path, answer) in answers {
+                let count = if path == "/js-island" { 2 } else { 1 };
+                if answer != format!("200: {count} shown, {count} logged") {
+                    return Err(format!("{path}: {answer}"));
                 }
             }
             Ok(())

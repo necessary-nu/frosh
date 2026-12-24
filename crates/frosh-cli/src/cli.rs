@@ -620,7 +620,9 @@ mod tests {
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(dir.join("src")).unwrap();
             std::fs::write(dir.join("src/main.rs"), "fn main() {}\n").unwrap();
-            std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"embed-demo\"\n").unwrap();
+            std::fs::write(dir.join("src/lib.rs"), "").unwrap();
+            let manifest = "[package]\nname = \"embed-demo\"\n[lib]\ncrate-type = [\"cdylib\"]\n";
+            std::fs::write(dir.join("Cargo.toml"), manifest).unwrap();
             let build = |embed: bool, includes_module: Option<bool>| {
                 let command = CliCommand::Build {
                     project_dir: dir.clone(),
@@ -690,8 +692,9 @@ mod tests {
             let dir = std::env::temp_dir().join(format!("frosh-cli-tools-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(dir.join("src")).unwrap();
-            std::fs::write(dir.join("src/main.rs"), "fn main() {}\n").unwrap();
-            std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"demo\"\n").unwrap();
+            std::fs::write(dir.join("src/lib.rs"), "").unwrap();
+            let manifest = "[package]\nname = \"demo\"\n[lib]\ncrate-type = [\"cdylib\"]\n";
+            std::fs::write(dir.join("Cargo.toml"), manifest).unwrap();
             let build = |release: bool, missing: &'static str| {
                 let command = CliCommand::Build {
                     project_dir: dir.clone(),

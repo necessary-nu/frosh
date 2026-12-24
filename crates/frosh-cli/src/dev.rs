@@ -520,7 +520,8 @@ mod tests {
         fs::write(root.join("src/main.rs"), "fn main() {}").unwrap();
         fs::write(
             root.join("Cargo.toml"),
-            "[package]\nname = \"live-demo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+            "[package]\nname = \"live-demo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\
+             [lib]\ncrate-type = [\"cdylib\", \"rlib\"]\n",
         )
         .unwrap();
         fs::write(root.join("static/app.css"), "body{}").unwrap();
@@ -723,7 +724,8 @@ mod tests {
             fs::write(member.join("src/main.rs"), "").unwrap();
             fs::write(
                 member.join("Cargo.toml"),
-                "[package]\nname = \"site\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+                "[package]\nname = \"site\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\
+                 [lib]\ncrate-type = [\"cdylib\", \"rlib\"]\n",
             )
             .unwrap();
             let runner = RecordingRunner::default();

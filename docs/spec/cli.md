@@ -49,6 +49,12 @@
 > `frosh build` and `frosh dev` MUST build an app whose library has another
 > name than its package.
 
+> [spec:frosh:req:cli.library-type]
+> `frosh build` and `frosh dev` MUST refuse an app of which Cargo would make
+> no WASM file, because it has no library or one without the crate type
+> `cdylib`. They MUST do so before they compile anything, and say which file
+> and which line are missing.
+
 > [spec:frosh:req:cli.server-binary+1]
 > `frosh build` and `frosh dev` MUST take from Cargo which binaries an app
 > has. The server is the one that `default-run` names, or else the only one,

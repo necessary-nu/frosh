@@ -77,7 +77,8 @@ mod tests {
         const FILES: [(&str, &str); 17] = [
             (
                 "web/app/Cargo.toml",
-                "[package]\nname = \"demo\"\n[workspace]\n[dependencies]\n\
+                "[package]\nname = \"demo\"\n[lib]\ncrate-type = [\"cdylib\"]\n\
+                 [workspace]\n[dependencies]\n\
                  shared-types = { path = \"../../shared/types\" }\n\
                  kit = { path = \"../kit\", package = \"ui-kit\" }\n\
                  patched = \"1\"\n[patch.crates-io]\npatched = { path = \"../patched\" }",
@@ -179,7 +180,8 @@ mod tests {
         const FILES: [(&str, &str); 5] = [
             (
                 "Cargo.toml",
-                "[package]\nname = \"demo\"\n[lib]\npath = \"code/app.rs\"",
+                "[package]\nname = \"demo\"\n\
+                 [lib]\npath = \"code/app.rs\"\ncrate-type = [\"cdylib\"]",
             ),
             (
                 "code/app.rs",
@@ -244,7 +246,10 @@ mod tests {
     #[test]
     fn manifests_record_what_islands_depend_on() -> Result<(), String> {
         const FILES: [(&str, &str); 11] = [
-            ("Cargo.toml", "[package]\nname = \"demo\"\n"),
+            (
+                "Cargo.toml",
+                "[package]\nname = \"demo\"\n[lib]\ncrate-type = [\"cdylib\"]\n",
+            ),
             ("src/lib.rs", ""),
             (
                 "src/islands/counter.rs",

@@ -153,7 +153,7 @@ pub fn plan_build_commands(
     };
     let workspace: Workspace = read_metadata(&mut cargo_metadata(&config.project_dir))?;
     let package = workspace.app_in(&config.project_dir)?;
-    let lib_name = package.library_name().replace('-', "_");
+    let lib_name = package.client_library()?.replace('-', "_");
     let server = package.server_binary()?;
     let server = server.map(|name| format!("{name}{EXE_SUFFIX}"));
     let wasm_input = workspace
@@ -744,7 +744,10 @@ mod tests {
         fs::write(dir.join("src/lib.rs"), "").unwrap();
         fs::write(
             dir.join("Cargo.toml"),
-            format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n"),
+            format!(
+                "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\
+                 [lib]\ncrate-type = [\"cdylib\", \"rlib\"]\n"
+            ),
         )
         .unwrap();
     }
@@ -1405,7 +1408,8 @@ mod tests {
             let found = APPS.map(|(rest, binaries)| {
                 let root = temp_project("my-app");
                 // Edition 2015 finds no other binaries where a manifest lists one.
-                let manifest = "[package]\nedition = \"2024\"\nname = \"my-app\"";
+                let manifest = "lib.crate-type = [\"cdylib\"]\n\
+                                [package]\nedition = \"2024\"\nname = \"my-app\"";
                 let manifest = format!("{manifest}{rest}\n");
                 fs::write(root.join("Cargo.toml"), manifest).unwrap();
                 fs::create_dir_all(root.join("src/bin")).unwrap();
@@ -1472,7 +1476,7 @@ mod tests {
             packaged: Vec<(&'static str, PathBuf)>,
         }
 
-        const LIBRARIES: [&str; 3] = ["", "[lib]\n", "[lib]\nname = \"web\"\n"];
+        const LIBRARIES: [&str; 2] = ["", "name = \"web\"\n"];
 
         fn produce() -> Report {
             let root = temp_project("my-app");
@@ -1490,7 +1494,7 @@ mod tests {
         }
 
         fn assert_report(Report { packaged }: Report) -> Result<(), String> {
-            for ((library, wasm), expected) in packaged.iter().zip(["my_app", "my_app", "web"]) {
+            for ((library, wasm), expected) in packaged.iter().zip(["my_app", "web"]) {
                 if !wasm.ends_with(format!("debug/{expected}.wasm")) {
                     return Err(format!("with {library:?}, the module is {wasm:?}"));
                 }

@@ -94,6 +94,7 @@ pub(crate) struct Package {
 #[derive(Clone, Debug, Deserialize)]
 pub(crate) struct Target {
     kind: Vec<String>,
+    crate_types: Vec<String>,
     pub(crate) name: String,
     pub(crate) src_path: PathBuf,
 }
@@ -116,9 +117,26 @@ impl Package {
         targets.find(|target| !target.kind.iter().any(is_other))
     }
 
-    /// The name in the names of the library's files, where it has no hyphen.
-    pub(crate) fn library_name(&self) -> &str {
-        self.library().map_or(&self.name, |library| &library.name)
+    /// The name of the library that Cargo makes the WASM file of.
+    // [spec:frosh:req:cli.lib-name]
+    // [spec:frosh:req:cli.library-type]
+    pub(crate) fn client_library(&self) -> io::Result<&str> {
+        let what = match self.library() {
+            Some(library) if library.crate_types.iter().any(|it| it == "cdylib") => {
+                return Ok(&library.name);
+            }
+            Some(_) => "Cargo makes no WASM file of the app's library. Write",
+            None => {
+                "the app has no library, which is what runs in the browser. Add src/lib.rs, and write"
+            }
+        };
+        Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "{}: {what} `crate-type = [\"cdylib\", \"rlib\"]` under `[lib]`",
+                self.manifest_path.display()
+            ),
+        ))
     }
 
     /// The binary that is the app's server. An app can do without one, when
@@ -159,5 +177,80 @@ impl Package {
 
     pub(crate) fn dir(&self) -> Option<PathBuf> {
         fs::canonicalize(self.manifest_path.parent()?).ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::io;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use crate::build::{BuildConfig, plan_build_commands};
+
+    /// An app with these files, and with `rest` in its manifest after the name.
+    fn app(rest: &str, files: &[&str]) -> PathBuf {
+        static SEQ: AtomicUsize = AtomicUsize::new(0);
+        let id = SEQ.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!("frosh_app_{}_{id}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        for file in files {
+            let file = root.join(file);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, "").unwrap();
+        }
+        let manifest = format!("[package]\nname = \"my-app\"\nedition = \"2024\"\n{rest}");
+        fs::write(root.join("Cargo.toml"), manifest).unwrap();
+        root
+    }
+
+    // [spec:frosh:req:cli.library-type/test]
+    #[test]
+    fn libraries_without_a_module_are_refused() -> Result<(), String> {
+        struct Report {
+            /// The module, or why there would be none.
+            planned: Vec<io::Result<PathBuf>>,
+        }
+
+        const APPS: [(&str, &[&str]); 4] = [
+            (
+                "[lib]\ncrate-type = [\"cdylib\", \"rlib\"]",
+                &["src/lib.rs"],
+            ),
+            ("", &["src/lib.rs", "src/main.rs"]),
+            ("[lib]\ncrate-type = [\"rlib\"]", &["src/lib.rs"]),
+            ("", &["src/main.rs"]),
+        ];
+
+        fn produce() -> Report {
+            let planned = APPS.map(|(rest, files)| {
+                let root = app(rest, files);
+                let plan = plan_build_commands(&BuildConfig::for_project(&root), None);
+                let _ = fs::remove_dir_all(&root);
+                plan.map(|plan| plan.wasm)
+            });
+            Report {
+                planned: planned.into(),
+            }
+        }
+
+        fn assert_report(Report { planned }: Report) -> Result<(), String> {
+            let missing = ["", "no WASM file", "no WASM file", "Add src/lib.rs"];
+            for ((app, plan), missing) in APPS.iter().zip(planned).zip(missing) {
+                let is_right = match &plan {
+                    Ok(wasm) => missing.is_empty() && wasm.ends_with("debug/my_app.wasm"),
+                    Err(err) => [missing, "Cargo.toml", "crate-type = [\"cdylib\", \"rlib\"]"]
+                        .iter()
+                        .all(|part| !part.is_empty() && err.to_string().contains(part)),
+                };
+                if !is_right {
+                    return Err(format!("{app:?} gave {plan:?}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 }

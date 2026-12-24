@@ -309,7 +309,8 @@ mod tests {
             fs::write(root.join("src/lib.rs"), "").unwrap();
             fs::write(root.join("src/server.rs"), "fn main() {}").unwrap();
             let warning = |binary: &str| {
-                let manifest = format!("[package]\nname = \"shop\"\n{binary}");
+                let manifest =
+                    format!("lib.crate-type = [\"cdylib\"]\n[package]\nname = \"shop\"\n{binary}");
                 fs::write(root.join("Cargo.toml"), manifest).unwrap();
                 let config = BuildConfig {
                     embed: true,

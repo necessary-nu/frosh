@@ -41,7 +41,8 @@ impl Project {
         let project = Self(root);
         project.write(
             "Cargo.toml",
-            "[package]\nname = \"app\"\nedition = \"2024\"\n\n[workspace]\n",
+            "[package]\nname = \"app\"\nedition = \"2024\"\n\n[workspace]\n\n\
+             [lib]\ncrate-type = [\"cdylib\", \"rlib\"]\n",
         );
         project.write("src/lib.rs", "");
         project

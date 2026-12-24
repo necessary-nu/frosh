@@ -98,7 +98,7 @@ A new module in `src/` needs a `pub mod` line in `src/lib.rs`, and a new island 
 
 ### `Cargo.toml`
 
-The crate builds both a WASM library with the islands and a native server binary. `[package.metadata.frosh]` names the type that every `Context<S>` in your routes carries. Dependencies that only the server needs go under `[target.'cfg(not(target_arch = "wasm32"))'.dependencies]`, so that they stay out of the WASM:
+The crate builds both a WASM library with the islands and a native server binary. For that, `crate-type` needs both kinds: Cargo makes the WASM file for `cdylib`, and the server uses the library as an `rlib`. `[package.metadata.frosh]` names the type that every `Context<S>` in your routes carries. Dependencies that only the server needs go under `[target.'cfg(not(target_arch = "wasm32"))'.dependencies]`, so that they stay out of the WASM:
 
 ```toml
 [package]

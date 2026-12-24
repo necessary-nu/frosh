@@ -7137,12 +7137,22 @@ children (
                 id cli.missing-cdylib
                 title "Say that a library without cdylib makes no WASM file"
                 kind @fix
+                implements {
+                    main ([spec:frosh:req:cli.library-type])
+                }
                 log (
                     {
                         at 2026-12-24T15:29:51.583989Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Cargo makes a .wasm file only for a library with `cdylib` in its `crate-type`. To reproduce: frosh init shop, remove the `crate-type` line under `[lib]`, delete target/wasm32-unknown-unknown/debug/shop.wasm if it is there, and run frosh build. wasm-bindgen fails to read the file with \"No such file or directory\", and nothing mentions `crate-type`. This can happen to people who add Frosh to a crate they have. With a .wasm file left from before, the build would package that old one, which was not tried. `cargo metadata` lists the crate types of each target."
+                    }
+
+                    {
+                        at 2026-12-24T15:34:47.937429Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan worktree)"
                     }
                 )
             }

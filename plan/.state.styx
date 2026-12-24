@@ -51,6 +51,7 @@ rule_versions (
     {id frosh:req:cli.init-loopback, version 0}
     {id frosh:req:cli.init-pinned-source, version 0}
     {id frosh:req:cli.lib-name, version 0}
+    {id frosh:req:cli.library-type, version 0}
     {id frosh:req:cli.live-reload, version 0}
     {id frosh:req:cli.minified-client-js, version 0}
     {id frosh:req:cli.output-dir, version 0}
@@ -547,6 +548,7 @@ assertions (
     {id islands.head-form-fields, kind @complete, author "brendan@necessary.nu", at 2026-12-24T15:42:05.177863Z}
     {id islands.head-in-islands, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:51:04.803503Z}
     {id islands.head-keys-in-dom, kind @complete, author "brendan@necessary.nu", at 2026-12-24T15:11:45.194154Z}
+    {id islands.head-record-name, kind @complete, author "brendan@necessary.nu", at 2026-12-24T16:08:55.020879Z}
     {id islands.hydration-isolation, kind @complete, author "brendan@necessary.nu", at 2026-12-23T18:32:09.794697Z}
     {id islands.js-bridge-docs, kind @complete, author "brendan@necessary.nu", at 2026-12-23T15:55:36.335063Z}
     {id islands.js-bridge-perf, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:21:03.863122Z}
@@ -650,7 +652,6 @@ assertions (
     {id ssr.unwind-safe-tls-and-expects, kind @complete, author "brendan@necessary.nu", at 2026-12-21T20:04:23.019074Z}
     {id ssr.zero-alloc-active-links, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:49:47.012044Z}
     {id ssr.zero-copy-noop-passes, kind @complete, author "brendan@necessary.nu", at 2026-12-21T19:56:26.685611Z}
-    {id islands.head-record-name, kind @complete, author "brendan@necessary.nu", at 2026-12-24T16:08:55.020879Z}
 )
 
 impl_evidence (
@@ -936,6 +937,13 @@ impl_evidence (
         {impl_name main, rule frosh:req:cli.minified-client-js}
     ), rule_versions_seen (
         {id frosh:req:cli.minified-client-js, version 0}
+    )}
+    {id cli.missing-cdylib, covered_rules (
+        frosh:req:cli.library-type
+    ), covered_claims (
+        {impl_name main, rule frosh:req:cli.library-type}
+    ), rule_versions_seen (
+        {id frosh:req:cli.library-type, version 0}
     )}
     {id cli.relative-out-dir, covered_rules (
         frosh:req:cli.output-dir

@@ -219,6 +219,8 @@ derived_priorities (
     {id deps-alignment, priority 0, derived_at 2026-12-08T11:30:32.723058161Z}
     {id dioxus-fork, priority 1, derived_at 2026-12-12T02:33:55.74686Z}
     {id dioxus.closure-outside-component, priority 0, derived_at 2026-12-24T00:50:28.233374Z}
+    {id dioxus.failed-element-in-rsx, priority 0, derived_at 2026-12-24T01:48:58.794098Z}
+    {id dioxus.failing-fallback-loop, priority 0, derived_at 2026-12-24T01:48:58.794098Z}
     {id dioxus.frosh-upgrade, priority 1, derived_at 2026-12-24T00:50:28.233374Z}
     {id dioxus.hydration-mismatch-error, priority 0, derived_at 2026-12-24T00:50:28.233374Z}
     {id dioxus.nested-root-events, priority 0, derived_at 2026-12-24T00:50:28.233374Z}
@@ -233,6 +235,7 @@ derived_priorities (
     {id islands.colocated-modules, priority 0, derived_at 2026-12-23T19:52:20.280931Z}
     {id islands.component-made-signals, priority 0, derived_at 2026-12-23T20:23:21.63167Z}
     {id islands.empty-registry, priority 0, derived_at 2026-12-10T11:39:55.557996Z}
+    {id islands.head-boundary-hydration, priority 0, derived_at 2026-12-24T01:48:58.794098Z}
     {id islands.head-in-islands, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
     {id islands.hydrate, priority 3, derived_at 2026-12-06T16:43:30.950911Z}
     {id islands.hydration-isolation, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
@@ -252,6 +255,7 @@ derived_priorities (
     {id islands.lint-browser-code, priority 0, derived_at 2026-12-23T20:23:21.63167Z}
     {id islands.macro-ssr, priority 2, derived_at 2026-12-06T16:43:30.950911Z}
     {id islands.one-line-attribute, priority 0, derived_at 2026-12-23T20:54:14.23726Z}
+    {id islands.panicked-fallback-slots, priority 0, derived_at 2026-12-24T01:48:58.794098Z}
     {id islands.prop-serialize-errors, priority 0, derived_at 2026-12-23T17:39:03.126388Z}
     {id islands.propless-macro, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
     {id islands.react-new-props, priority 0, derived_at 2026-12-24T00:50:28.233374Z}
@@ -275,6 +279,7 @@ derived_priorities (
     {id kitchen-sink.media-seek-flake, priority 0, derived_at 2026-12-24T00:50:28.233374Z}
     {id kitchen-sink.runtime-tests-in-checks, priority 0, derived_at 2026-12-23T18:10:40.833428Z}
     {id kitchen-sink.suite, priority 7, derived_at 2026-12-06T16:43:30.950911Z}
+    {id partials.accept-charset, priority 0, derived_at 2026-12-24T01:48:58.794098Z}
     {id partials.ancestor-aria-current, priority 0, derived_at 2026-12-10T11:01:04.00757Z}
     {id partials.client, priority 4, derived_at 2026-12-06T16:43:30.950911Z}
     {id partials.client-head-dedupe, priority 1, derived_at 2026-12-23T18:10:40.833428Z}
@@ -283,6 +288,7 @@ derived_priorities (
     {id partials.cross-site-kept-method, priority 0, derived_at 2026-12-24T00:50:28.233374Z}
     {id partials.cross-site-post-redirect, priority 0, derived_at 2026-12-23T18:30:00.619737Z}
     {id partials.form-submission, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
+    {id partials.forwarded-form-origin, priority 0, derived_at 2026-12-24T01:48:58.794098Z}
     {id partials.head-delta, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
     {id partials.head-scripts, priority 0, derived_at 2026-12-23T20:54:14.23726Z}
     {id partials.history-entries, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
@@ -297,6 +303,7 @@ derived_priorities (
     {id partials.navigation-order, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
     {id partials.navigation-scroll-focus, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
     {id partials.redirected-post-method, priority 0, derived_at 2026-12-23T19:17:26.70334Z}
+    {id partials.replaced-fragment-scripts, priority 0, derived_at 2026-12-24T01:48:58.794098Z}
     {id partials.server, priority 3, derived_at 2026-12-06T16:43:30.950911Z}
     {id partials.signal-values, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
     {id partials.slot-active-links, priority 0, derived_at 2026-12-23T21:21:08.244765Z}

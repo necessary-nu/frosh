@@ -2631,6 +2631,34 @@ children (
                     }
                 )
             }
+
+            {
+                id islands.head-boundary-hydration
+                title "Hydrate an ErrorBoundary in a Head in an island"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T01:48:42.090903Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "An ErrorBoundary inside a Head inside an island may not hydrate, because its marks lie in a template that the search in crates/frosh-client/src/registry.rs does not enter. From reading only; reproduce first."
+                    }
+                )
+            }
+
+            {
+                id islands.panicked-fallback-slots
+                title "Hydrate the slots of a restored fallback"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T01:48:42.342184Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "When an island panics in the browser its server HTML is restored, and islands in the slots of that fallback stay without hydration (crates/frosh-client/src/registry.rs). From reading only; reproduce first."
+                    }
+                )
+            }
         )
     }
 
@@ -3533,6 +3561,48 @@ children (
                         author "brendan@necessary.nu"
                         kind @status
                         text "Doing → Done (nplan complete)"
+                    }
+                )
+            }
+
+            {
+                id partials.replaced-fragment-scripts
+                title "Stop a loading script that an f-partial replaces"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T01:48:41.572393Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "A script in the head that an f-partial response replaces while its file is still loading runs anyway (applyHeadDelta in js/page_head.js: stopScripts is skipped for fragments)."
+                    }
+                )
+            }
+
+            {
+                id partials.accept-charset
+                title "Honour a form's accept-charset"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T01:48:41.839959Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Client navigation always sends a form in UTF-8 and ignores accept-charset (navigationRequest in js/client_nav.js). From reading only; reproduce first."
+                    }
+                )
+            }
+
+            {
+                id partials.forwarded-form-origin
+                title "Send Origin: null with a form that is sent on"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T01:48:42.609117Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "After a cross-site 307 or 308 Chrome sends Origin: null with the form. sendFormOn in js/client_nav.js submits a form of the page, so the other site sees the app's origin instead and may take the request for one the app made itself. Match the browser, for example with rel=noreferrer on the form, and check what that does to Referer."
                     }
                 )
             }
@@ -5909,6 +5979,34 @@ children (
                         author "brendan@necessary.nu"
                         kind @note
                         text "Bump the fork's rev in frosh and markdawn together (every crate must use one rev), then remove what the fixes make needless: drop_stale_owner and the message match in panics.rs, the owners in render_vdom, retarget_slot_events, and the queue restart in registry.rs. The regression tests for each stay."
+                    }
+                )
+            }
+
+            {
+                id dioxus.failed-element-in-rsx
+                title "Report an Element with an error inside rsx!"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T01:48:41.122784Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "rsx! shows an Element that holds an error as nothing (packages/vdom/src/nodes.rs:709), so a plain helper called as {helper()} that fails leaves a gap: no boundary takes the error and nothing logs it. On frosh pages the status stays 200."
+                    }
+                )
+            }
+
+            {
+                id dioxus.failing-fallback-loop
+                title "Give a failing fallback's error to the next boundary"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T01:48:41.351685Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "A fallback that returns an error throws it into its own ErrorBoundary (packages/vdom/src/runtime.rs:747, handle_element_return in scope_arena.rs), which renders it again. render_immediate never ended for such a tree when frosh tried it; in the browser it looks endless too, from reading only. Bounded in frosh by MAX_ATTEMPTS in crates/frosh-core/src/error_boundary.rs."
                     }
                 )
             }

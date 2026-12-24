@@ -6737,6 +6737,48 @@ children (
                     }
                 )
             }
+
+            {
+                id cli.app-named-runtime
+                title "Build a working client for an app called runtime"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T14:45:49.36166Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "The glue of the app and the client runtime are both /_frosh/runtime.js in the manifest, and the glue replaces the runtime. To reproduce: frosh init runtime, frosh build, then look at dist/frosh-assets.json. ClientBootConfig also takes any script directly below /_frosh/ for the glue, so a name of its own for the glue would settle both."
+                    }
+                )
+            }
+
+            {
+                id cli.lib-name
+                title "Build an app whose library has another name than its package"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T14:45:49.522807Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "The CLI derives the name of the WASM file from the package. To reproduce: frosh init named, set [lib] name = \"web\", change use named:: to use web:: in src/main.rs, frosh build. wasm-bindgen then cannot read named.wasm. cargo metadata names the library target."
+                    }
+                )
+            }
+
+            {
+                id cli.exit-status-text
+                title "Say once how a command failed"
+                kind @fix
+                log (
+                    {
+                        at 2026-12-24T14:45:49.686893Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "A command that fails is reported as \"exited with status exit status: 1\". The text is in crates/frosh-cli/src/runner.rs."
+                    }
+                )
+            }
         )
     }
 

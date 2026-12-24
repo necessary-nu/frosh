@@ -2613,12 +2613,20 @@ children (
                 title "A back or forward traversal is not intercepted when f-client-nav is set below <body> (found by nbooks' web.parity.ledger.page-own-entity, 2026-12-10), against [spec:frosh:req:partials.client-nav], which partials.client owns. The runtime decides a traversal, which has no source element, by f-client-nav on <body>; an app that opts in on an inner element gets a same-document traversal that changes the address and swaps nothing, leaving one page's content under another's URL. Decide a traversal by the history entry instead: swap partials on a traversal to an entry frosh made by a client navigation, or to the entry of a page load whose document opts into client navigation anywhere; leave entries other code pushed to that code. The popstate fallback also drops the query string from the URL it fetches."
                 kind @fix
                 deps (partials.client)
+                sealed true
                 log (
                     {
                         at 2026-12-10T06:40:21.775594618Z
                         author "brendan@necessary.nu"
                         kind @status
                         text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-24T00:25:19.207597Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }
@@ -5381,6 +5389,7 @@ children (
         title "Build on the necessary-nu/dioxus optimisations fork, reached through frosh::dioxus"
         kind @build
         deps (deps-alignment)
+        sealed true
         log (
             {
                 at 2026-12-12T02:30:17.419188Z
@@ -5408,6 +5417,13 @@ children (
                 author "brendan@necessary.nu"
                 kind @note
                 text "Moved to necessary-nu/dioxus aa9ade73f (WebMountHandle + launch_virtual_dom_mounted + BaseInterpreter.teardown()) and necessary-nu/markdawn 5e88660 so frosh-client can dispose VirtualDom and event listeners on WASM island unmount."
+            }
+
+            {
+                at 2026-12-24T00:25:19.403078Z
+                author "brendan@necessary.nu"
+                kind @status
+                text "Doing → Done (nplan complete)"
             }
         )
     }

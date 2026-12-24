@@ -14,10 +14,14 @@ import {
   parsePartialResponse,
   updateActiveLinks,
   replaceNodes,
+  unmountIslands,
 } from "./runtime.js";
 
 import { readFileSync } from "node:fs";
 import { computeHeadKey } from "./page_head.js";
+
+// What unmounts an island, as frosh-client records it.
+const mountedIslands = (globalThis.__froshIslands = new WeakMap());
 
 const region = (html, name = "main", mode = "replace") =>
   `<!--frosh-partial:${name}:${mode}-->${html}<!--/frosh-partial-->`;
@@ -41,7 +45,7 @@ test("partial swaps handle replace/append/prepend, head delta, and keyed islands
     "data-frosh-key": "drop-me",
   });
   const unmounted = [];
-  droppedIsland.__froshCleanup = () => unmounted.push("drop-me");
+  mountedIslands.set(droppedIsland, { cleanup: () => unmounted.push("drop-me") });
 
   const mainOpen = comment("frosh-partial:main:replace");
   const mainClose = comment("/frosh-partial");
@@ -383,7 +387,7 @@ test("page state is read from the server's script only", async () => {
 function liveIsland(component, key, unmounted, children = []) {
   const node = el("frosh-island", { "data-frosh-island": component, "data-frosh-hydrated": "1" }, children);
   if (key) node.setAttribute("data-frosh-key", key);
-  node.__froshCleanup = () => unmounted.push(key || component);
+  mountedIslands.set(node, { cleanup: () => unmounted.push(key || component) });
   return node;
 }
 
@@ -480,6 +484,28 @@ test("a kept island gets the id of its new props without leaving the page", () =
   assert.equal(cart.getAttribute("data-frosh-id"), "7");
   assert.equal(cart.getAttribute("data-frosh-hydrated"), "kept");
   assert.deepEqual(unmounted, []);
+});
+
+// [spec:frosh:req:partials.form-field-names+2/test]
+test("a form around a JS island may have fields of any name", async () => {
+  const log = [];
+  const islands = ["Form", "Next"].map((module, id) => {
+    const attrs = { "data-frosh-js-island": module, "data-frosh-js-id": String(id) };
+    return id === 0 ? formWithFields(attrs) : el("frosh-js-island", attrs);
+  });
+  const page = el("div", {}, islands);
+  const js_islands = islands.map((_, id) => ({ id, module: ["Form", "Next"][id], props: {} }));
+  const importer = async (url) => ({
+    mount: () => {
+      log.push(`${url} mounted`);
+      return () => log.push(`${url} unmounted`);
+    },
+  });
+  const manifest = { Form: "form", Next: "next" };
+  assert.equal(await hydrateJsIslands(page, { js_islands }, manifest, { env: {}, importer }), 2);
+  unmountIslands([page]);
+  unmountIslands([page]);
+  assert.deepEqual(log, ["form mounted", "next mounted", "form unmounted", "next unmounted"]);
 });
 
 // [spec:frosh:req:partials.form-field-names+2/test]
@@ -641,7 +667,7 @@ test("a js island is not left mounted once its page is gone", async () => {
 
   assert.equal(await hydrating, 1);
   assert.deepEqual(log, ["SlowMount mounted", "SlowMount cleaned up"]);
-  assert.equal(typeof kept.__froshCleanup, "function");
+  assert.equal(typeof mountedIslands.get(kept).cleanup, "function");
 });
 
 // [spec:frosh:req:partials.client-nav/test]
@@ -1572,9 +1598,7 @@ test("partial swaps prune superseded slot templates and run wasm cleanup", () =>
     "data-frosh-id": "0",
   });
   let cleaned = 0;
-  oldIsland.__froshCleanup = () => {
-    cleaned += 1;
-  };
+  mountedIslands.set(oldIsland, { cleanup: () => (cleaned += 1) });
   const open = comment("frosh-partial:main:replace");
   const close = comment("/frosh-partial");
   doc.body.appendChild(open);

@@ -3160,12 +3160,27 @@ children (
                 id islands.form-wrapper-marks
                 title "Mount an island whose wrapper is a form with fields named like Frosh's marks"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T16:33:58.824056Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Tried in Chrome: an island with wrapper = \"form\" that has a field named `__froshCleanup` or `__froshMountId` does not hydrate, and neither did the island after it. A JS island in such a form does not mount if the field is `__froshCleanup`. In a form, a property that Frosh sets on the element reads as the field. One shared WeakMap from the wrapper to its mount id and cleanup, like `__froshHeadRecords`, would do. Places: attach_wasm_island_cleanup, mount_id_of, handling_island and abandon_island in registry.rs, unmount_islands in slot_reviver.rs, unmountIslands and mountJsIsland in js/runtime.js, and the inline script in streaming.rs. The new name also goes into WINDOW_HANDLES in boot.rs and user_html in the kitchen sink."
+                    }
+
+                    {
+                        at 2026-12-24T17:06:39.357727Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan worktree)"
+                    }
+
+                    {
+                        at 2026-12-24T17:15:34.777366Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

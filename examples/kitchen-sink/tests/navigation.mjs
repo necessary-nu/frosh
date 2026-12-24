@@ -182,6 +182,8 @@ async function walk(cdp, baseUrl, askedOtherSite, downloads) {
   await click("#to-named-again");
   await arrived("/nav/named/again", "fourth part", "a page with the same island");
   await cdp.waitFor(`${signup}.textContent === "1 of 6 seats"`, "its new props and old state");
+  const properties = `[...document.querySelectorAll("*")].flatMap(Object.keys).filter((name) => /frosh/i.test(name))`;
+  assert.deepEqual(await cdp.eval(properties), [], "a field could hide a property of frosh's own");
   await click("#to-part");
   await arrived("/nav/part", "second part", "a region in that form");
   await click("#send-named");

@@ -567,6 +567,23 @@ export async function checkHeadsAcrossNavigation(cdp, base) {
   }
 }
 
+export async function checkFormInFallback(cdp, base) {
+  await cdp.send("Page.navigate", { url: `${base}/lab/late-form` });
+  const press = (form) => cdp.eval(`${form}.querySelector("button").click()`);
+  const early = `document.querySelector("#early form")`;
+  const isMounted = (form) => `${form}?.dataset.froshHydrated === "1"`;
+  await cdp.waitFor(isMounted(early), "the island in the fallback");
+  await press(early);
+  await waitForText(cdp, "#early button", "1 of 2 seats", "a click in the fallback");
+  await cdp.eval(`window.early = ${early}; fetch("/lab/late-form/send")`);
+  await cdp.waitFor(isMounted(`document.querySelector("#late form")`), "the island in the boundary");
+  await press(`document.querySelector("#late form")`);
+  await waitForText(cdp, "#late button", "1 of 3 seats", "a click in the boundary");
+  await press("window.early");
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(await cdp.eval(`window.early.querySelector("button").textContent`), "1 of 2 seats", "the first has ended");
+}
+
 export async function checkHeadOfLateNavigation(cdp, base) {
   await open(cdp, `${base}/lab/late-nav`);
   assert.equal(await cdp.eval("document.title"), "Late");

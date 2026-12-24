@@ -317,15 +317,16 @@ fn format_boundary_chunk(name: &str, resolved_html: &str, csp_nonce: Option<&str
     };
     // An island that hydrates later copies its slots from their templates, so
     // the content goes there as well as into the page. js/own_markup.js tells what
-    // the set is for. No page has it before frosh has started, but any element can
-    // have its name. An image with a name can also be, say, `document.getElementById`.
+    // the set of nodes is for, and js/runtime.js what is in the map of islands. No
+    // page has them before frosh has started, but any element can have their names.
+    // An image with a name can also be, say, `document.getElementById`.
     format!(
         "<template id=\"__frosh_r_{name}\">{resolved_html}</template><script{nonce_attr}>(function(d,D){{\
          var t=D.getElementById.call(d,\"__frosh_r_{name}\");if(!t)return;\
          function all(r,q){{return(r===d?D:r).querySelectorAll.call(r,q);}}\
          (function swap(r){{all(r,\"#__frosh_s_{name}\").forEach(function(s){{\
          s.querySelectorAll(\"[data-frosh-island],[data-frosh-js-island]\").forEach(function(e){{\
-         if(e.__froshCleanup)e.__froshCleanup();}});\
+         var i=window.__froshIslands,m=i instanceof WeakMap&&i.get(e);if(m)m.cleanup();}});\
          var c=t.content.cloneNode(true),o=window.__froshOwnNodes;\
          if(o instanceof WeakSet)for(var w=D.createTreeWalker.call(d,c,129);w.nextNode();)o.add(w.currentNode);\
          s.replaceWith(c);}});\
@@ -1536,6 +1537,43 @@ mod tests {
         }
 
         assert_report(produce().await)
+    }
+
+    // [spec:frosh:req:partials.form-field-names+2/test]
+    #[test]
+    fn boundary_scripts_check_what_they_share() -> Result<(), String> {
+        struct Report {
+            script: String,
+        }
+
+        fn produce() -> Report {
+            let chunk = super::format_boundary_chunk("0", "<p>ok</p>", None);
+            let (_, script) = chunk.split_once("<script>").unwrap();
+            Report {
+                script: script.to_owned(),
+            }
+        }
+
+        fn assert_report(Report { script }: Report) -> Result<(), String> {
+            let shared: Vec<_> = script
+                .match_indices("__frosh")
+                .filter(|(at, name)| !script[at + name.len()..].starts_with('_'))
+                .map(|(at, _)| &script[at..])
+                .collect();
+            for (found, holds) in shared.iter().zip(["WeakMap", "WeakSet"]) {
+                let before = &script[..script.len() - found.len()];
+                let is_checked = found.contains(&format!(" instanceof {holds}"));
+                if !before.ends_with("=window.") || !is_checked {
+                    return Err(format!("a field or an element can pass for {found}"));
+                }
+            }
+            match shared.len() {
+                2 => Ok(()),
+                count => Err(format!("{count} shared names in {script}")),
+            }
+        }
+
+        assert_report(produce())
     }
 
     #[test]

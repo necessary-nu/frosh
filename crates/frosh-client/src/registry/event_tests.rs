@@ -19,8 +19,11 @@ thread_local! {
     static CLICKS: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Hide what giving up an island takes from it, if that is a form.
-const FIELDS: [&str; 4] = [
+/// Hide what giving up an island takes from it, if that is a form. The first two
+/// are properties that an island must not get.
+const FIELDS: [&str; 6] = [
+    "__froshCleanup",
+    "__froshMountId",
     "closest",
     "querySelectorAll",
     "removeAttribute",

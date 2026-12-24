@@ -20,12 +20,13 @@ use crate::restart::Former;
 
 #[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
 export function unmount_islands(root) {
+    // `mountedIslands` in js/runtime.js tells what is in here.
+    const mounted_islands = (window.__froshIslands ??= new WeakMap());
     for (const el of root.querySelectorAll("[data-frosh-island], [data-frosh-js-island]")) {
-        const cleanup = el.__froshCleanup;
-        el.__froshCleanup = null;
-        if (typeof cleanup !== "function") continue;
+        const mounted = mounted_islands.get(el);
+        mounted_islands.delete(el);
         try {
-            cleanup();
+            mounted?.cleanup();
         } catch (err) {
             console.error(err);
         }

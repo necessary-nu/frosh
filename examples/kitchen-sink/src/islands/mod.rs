@@ -38,6 +38,8 @@ pub fn TableRows(label: String) -> Element {
 pub fn Signup(seats: i32) -> Element {
     let mut taken = use_signal(|| 0);
     let hidden = [
+        "__froshCleanup",
+        "__froshMountId",
         "addEventListener",
         "childNodes",
         "contains",
@@ -178,6 +180,8 @@ mod tests {
         fn assert_report(Report { html }: Report) -> Result<(), String> {
             for part in [
                 "<form ",
+                "name=\"__froshCleanup\"",
+                "name=\"__froshMountId\"",
                 "name=\"getAttribute\"",
                 "0 of 9 seats</button></form>",
             ] {

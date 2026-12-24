@@ -180,16 +180,22 @@ function isWithin(node, containers) {
   return false;
 }
 
+// What unmounts each island, and the mount id of a Rust one, by the element around
+// it. They are in a map, because the fields of a form can hide any property that it
+// has. frosh-client and the script that puts a streamed boundary in its place use
+// the same one.
+// [spec:frosh:req:partials.form-field-names+2]
+const mountedIslands = () => (globalThis.__froshIslands ??= new WeakMap());
+
 export function unmountIslands(nodes, kept = new Set()) {
   for (const island of collectIslands(nodes)) {
     if (isWithin(island, kept)) continue;
-    if (typeof island.__froshCleanup === "function") {
-      try {
-        island.__froshCleanup();
-      } catch {
-        // isolate cleanup errors during swap
-      }
-      island.__froshCleanup = null;
+    const mounted = mountedIslands().get(island);
+    mountedIslands().delete(island);
+    try {
+      mounted?.cleanup();
+    } catch {
+      // isolate cleanup errors during swap
     }
   }
 }
@@ -804,7 +810,7 @@ async function mountJsIsland(el, instance, modPromise, hub) {
     if (typeof cleanup === "function") cleanup();
     return false;
   }
-  if (typeof cleanup === "function") el.__froshCleanup = cleanup;
+  if (typeof cleanup === "function") mountedIslands().set(el, { cleanup });
   jsMounts.set(el, {
     wire: JSON.stringify(instance.props || {}),
     update: isHandle && ((next) => mounted.update(next)),

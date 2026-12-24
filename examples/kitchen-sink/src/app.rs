@@ -40,12 +40,12 @@ const POSING_HTML: &str = concat!(
 );
 
 /// Sanitised HTML from a user, with every name Frosh looks for as text.
-fn user_html(page: i32) -> String {
+pub(crate) fn user_html(page: i32) -> String {
     let ids = "parseFragment bootIslands importer env jsManifest __froshWasm __froshLoadWasm \
                __froshHydrateRoot __froshHydrateJsRoot __froshSignals __froshSignalValues \
                __froshHeldSignals __froshWasmWriteSignal __froshWasmReplaceSignals \
                __froshUnmountWasmIsland __froshJsManifest __froshReplaceNodes __froshShellHead \
-               __froshMarkLinks __froshOwnNodes __froshHeadRecords __froshLoadIsland"
+               __froshMarkLinks __froshOwnNodes __froshHeadRecords __froshIslands __froshLoadIsland"
         .split_whitespace()
         .map(|id| format!("<a id=\"{id}\" href=\"mailto:<img class=forged src=x>\">{id}</a>"))
         .collect::<String>();

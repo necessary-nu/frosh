@@ -148,11 +148,12 @@ pub(crate) enum ScriptTiming {
 /// What the boot scripts, `js/runtime.js` and the WASM module share. All of
 /// them read a name as unset until one of them sets it, but an element with
 /// that id is a property of the window too, until the window has its own.
-const WINDOW_HANDLES: [&str; 17] = [
+const WINDOW_HANDLES: [&str; 18] = [
     "__froshHeadRecords",
     "__froshHeldSignals",
     "__froshHydrateJsRoot",
     "__froshHydrateRoot",
+    "__froshIslands",
     "__froshJsManifest",
     "__froshLoadIsland",
     "__froshLoadWasm",

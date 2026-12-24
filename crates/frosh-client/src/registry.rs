@@ -113,18 +113,16 @@ export function install_wasm_island_unmounter(fn_val) {
     }
 }
 
+// `mountedIslands` in js/runtime.js tells what is in here.
+const mounted_islands = () => (window.__froshIslands ??= new WeakMap());
+
 export function mount_id_of(el) {
-    return el.__froshMountId;
+    return mounted_islands().get(el)?.mount_id;
 }
 
 export function attach_wasm_island_cleanup(el, mount_id) {
-    if (!el) return;
-    el.__froshMountId = mount_id;
-    el.__froshCleanup = () => {
-        if (typeof window !== "undefined" && typeof window.__froshUnmountWasmIsland === "function") {
-            window.__froshUnmountWasmIsland(mount_id);
-        }
-    };
+    const cleanup = () => window.__froshUnmountWasmIsland?.(mount_id);
+    mounted_islands().set(el, { mount_id, cleanup });
 }
 
 let resume_tasks;
@@ -137,7 +135,7 @@ export function install_task_resumer(fn_val) {
 export function handling_island() {
     const place = window.event?.currentTarget;
     if (!(place instanceof Element)) return;
-    return call(place, "closest", "[data-frosh-island]")?.__froshMountId;
+    return mount_id_of(call(place, "closest", "[data-frosh-island]"));
 }
 
 export function report_error(message) {
@@ -156,7 +154,7 @@ export function report_panic(message) {
 }
 
 export function abandon_island(el) {
-    el.__froshCleanup = null;
+    mounted_islands().delete(el);
     // Only the island's own task could take its event listeners away. Dioxus
     // finds the handler of an event by this attribute, and has none without it.
     for (const node of [el, ...call(el, "querySelectorAll", "[data-dioxus-id]")]) {

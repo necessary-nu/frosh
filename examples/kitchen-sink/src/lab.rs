@@ -3,14 +3,14 @@
 use frosh::prelude::*;
 use frosh::serde_json::json;
 
-use crate::app::AppState;
+use crate::app::{AppState, user_html};
 use crate::islands::failures::{
     BrowserOnly, Fuse, Gauge, HostsWidget, Shortcuts, Stock, StockCount, StockTitle, Unsound,
 };
 use crate::islands::head::{HeadForm, PanelTitle, ThemeSheet, UnreadTitle};
 use crate::islands::kept::{CartPanel, Fragile, Percent, Progress};
 use crate::islands::slots::{Disclosure, Note, SearchBox, SelectableCard, Tabs, ThemeToggle};
-use crate::islands::{Counter, SignalDisplay, SignalTrigger, SlotShell};
+use crate::islands::{Counter, SignalDisplay, SignalTrigger, Signup, SlotShell};
 
 pub fn add_lab_routes(app: App<AppState>) -> App<AppState> {
     let assets = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/assets");
@@ -93,6 +93,13 @@ pub fn add_lab_routes(app: App<AppState>) -> App<AppState> {
         })
         .get("/lab/late-nav", |ctx| async move {
             ctx.render_stream(late_nav_page)
+        })
+        .get("/lab/late-form", |ctx| async move {
+            ctx.render_stream(late_form_page)
+        })
+        .get("/lab/late-form/send", |_ctx| async {
+            SEND_LATE_FORM.notify_one();
+            "sent"
         })
         .get("/lab/late-head", |ctx| async move {
             ctx.render_stream(|suspense| {
@@ -334,6 +341,22 @@ fn notes_page(name: &str) -> Element {
             }
         }
         aside { Note { html } }
+    }
+}
+
+static SEND_LATE_FORM: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+/// The form in the fallback is an island, which has to go when the other comes.
+/// Before that, the page's elements have the names that Frosh shares.
+fn late_form_page(suspense: &SuspenseCollector) -> Element {
+    let early = rsx! { section { id: "early", Signup { seats: 2 } } };
+    let late = suspense.boundary(early, async {
+        SEND_LATE_FORM.notified().await;
+        rsx! { section { id: "late", Signup { seats: 3 } } }
+    });
+    rsx! {
+        div { dangerous_inner_html: user_html(1) }
+        {late}
     }
 }
 
@@ -807,6 +830,44 @@ mod tests {
             }
             if late_templates != 1 {
                 return Err(format!("{late_templates} templates for one late Head"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    // [spec:frosh:req:ssr.streaming-late-content/test]
+    #[tokio::test]
+    async fn late_form_page_streams_two_forms() -> Result<(), String> {
+        struct Report {
+            shell: String,
+            boundary: String,
+        }
+
+        async fn produce() -> Report {
+            let client = build_kitchen_sink_app(Path::new("static"), None, None).test_client();
+            client.get("/lab/late-form/send").send().await;
+            let page = client.get("/lab/late-form").send().await;
+            let page = page.0.into_body().into_string().await.unwrap();
+            let (shell, boundary) = page.split_once("<template id=\"__frosh_r_").unwrap();
+            Report {
+                shell: shell.to_owned(),
+                boundary: boundary.to_owned(),
+            }
+        }
+
+        fn assert_report(Report { shell, boundary }: Report) -> Result<(), String> {
+            let form = "<form data-frosh-island=\"Signup\"";
+            for (part, seats) in [(&shell, "0 of 2 seats"), (&boundary, "0 of 3 seats")] {
+                if !part.contains(form) || !part.contains(seats) {
+                    return Err(format!("no form with {seats} in {part}"));
+                }
+            }
+            for name in ["id=\"__froshIslands\"", "name=\"__froshCleanup\""] {
+                if !shell.contains(name) {
+                    return Err(format!("{name} has to be there before Frosh: {shell}"));
+                }
             }
             Ok(())
         }

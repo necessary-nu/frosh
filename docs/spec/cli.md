@@ -44,12 +44,13 @@
 
 ## Smart Dev Server
 
-> [spec:frosh:req:cli.smart-dev-watcher+7]
+> [spec:frosh:req:cli.smart-dev-watcher+8]
 > `frosh dev` MUST act on every edit made after it starts, including those
 > made while it builds, and MUST do no more work than the edit needs:
 >
 > - A change under `static/` MUST trigger immediate live reload with zero
->   Cargo rebuilds, also while Cargo compiles another edit. The CSS that
+>   Cargo rebuilds, also while another edit is built, up to the moment at
+>   which the new client assets take the place of the old ones. The CSS that
 >   such a build makes of an edited SCSS file MUST wait for the restart.
 > - A Rust edit MUST be compiled for the server and for the browser, with
 >   Cargo deciding what is out of date. The hashed client assets MUST be

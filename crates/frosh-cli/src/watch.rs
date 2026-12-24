@@ -145,7 +145,7 @@ impl SourceWatch {
 
     /// Also finds edits to `outside`. A build that began at `since` read these
     /// files, so one that is newer has been edited.
-    // [spec:frosh:req:cli.smart-dev-watcher+7]
+    // [spec:frosh:req:cli.smart-dev-watcher+8]
     pub(crate) fn follow(&mut self, outside: BTreeSet<PathBuf>, since: SystemTime) {
         let outside: BTreeSet<PathBuf> = outside
             .into_iter()
@@ -170,7 +170,7 @@ impl SourceWatch {
         self.watching = start_watching(&self.project, &self.outside);
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+7]
+    // [spec:frosh:req:cli.smart-dev-watcher+8]
     pub(crate) fn next_changes(&mut self) -> Vec<PathBuf> {
         loop {
             if self.seen == self.capture() {
@@ -312,7 +312,7 @@ mod tests {
         fs::canonicalize(root).unwrap()
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+7/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+8/test]
     #[test]
     fn watches_find_edits_made_before_they_are_asked() -> Result<(), String> {
         struct Report {
@@ -367,7 +367,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+7/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+8/test]
     #[test]
     fn every_source_is_watched_and_no_output() -> Result<(), String> {
         struct Report {
@@ -413,6 +413,7 @@ mod tests {
                 "app/Cargo.lock",
                 "app/src/routes/dist/index.rs",
                 "app/static/target/vendor.css",
+                "app/static/app.css~",
                 "shared/src/lib.rs",
             ] {
                 write(&root.join(file), "edited");
@@ -463,7 +464,7 @@ mod tests {
         assert_report(produce())
     }
 
-    // [spec:frosh:req:cli.smart-dev-watcher+7/test]
+    // [spec:frosh:req:cli.smart-dev-watcher+8/test]
     #[test]
     fn files_the_app_writes_are_no_edits() -> Result<(), String> {
         struct Report {

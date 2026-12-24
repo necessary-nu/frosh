@@ -465,23 +465,36 @@ pub(crate) fn sync_generated_routes_module(project_dir: &Path) -> io::Result<()>
     }
 }
 
-pub(crate) struct PackagedClient {
+/// A client that is complete, while a server may be serving the one before it.
+pub(crate) struct StagedClient {
     pub(crate) manifest: BuildManifest,
     pub(crate) is_missing_wasm_opt: bool,
     pub(crate) scripts: BTreeSet<PathBuf>,
 }
 
+impl StagedClient {
+    /// Puts it in the place of that one, whose files are gone afterwards.
+    // [spec:frosh:req:cli.staged-output]
+    pub(crate) fn publish(&self, config: &BuildConfig) -> io::Result<()> {
+        let work_dir = work_dir(&config.out_dir);
+        replace_dir(
+            &config.out_dir.join(ASSETS_DIR),
+            &work_dir.join(ASSETS_DIR),
+            &work_dir.join("previous"),
+        )?;
+        write_manifest(config, &self.manifest)
+    }
+}
+
 /// Expects `plan.compile_wasm` to have run.
 // [spec:frosh:req:cli.staged-output]
-pub(crate) fn package_client(
+pub(crate) fn stage_client(
     config: &BuildConfig,
     plan: &BuildPlan,
     runner: &dyn CommandRunner,
-) -> io::Result<PackagedClient> {
+) -> io::Result<StagedClient> {
     let work_dir = work_dir(&config.out_dir);
     let pkg_dir = work_dir.join("pkg");
-    // A server may be serving the previous assets, so the new ones are
-    // gathered elsewhere until they are complete.
     let staged_dir = work_dir.join(ASSETS_DIR);
     remove_dir_if_present(&work_dir)?;
     fs::create_dir_all(&pkg_dir)?;
@@ -589,16 +602,9 @@ pub(crate) fn package_client(
     if config.release {
         precompress_assets(&staged_dir, &mut manifest)?;
     }
-    replace_dir(
-        &config.out_dir.join(ASSETS_DIR),
-        &staged_dir,
-        &work_dir.join("previous"),
-    )?;
-
     let scripts = scripts_of(config)?;
     manifest.sources = client_sources(config, plan, &scripts)?;
-    write_manifest(config, &manifest)?;
-    Ok(PackagedClient {
+    Ok(StagedClient {
         manifest,
         is_missing_wasm_opt,
         scripts,
@@ -656,11 +662,13 @@ pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result
     let plan = plan_build_commands(config, &package_name, embedded_module_path.as_deref())?;
 
     runner.run(&plan.compile_wasm)?;
-    let PackagedClient {
+    let client = stage_client(config, &plan, runner)?;
+    client.publish(config)?;
+    let StagedClient {
         manifest,
         is_missing_wasm_opt,
         ..
-    } = package_client(config, &plan, runner)?;
+    } = client;
 
     let assets_dir = config.out_dir.join(ASSETS_DIR);
     if let Some(ref module_path) = embedded_module_path {
@@ -1168,7 +1176,15 @@ mod tests {
         struct Report {
             failed: bool,
             missing_after_failure: Vec<String>,
+            changed_by_failure: bool,
             leftovers: Vec<String>,
+        }
+
+        /// What a server that is running reads.
+        fn served(out_dir: &Path) -> Vec<Vec<u8>> {
+            let mut files = vec![out_dir.join("frosh-assets.json")];
+            super::collect_dir_files(&out_dir.join("assets"), &mut files).unwrap();
+            files.iter().map(|file| fs::read(file).unwrap()).collect()
         }
 
         fn missing_assets(out_dir: &Path) -> Vec<String> {
@@ -1199,7 +1215,10 @@ mod tests {
             // light after the WASM and the static files have been written.
             let island = root.join("js_islands/Table.tsx");
             fs::write(&island, "export function mount() {}\n").unwrap();
+            fs::write(root.join("js_islands/Chart.js"), "// Edited.\n").unwrap();
+            let before = served(&cfg.out_dir);
             let failed = run_build(&cfg, &StubRunner::new()).is_err();
+            let changed_by_failure = served(&cfg.out_dir) != before;
             let missing_after_failure = missing_assets(&cfg.out_dir);
 
             fs::remove_file(island).unwrap();
@@ -1214,6 +1233,7 @@ mod tests {
             Report {
                 failed,
                 missing_after_failure,
+                changed_by_failure,
                 leftovers,
             }
         }
@@ -1222,6 +1242,7 @@ mod tests {
             Report {
                 failed,
                 missing_after_failure,
+                changed_by_failure,
                 leftovers,
             }: Report,
         ) -> Result<(), String> {
@@ -1230,6 +1251,9 @@ mod tests {
             }
             if !missing_after_failure.is_empty() {
                 return Err(format!("a failed build deleted {missing_after_failure:?}"));
+            }
+            if changed_by_failure {
+                return Err("a failed build changed what is served".to_owned());
             }
             if !leftovers.is_empty() {
                 return Err(format!("a repaired build left {leftovers:?} behind"));

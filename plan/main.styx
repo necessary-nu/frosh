@@ -5989,6 +5989,13 @@ children (
                         kind @note
                         text "A static edit reloads the page while Cargo compiles, but still waits while wasm-bindgen and the bundler run (crates/frosh-cli/src/dev.rs)."
                     }
+
+                    {
+                        at 2026-12-24T03:46:48.14304Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
                 )
             }
 

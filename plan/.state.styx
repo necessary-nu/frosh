@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-24T16:13:46.501322Z
+last_sync_at 2026-12-24T16:25:34.304313Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -1091,8 +1091,11 @@ impl_evidence (
     ), rule_versions_seen (
         {id frosh:req:islands.js-server-bridge, version 0}
     )}
-    {id islands.load-on-use, covered_claims (
+    {id islands.load-on-use, covered_rules (
+        frosh:req:islands.load-on-use
+    ), covered_claims (
         {impl_name main, rule frosh:req:islands.load-on-use}
+        {impl_name runtime, rule frosh:req:islands.load-on-use}
     ), rule_versions_seen (
         {id frosh:req:islands.load-on-use, version 0}
     )}

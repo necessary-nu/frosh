@@ -4,6 +4,7 @@
 // `files` has the URLs for each island that is not in the main module, relative to
 // `base`: its own code, and what it shares with a few others. `main` answers the
 // exports of the main module, whose memory and tables all of them use.
+// [spec:frosh:req:islands.load-on-use]
 export function installIslandParts(env, main, base, files) {
   const loads = new Map();
   const load = async (file) => {

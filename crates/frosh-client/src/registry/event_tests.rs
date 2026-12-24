@@ -94,7 +94,7 @@ fn use_button(island: &web_sys::Element) -> Vec<&'static str> {
 }
 
 // [spec:frosh:req:islands.slot-events+1/test]
-// [spec:frosh:req:islands.later-panics+1/test]
+// [spec:frosh:req:islands.later-panics+2/test]
 #[test]
 async fn an_island_that_failed_handles_no_events() -> Result<(), String> {
     struct Report {

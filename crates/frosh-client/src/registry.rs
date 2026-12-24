@@ -190,10 +190,11 @@ thread_local! {
 
 /// A panic cannot be caught in the browser. The island that ran is lost, and is
 /// cleaned up afterwards. None ran if an event handler panicked, and its island
-/// goes on. The current runtime of Dioxus cannot tell which one that is: a panic
-/// leaves it behind, so it would name an island for every later panic.
+/// goes on, with its shared signals as they were. The current runtime of Dioxus
+/// cannot tell which one that is: a panic leaves it behind, so it would name an
+/// island for every later panic.
 // [spec:frosh:req:islands.hydration-isolation]
-// [spec:frosh:req:islands.later-panics+1]
+// [spec:frosh:req:islands.later-panics+2]
 #[cfg(target_arch = "wasm32")]
 fn report_panics() {
     let previous = std::panic::take_hook();
@@ -219,10 +220,11 @@ fn report_panics() {
         });
         report_panic(&format!("frosh: {}{info}", island.unwrap_or_default()));
         previous(info);
+        frosh_core::restore_signals();
     }));
 }
 
-// [spec:frosh:req:islands.later-panics+1]
+// [spec:frosh:req:islands.later-panics+2]
 #[cfg(target_arch = "wasm32")]
 fn resume_after_panic() {
     let lost: Vec<_> = ISLANDS.with_borrow(|islands| {

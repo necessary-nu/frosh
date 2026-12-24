@@ -305,19 +305,28 @@ export async function checkLaterPanics(cdp, base) {
   await waitForText(cdp, fuse("handler", "press"), "1 presses", "an island whose event handlers panicked");
   await click(cdp, fuse("handler", "child"));
   await waitForText(cdp, fuse("handler", "load"), "load 2", "a child's handler that panicked before");
+
+  await click(cdp, fuse("handler", "writing"));
+  await waitForText(cdp, fuse("handler", "press"), "2 presses", "a handler that panicked while it wrote a shared signal");
+  assert.equal(await textOf(cdp, fuse("handler", "load")), "load 2", "the last whole value");
+  await click(cdp, "[data-frosh-island=SignalTrigger] button");
+  await waitForText(cdp, fuse("handler", "load"), "load 3", "a signal that was being written");
+  await click(cdp, fuse("handler", "reading"));
+  await click(cdp, fuse("handler", "load"));
+  await waitForText(cdp, "[data-frosh-island=SignalTrigger]", "Bump (4)", "a signal that was being read");
   for (const place of ["render", "task", "effect"]) {
     await click(cdp, fuse(place, place));
     await cdp.waitFor(isBroken(place), `the end of an island that panicked: ${place}`);
   }
 
   await click(cdp, "[data-frosh-island=SignalTrigger] button");
-  await waitForText(cdp, fuse("handler", "load"), "load 3", "a signal shared with islands that panicked");
+  await waitForText(cdp, fuse("handler", "load"), "load 5", "a signal shared with islands that panicked");
   await click(cdp, "[data-frosh-island=Counter] button");
   await waitForText(cdp, "[data-frosh-island=Counter]", "Count: 2", "an island beside those that panicked");
   for (const place of ["render", "task", "effect"]) {
     await click(cdp, fuse(place, "press"));
     assert.equal(await textOf(cdp, fuse(place, "press")), "0 presses", "an island that panicked handles no events");
-    assert.equal(await textOf(cdp, fuse(place, "load")), "load 2", "and shows what it did");
+    assert.equal(await textOf(cdp, fuse(place, "load")), "load 4", "and shows what it did");
   }
 
   const reported = cdp.errors.splice(0).filter((error) => error.includes("frosh:"));
@@ -326,6 +335,8 @@ export async function checkLaterPanics(cdp, base) {
     [
       ["island `Fuse` failed to handle an event: ", "short circuit"],
       ["island `Fuse` failed to handle an event: ", "jammed"],
+      ["island `Fuse` failed to handle an event: ", "stuck"],
+      ["island `Fuse` failed to handle an event: ", "stuck at 3"],
       ["island `Fuse` stopped working: ", "out of order"],
       ["island `Fuse` stopped working: ", "melted"],
       ["island `Fuse` stopped working: ", "worn out"],

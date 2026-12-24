@@ -299,8 +299,10 @@ derived_priorities (
     {id islands.untrusted-signal-refs, priority 0, derived_at 2026-12-23T18:30:00.619737Z}
     {id islands.wasm-tracing-off, priority 0, derived_at 2026-12-10T11:12:07.276619Z}
     {id islands.wasm-unit-tests, priority 0, derived_at 2026-12-23T19:17:26.70334Z}
+    {id islands.window-events, priority 2, derived_at 2026-12-24T11:35:40.720632Z}
     {id islands.window-handler-panics, priority 0, derived_at 2026-12-24T05:01:01.031532Z}
     {id islands.wrapper-tag-names, priority 0, derived_at 2026-12-23T17:39:03.126388Z}
+    {id islands.write-after-sync, priority 2, derived_at 2026-12-24T11:35:40.720632Z}
     {id islands.zero-clone-wire-props, priority 3, derived_at 2026-12-21T18:58:04.27038Z}
     {id kitchen-sink.browser-e2e, priority 8, derived_at 2026-12-06T18:40:22.968512Z}
     {id kitchen-sink.media-seek-flake, priority 0, derived_at 2026-12-24T00:50:28.233374Z}
@@ -315,6 +317,7 @@ derived_priorities (
     {id partials.cross-site-kept-method, priority 0, derived_at 2026-12-24T00:50:28.233374Z}
     {id partials.cross-site-post-redirect, priority 0, derived_at 2026-12-23T18:30:00.619737Z}
     {id partials.document-named-elements, priority 0, derived_at 2026-12-24T03:16:15.839277Z}
+    {id partials.f-partial-form-redirects, priority 0, derived_at 2026-12-24T11:35:40.720632Z}
     {id partials.form-named-inputs, priority 0, derived_at 2026-12-24T02:32:14.560268Z}
     {id partials.form-submission, priority 0, derived_at 2026-12-23T17:07:13.202759Z}
     {id partials.forwarded-form-origin, priority 0, derived_at 2026-12-24T01:48:58.794098Z}
@@ -601,6 +604,8 @@ assertions (
     {id ssr.zero-copy-noop-passes, kind @complete, author "brendan@necessary.nu", at 2026-12-21T19:56:26.685611Z}
     {id islands.window-handler-panics, kind @complete, author "brendan@necessary.nu", at 2026-12-24T05:12:06.221332Z}
     {id dioxus.callback-panic, kind @complete, author "brendan@necessary.nu", at 2026-12-24T05:45:45.7863Z}
+    {id dioxus.locked-signal, kind @complete, author "brendan@necessary.nu", at 2026-12-24T11:34:57.763995Z}
+    {id islands.locked-signal, kind @complete, author "brendan@necessary.nu", at 2026-12-24T11:34:57.89994Z}
 )
 
 impl_evidence (

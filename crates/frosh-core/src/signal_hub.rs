@@ -10,7 +10,15 @@ use crate::island::FroshPageState;
 use crate::lifecycle::IslandLifecycle;
 use crate::signal_ref::{collect_signal_ids, from_wire, is_unnamed, to_wire};
 
-type SubscriberFn = Rc<dyn Fn(&Value)>;
+/// Why a listener is called with the signal's value.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Cause {
+    Change,
+    /// Some code panicked, and may have left its copy of the signal borrowed.
+    Panic,
+}
+
+type SubscriberFn = Rc<dyn Fn(&Value, Cause)>;
 type ExternalNotifierFn = Rc<dyn Fn(&str, &Value)>;
 
 struct SignalEntry {
@@ -187,7 +195,7 @@ pub fn replace_signals_from_state(state: &FroshPageState) {
     });
     for (listeners, value) in changed {
         for listener in listeners {
-            listener(&value);
+            listener(&value, Cause::Change);
         }
     }
 }
@@ -307,7 +315,7 @@ pub fn write_hub_signal_from_external(id: &str, mut json_val: Value) {
     from_wire(&mut json_val);
     let listeners = with_hub(|hub| hub.store(id, &json_val));
     for listener in listeners.into_iter().flatten() {
-        listener(&json_val);
+        listener(&json_val, Cause::Change);
     }
 }
 
@@ -337,11 +345,30 @@ pub(crate) fn write_hub_signal_value(id: &str, mut json_val: Value) {
         return;
     };
     for listener in listeners {
-        listener(&json_val);
+        listener(&json_val, Cause::Change);
     }
     if let Some(notify) = notifier {
         to_wire(&mut json_val, &mut |_, initial| Some(initial));
         notify(id, &json_val);
+    }
+}
+
+/// Nothing unwinds in the browser, so what the code that panicked had borrowed
+/// of a signal stays borrowed. The hub has the last whole value of each. Call
+/// this from the panic hook, before anything else can run.
+// [spec:frosh:req:islands.later-panics+2]
+pub fn restore_signals() {
+    let signals = SIGNAL_HUB.with(|cell| {
+        let hub = cell.try_borrow().ok()?;
+        let entries = hub.as_ref()?.entries.values();
+        let in_use = entries.filter(|entry| !entry.subscribers.is_empty());
+        let signals = in_use.map(|entry| (entry.value.clone(), entry.subscribers.clone()));
+        Some(signals.collect::<Vec<_>>())
+    });
+    for (value, subscribers) in signals.into_iter().flatten() {
+        for (_, listener) in subscribers {
+            listener(&value, Cause::Panic);
+        }
     }
 }
 
@@ -372,6 +399,17 @@ where
 pub fn subscribe_hub_signal_with_id<F>(id: &str, initial: Value, listener: F) -> u64
 where
     F: Fn(&Value) + 'static,
+{
+    bind_hub_signal(id, initial, move |value, cause| {
+        if cause == Cause::Change {
+            listener(value);
+        }
+    })
+}
+
+pub(crate) fn bind_hub_signal<F>(id: &str, initial: Value, listener: F) -> u64
+where
+    F: Fn(&Value, Cause) + 'static,
 {
     with_hub(|hub| {
         hub.next_sub_id = hub.next_sub_id.wrapping_add(1);

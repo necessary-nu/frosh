@@ -146,6 +146,20 @@ pub fn Fuse(load: IslandSignal<i32>) -> Element {
         assert!(!IS_BROWSER || presses() > 0, "jammed");
         load += 1;
     };
+    let while_writing = move |_| {
+        presses += 1;
+        let mut load = load.write();
+        *load = 99;
+        if IS_BROWSER {
+            panic!("stuck");
+        }
+    };
+    let while_reading = move |_| {
+        let load = load.read();
+        if IS_BROWSER {
+            panic!("stuck at {load}");
+        }
+    };
     let in_task = move |_| {
         spawn(async { panic!("melted") });
     };
@@ -157,6 +171,8 @@ pub fn Fuse(load: IslandSignal<i32>) -> Element {
         button { class: "render", onclick: move |_| is_blown.set(true), "Overload" }
         button { class: "handler", onclick: in_handler, "Short" }
         Lever { onpull: in_child }
+        button { class: "writing", onclick: while_writing, "Turn up" }
+        button { class: "reading", onclick: while_reading, "Measure" }
         button { class: "task", onclick: in_task, "Melt" }
         button { class: "effect", onclick: move |_| is_worn.set(true), "Wear out" }
         if is_blown() {
@@ -310,7 +326,7 @@ mod tests {
                 "<b>server 4</b>",
                 "<b>host</b>",
                 "load 2</button>",
-                "<button class=\"child\">Pull</button><button class=\"task\">",
+                "<button class=\"child\">Pull</button><button class=\"writing\">",
             ] {
                 if !html.contains(part) {
                     return Err(format!("{part} is missing: {html}"));

@@ -106,7 +106,7 @@ An island that fails on the server fails the page, like [any other component](er
 
 An island that panics later, in a render, a task or an effect, keeps showing what it did and handles no more events. If only an event handler panics, the island goes on, without what the handler would still have done. Frosh logs an error that names the island in both cases. It cannot know the island of a listener that you add to the window or the document yourself, for example with `web-sys`, so that error only has the message and its place in the code.
 
-A signal that the handler was writing when it panicked stays locked, because its value may be half changed: the island ends at the next render that reads it. One that it was only reading can no longer be written. So check the index before `items.write().remove(index)`, for example.
+An `IslandSignal` that the handler was writing when it panicked goes back to the last value that the islands shared, and works on in all of them. What `use_signal` made has no such value. It stays locked, because it may be half changed: the island ends at the next render that reads it. One that the handler was only reading can no longer be written. So check the index before `items.write().remove(index)`, for example, or change a copy and set that.
 
 ## Island Options
 

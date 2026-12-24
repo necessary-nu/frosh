@@ -73,15 +73,19 @@
 > element whose component or module differs from the state entry with its
 > id belongs to another response, and MUST be skipped.
 
-> [spec:frosh:req:islands.later-panics+1]
+> [spec:frosh:req:islands.later-panics+2]
 > A Rust island that panics after it hydrated, in a render, a task or an
 > effect, MUST NOT keep others from working. The client MUST leave on the
 > page what it showed, and the island MUST NOT handle any more events. One
 > that panics in an event handler of its elements, or in a handler or a
-> callback that this one calls, MUST go on. It may end later in the same
-> way if a render reads a signal that the handler was writing when it
-> panicked, because the value may be half changed. In all these cases the
-> client MUST log an error that names the island.
+> callback that this one calls, MUST go on. In all these cases the client
+> MUST log an error that names the island.
+>
+> An `IslandSignal` that the code was reading or writing when it panicked
+> MUST return to the last value that the islands shared, and MUST go on
+> working in every island that has it. A signal that only this island has may
+> be half changed then, with no other value to return to, so the island may
+> end in the same way when a render reads it.
 
 > [spec:frosh:req:islands.real-hydration]
 > On `wasm32` client targets, `frosh-client` MUST locate every

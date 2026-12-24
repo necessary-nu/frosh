@@ -2,7 +2,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use dioxus::dioxus_vdom::Runtime;
+use dioxus::dioxus_vdom::{Runtime, Subscribers};
 use dioxus::prelude::*;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -10,8 +10,8 @@ use serde_json::{Map, Value};
 
 use crate::lifecycle::IslandLifecycle;
 use crate::signal_hub::{
-    has_live_signals, hold_signal, is_in_hub, live_value_after, read_hub_signal,
-    read_rendered_signal, subscribe_hub_signal_with_id, unsubscribe_hub_signal, write_hub_signal,
+    Cause, bind_hub_signal, has_live_signals, hold_signal, is_in_hub, live_value_after,
+    read_hub_signal, read_rendered_signal, unsubscribe_hub_signal, write_hub_signal,
     write_hub_signal_value,
 };
 use crate::signal_id::SignalId;
@@ -33,6 +33,20 @@ struct Binding {
 impl Binding {
     fn end(self) {
         self.lifecycle.clean_up(self.cleanup);
+    }
+}
+
+/// Who reads the island's copy of a signal. A signal cannot tell while it is
+/// borrowed.
+type Followers = Rc<RefCell<Subscribers>>;
+
+/// Sets the island's copy, also when a panic has left it borrowed.
+// [spec:frosh:req:islands.later-panics+2]
+fn replace_value<T: 'static>(mut copy: Signal<T>, value: T, followers: &Followers) {
+    if !copy.is_borrowed() {
+        copy.set(value);
+    } else if copy.restore(value, &followers.borrow()).is_ok() {
+        followers.replace(copy.subscribers());
     }
 }
 
@@ -123,6 +137,7 @@ impl<T: Clone + Serialize + DeserializeOwned + 'static> IslandSignal<T> {
                 self.get()
             }
         });
+        let followers: Followers = use_hook(|| Rc::new(RefCell::new(sig.subscribers())));
         let from_hub = use_hook(|| Rc::new(Cell::new(false)));
         let writing_from_effect = use_hook(|| Rc::new(Cell::new(false)));
         let binding = use_hook(|| Rc::new(RefCell::new(None::<Binding>)));
@@ -139,15 +154,18 @@ impl<T: Clone + Serialize + DeserializeOwned + 'static> IslandSignal<T> {
             let sub_writing = Rc::clone(&writing_from_effect);
             let runtime = dioxus::dioxus_vdom::Runtime::try_current();
             let is_kept = id.claim(|| init_json.clone());
-            let sub_id = subscribe_hub_signal_with_id(id.name(), init_json, move |val| {
-                if sub_writing.get() {
+            let sub_id = bind_hub_signal(id.name(), init_json, move |val, cause| {
+                let is_known = match cause {
+                    Cause::Change => sub_writing.get(),
+                    Cause::Panic => !sig.is_borrowed(),
+                };
+                if is_known {
                     return;
                 }
                 if let Ok(parsed) = T::deserialize(val) {
                     let apply = || {
                         sub_from_hub.set(true);
-                        let mut handle = sig;
-                        handle.set(parsed);
+                        replace_value(sig, parsed, &followers);
                     };
                     if let Some(rt) = &runtime {
                         let _guard = dioxus::dioxus_vdom::RuntimeGuard::new(rt.clone());
@@ -287,7 +305,7 @@ pub fn Each<T: Clone + PartialEq + Serialize + DeserializeOwned + 'static>(
 #[cfg(test)]
 #[cfg(not(target_arch = "wasm32"))]
 mod tests {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::rc::Rc;
     use std::sync::{Arc, Mutex};
 
@@ -299,7 +317,8 @@ mod tests {
     use crate::island::{FroshPageState, collect_islands};
     use crate::signal_hub::{
         is_in_hub, read_hub_signal, replace_signals_from_state, seed_signals_from_state,
-        subscribe_hub_signal, with_live_signals, write_hub_signal, write_hub_signal_from_external,
+        subscribe_hub_signal, subscribe_hub_signal_with_id, unsubscribe_hub_signal,
+        with_live_signals, write_hub_signal, write_hub_signal_from_external,
     };
     use crate::signal_ref::from_wire;
 
@@ -385,6 +404,115 @@ mod tests {
     fn read_signal(mut wire: serde_json::Value) -> IslandSignal<i32> {
         from_wire(&mut wire);
         IslandSignal::deserialize(wire).unwrap()
+    }
+
+    /// Leaking a guard stands for a panic in the browser, which does not unwind.
+    // [spec:frosh:req:islands.later-panics+2/test]
+    #[test]
+    fn a_panic_leaves_shared_signals_whole() -> Result<(), String> {
+        type Copy = Signal<Vec<i32>>;
+        type Made = Rc<Cell<Option<Copy>>>;
+
+        struct Report {
+            /// What the island whose handler panicked shows, and the other one,
+            /// if the panic hook ran.
+            restored: Option<[String; 2]>,
+            after_other: [String; 2],
+            after_own: [String; 2],
+            /// What a listener that is no island was told.
+            heard: Vec<serde_json::Value>,
+        }
+
+        #[component]
+        fn Total(list: Copy) -> Element {
+            let total = use_memo(move || list.iter().map(|x| *x).sum::<i32>());
+            rsx! { "{total}" }
+        }
+
+        #[component]
+        fn Cart() -> Element {
+            let list = IslandSignal::named("cart", vec![1]).bind_signal();
+            consume_context::<Made>().set(Some(list));
+            rsx! { Total { list } }
+        }
+
+        fn mount() -> (Hydrated, Copy) {
+            let mut dom = VirtualDom::new(Cart);
+            let made = Made::default();
+            dom.insert_any_root_context(Box::new(Rc::clone(&made)));
+            (hydrate(dom), made.take().unwrap())
+        }
+
+        fn produce(leave_borrowed: fn(Copy), is_told: bool) -> Report {
+            with_live_signals(|| {
+                let (mut first, mut own) = mount();
+                let (mut second, mut other) = mount();
+                // An effect of one island runs after its render, and then changes the other.
+                let mut show = || {
+                    for _ in 0..3 {
+                        let _ = (first.settle(), second.settle());
+                    }
+                    [first.settle(), second.settle()]
+                };
+                let set = |copy: &mut Copy, value| copy.set(vec![value]);
+                let heard = Rc::new(RefCell::new(Vec::new()));
+                let hears = Rc::clone(&heard);
+                let listener =
+                    subscribe_hub_signal_with_id("cart", serde_json::Value::Null, move |value| {
+                        hears.borrow_mut().push(value.clone());
+                    });
+                leave_borrowed(own);
+                let restored = is_told.then(|| {
+                    crate::restore_signals();
+                    show()
+                });
+                set(&mut other, 20);
+                let after_other = show();
+                set(&mut own, 300);
+                let after_own = show();
+                unsubscribe_hub_signal("cart", listener);
+                Report {
+                    restored,
+                    after_other,
+                    after_own,
+                    heard: heard.take(),
+                }
+            })
+        }
+
+        fn assert_report(
+            Report {
+                restored,
+                after_other,
+                after_own,
+                heard,
+            }: Report,
+        ) -> Result<(), String> {
+            if restored.as_ref().is_some_and(|shown| *shown != ["1", "1"]) {
+                return Err(format!("expected the last whole value: {restored:?}"));
+            }
+            if after_other != ["20", "20"] || after_own != ["300", "300"] {
+                return Err(format!(
+                    "the islands went apart: {after_other:?}, {after_own:?}"
+                ));
+            }
+            if heard != [serde_json::json!([20]), serde_json::json!([300])] {
+                return Err(format!("the listener was told {heard:?}"));
+            }
+            Ok(())
+        }
+
+        let while_writing = |mut copy: Copy| {
+            let mut list = copy.write();
+            list.push(1000);
+            std::mem::forget(list);
+        };
+        let while_reading = |copy: Copy| std::mem::forget(copy.read());
+        for is_told in [true, false] {
+            assert_report(produce(while_writing, is_told))?;
+            assert_report(produce(while_reading, is_told))?;
+        }
+        Ok(())
     }
 
     // [spec:frosh:req:islands.signal-lifetime+2/test]

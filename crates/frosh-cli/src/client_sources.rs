@@ -28,17 +28,21 @@ pub(crate) fn client_sources(
     let known = island_files(&project);
     let is_rust = |file: &&PathBuf| file.extension().is_some_and(|ext| ext == "rs");
     let rust = known.iter().filter(is_rust).cloned().collect();
+    let own = plan.workspace.package_in(&project);
     let mut used = match sources_of(&plan.wasm) {
         Ok(compiled) => {
             let compiled = compiled.iter();
             let compiled = compiled.filter_map(|file| fs::canonicalize(file).ok());
             let compiled = compiled.collect();
-            let crates = local_crates(&project, &compiled);
+            let crates = local_crates(&project, own, &compiled);
             let mut used = frosh_build::modules_used_by(&project, rust, &crates);
             used.retain(|file| compiled.contains(file));
             used
         }
-        Err(_) => frosh_build::modules_used_by(&project, rust, &[]),
+        Err(_) => {
+            let own = local_crates(&project, own, &BTreeSet::new());
+            frosh_build::modules_used_by(&project, rust, &own)
+        }
     };
     used.extend(scripts.iter().cloned());
 
@@ -162,6 +166,73 @@ mod tests {
                 if is_used == others.contains(&file) {
                     return Err(format!("{file} is recorded: {is_used}, in {used:?}"));
                 }
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:cli.stale-assets-warning+3/test]
+    #[test]
+    fn the_root_of_an_app_can_be_anywhere() -> Result<(), String> {
+        const FILES: [(&str, &str); 5] = [
+            (
+                "Cargo.toml",
+                "[package]\nname = \"demo\"\n[lib]\npath = \"code/app.rs\"",
+            ),
+            (
+                "code/app.rs",
+                "#[path = \"../islands/mod.rs\"] pub mod islands; mod theme; mod state;\n\
+                 pub use theme::Tone; pub use state::State;",
+            ),
+            ("code/theme.rs", ""),
+            ("code/state.rs", ""),
+            ("islands/mod.rs", "use crate::Tone;"),
+        ];
+
+        struct Report {
+            has_theme: bool,
+            has_state: bool,
+        }
+
+        fn produce() -> Report {
+            let root = std::env::temp_dir().join(format!("frosh-own-root-{}", std::process::id()));
+            for (file, text) in FILES {
+                let file = root.join(file);
+                fs::create_dir_all(file.parent().unwrap()).unwrap();
+                fs::write(file, text).unwrap();
+            }
+            let config = BuildConfig {
+                out_dir: root.join("dist"),
+                ..BuildConfig::for_project(&root)
+            };
+            fs::create_dir_all(&config.out_dir).unwrap();
+            let mut plan = plan_build_commands(&config, "demo", None).unwrap();
+            plan.wasm = root.join("demo.wasm");
+            let compiled = FILES[1..].iter().map(|(file, _)| root.join(file));
+            let compiled: Vec<_> = compiled.map(|file| file.display().to_string()).collect();
+            let dep_info = format!("demo.wasm: {}\n", compiled.join(" "));
+            fs::write(root.join("demo.d"), dep_info).unwrap();
+            let sources = client_sources(&config, &plan, &Default::default()).unwrap();
+            let _ = fs::remove_dir_all(&root);
+            Report {
+                has_theme: sources.contains_key("../code/theme.rs"),
+                has_state: sources.contains_key("../code/state.rs"),
+            }
+        }
+
+        fn assert_report(
+            Report {
+                has_theme,
+                has_state,
+            }: Report,
+        ) -> Result<(), String> {
+            if !has_theme {
+                return Err("what the root re-exports is not recorded".to_owned());
+            }
+            if has_state {
+                return Err("no island uses the state".to_owned());
             }
             Ok(())
         }

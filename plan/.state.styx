@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-24T04:31:44.945032Z
+last_sync_at 2026-12-24T04:31:57.189326Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -457,6 +457,7 @@ assertions (
     {id cli.module-size-hygiene, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:15:18.242578Z}
     {id cli.parallel-build-and-bundles, kind @complete, author "brendan@necessary.nu", at 2026-12-21T17:23:11.002763Z}
     {id cli.scaffold-build-speed, kind @complete, author "brendan@necessary.nu", at 2026-12-24T00:28:50.503252Z}
+    {id cli.stale-assets-custom-lib-path, kind @complete, author "brendan@necessary.nu", at 2026-12-24T04:33:05.790083Z}
     {id cli.stale-assets-indirect-modules, kind @complete, author "brendan@necessary.nu", at 2026-12-24T04:11:38.633551Z}
     {id cli.stale-assets-other-crates, kind @complete, author "brendan@necessary.nu", at 2026-12-24T04:12:16.923808Z}
     {id cli.target-dir-from-cargo, kind @complete, author "brendan@necessary.nu", at 2026-12-23T17:50:16.6555Z}
@@ -780,7 +781,7 @@ impl_evidence (
     ), covered_claims (
         {impl_name main, rule frosh:req:cli.smart-dev-watcher}
     ), rule_versions_seen (
-        {id frosh:req:cli.smart-dev-watcher, version 10}
+        {id frosh:req:cli.smart-dev-watcher, version 11}
     )}
     {id cli.dev-live-reload, covered_rules (
         frosh:req:cli.live-reload

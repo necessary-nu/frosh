@@ -6308,12 +6308,27 @@ children (
                 id cli.stale-assets-custom-lib-path
                 title "Follow re-exports of an app with its own lib.path"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T04:12:02.691042Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "Names that the app's own root re-exports are not followed for the stale-assets warning if Cargo.toml sets an unusual lib.path and the app uses no other local crate (crates/frosh-build/src/module_uses.rs)."
+                    }
+
+                    {
+                        at 2026-12-24T04:31:57.268232Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-24T04:33:05.790083Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

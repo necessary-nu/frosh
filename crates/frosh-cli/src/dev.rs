@@ -338,7 +338,10 @@ impl<'a, P: ServerProcess> DevSession<'a, P> {
     fn rebuild(&mut self) -> io::Result<DevReaction> {
         let (build, plan, runner) = (&self.build, &self.plan, self.runner);
         let script = ScriptRuns {
-            package_id: plan.workspace.package_id(&build.project_dir),
+            package_id: plan
+                .workspace
+                .package_in(&build.project_dir)
+                .map(|package| package.id.as_str()),
             seen: Mutex::default(),
         };
         let is_built = |file: &Path| script.seen().may_have_written(file);
@@ -1023,7 +1026,7 @@ mod tests {
             fs::create_dir_all(cargo.root.join("public")).unwrap();
             let workspace: Workspace = read_metadata(&mut cargo_metadata(&cargo.root)).unwrap();
             let runner = BusyCargo {
-                package_id: workspace.package_id(&cargo.root).unwrap().to_owned(),
+                package_id: workspace.package_in(&cargo.root).unwrap().id.clone(),
                 version: cargo.root.join("dist/page-version"),
                 cargo,
                 write: Cell::default(),

@@ -14,6 +14,7 @@ use toml_edit::DocumentMut;
 use crate::client_sources::client_sources;
 use crate::js_bundle::{JsBundler, bundle_js_islands_detailed};
 use crate::js_inputs::js_sources;
+use crate::local_crates::Package;
 pub use crate::precompress::generate_embedded_module;
 use crate::precompress::precompress_assets;
 pub use crate::runner::{CommandRunner, CommandSpec, SystemRunner};
@@ -154,23 +155,14 @@ pub(crate) struct Workspace {
     pub(crate) root: PathBuf,
     #[serde(rename = "target_directory")]
     pub(crate) target_dir: PathBuf,
-    packages: Vec<WorkspacePackage>,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-struct WorkspacePackage {
-    id: String,
-    manifest_path: PathBuf,
+    pub(crate) packages: Vec<Package>,
 }
 
 impl Workspace {
-    /// The name that Cargo's messages have for the package in `project_dir`.
-    pub(crate) fn package_id(&self, project_dir: &Path) -> Option<&str> {
-        let manifest = fs::canonicalize(project_dir.join("Cargo.toml")).ok()?;
-        let is_there = |package: &&WorkspacePackage| {
-            fs::canonicalize(&package.manifest_path).is_ok_and(|path| path == manifest)
-        };
-        Some(&self.packages.iter().find(is_there)?.id)
+    pub(crate) fn package_in(&self, dir: &Path) -> Option<&Package> {
+        let dir = fs::canonicalize(dir).ok()?;
+        let mut packages = self.packages.iter();
+        packages.find(|package| package.dir().as_ref() == Some(&dir))
     }
 
     /// Cargo ignores the profiles of every other manifest.

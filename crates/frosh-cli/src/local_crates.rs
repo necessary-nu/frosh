@@ -7,29 +7,26 @@ use std::path::{Path, PathBuf};
 use frosh_build::LocalCrate;
 use serde::Deserialize;
 
-use crate::build::{cargo_metadata, read_metadata};
+use crate::build::{Workspace, cargo_metadata, read_metadata};
 
-#[derive(Deserialize)]
-struct Metadata {
-    packages: Vec<Package>,
-}
-
-#[derive(Deserialize)]
-struct Package {
+#[derive(Clone, Debug, Deserialize)]
+pub(crate) struct Package {
+    /// The name that Cargo's messages have for it.
+    pub(crate) id: String,
     name: String,
     manifest_path: PathBuf,
     targets: Vec<Target>,
     dependencies: Vec<Dependency>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 struct Target {
     kind: Vec<String>,
     name: String,
     src_path: PathBuf,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 struct Dependency {
     name: String,
     rename: Option<String>,
@@ -47,15 +44,19 @@ impl Package {
         targets.find(|target| !target.kind.iter().any(is_other))
     }
 
-    fn dir(&self) -> Option<PathBuf> {
+    pub(crate) fn dir(&self) -> Option<PathBuf> {
         fs::canonicalize(self.manifest_path.parent()?).ok()
     }
 }
 
-/// The crates that the canonical paths in `compiled` belong to, or none if all
-/// of them are in the one of `project`.
+/// The crates that the canonical paths in `compiled` belong to. `own` is the one
+/// in `project`.
 // [spec:frosh:req:cli.stale-assets-warning+3]
-pub(crate) fn local_crates(project: &Path, compiled: &BTreeSet<PathBuf>) -> Vec<LocalCrate> {
+pub(crate) fn local_crates(
+    project: &Path,
+    own: Option<&Package>,
+    compiled: &BTreeSet<PathBuf>,
+) -> Vec<LocalCrate> {
     let package_dir = |file: &PathBuf| {
         let mut dirs = file.ancestors().skip(1);
         let dir = dirs.find(|dir| dir.join("Cargo.toml").is_file())?;
@@ -63,7 +64,13 @@ pub(crate) fn local_crates(project: &Path, compiled: &BTreeSet<PathBuf>) -> Vec<
     };
     let dirs: BTreeSet<PathBuf> = compiled.iter().filter_map(package_dir).collect();
     if dirs.iter().all(|dir| dir == project) {
-        return Vec::new();
+        let root = own.and_then(|own| fs::canonicalize(&own.library()?.src_path).ok());
+        let own = root.map(|root| LocalCrate {
+            dir: project.to_path_buf(),
+            root,
+            dependencies: BTreeMap::new(),
+        });
+        return own.into_iter().collect();
     }
     let mut packages: BTreeMap<PathBuf, Package> = BTreeMap::new();
     for dir in &dirs {
@@ -72,7 +79,7 @@ pub(crate) fn local_crates(project: &Path, compiled: &BTreeSet<PathBuf>) -> Vec<
             continue;
         }
         // What a build script wrote may be anywhere, below any manifest.
-        if let Ok(metadata) = read_metadata::<Metadata>(&mut cargo_metadata(dir)) {
+        if let Ok(metadata) = read_metadata::<Workspace>(&mut cargo_metadata(dir)) {
             let found = metadata.packages.into_iter();
             packages.extend(found.filter_map(|package| Some((package.dir()?, package))));
         }

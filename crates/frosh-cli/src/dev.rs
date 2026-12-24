@@ -309,7 +309,8 @@ impl<'a, P: ServerProcess> DevSession<'a, P> {
         sync_generated_routes_module(&build.project_dir)?;
         let mut server_binary = None;
         let built = self.pages.while_building(self.poll_interval, is_built, || {
-            server_binary = script.follow(|follow| compile_server(runner, plan, follow))?;
+            let servers = script.follow(|follow| compile_server(runner, plan, follow))?;
+            server_binary = servers.to_start(&build.project_dir)?;
             script.follow(|follow| run_cargo(runner, &plan.compile_wasm, follow))?;
             let wasm = modified_at(&plan.wasm);
             let is_packaged = wasm.is_some() && wasm == packaged_wasm;

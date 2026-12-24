@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-24T16:25:34.304313Z
+last_sync_at 2026-12-24T17:14:36.586855Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -62,7 +62,7 @@ rule_versions (
     {id frosh:req:cli.output-dir-guard, version 0}
     {id frosh:req:cli.server-binary, version 1}
     {id frosh:req:cli.server-features, version 0}
-    {id frosh:req:cli.server-path, version 0}
+    {id frosh:req:cli.server-path, version 1}
     {id frosh:req:cli.single-binary-output, version 1}
     {id frosh:req:cli.smart-dev-watcher, version 12}
     {id frosh:req:cli.staged-output, version 0}
@@ -664,6 +664,7 @@ assertions (
     {id ssr.unwind-safe-tls-and-expects, kind @complete, author "brendan@necessary.nu", at 2026-12-21T20:04:23.019074Z}
     {id ssr.zero-alloc-active-links, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:49:47.012044Z}
     {id ssr.zero-copy-noop-passes, kind @complete, author "brendan@necessary.nu", at 2026-12-21T19:56:26.685611Z}
+    {id cli.several-build-targets, kind @complete, author "brendan@necessary.nu", at 2026-12-24T17:14:36.310729Z}
 )
 
 impl_evidence (

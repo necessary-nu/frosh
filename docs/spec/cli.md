@@ -67,10 +67,18 @@
 > path if it has one, and MUST name the directory to start it in when that
 > is what is missing.
 
-> [spec:frosh:req:cli.server-path]
+> [spec:frosh:req:cli.server-path+1]
 > `frosh build` and `frosh dev` MUST take the server from where Cargo says
 > that it is, once it is compiled. A build target in Cargo's configuration or
 > in the environment gives it another directory.
+>
+> When the configuration names several targets, `frosh dev` MUST start the
+> server for the machine it runs on, whichever Cargo finishes first. When
+> that is none of them, it MUST start none, since it cannot tell which would
+> run, and MUST name the targets and say how to add this machine. A single
+> server MUST be started, whatever it is built for. `frosh build` MUST
+> succeed with any targets, and `BuildOutput` MUST have the server for this
+> machine if there is one.
 
 > [spec:frosh:req:cli.server-features]
 > Cargo leaves out a binary whose `required-features` are not on. When that

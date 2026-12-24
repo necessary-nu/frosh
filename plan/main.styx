@@ -7274,12 +7274,34 @@ children (
                 id cli.several-build-targets
                 title "Run the server for this machine when Cargo builds it for several"
                 kind @fix
+                sealed true
                 log (
                     {
                         at 2026-12-24T16:33:59.122703Z
                         author "brendan@necessary.nu"
                         kind @note
                         text "With `target = [\"x86_64-apple-darwin\", \"aarch64-apple-darwin\"]` in Cargo's configuration, `frosh dev` starts the first server that Cargo reports. On an arm64 Mac that was the x86_64 one."
+                    }
+
+                    {
+                        at 2026-12-24T17:06:39.51828Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan worktree)"
+                    }
+
+                    {
+                        at 2026-12-24T17:14:28.281447Z
+                        author "brendan@necessary.nu"
+                        kind @decision
+                        text "Of several servers, `frosh dev` starts the one for the host that `cargo -vV` names, in the project's directory, so that the project's own toolchain decides. When none is for the host, it starts none and names the targets: a server for another machine may run here, as x86_64 does on Macs with Rosetta, but nothing tells which one, and a wrong guess ends with an error about the format of a file. A single server is started whatever it is built for, since then the configuration asks for exactly that one. `frosh build` does not run the server, so it succeeds with any targets. BuildOutput::server_binary is the server for the host, or else the first path in alphabetical order, which does not depend on which one Cargo finishes first. It is only used to see whether the app embeds its assets, which is the same for all of them."
+                    }
+
+                    {
+                        at 2026-12-24T17:14:36.310729Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
                     }
                 )
             }

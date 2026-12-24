@@ -101,6 +101,8 @@ pub struct BuildOutput {
     pub manifest_path: PathBuf,
     pub manifest: BuildManifest,
     pub embedded_module_path: Option<PathBuf>,
+    /// The one for this machine, if Cargo's configuration names several build targets
+    /// and this machine's is one of them.
     pub server_binary: Option<PathBuf>,
     /// What people should know about the build, such as why a release is larger than
     /// it has to be.
@@ -699,7 +701,7 @@ pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result
         fs::write(module_path, module_src)?;
     }
 
-    let server_binary = compile_server(runner, &plan, &mut |_| {})?;
+    let servers = compile_server(runner, &plan, &mut |_| {})?;
     let elsewhere = elsewhere_note(config)?;
 
     Ok(BuildOutput {
@@ -708,7 +710,9 @@ pub fn run_build(config: &BuildConfig, runner: &dyn CommandRunner) -> io::Result
         manifest_path: config.out_dir.join(MANIFEST_FILE),
         manifest,
         embedded_module_path,
-        server_binary: server_binary.or(plan.server_binary),
+        server_binary: servers
+            .to_report(&config.project_dir)
+            .or(plan.server_binary),
         notes: [plan.notes, client.notes, elsewhere.into_iter().collect()].concat(),
     })
 }

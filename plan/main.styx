@@ -2952,6 +2952,49 @@ children (
                     }
                 )
             }
+
+            {
+                id islands.browser-json
+                title "Read and write JSON in the client with the browser's own parser"
+                kind @perf
+                log (
+                    {
+                        at 2026-12-24T14:09:09.152739Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "In a fresh app's release client, serde_json and serde's decoding are about 65 KB of 423 KB before compression, in 227 functions. Another 14 KB is the Display of f64, whose only user is the text of serde's error \"invalid type: floating point\"; stubbing that out alone takes 8 KB off gzipped. Props, signals and the page state reach the client as JSON text in __FROSH_STATE__, in partial responses and over the JS signal bridge. The browser's JSON.parse can make JsValues of them, from which props are decoded without serde_json. serde_json has to be out of the client completely, or its error type brings most of it back. Props of apps are any serde type, and 64-bit integers, which a JS number cannot hold, have to arrive exactly."
+                    }
+                )
+            }
+
+            {
+                id islands.head-keys-in-dom
+                title "Compare the head elements of islands without an HTML parser in the client"
+                kind @perf
+                log (
+                    {
+                        at 2026-12-24T14:09:09.237019Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "client_head.rs makes the dedup key of an element from its outer HTML with the server's scanner (compute_head_dedup_key, html_scan.rs), 7 KB before compression in one function. Stubbing it out takes up to 7 KB off a fresh app's client gzipped. The browser has the element already. js/page_head.js makes the same keys for client navigation, and js/head_identity.json holds the cases that both have to agree on."
+                    }
+                )
+            }
+
+            {
+                id islands.load-on-use
+                title "Load only the code of the islands that a page uses"
+                kind @feat
+                deps (cli.minified-client-js cli.std-for-size)
+                log (
+                    {
+                        at 2026-12-24T14:09:09.334261Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Every page loads the code of every island. The kitchen sink's client is 288 KB gzipped and a fresh app's 184 KB, so 105 KB is islands, most of which a page does not have. The Dioxus fork has packages/wasm-split, which splits one linked module into a main one and parts that are loaded on demand and share its memory."
+                    }
+                )
+            }
         )
     }
 
@@ -6643,6 +6686,34 @@ children (
                         author "brendan@necessary.nu"
                         kind @status
                         text "Doing → Done (nplan complete)"
+                    }
+                )
+            }
+
+            {
+                id cli.minified-client-js
+                title "Bundle and minify the JavaScript of the client in release builds"
+                kind @perf
+                log (
+                    {
+                        at 2026-12-24T14:09:08.975996Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "Measured on a fresh app in release, gzipped. The glue that wasm-bindgen writes and its 12 snippets are 13 files and 17.7 KB, and one file of 10.9 KB when bun bundles and minifies them. js/runtime.js, as served with own_markup.js, page_head.js and client_nav.js, is 20.8 KB, and 11.4 KB minified. All comments are served today. The CLI already finds deno, bun or esbuild for JS islands (JsBundler::Auto); a build where none is installed must still work."
+                    }
+                )
+            }
+
+            {
+                id cli.std-for-size
+                title "Build the client's standard library for size with a pinned nightly"
+                kind @perf
+                log (
+                    {
+                        at 2026-12-24T14:09:09.066377Z
+                        author "brendan@necessary.nu"
+                        kind @note
+                        text "The operator accepts that the client build relies on nightly Rust. Measured on a fresh app in release, gzipped: -Zbuild-std=std,panic_abort with -Zbuild-std-features=optimize_for_size on nightly-2026-11-30 takes the WASM from 184.1 to 176.9 KB. Not wanted, by decision: -Zlocation-detail=none (production logs lose where a panic was), -Zfmt-debug=none ({:?} in an island would no longer match the server's HTML) and -Cpanic=immediate-abort (the panic hook restarts islands and logs). Only the release build of the client needs it; the server and debug builds stay on the project's toolchain. The nightly has to be one exact version, and a machine without it needs a clear message."
                     }
                 )
             }

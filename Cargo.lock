@@ -1363,15 +1363,20 @@ version = "0.1.0"
 dependencies = [
  "cssparser",
  "dioxus",
+ "form_urlencoded",
  "frosh-core",
+ "frosh-server",
  "html5ever",
  "keyboard-types",
  "markup5ever",
  "parking_lot",
+ "poem",
  "precomputed-hash",
  "rand 0.9.5",
  "selectors",
  "serde_json",
+ "tokio",
+ "url",
 ]
 
 [[package]]

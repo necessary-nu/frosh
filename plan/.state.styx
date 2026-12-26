@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-26T16:05:15.665327Z
+last_sync_at 2026-12-26T16:10:40.236302Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -1617,6 +1617,13 @@ impl_evidence (
     ), rule_versions_seen (
         {id frosh:req:partials.response-parts, version 0}
         {id frosh:req:security.forged-markers, version 1}
+    )}
+    {id testing.browser, covered_rules (
+        frosh:req:testing.browser
+    ), covered_claims (
+        {impl_name main, rule frosh:req:testing.browser}
+    ), rule_versions_seen (
+        {id frosh:req:testing.browser, version 0}
     )}
     {id testing.dom, covered_rules (
         frosh:req:testing.dom

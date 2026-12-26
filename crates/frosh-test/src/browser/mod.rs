@@ -1,0 +1,17 @@
+//! Full-stack headless browser (`TestAppContext`, `TestApp`, `TestPage`)
+//! driving Frosh `App<S>` portlessly with cookies, forms, `<Partial>` swaps,
+//! `f-client-nav`, and navigation history.
+
+pub mod app;
+pub mod cookies;
+mod forms;
+pub mod http;
+pub mod page;
+pub mod partials;
+#[cfg(test)]
+mod tests;
+
+pub use app::{ElementHandle, TestApp, TestAppContext};
+pub use cookies::{Cookie, CookieJar};
+pub use http::RecordedRequest;
+pub use page::TestPage;

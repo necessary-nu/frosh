@@ -8,15 +8,20 @@ repository.workspace = true
 [dependencies]
 cssparser.workspace = true
 dioxus.workspace = true
+form_urlencoded.workspace = true
 frosh-core.workspace = true
+frosh-server = { workspace = true, features = ["test-client"] }
 html5ever.workspace = true
 keyboard-types.workspace = true
 markup5ever.workspace = true
 parking_lot.workspace = true
+poem.workspace = true
 precomputed-hash.workspace = true
 rand.workspace = true
 selectors.workspace = true
 serde_json.workspace = true
+tokio.workspace = true
+url.workspace = true
 
 [lints.rust]
 dead_code = "deny"

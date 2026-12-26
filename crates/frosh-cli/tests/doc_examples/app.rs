@@ -197,7 +197,8 @@ impl Examples {
         let lib = app.join("src/lib.rs");
         let mut root = fs::read_to_string(&lib)?.replace(
             "frosh::include_islands!();",
-            "#[allow(unused_imports)] pub mod generated;",
+            "#[allow(unused_imports)] pub mod generated;\n\
+             frosh::__with_test_support! { #[cfg(server)] #[allow(unused_imports)] pub use generated::build_test_island_registry; }",
         );
         if !fragments.is_empty() {
             write(&app.join("src/fragments/mod.rs"), &fragments)?;
@@ -400,23 +401,51 @@ fn dependency_names(manifest: &DocumentMut) -> BTreeSet<String> {
 }
 
 /// Adds the dependencies that a page asks for. The frosh crates stay the ones
-/// in this repository.
+/// in this repository, while any requested features (such as `test-support`)
+/// are merged into the corresponding entry.
 fn merge_dependencies(manifest: &mut DocumentMut, page: &DocumentMut) {
     for (target, kind, table) in dependency_tables(page) {
         for (name, spec) in table {
-            if name.starts_with("frosh") {
-                continue;
-            }
             let root = match target {
                 Some(target) => &mut manifest["target"][target],
                 None => manifest.as_item_mut(),
             };
+            if name.starts_with("frosh") {
+                if let Some(features) = spec.get("features").and_then(Item::as_array) {
+                    merge_frosh_features(&mut root[kind][name], features);
+                }
+                continue;
+            }
             let mut spec = spec.clone();
             if name == "reqwest" {
                 // TLS takes longer to compile than all else, and no example names it.
                 spec["default-features"] = toml_edit::value(false);
             }
             root[kind].or_insert(Item::Table(Table::new()))[name] = spec;
+        }
+    }
+}
+
+fn merge_frosh_features(existing: &mut Item, extra: &toml_edit::Array) {
+    let target_array = if let Some(inline) = existing.as_inline_table_mut() {
+        let entry = inline
+            .entry("features")
+            .or_insert_with(|| toml_edit::Value::Array(toml_edit::Array::new()));
+        entry.as_array_mut()
+    } else if let Some(table) = existing.as_table_mut() {
+        table
+            .entry("features")
+            .or_insert_with(|| Item::Value(toml_edit::Value::Array(toml_edit::Array::new())))
+            .as_array_mut()
+    } else {
+        None
+    };
+    let Some(target_array) = target_array else {
+        return;
+    };
+    for feat in extra.iter().filter_map(|v| v.as_str()) {
+        if !target_array.iter().any(|v| v.as_str() == Some(feat)) {
+            target_array.push(feat);
         }
     }
 }

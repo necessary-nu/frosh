@@ -167,10 +167,21 @@ impl TestApp {
     }
 
     /// Opens a fresh browser session with its own cookies, history, and signals,
-    /// and navigates to `path`.
+    /// and navigates to `path`, waiting for any streamed suspense boundaries to
+    /// resolve.
     pub fn open(&self, path: &str) -> Result<TestPage, String> {
         let mut page = self.new_page();
         page.goto(path)?;
+        Ok(page)
+    }
+
+    /// Opens a fresh browser session on `path` and stops as soon as the initial
+    /// streaming SSR shell arrives so tests can inspect fallbacks and interact
+    /// with shell islands before stepping through suspense chunks.
+    // [spec:frosh:req:testing.streaming]
+    pub fn open_streaming(&self, path: &str) -> Result<TestPage, String> {
+        let mut page = self.new_page();
+        page.goto_streaming(path)?;
         Ok(page)
     }
 

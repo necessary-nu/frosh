@@ -7,7 +7,9 @@ pub mod cookies;
 mod forms;
 pub mod http;
 pub mod page;
+mod page_nav;
 pub mod partials;
+pub mod streaming;
 #[cfg(test)]
 mod tests;
 

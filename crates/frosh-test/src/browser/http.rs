@@ -1,5 +1,9 @@
+use std::collections::BTreeMap;
+use std::pin::Pin;
 use std::sync::Arc;
 
+use frosh_server::ClientBootConfig;
+use futures_util::{Stream, StreamExt as _};
 use poem::endpoint::BoxEndpoint;
 use poem::http::{HeaderName, HeaderValue, Method, StatusCode, Uri, header};
 use poem::{Body, Endpoint as _, Request};
@@ -21,6 +25,74 @@ pub struct RecordedRequest {
     pub status: u16,
     pub response_headers: Vec<(String, String)>,
     pub is_partial: bool,
+}
+
+type ByteChunkStream = Pin<Box<dyn Stream<Item = std::io::Result<Vec<u8>>> + Send + 'static>>;
+
+/// Incremental body stream for responses returned by `ctx.render_stream(...)`.
+// [spec:frosh:req:testing.streaming]
+pub(crate) struct PendingBodyStream {
+    stream: ByteChunkStream,
+    rt: Arc<tokio::runtime::Runtime>,
+}
+
+impl PendingBodyStream {
+    pub(crate) fn next_chunk(&mut self) -> Result<Option<Vec<u8>>, String> {
+        let fut = async { self.stream.next().await };
+        let next = if tokio::runtime::Handle::try_current().is_ok() {
+            tokio::task::block_in_place(|| self.rt.block_on(fut))
+        } else {
+            self.rt.block_on(fut)
+        };
+        match next {
+            None => Ok(None),
+            Some(Ok(bytes)) => Ok(Some(bytes)),
+            Some(Err(err)) => Err(format!("failed reading streamed response chunk: {err}")),
+        }
+    }
+
+    pub(crate) fn drain_into(&mut self, out: &mut Vec<u8>) -> Result<(), String> {
+        while let Some(chunk) = self.next_chunk()? {
+            out.extend_from_slice(&chunk);
+        }
+        Ok(())
+    }
+}
+
+pub(crate) struct StreamingHttpResponse {
+    pub(crate) status: u16,
+    pub(crate) final_url: Url,
+    pub(crate) redirected: bool,
+    pub(crate) headers: Vec<(String, String)>,
+    pub(crate) initial_body: Vec<u8>,
+    pub(crate) stream: Option<PendingBodyStream>,
+}
+
+impl StreamingHttpResponse {
+    pub(crate) fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+    }
+
+    pub(crate) fn initial_text(&self) -> String {
+        String::from_utf8_lossy(&self.initial_body).into_owned()
+    }
+
+    pub(crate) fn into_full(mut self) -> Result<HttpResponse, String> {
+        let mut body = self.initial_body;
+        if let Some(mut stream) = self.stream.take() {
+            stream.drain_into(&mut body)?;
+        }
+        Ok(HttpResponse {
+            status: self.status,
+            final_url: self.final_url,
+            redirected: self.redirected,
+            headers: self.headers,
+            body,
+        })
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -82,6 +154,35 @@ impl HttpDriver {
         clock: &TestClock,
         log: &mut Vec<RecordedRequest>,
     ) -> Result<HttpResponse, String> {
+        self.send_streaming(
+            method,
+            url,
+            extra_headers,
+            body,
+            is_partial,
+            cookies,
+            clock,
+            log,
+        )?
+        .into_full()
+    }
+
+    /// Executes an HTTP request and returns immediately after receiving the
+    /// first response chunk so callers can inspect and interact with streamed
+    /// SSR shells before suspense boundaries resolve.
+    // [spec:frosh:req:testing.streaming]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn send_streaming(
+        &self,
+        method: &str,
+        url: Url,
+        extra_headers: &[(String, String)],
+        body: Vec<u8>,
+        is_partial: bool,
+        cookies: &mut CookieJar,
+        clock: &TestClock,
+        log: &mut Vec<RecordedRequest>,
+    ) -> Result<StreamingHttpResponse, String> {
         let mut current_method = method.to_owned();
         let mut current_url = url;
         let mut current_body = body;
@@ -114,8 +215,13 @@ impl HttpDriver {
                 }
             }
 
-            let resp =
-                self.call_once(&current_method, &current_url, &req_headers, &current_body)?;
+            let resp = self.call_once_streaming(
+                &current_method,
+                &current_url,
+                &req_headers,
+                &current_body,
+                is_partial,
+            )?;
 
             for (name, value) in &resp.headers {
                 if name.eq_ignore_ascii_case("set-cookie") {
@@ -135,22 +241,24 @@ impl HttpDriver {
 
             let is_redirect = matches!(resp.status, 301 | 302 | 303 | 307 | 308);
             if !is_redirect {
-                return Ok(HttpResponse {
+                return Ok(StreamingHttpResponse {
                     status: resp.status,
                     final_url: current_url,
                     redirected,
                     headers: resp.headers,
-                    body: resp.body,
+                    initial_body: resp.initial_body,
+                    stream: resp.stream,
                 });
             }
 
             let Some(location) = resp.header("location") else {
-                return Ok(HttpResponse {
+                return Ok(StreamingHttpResponse {
                     status: resp.status,
                     final_url: current_url,
                     redirected,
                     headers: resp.headers,
-                    body: resp.body,
+                    initial_body: resp.initial_body,
+                    stream: resp.stream,
                 });
             };
             let next_url = current_url
@@ -159,12 +267,13 @@ impl HttpDriver {
 
             // Do not follow off-origin redirects against the local App endpoint.
             if next_url.origin() != current_url.origin() {
-                return Ok(HttpResponse {
+                return Ok(StreamingHttpResponse {
                     status: resp.status,
                     final_url: next_url,
                     redirected: true,
                     headers: resp.headers,
-                    body: resp.body,
+                    initial_body: resp.initial_body,
+                    stream: resp.stream,
                 });
             }
 
@@ -182,13 +291,14 @@ impl HttpDriver {
         Err(format!("exceeded {MAX_REDIRECTS} redirects"))
     }
 
-    fn call_once(
+    fn call_once_streaming(
         &self,
         method: &str,
         url: &Url,
         headers: &[(String, String)],
         body: &[u8],
-    ) -> Result<HttpResponse, String> {
+        is_partial: bool,
+    ) -> Result<StreamingHttpResponse, String> {
         let parsed_method: Method = method
             .parse()
             .map_err(|err| format!("invalid HTTP method `{method}`: {err}"))?;
@@ -209,56 +319,83 @@ impl HttpDriver {
                 builder = builder.header(hn, hv);
             }
         }
-        let req = builder.body(Body::from(body.to_vec()));
+        let mut req = builder.body(Body::from(body.to_vec()));
+        // Provide a fallback ClientBootConfig so streamed SSR boundaries emit
+        // their hydration state and `window.__froshShellHead` even when the App
+        // has no on-disk WASM client manifest. An App's own PreparedClientBoot
+        // still takes precedence inside `Context::page_options`.
+        req.extensions_mut().insert(ClientBootConfig {
+            runtime_js: "/_frosh/runtime.js".to_owned(),
+            wasm_js: Some("/_frosh/client.js".to_owned()),
+            wasm_bg: Some("/_frosh/client_bg.wasm".to_owned()),
+            islands: BTreeMap::new(),
+            js_islands: BTreeMap::new(),
+        });
         let endpoint = Arc::clone(&self.endpoint);
+        let rt_for_stream = Arc::clone(&self.rt);
 
         let fut = async move {
-            match endpoint.call(req).await {
-                Ok(resp) => {
-                    let status = resp.status().as_u16();
-                    let headers: Vec<(String, String)> = resp
-                        .headers()
-                        .iter()
-                        .filter_map(|(k, v)| {
-                            Some((k.as_str().to_owned(), v.to_str().ok()?.to_owned()))
-                        })
-                        .collect();
-                    let bytes = resp
-                        .into_body()
-                        .into_vec()
-                        .await
-                        .map_err(|err| format!("failed reading response body: {err}"))?;
-                    Ok((status, headers, bytes))
-                }
-                Err(err) => {
-                    let resp = err.into_response();
-                    let status = resp.status().as_u16();
-                    let headers: Vec<(String, String)> = resp
-                        .headers()
-                        .iter()
-                        .filter_map(|(k, v)| {
-                            Some((k.as_str().to_owned(), v.to_str().ok()?.to_owned()))
-                        })
-                        .collect();
-                    let bytes = resp.into_body().into_vec().await.unwrap_or_default();
-                    Ok::<_, String>((status, headers, bytes))
-                }
+            let resp = match endpoint.call(req).await {
+                Ok(resp) => resp,
+                Err(err) => err.into_response(),
+            };
+            let status = resp.status().as_u16();
+            let headers: Vec<(String, String)> = resp
+                .headers()
+                .iter()
+                .filter_map(|(k, v)| Some((k.as_str().to_owned(), v.to_str().ok()?.to_owned())))
+                .collect();
+            let is_redirect = matches!(status, 301 | 302 | 303 | 307 | 308);
+            let is_html = headers.iter().any(|(k, v)| {
+                k.eq_ignore_ascii_case("content-type")
+                    && v.to_ascii_lowercase().starts_with("text/html")
+            });
+            if is_redirect || !is_html || is_partial {
+                let bytes = resp
+                    .into_body()
+                    .into_vec()
+                    .await
+                    .map_err(|err| format!("failed reading response body: {err}"))?;
+                return Ok::<_, String>((status, headers, bytes, None));
             }
+            let mut stream: ByteChunkStream = Box::pin(
+                resp.into_body()
+                    .into_bytes_stream()
+                    .map(|res| res.map(|b| b.to_vec())),
+            );
+            let initial_body = match stream.next().await {
+                None => return Ok((status, headers, Vec::new(), None)),
+                Some(Ok(chunk)) => chunk,
+                Some(Err(err)) => {
+                    return Err(format!("failed reading initial response chunk: {err}"));
+                }
+            };
+            Ok((
+                status,
+                headers,
+                initial_body,
+                Some(PendingBodyStream {
+                    stream,
+                    rt: rt_for_stream,
+                }),
+            ))
         };
 
-        let (status, resp_headers, resp_body) = if tokio::runtime::Handle::try_current().is_ok() {
-            tokio::task::block_in_place(|| self.rt.block_on(fut))?
-        } else {
-            self.rt.block_on(fut)?
-        };
+        let (status, resp_headers, initial_body, stream) =
+            if tokio::runtime::Handle::try_current().is_ok() {
+                tokio::task::block_in_place(|| self.rt.block_on(fut))?
+            } else {
+                self.rt.block_on(fut)?
+            };
 
         let _ = (StatusCode::OK, header::CONTENT_TYPE);
-        Ok(HttpResponse {
+        Ok(StreamingHttpResponse {
             status,
             final_url: url.clone(),
             redirected: false,
             headers: resp_headers,
-            body: resp_body,
+            initial_body,
+            stream,
         })
     }
 }

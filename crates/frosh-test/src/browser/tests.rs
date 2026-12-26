@@ -1,15 +1,17 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use dioxus::prelude::*;
 use frosh_core::island::render_island_boundary;
 use frosh_core::json::{Json, JsonError};
 use frosh_core::serde::de::DeserializeOwned;
-use frosh_core::{Document, Head, IslandSignal, Partial, PartialMode};
+use frosh_core::{Document, Head, IslandSignal, Partial, PartialMode, Slot, SlotView};
 use frosh_server::App;
 use poem::Response;
 use poem::http::{StatusCode, header};
 use serde_json::json;
+use tokio::sync::Notify;
 
 use super::TestAppContext;
 use crate::islands::TestIslandRegistry;
@@ -386,6 +388,249 @@ fn cookies_virtual_clock_expiry_redirects_and_forms() -> Result<(), String> {
         }
         if !multipart_contains_caption {
             return Err("multipart form submission missing caption field".to_owned());
+        }
+        Ok(())
+    }
+
+    assert_report(produce())
+}
+
+#[derive(Clone, PartialEq)]
+struct StreamCounterProps {
+    shared: IslandSignal<i32>,
+}
+
+fn stream_counter(props: StreamCounterProps) -> Element {
+    let mut val = props.shared.bind_signal();
+    rsx! {
+        button { class: "stream-btn", onclick: move |_| val += 1, "Val:{val}" }
+    }
+}
+
+#[component]
+fn StreamCounterSsr(shared: IslandSignal<i32>, frosh_key: String) -> Element {
+    let wire = json!({ "shared": &shared });
+    render_island_boundary(
+        "StreamCounter",
+        None,
+        Some(frosh_key),
+        wire,
+        StreamCounterProps { shared },
+        stream_counter,
+    )
+}
+
+#[derive(Clone, PartialEq)]
+struct StreamSlotBoxProps {
+    body: Slot,
+}
+
+fn stream_slot_box(props: StreamSlotBoxProps) -> Element {
+    rsx! {
+        div { class: "stream-slot-box", SlotView { slot: props.body } }
+    }
+}
+
+#[component]
+fn StreamSlotBoxSsr(body: Slot) -> Element {
+    let wire = json!({ "body": &body });
+    render_island_boundary(
+        "StreamSlotBox",
+        None,
+        None,
+        wire,
+        StreamSlotBoxProps { body },
+        stream_slot_box,
+    )
+}
+
+// [spec:frosh:req:testing.streaming/test]
+#[test]
+fn streaming_suspense_shell_late_islands_and_partials() -> Result<(), String> {
+    struct Report {
+        fallback_before_chunk: String,
+        shell_after_click: String,
+        chunk_applied: bool,
+        late_initial_text: String,
+        late_after_click: String,
+        shell_synced_from_late: String,
+        slot_from_shell_text: String,
+        partial_stream_text: String,
+    }
+
+    fn produce() -> Report {
+        let gate = Arc::new(Notify::new());
+        let route_gate = Arc::clone(&gate);
+
+        let reg = TestIslandRegistry::new();
+        reg.register(
+            "StreamCounter",
+            |props| {
+                Ok(StreamCounterProps {
+                    shared: field(props, "shared")?,
+                })
+            },
+            stream_counter,
+        );
+        reg.register(
+            "StreamSlotBox",
+            |props| {
+                Ok(StreamSlotBoxProps {
+                    body: field(props, "body")?,
+                })
+            },
+            stream_slot_box,
+        );
+
+        let app = App::<()>::new()
+            .get("/stream", move |ctx| {
+                let gate = Arc::clone(&route_gate);
+                async move {
+                    ctx.render_stream(|suspense| {
+                        let shared = IslandSignal::named("stream_val", 10i32);
+                        let late_shared = shared.clone();
+                        let shell_slot = Slot::from_element(rsx! {
+                            span { class: "from-shell", "Shell slot revived" }
+                        });
+                        let late = suspense.boundary(
+                            rsx! { span { id: "late-fallback", "Loading..." } },
+                            async move {
+                                gate.notified().await;
+                                rsx! {
+                                    section { id: "late-resolved",
+                                        StreamCounterSsr {
+                                            shared: late_shared,
+                                            frosh_key: "late-c".to_owned(),
+                                        }
+                                        StreamSlotBoxSsr { body: shell_slot }
+                                    }
+                                }
+                            },
+                        );
+                        rsx! {
+                            Document {
+                                head { title { "Stream" } }
+                                body {
+                                    nav { "f-client-nav": "true",
+                                        a { id: "to-partial-stream", href: "/partial-stream", "f-partial": "/partial-stream", "Next" }
+                                    }
+                                    StreamCounterSsr { shared, frosh_key: "shell-c".to_owned() }
+                                    Partial { name: "slot-area", mode: PartialMode::Replace,
+                                        {late}
+                                    }
+                                }
+                            }
+                        }
+                    })
+                }
+            })
+            .get("/partial-stream", |ctx| async move {
+                ctx.render_stream(|suspense| {
+                    let shared = IslandSignal::named("partial_stream_val", 50i32);
+                    let boundary = suspense.boundary(
+                        rsx! { span { "Pending" } },
+                        async move {
+                            rsx! {
+                                StreamCounterSsr { shared, frosh_key: "ps-c".to_owned() }
+                            }
+                        },
+                    );
+                    rsx! {
+                        Document {
+                            body {
+                                Partial { name: "slot-area", mode: PartialMode::Replace,
+                                    {boundary}
+                                }
+                            }
+                        }
+                    }
+                })
+            });
+
+        let cx = TestAppContext::new();
+        let test_app = cx.mount_app_with_islands(app, reg).unwrap();
+        let mut page = test_app.open_streaming("/stream").unwrap();
+
+        let fallback_before_chunk = page.find("#late-fallback").unwrap().text();
+        page.click(r#"[data-frosh-key="shell-c"] button"#).unwrap();
+        let shell_after_click = page
+            .find(r#"[data-frosh-key="shell-c"] button"#)
+            .unwrap()
+            .text();
+
+        // Release the suspense boundary and step one streamed chunk.
+        gate.notify_one();
+        let chunk_applied = page.next_stream_chunk().unwrap();
+        page.finish_stream().unwrap();
+
+        let late_sel = r#"[data-frosh-key="late-c"] button"#;
+        let late_initial_text = page.find(late_sel).unwrap().text();
+        page.click(late_sel).unwrap();
+        let late_after_click = page.find(late_sel).unwrap().text();
+        let shell_synced_from_late = page
+            .find(r#"[data-frosh-key="shell-c"] button"#)
+            .unwrap()
+            .text();
+        let slot_from_shell_text = page.find(".stream-slot-box .from-shell").unwrap().text();
+
+        // Now navigate via f-client-nav + f-partial to a streamed partial route.
+        page.click("#to-partial-stream").unwrap();
+        let partial_stream_text = page
+            .find(r#"[data-frosh-key="ps-c"] button"#)
+            .unwrap()
+            .text();
+
+        Report {
+            fallback_before_chunk,
+            shell_after_click,
+            chunk_applied,
+            late_initial_text,
+            late_after_click,
+            shell_synced_from_late,
+            slot_from_shell_text,
+            partial_stream_text,
+        }
+    }
+
+    fn assert_report(
+        Report {
+            fallback_before_chunk,
+            shell_after_click,
+            chunk_applied,
+            late_initial_text,
+            late_after_click,
+            shell_synced_from_late,
+            slot_from_shell_text,
+            partial_stream_text,
+        }: Report,
+    ) -> Result<(), String> {
+        if fallback_before_chunk != "Loading..." || shell_after_click != "Val:11" {
+            return Err(format!(
+                "shell before boundary failed: fallback={fallback_before_chunk:?}, shell={shell_after_click:?}"
+            ));
+        }
+        if !chunk_applied {
+            return Err("next_stream_chunk did not apply the resolved boundary".to_owned());
+        }
+        if late_initial_text != "Val:11" {
+            return Err(format!(
+                "late island did not pick up live shell signal: {late_initial_text:?}"
+            ));
+        }
+        if late_after_click != "Val:12" || shell_synced_from_late != "Val:12" {
+            return Err(format!(
+                "late island click did not sync back to shell: late={late_after_click:?}, shell={shell_synced_from_late:?}"
+            ));
+        }
+        if slot_from_shell_text != "Shell slot revived" {
+            return Err(format!(
+                "late island did not revive shell slot: {slot_from_shell_text:?}"
+            ));
+        }
+        if partial_stream_text != "Val:50" {
+            return Err(format!(
+                "streamed Frosh-Partial did not swap/hydrate boundary island: {partial_stream_text:?}"
+            ));
         }
         Ok(())
     }

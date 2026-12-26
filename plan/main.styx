@@ -8498,6 +8498,38 @@ children (
                     }
                 )
             }
+
+            {
+                id testing.streaming
+                title "Streaming SSR and suspense boundary resolution in frosh-test"
+                kind @feat
+                implements {
+                    main ([spec:frosh:req:testing.streaming])
+                }
+                deps (testing.browser)
+                log (
+                    {
+                        at 2026-12-26T23:49:16.707717Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
+            }
+
+            {
+                id testing.parity-islands
+                title "Port kitchen-sink island, slot, head, and panic E2E scenarios to frosh-test"
+                kind @test
+                deps (testing.streaming)
+            }
+
+            {
+                id testing.parity-navigation
+                title "Port kitchen-sink navigation, form, CSRF, and spoofing E2E scenarios to frosh-test"
+                kind @test
+                deps (testing.streaming)
+            }
         )
     }
 )

@@ -1366,6 +1366,7 @@ dependencies = [
  "form_urlencoded",
  "frosh-core",
  "frosh-server",
+ "futures-util",
  "html5ever",
  "keyboard-types",
  "markup5ever",

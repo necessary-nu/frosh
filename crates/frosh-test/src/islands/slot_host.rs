@@ -12,11 +12,28 @@ use crate::dom::{NodeId, TestDocument};
 /// Slot templates and island state delivered by one server response.
 pub(crate) struct ResponseSource {
     pub(crate) id: u64,
-    pub(crate) state: ClientState,
-    pub(crate) slots: HashMap<usize, NodeId>,
+    pub(crate) state: RefCell<ClientState>,
+    pub(crate) slots: RefCell<HashMap<usize, NodeId>>,
 }
 
 impl ResponseSource {
+    pub(crate) fn new(id: u64, state: ClientState, slots: HashMap<usize, NodeId>) -> Self {
+        Self {
+            id,
+            state: RefCell::new(state),
+            slots: RefCell::new(slots),
+        }
+    }
+
+    pub(crate) fn extend(&self, extra_state: ClientState, extra_slots: HashMap<usize, NodeId>) {
+        let mut state = self.state.borrow_mut();
+        state.islands.extend(extra_state.islands);
+        state.js_islands.extend(extra_state.js_islands);
+        for (k, v) in extra_state.signals {
+            state.signals.entry(k).or_insert(v);
+        }
+        self.slots.borrow_mut().extend(extra_slots);
+    }
     pub(crate) fn collect_templates(doc: &TestDocument, root: NodeId) -> HashMap<usize, NodeId> {
         let mut found = HashMap::new();
         let Ok(templates) = doc.query_all_from(root, "template[data-frosh-slot]") else {
@@ -73,7 +90,10 @@ impl HeadlessSlotHost {
         sources: Rc<RefCell<HashMap<u64, Rc<ResponseSource>>>>,
         actions: Rc<RefCell<Vec<SlotAction>>>,
     ) -> Self {
-        let hold = SignalHold::new(source.state.signals.keys());
+        let hold = {
+            let state = source.state.borrow();
+            SignalHold::new(state.signals.keys())
+        };
         Self {
             doc,
             default_source_id: RefCell::new(source.id),
@@ -85,7 +105,11 @@ impl HeadlessSlotHost {
 
     pub(crate) fn update_source(&self, source: &Rc<ResponseSource>) {
         *self.default_source_id.borrow_mut() = source.id;
-        *self._signal_hold.borrow_mut() = SignalHold::new(source.state.signals.keys());
+        let hold = {
+            let state = source.state.borrow();
+            SignalHold::new(state.signals.keys())
+        };
+        *self._signal_hold.borrow_mut() = hold;
     }
 
     fn populate(&self, slot: &Slot, target: NodeId) {
@@ -97,7 +121,7 @@ impl HeadlessSlotHost {
             let sources = self.sources.borrow();
             sources
                 .get(&source_id)
-                .and_then(|src| src.slots.get(&slot.id()).copied())
+                .and_then(|src| src.slots.borrow().get(&slot.id()).copied())
         };
         let Some(template_node) = template_node else {
             return;

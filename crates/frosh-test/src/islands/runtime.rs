@@ -56,6 +56,7 @@ pub struct IslandRuntime {
     event_bus: Rc<PageEventBus>,
     head_tracker: Rc<RefCell<HeadTracker>>,
     sources: Rc<RefCell<HashMap<u64, Rc<ResponseSource>>>>,
+    page_source: Option<Rc<ResponseSource>>,
     slot_actions: Rc<RefCell<Vec<SlotAction>>>,
     mounted: HashMap<u64, MountedIsland>,
     node_to_mount: HashMap<NodeId, u64>,
@@ -77,6 +78,7 @@ impl IslandRuntime {
             event_bus,
             head_tracker: Rc::new(RefCell::new(HeadTracker::default())),
             sources: Rc::new(RefCell::new(HashMap::new())),
+            page_source: None,
             slot_actions: Rc::new(RefCell::new(Vec::new())),
             mounted: HashMap::new(),
             node_to_mount: HashMap::new(),
@@ -118,12 +120,42 @@ impl IslandRuntime {
         self.head_tracker.borrow_mut().adopt_ssr_markers(&self.doc);
         let slots = ResponseSource::collect_templates(&self.doc, root);
         let source = self.register_source(state.clone(), slots);
+        self.page_source = Some(Rc::clone(&source));
         self.signals.enter(|| {
             frosh_core::seed_signals_from_state(&state);
         });
         let count = self.mount_islands_in(root, &source);
         self.flush();
         Ok(count)
+    }
+
+    /// Merges late streamed boundary state and slot templates into the page's
+    /// active source, seeding new signals without overwriting live ones, and
+    /// hydrates any newly arrived islands.
+    // [spec:frosh:req:testing.streaming]
+    pub fn hydrate_stream_boundary(
+        &mut self,
+        state: ClientState,
+        slots: HashMap<usize, NodeId>,
+    ) -> usize {
+        self.signals.enter(|| {
+            frosh_core::seed_signals_from_state(&state);
+        });
+        let source = match &self.page_source {
+            Some(page) => {
+                page.extend(state, slots);
+                Rc::clone(page)
+            }
+            None => {
+                let fresh = self.register_source(state, slots);
+                self.page_source = Some(Rc::clone(&fresh));
+                fresh
+            }
+        };
+        let root = self.doc.document_node();
+        let count = self.mount_islands_in(root, &source);
+        self.flush();
+        count
     }
 
     /// Hydrates islands introduced under `root` (e.g. from a `<Partial>` swap),
@@ -359,14 +391,12 @@ impl IslandRuntime {
     ) -> Rc<ResponseSource> {
         let id = self.next_source_id;
         self.next_source_id += 1;
-        let source = Rc::new(ResponseSource { id, state, slots });
+        let source = Rc::new(ResponseSource::new(id, state, slots));
         self.sources.borrow_mut().insert(id, Rc::clone(&source));
         source
     }
 
     fn mount_islands_in(&mut self, root: NodeId, source: &Rc<ResponseSource>) -> usize {
-        let by_id: HashMap<usize, &ClientIsland> =
-            source.state.islands.iter().map(|i| (i.id, i)).collect();
         let mut candidates = Vec::new();
         if self
             .doc
@@ -382,31 +412,40 @@ impl IslandRuntime {
             candidates.extend(found);
         }
 
-        let mut count = 0usize;
-        for el in candidates {
-            let mark = self.doc.attr(el, "data-frosh-hydrated");
-            let is_kept = mark.as_deref() == Some("kept");
-            if is_kept {
-                self.doc.set_attr(el, "data-frosh-hydrated", "1");
-            } else if mark.is_some() {
-                continue;
+        let to_process: Vec<(NodeId, String, Json, bool)> = {
+            let state = source.state.borrow();
+            let by_id: HashMap<usize, &ClientIsland> =
+                state.islands.iter().map(|i| (i.id, i)).collect();
+            let mut items = Vec::new();
+            for el in candidates {
+                let mark = self.doc.attr(el, "data-frosh-hydrated");
+                let is_kept = mark.as_deref() == Some("kept");
+                if is_kept {
+                    self.doc.set_attr(el, "data-frosh-hydrated", "1");
+                } else if mark.is_some() {
+                    continue;
+                }
+
+                let Some(name) = self.doc.attr(el, "data-frosh-island") else {
+                    continue;
+                };
+                let Some(id) = self
+                    .doc
+                    .attr(el, "data-frosh-id")
+                    .and_then(|s| s.parse::<usize>().ok())
+                else {
+                    continue;
+                };
+                let Some(instance) = by_id.get(&id).filter(|inst| inst.name == name) else {
+                    continue;
+                };
+                items.push((el, name, from_wire(instance.props.as_ref()), is_kept));
             }
+            items
+        };
 
-            let Some(name) = self.doc.attr(el, "data-frosh-island") else {
-                continue;
-            };
-            let Some(id) = self
-                .doc
-                .attr(el, "data-frosh-id")
-                .and_then(|s| s.parse::<usize>().ok())
-            else {
-                continue;
-            };
-            let Some(instance) = by_id.get(&id).filter(|inst| inst.name == name) else {
-                continue;
-            };
-
-            let props = from_wire(instance.props.as_ref());
+        let mut count = 0usize;
+        for (el, name, props, is_kept) in to_process {
             if is_kept {
                 self.update_kept_island(el, &name, props, source);
                 continue;

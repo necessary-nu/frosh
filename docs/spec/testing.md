@@ -65,6 +65,19 @@
 > Tests MUST be able to inspect DOM nodes, text, attributes, form values,
 > `<head>`, cookies, and recorded requests.
 
+## Streaming SSR & Suspense
+
+> [spec:frosh:req:testing.streaming]
+> `TestApp` and `TestPage` MUST support streaming SSR responses produced by
+> `ctx.render_stream(...)` (both full-page loads and `Frosh-Partial`
+> navigations). A streaming response MUST expose the initial shell document
+> with shell islands hydrated and interactive before pending suspense
+> boundaries resolve, and MUST resolve streamed chunks (`__frosh_s_*` /
+> `__frosh_r_*` swaps, late `__FROSH_STATE__` scripts, and late
+> `<template data-frosh-slot>` snapshots) into the live DOM and hydrate
+> newly arrived islands, slots, and `f-client-nav` links when stepped or
+> flushed.
+
 ## Attribute Macro & Seed Sweeps
 
 > [spec:frosh:req:testing.macro]

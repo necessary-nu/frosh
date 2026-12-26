@@ -15,6 +15,7 @@ pub struct IslandMutationState {
     stack: Vec<StackEntry>,
     element_to_node: Vec<Option<NodeId>>,
     pending_mounts: Vec<(NodeId, ElementId)>,
+    wrote: bool,
 }
 
 impl IslandMutationState {
@@ -27,7 +28,12 @@ impl IslandMutationState {
             }],
             element_to_node: vec![Some(root)],
             pending_mounts: Vec::new(),
+            wrote: false,
         }
+    }
+
+    pub fn take_wrote(&mut self) -> bool {
+        std::mem::replace(&mut self.wrote, false)
     }
 
     pub fn node_for(&self, id: ElementId) -> Option<NodeId> {
@@ -191,6 +197,7 @@ impl WriteMutations for DomMutationWriter<'_> {
     }
 
     fn append_children(&mut self, m: usize) {
+        self.state.wrote = true;
         let children = self.state.pop_nodes(m);
         let parent = self.state.top().node;
         let target = self.doc.template_contents(parent).unwrap_or(parent);
@@ -200,6 +207,7 @@ impl WriteMutations for DomMutationWriter<'_> {
     }
 
     fn replace_with(&mut self, m: usize) {
+        self.state.wrote = true;
         let replacements = self.state.pop_nodes(m);
         let target = self.state.pop_entry();
         self.doc.replace_with(target.node, &replacements);
@@ -207,6 +215,7 @@ impl WriteMutations for DomMutationWriter<'_> {
     }
 
     fn insert_after(&mut self, m: usize) {
+        self.state.wrote = true;
         let nodes = self.state.pop_nodes(m);
         let mut anchor = self.state.top().node;
         for node in nodes {
@@ -216,6 +225,7 @@ impl WriteMutations for DomMutationWriter<'_> {
     }
 
     fn insert_before(&mut self, m: usize) {
+        self.state.wrote = true;
         let nodes = self.state.pop_nodes(m);
         let anchor = self.state.top().node;
         for node in nodes {
@@ -224,6 +234,7 @@ impl WriteMutations for DomMutationWriter<'_> {
     }
 
     fn set_attribute(&mut self, name: &str, ns: Option<&str>, value: BorrowedAttributeValue<'_>) {
+        self.state.wrote = true;
         let node = self.state.top().node;
         if name == "dangerous_inner_html" {
             let html = match value {
@@ -287,6 +298,7 @@ impl WriteMutations for DomMutationWriter<'_> {
     }
 
     fn set_text(&mut self, value: &str) {
+        self.state.wrote = true;
         let node = self.state.top().node;
         let mut inner = self.doc.inner.borrow_mut();
         if let NodeKind::Text(ref mut text) = inner.nodes[node.0].kind {
@@ -332,6 +344,7 @@ impl WriteMutations for DomMutationWriter<'_> {
     }
 
     fn remove(&mut self) {
+        self.state.wrote = true;
         let entry = self.state.pop_entry();
         self.doc.remove(entry.node);
         self.state.clear_mapping(entry);

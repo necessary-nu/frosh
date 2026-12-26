@@ -1,0 +1,636 @@
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::rc::Rc;
+
+use dioxus::dioxus_vdom::{ErrorContext, Event, ScopeId, VirtualDom, try_consume_context};
+use dioxus::html::PlatformEventData;
+use frosh_core::head::HeadHost;
+use frosh_core::json::Json;
+use frosh_core::page_events::{EventHost, EventSource};
+use frosh_core::signal_ref::from_wire;
+use frosh_core::slot::{SlotHost, read_slots_of_source};
+use frosh_core::{ClientIsland, ClientState, IslandLifecycle, PageSignals};
+
+use super::event_host::{IslandEventHost, PageEventBus, payload_to_string};
+use super::head_host::{HeadTracker, HeadlessHeadHost};
+use super::registry::{PropsUpdater, TestIslandRegistry};
+use super::slot_host::{HeadlessSlotHost, ResponseSource, SlotAction};
+use crate::dom::events::{
+    EventOutcome, HeadlessMountedData, dispatch_dom_event, ensure_event_converter,
+};
+use crate::dom::mutations::IslandMutationState;
+use crate::dom::{NodeId, TestDocument};
+use crate::scheduler::TestScheduler;
+
+const MAX_FLUSH_PASSES: usize = 32;
+const MAX_RESTARTS: usize = 3;
+
+struct MountedIsland {
+    mount_id: u64,
+    name: String,
+    element: NodeId,
+    source_id: u64,
+    props: Json,
+    vdom: VirtualDom,
+    mutations: IslandMutationState,
+    lifecycle: IslandLifecycle,
+    head_host: Rc<HeadlessHeadHost>,
+    slot_host: Rc<HeadlessSlotHost>,
+    updater: PropsUpdater,
+    restarts: usize,
+    abandoned: bool,
+}
+
+/// Manages hydrated native Rust islands, isolated per-page `IslandSignal`s,
+/// `<SlotView>` revival, `<Head>` mirroring, and page events inside a [`TestDocument`].
+// [spec:frosh:req:testing.islands]
+pub struct IslandRuntime {
+    doc: TestDocument,
+    registry: TestIslandRegistry,
+    scheduler: TestScheduler,
+    signals: PageSignals,
+    event_bus: Rc<PageEventBus>,
+    head_tracker: Rc<RefCell<HeadTracker>>,
+    sources: Rc<RefCell<HashMap<u64, Rc<ResponseSource>>>>,
+    slot_actions: Rc<RefCell<Vec<SlotAction>>>,
+    mounted: HashMap<u64, MountedIsland>,
+    node_to_mount: HashMap<NodeId, u64>,
+    next_mount_id: u64,
+    next_source_id: u64,
+    errors: Rc<RefCell<Vec<String>>>,
+}
+
+impl IslandRuntime {
+    pub fn new(doc: TestDocument, registry: TestIslandRegistry, scheduler: TestScheduler) -> Self {
+        ensure_event_converter();
+        let errors = Rc::new(RefCell::new(Vec::new()));
+        let event_bus = Rc::new(PageEventBus::new(Rc::clone(&errors)));
+        Self {
+            doc,
+            registry,
+            scheduler,
+            signals: PageSignals::new(),
+            event_bus,
+            head_tracker: Rc::new(RefCell::new(HeadTracker::default())),
+            sources: Rc::new(RefCell::new(HashMap::new())),
+            slot_actions: Rc::new(RefCell::new(Vec::new())),
+            mounted: HashMap::new(),
+            node_to_mount: HashMap::new(),
+            next_mount_id: 1,
+            next_source_id: 1,
+            errors,
+        }
+    }
+
+    pub fn document(&self) -> &TestDocument {
+        &self.doc
+    }
+
+    pub fn scheduler(&self) -> &TestScheduler {
+        &self.scheduler
+    }
+
+    pub fn signals(&self) -> &PageSignals {
+        &self.signals
+    }
+
+    pub fn errors(&self) -> Vec<String> {
+        self.errors.borrow().clone()
+    }
+
+    pub fn clear_errors(&self) {
+        self.errors.borrow_mut().clear();
+    }
+
+    pub fn mounted_count(&self) -> usize {
+        self.mounted.len()
+    }
+
+    /// Reads `<script id="__FROSH_STATE__">` from the document, seeds live
+    /// signals, adopts SSR `<Head>` markers, and hydrates every island.
+    pub fn hydrate_document(&mut self) -> Result<usize, String> {
+        let state = read_document_state(&self.doc)?;
+        let root = self.doc.document_node();
+        self.head_tracker.borrow_mut().adopt_ssr_markers(&self.doc);
+        let slots = ResponseSource::collect_templates(&self.doc, root);
+        let source = self.register_source(state.clone(), slots);
+        self.signals.enter(|| {
+            frosh_core::seed_signals_from_state(&state);
+        });
+        let count = self.mount_islands_in(root, &source);
+        self.flush();
+        Ok(count)
+    }
+
+    /// Hydrates islands introduced under `root` (e.g. from a `<Partial>` swap),
+    /// updating any `data-frosh-hydrated="kept"` islands with their new props.
+    pub fn hydrate_in_root(
+        &mut self,
+        root: NodeId,
+        state: ClientState,
+        slots: HashMap<usize, NodeId>,
+        replace_signals: bool,
+    ) -> usize {
+        let source = self.register_source(state.clone(), slots);
+        self.signals.enter(|| {
+            if replace_signals {
+                frosh_core::replace_signals_from_state(&state);
+            } else {
+                frosh_core::seed_signals_from_state(&state);
+            }
+        });
+        let count = self.mount_islands_in(root, &source);
+        self.flush();
+        count
+    }
+
+    /// Unmounts every hydrated island contained inside `root` (excluding `root` itself
+    /// unless `include_root` is true).
+    pub fn unmount_in(&mut self, root: NodeId, include_root: bool) {
+        let mut to_unmount = Vec::new();
+        if include_root && let Some(&id) = self.node_to_mount.get(&root) {
+            to_unmount.push(id);
+        }
+        if let Ok(nodes) = self.doc.query_all_from(root, "[data-frosh-island]") {
+            for node in nodes {
+                if let Some(&id) = self.node_to_mount.get(&node) {
+                    to_unmount.push(id);
+                }
+            }
+        }
+        let signals = self.signals.clone();
+        signals.enter(|| {
+            for id in to_unmount {
+                self.unmount_island(id);
+            }
+        });
+    }
+
+    /// Dispatches a DOM event on `target`, running listeners inside this page's
+    /// isolated `SignalHub` and flushing all resulting renders/effects/slots/head.
+    pub fn dispatch_event(
+        &mut self,
+        target: NodeId,
+        event_name: &str,
+        payload: PlatformEventData,
+        bubbles: bool,
+    ) -> EventOutcome {
+        let mut panicked_islands = Vec::new();
+        let outcome = self.signals.enter(|| {
+            dispatch_dom_event(
+                &self.doc,
+                target,
+                event_name,
+                payload,
+                bubbles,
+                |binding, event| {
+                    let Some(island) = self.mounted.get(&binding.island_id) else {
+                        return;
+                    };
+                    if island.abandoned {
+                        return;
+                    }
+                    let runtime = island.vdom.runtime();
+                    let name = island.name.clone();
+                    let res = catch_unwind(AssertUnwindSafe(|| {
+                        runtime.handle_event(
+                            &binding.event,
+                            event.clone().into_any(),
+                            binding.element_id,
+                        );
+                    }));
+                    if let Err(payload) = res {
+                        let msg = payload_to_string(payload);
+                        self.errors.borrow_mut().push(format!(
+                            "frosh: island `{name}` panicked in `{}` handler: {msg}",
+                            binding.event
+                        ));
+                        if runtime.has_borrowed_values() {
+                            panicked_islands.push(binding.island_id);
+                        }
+                    }
+                },
+            )
+        });
+        for id in panicked_islands {
+            self.recover_island(id);
+        }
+        self.flush();
+        outcome
+    }
+
+    /// Dispatches a window event to all `use_window_event` listeners on this page.
+    pub fn dispatch_window_event(&mut self, event_name: &str, payload: PlatformEventData) -> bool {
+        let prevented = self.signals.enter(|| {
+            self.event_bus
+                .dispatch(EventSource::Window, event_name, payload)
+        });
+        self.flush();
+        prevented
+    }
+
+    /// Dispatches a document event to all `use_document_event` listeners on this page.
+    pub fn dispatch_document_event(
+        &mut self,
+        event_name: &str,
+        payload: PlatformEventData,
+    ) -> bool {
+        let prevented = self.signals.enter(|| {
+            self.event_bus
+                .dispatch(EventSource::Document, event_name, payload)
+        });
+        self.flush();
+        prevented
+    }
+
+    /// Drives the scheduler, renders dirty islands, fires `onmounted`, mirrors
+    /// `<Head>`, and revives/unmounts `<Slot>`s until the page reaches quiescence.
+    pub fn flush(&mut self) {
+        for _ in 0..MAX_FLUSH_PASSES {
+            self.scheduler.run_until_parked();
+            let mut progress = false;
+            let mut broken = Vec::new();
+            let ids: Vec<u64> = self.mounted.keys().copied().collect();
+
+            self.signals.enter(|| {
+                for id in ids {
+                    let Some(island) = self.mounted.get_mut(&id) else {
+                        continue;
+                    };
+                    if island.abandoned {
+                        continue;
+                    }
+                    let res = catch_unwind(AssertUnwindSafe(|| {
+                        island
+                            .vdom
+                            .render_immediate(&mut island.mutations.writer(&self.doc));
+                    }));
+                    let failed = match res {
+                        Err(payload) => Some(payload_to_string(payload)),
+                        Ok(()) => take_root_error(&island.vdom),
+                    };
+                    if let Some(msg) = failed {
+                        self.errors.borrow_mut().push(format!(
+                            "frosh: island `{}` panicked during render: {msg}",
+                            island.name
+                        ));
+                        broken.push(id);
+                        continue;
+                    }
+                    if island.mutations.take_wrote() {
+                        progress = true;
+                    }
+                    let pending = island.mutations.take_pending_mounts();
+                    if !pending.is_empty() {
+                        progress = true;
+                        let runtime = island.vdom.runtime();
+                        for (node_id, element_id) in pending {
+                            let mounted_data =
+                                PlatformEventData::new(Box::new(HeadlessMountedData {
+                                    doc: self.doc.clone(),
+                                    node_id,
+                                }));
+                            let event = Event::new(Rc::new(mounted_data), false);
+                            let res = catch_unwind(AssertUnwindSafe(|| {
+                                runtime.handle_event("mounted", event.into_any(), element_id);
+                            }));
+                            if let Err(payload) = res {
+                                let msg = payload_to_string(payload);
+                                self.errors.borrow_mut().push(format!(
+                                    "frosh: island `{}` panicked in onmounted: {msg}",
+                                    island.name
+                                ));
+                                broken.push(id);
+                                break;
+                            }
+                        }
+                    }
+                }
+            });
+
+            for id in broken {
+                self.recover_island(id);
+                progress = true;
+            }
+
+            HeadTracker::sync_all(&self.head_tracker);
+
+            let actions: Vec<SlotAction> = self.slot_actions.borrow_mut().drain(..).collect();
+            if !actions.is_empty() {
+                progress = true;
+                for action in actions {
+                    match action {
+                        SlotAction::Unmount { target } => self.unmount_in(target, false),
+                        SlotAction::Mount { target, source_id } => {
+                            let source = self.sources.borrow().get(&source_id).cloned();
+                            if let Some(source) = source {
+                                self.mount_islands_in(target, &source);
+                            }
+                        }
+                    }
+                }
+            }
+
+            if !progress {
+                break;
+            }
+        }
+    }
+
+    fn register_source(
+        &mut self,
+        state: ClientState,
+        slots: HashMap<usize, NodeId>,
+    ) -> Rc<ResponseSource> {
+        let id = self.next_source_id;
+        self.next_source_id += 1;
+        let source = Rc::new(ResponseSource { id, state, slots });
+        self.sources.borrow_mut().insert(id, Rc::clone(&source));
+        source
+    }
+
+    fn mount_islands_in(&mut self, root: NodeId, source: &Rc<ResponseSource>) -> usize {
+        let by_id: HashMap<usize, &ClientIsland> =
+            source.state.islands.iter().map(|i| (i.id, i)).collect();
+        let mut candidates = Vec::new();
+        if self
+            .doc
+            .matches(root, "[data-frosh-island][data-frosh-id]")
+            .unwrap_or(false)
+        {
+            candidates.push(root);
+        }
+        if let Ok(found) = self
+            .doc
+            .query_all_from(root, "[data-frosh-island][data-frosh-id]")
+        {
+            candidates.extend(found);
+        }
+
+        let mut count = 0usize;
+        for el in candidates {
+            let mark = self.doc.attr(el, "data-frosh-hydrated");
+            let is_kept = mark.as_deref() == Some("kept");
+            if is_kept {
+                self.doc.set_attr(el, "data-frosh-hydrated", "1");
+            } else if mark.is_some() {
+                continue;
+            }
+
+            let Some(name) = self.doc.attr(el, "data-frosh-island") else {
+                continue;
+            };
+            let Some(id) = self
+                .doc
+                .attr(el, "data-frosh-id")
+                .and_then(|s| s.parse::<usize>().ok())
+            else {
+                continue;
+            };
+            let Some(instance) = by_id.get(&id).filter(|inst| inst.name == name) else {
+                continue;
+            };
+
+            let props = from_wire(instance.props.as_ref());
+            if is_kept {
+                self.update_kept_island(el, &name, props, source);
+                continue;
+            }
+            if self.mount_one(&name, el, props, source, 0) {
+                count += 1;
+            }
+        }
+        count
+    }
+
+    fn update_kept_island(
+        &mut self,
+        el: NodeId,
+        name: &str,
+        props: Json,
+        source: &Rc<ResponseSource>,
+    ) {
+        let Some(&mount_id) = self.node_to_mount.get(&el) else {
+            return;
+        };
+        let Some(island) = self.mounted.get_mut(&mount_id) else {
+            return;
+        };
+        island.props = props.clone();
+        island.source_id = source.id;
+        island.slot_host.update_source(source);
+        let res = self
+            .signals
+            .enter(|| read_slots_of_source(source.id, || (island.updater)(&props)));
+        if let Err(err) = res {
+            self.errors
+                .borrow_mut()
+                .push(format!("frosh: island `{name}` keeps its old props: {err}"));
+        }
+    }
+
+    fn mount_one(
+        &mut self,
+        name: &str,
+        element: NodeId,
+        props: Json,
+        source: &Rc<ResponseSource>,
+        restarts: usize,
+    ) -> bool {
+        let Some(factory) = self.registry.factory(name) else {
+            self.errors.borrow_mut().push(format!(
+                "frosh: island `{name}` is not registered in TestIslandRegistry"
+            ));
+            self.doc.set_attr(element, "data-frosh-hydrated", "failed");
+            return false;
+        };
+
+        let mount_id = self.next_mount_id;
+        self.next_mount_id += 1;
+
+        let backup_html = self.doc.inner_html(element);
+        let backup_tag = self
+            .doc
+            .tag_name(element)
+            .unwrap_or_else(|| "div".to_owned());
+
+        let result = self.signals.enter(|| {
+            read_slots_of_source(source.id, || {
+                catch_unwind(AssertUnwindSafe(|| factory(&props)))
+            })
+        });
+
+        let (mut vdom, updater) = match result {
+            Ok(Ok(pair)) => pair,
+            Ok(Err(err)) => {
+                self.errors.borrow_mut().push(format!(
+                    "frosh: island `{name}` failed to decode props: {err}"
+                ));
+                self.doc.set_attr(element, "data-frosh-hydrated", "failed");
+                return false;
+            }
+            Err(payload) => {
+                let msg = payload_to_string(payload);
+                self.errors.borrow_mut().push(format!(
+                    "frosh: island `{name}` panicked while mounting: {msg}"
+                ));
+                self.doc.set_attr(element, "data-frosh-hydrated", "failed");
+                return false;
+            }
+        };
+
+        let head_host = Rc::new(HeadlessHeadHost::new(
+            self.doc.clone(),
+            Rc::clone(&self.head_tracker),
+        ));
+        let slot_host = Rc::new(HeadlessSlotHost::new(
+            self.doc.clone(),
+            source,
+            Rc::clone(&self.sources),
+            Rc::clone(&self.slot_actions),
+        ));
+        let event_host = Rc::new(IslandEventHost::new(
+            mount_id,
+            name.to_owned(),
+            Rc::clone(&self.event_bus),
+        ));
+
+        let head_dyn: Rc<dyn HeadHost> = Rc::clone(&head_host) as Rc<dyn HeadHost>;
+        let slot_dyn: Rc<dyn SlotHost> = Rc::clone(&slot_host) as Rc<dyn SlotHost>;
+        let event_dyn: Rc<dyn EventHost> = Rc::clone(&event_host) as Rc<dyn EventHost>;
+        vdom.insert_any_root_context(Box::new(head_dyn));
+        vdom.insert_any_root_context(Box::new(slot_dyn));
+        vdom.insert_any_root_context(Box::new(event_dyn));
+
+        let lifecycle = IslandLifecycle::start(&mut vdom);
+        let mut mutations = IslandMutationState::new(mount_id, element);
+
+        self.doc.clear_children(element);
+        let rebuild = self.signals.enter(|| {
+            catch_unwind(AssertUnwindSafe(|| {
+                vdom.rebuild(&mut mutations.writer(&self.doc));
+            }))
+        });
+
+        let failed = match rebuild {
+            Err(payload) => Some(payload_to_string(payload)),
+            Ok(()) => take_root_error(&vdom),
+        };
+
+        if let Some(msg) = failed {
+            self.errors.borrow_mut().push(format!(
+                "frosh: island `{name}` panicked during initial render: {msg}"
+            ));
+            self.signals.enter(|| {
+                lifecycle.teardown();
+            });
+            head_host.release_all();
+            self.event_bus.remove_for_island(mount_id);
+            self.doc.clear_children(element);
+            for node in self.doc.parse_fragment(&backup_tag, &backup_html) {
+                self.doc.append_child(element, node);
+            }
+            self.doc.set_attr(element, "data-frosh-hydrated", "failed");
+            return false;
+        }
+
+        self.doc.set_attr(element, "data-frosh-hydrated", "1");
+        self.node_to_mount.insert(element, mount_id);
+        self.mounted.insert(
+            mount_id,
+            MountedIsland {
+                mount_id,
+                name: name.to_owned(),
+                element,
+                source_id: source.id,
+                props,
+                vdom,
+                mutations,
+                lifecycle,
+                head_host,
+                slot_host,
+                updater,
+                restarts,
+                abandoned: false,
+            },
+        );
+        true
+    }
+
+    fn recover_island(&mut self, mount_id: u64) {
+        let Some(island) = self.mounted.remove(&mount_id) else {
+            return;
+        };
+        self.node_to_mount.remove(&island.element);
+        self.signals.enter(|| {
+            island.lifecycle.teardown();
+        });
+        island.head_host.release_all();
+        self.event_bus.remove_for_island(island.mount_id);
+
+        if island.restarts >= MAX_RESTARTS || !self.doc.is_connected(island.element) {
+            self.doc
+                .set_attr(island.element, "data-frosh-hydrated", "failed");
+            return;
+        }
+        let source = self.sources.borrow().get(&island.source_id).cloned();
+        if let Some(source) = source {
+            self.mount_one(
+                &island.name,
+                island.element,
+                island.props,
+                &source,
+                island.restarts + 1,
+            );
+        }
+    }
+
+    fn unmount_island(&mut self, mount_id: u64) {
+        let Some(island) = self.mounted.remove(&mount_id) else {
+            return;
+        };
+        self.node_to_mount.remove(&island.element);
+        island.lifecycle.teardown();
+        island.head_host.release_all();
+        self.event_bus.remove_for_island(island.mount_id);
+    }
+}
+
+impl Drop for IslandRuntime {
+    fn drop(&mut self) {
+        let ids: Vec<u64> = self.mounted.keys().copied().collect();
+        let signals = self.signals.clone();
+        signals.enter(|| {
+            for id in ids {
+                self.unmount_island(id);
+            }
+        });
+    }
+}
+
+pub(crate) fn read_document_state(doc: &TestDocument) -> Result<ClientState, String> {
+    let Some(script) = doc.query("script[id=\"__FROSH_STATE__\"]")? else {
+        return Ok(ClientState::default());
+    };
+    let text = doc.text_content(script);
+    if text.trim().is_empty() {
+        return Ok(ClientState::default());
+    }
+    parse_client_state(&text)
+}
+
+pub(crate) fn parse_client_state(json_text: &str) -> Result<ClientState, String> {
+    let value: serde_json::Value =
+        serde_json::from_str(json_text).map_err(|e| format!("invalid __FROSH_STATE__: {e}"))?;
+    let json = Json::of(&value).map_err(|e| format!("invalid __FROSH_STATE__ node: {e}"))?;
+    Ok(ClientState::read(json.as_ref()))
+}
+
+fn take_root_error(vdom: &VirtualDom) -> Option<String> {
+    vdom.in_scope(ScopeId::ROOT_ERROR_BOUNDARY, || {
+        try_consume_context::<ErrorContext>()
+            .and_then(|ctx| ctx.error())
+            .map(|err| err.to_string())
+    })
+}

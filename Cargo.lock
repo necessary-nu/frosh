@@ -1363,6 +1363,7 @@ version = "0.1.0"
 dependencies = [
  "cssparser",
  "dioxus",
+ "frosh-core",
  "html5ever",
  "keyboard-types",
  "markup5ever",
@@ -1370,6 +1371,7 @@ dependencies = [
  "precomputed-hash",
  "rand 0.9.5",
  "selectors",
+ "serde_json",
 ]
 
 [[package]]

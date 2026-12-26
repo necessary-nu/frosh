@@ -8435,6 +8435,14 @@ children (
                     main ([spec:frosh:req:testing.islands])
                 }
                 deps (testing.core-hosts testing.scheduler testing.dom)
+                log (
+                    {
+                        at 2026-12-26T15:59:26.332068Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
 
             {

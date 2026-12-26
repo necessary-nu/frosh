@@ -25,7 +25,24 @@ pub use frosh_core::*;
 /// ```
 pub use frosh_macros::island;
 
+#[cfg(all(not(target_arch = "wasm32"), feature = "test-support"))]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __with_test_support {
+    ($($item:item)*) => {
+        $($item)*
+    };
+}
+
+#[cfg(not(all(not(target_arch = "wasm32"), feature = "test-support")))]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __with_test_support {
+    ($($item:item)*) => {};
+}
+
 // [spec:frosh:req:cli.generated-cfgs]
+// [spec:frosh:req:testing.codegen-and-scaffold]
 #[macro_export]
 macro_rules! include_islands {
     () => {
@@ -36,6 +53,11 @@ macro_rules! include_islands {
 
         #[cfg(browser)]
         pub use generated::{build_island_registry, frosh_hydrate_document, frosh_hydrate_root};
+
+        ::frosh::__with_test_support! {
+            #[cfg(server)]
+            pub use generated::build_test_island_registry;
+        }
     };
 }
 

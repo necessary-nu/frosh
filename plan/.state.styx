@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-26T16:13:41.185604Z
+last_sync_at 2026-12-26T16:23:39.083849Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -1624,6 +1624,13 @@ impl_evidence (
         {impl_name main, rule frosh:req:testing.browser}
     ), rule_versions_seen (
         {id frosh:req:testing.browser, version 0}
+    )}
+    {id testing.codegen-and-docs, covered_rules (
+        frosh:req:testing.codegen-and-scaffold
+    ), covered_claims (
+        {impl_name main, rule frosh:req:testing.codegen-and-scaffold}
+    ), rule_versions_seen (
+        {id frosh:req:testing.codegen-and-scaffold, version 0}
     )}
     {id testing.dom, covered_rules (
         frosh:req:testing.dom

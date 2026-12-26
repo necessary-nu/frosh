@@ -91,4 +91,55 @@ async fn unknown_urls_are_not_found() {
 
 Run the tests with `cargo test`.
 
+## Headless Testing (`#[frosh::test]` and `TestApp`)
+
+When a test needs to click buttons inside `#[island]` components, verify
+cross-island `IslandSignal` updates, test `<SlotView>` or `<Head>` changes,
+follow `f-client-nav` / `<Partial>` swaps, or control virtual time without
+compiling WASM or launching Chrome, enable Frosh's `test-support` feature
+under `[dev-dependencies]` (it implies `test-client` and stays out of
+production builds):
+
+```toml
+[dev-dependencies]
+frosh = { git = "https://github.com/necessary-nu/frosh", rev = "<commit>", features = ["test-support"] }
+```
+
+`frosh::include_islands!()` then exposes `build_test_island_registry()` on the
+server target, registering every discovered `#[island]` automatically:
+
+```rust
+// tests/headless.rs
+use std::time::Duration;
+use frosh::test::TestAppContext;
+use my_app::app::build_app;
+use my_app::build_test_island_registry;
+
+#[frosh::test(iterations = 3)]
+async fn counter_and_partial_navigation(cx: &mut TestAppContext) -> Result<(), String> {
+    let app = cx.mount_app_with_islands(build_app(), build_test_island_registry())?;
+    let mut page = app.open("/")?;
+
+    page.click("button.increment")?;
+    assert_eq!(page.find(".count")?.text(), "1");
+
+    page.advance_clock(Duration::from_secs(60));
+    page.click("a[href=\"/about\"]")?;
+    assert_eq!(page.path(), "/about");
+    Ok(())
+}
+```
+
+### Deterministic seeds, virtual time, and debugging
+
+`#[frosh::test]` expands to a normal Rust `#[test]` backed by a deterministic
+scheduler and virtual clock, modeled on GPUI's test harness:
+
+- Supported parameters: `&TestAppContext`, `&mut TestAppContext`, `StdRng`, and `TestExecutor`.
+- Supported attribute arguments: `seed = N`, `seeds(N, M)`, `iterations = N`, `retries = N`, and `on_failure = "path::to::fn"`.
+- Environment variables:
+  - `SEED=<u64>` — reproduce a specific failing seed printed by a sweep.
+  - `ITERATIONS=<usize>` — override `iterations` at runtime to sweep many interleavings.
+  - `PENDING_TRACES=1` — include spawn backtraces if unfinished tasks remain at teardown (`Parking forbidden`).
+
 Next: [Routing](../concepts/routing.md).

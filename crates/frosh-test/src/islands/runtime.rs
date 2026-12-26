@@ -1,7 +1,10 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::future::Future as _;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::pin::pin;
 use std::rc::Rc;
+use std::task::{Context, Poll, Waker};
 
 use dioxus::dioxus_vdom::{ErrorContext, Event, ScopeId, VirtualDom, try_consume_context};
 use dioxus::html::PlatformEventData;
@@ -23,7 +26,7 @@ use crate::dom::mutations::IslandMutationState;
 use crate::dom::{NodeId, TestDocument};
 use crate::scheduler::TestScheduler;
 
-const MAX_FLUSH_PASSES: usize = 32;
+const MAX_FLUSH_PASSES: usize = 64;
 const MAX_RESTARTS: usize = 3;
 
 struct MountedIsland {
@@ -244,9 +247,11 @@ impl IslandRuntime {
         prevented
     }
 
-    /// Drives the scheduler, renders dirty islands, fires `onmounted`, mirrors
-    /// `<Head>`, and revives/unmounts `<Slot>`s until the page reaches quiescence.
+    /// Drives the scheduler, polls Dioxus tasks/effects, renders dirty islands,
+    /// fires `onmounted`, mirrors `<Head>`, and revives/unmounts `<Slot>`s until
+    /// the page reaches quiescence.
     pub fn flush(&mut self) {
+        let mut idle_passes = 0usize;
         for _ in 0..MAX_FLUSH_PASSES {
             self.scheduler.run_until_parked();
             let mut progress = false;
@@ -262,13 +267,17 @@ impl IslandRuntime {
                         continue;
                     }
                     let res = catch_unwind(AssertUnwindSafe(|| {
-                        island
-                            .vdom
-                            .render_immediate(&mut island.mutations.writer(&self.doc));
+                        let needs_render = poll_vdom_work(&mut island.vdom);
+                        if needs_render {
+                            island
+                                .vdom
+                                .render_immediate(&mut island.mutations.writer(&self.doc));
+                        }
+                        needs_render
                     }));
-                    let failed = match res {
-                        Err(payload) => Some(payload_to_string(payload)),
-                        Ok(()) => take_root_error(&island.vdom),
+                    let (needs_render, failed) = match res {
+                        Err(payload) => (false, Some(payload_to_string(payload))),
+                        Ok(needs_render) => (needs_render, take_root_error(&island.vdom)),
                     };
                     if let Some(msg) = failed {
                         self.errors.borrow_mut().push(format!(
@@ -278,7 +287,7 @@ impl IslandRuntime {
                         broken.push(id);
                         continue;
                     }
-                    if island.mutations.take_wrote() {
+                    if needs_render || island.mutations.take_wrote() {
                         progress = true;
                     }
                     let pending = island.mutations.take_pending_mounts();
@@ -332,8 +341,13 @@ impl IslandRuntime {
                 }
             }
 
-            if !progress {
-                break;
+            if progress {
+                idle_passes = 0;
+            } else {
+                idle_passes += 1;
+                if idle_passes >= 2 {
+                    break;
+                }
             }
         }
     }
@@ -625,6 +639,11 @@ pub(crate) fn parse_client_state(json_text: &str) -> Result<ClientState, String>
         serde_json::from_str(json_text).map_err(|e| format!("invalid __FROSH_STATE__: {e}"))?;
     let json = Json::of(&value).map_err(|e| format!("invalid __FROSH_STATE__ node: {e}"))?;
     Ok(ClientState::read(json.as_ref()))
+}
+
+fn poll_vdom_work(vdom: &mut VirtualDom) -> bool {
+    let mut cx = Context::from_waker(Waker::noop());
+    matches!(pin!(vdom.wait_for_work()).poll(&mut cx), Poll::Ready(()))
 }
 
 fn take_root_error(vdom: &VirtualDom) -> Option<String> {

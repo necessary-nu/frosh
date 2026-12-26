@@ -102,6 +102,17 @@ impl HttpDriver {
             {
                 req_headers.push(("Host".to_owned(), host.to_owned()));
             }
+            if !current_method.eq_ignore_ascii_case("GET")
+                && !current_method.eq_ignore_ascii_case("HEAD")
+                && !req_headers
+                    .iter()
+                    .any(|(k, _)| k.eq_ignore_ascii_case("origin"))
+            {
+                let origin = current_url.origin().ascii_serialization();
+                if origin != "null" {
+                    req_headers.push(("Origin".to_owned(), origin));
+                }
+            }
 
             let resp =
                 self.call_once(&current_method, &current_url, &req_headers, &current_body)?;

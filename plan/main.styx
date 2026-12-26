@@ -8489,6 +8489,14 @@ children (
                     main ([spec:frosh:req:testing.codegen-and-scaffold])
                 }
                 deps (testing.macro)
+                log (
+                    {
+                        at 2026-12-26T16:13:49.875666Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
         )
     }

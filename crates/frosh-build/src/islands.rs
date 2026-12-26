@@ -178,9 +178,11 @@ pub fn generate_islands_manifest(islands: &[DiscoveredIsland]) -> String {
 /// `frosh build` does so by the names of the functions here, which are those that
 /// `wasm-split-cli` looks for.
 // [spec:frosh:req:islands.load-on-use]
+// [spec:frosh:req:testing.codegen-and-scaffold]
 pub fn generate_island_registry(islands: &[DiscoveredIsland], in_parts: bool) -> String {
     let mut parts = String::new();
     let mut added = String::new();
+    let mut native_added = String::new();
     for island in islands {
         let prefix = if island.module_path.is_empty() {
             "crate".to_owned()
@@ -195,6 +197,7 @@ pub fn generate_island_registry(islands: &[DiscoveredIsland], in_parts: bool) ->
                  {prefix}::__frosh_inner_{name},\n\
              );\n"
         );
+        native_added.push_str(&register);
         if !in_parts {
             added.push_str(&register);
             continue;
@@ -256,8 +259,18 @@ pub fn generate_island_registry(islands: &[DiscoveredIsland], in_parts: bool) ->
          ) -> ::core::result::Result<usize, ::frosh::wasm_bindgen::JsValue> {\n\
              ::frosh::hydrate_root_with_json(&root, state_json)\n\
                  .map_err(|e| ::frosh::wasm_bindgen::JsValue::from_str(&e))\n\
-         }\n",
+         }\n\n",
     );
+    out.push_str(&format!(
+        "::frosh::__with_test_support! {{\n\
+             #[cfg(server)]\n\
+             pub fn build_test_island_registry() -> ::frosh::test::TestIslandRegistry {{\n\
+                 let registry = ::frosh::test::TestIslandRegistry::new();\n\
+                 {native_added}\
+                 registry\n\
+             }}\n\
+         }}\n"
+    ));
     out
 }
 
@@ -459,16 +472,67 @@ mod tests {
         }
 
         fn assert_report(Report { in_parts }: Report) -> Result<(), String> {
-            if !in_parts.contains("IslandRegistry::in_parts(&[\"Cart\", \"tabs\"], ") {
-                return Err(format!("the client cannot tell its parts: {in_parts}"));
+            let browser = in_parts
+                .split("::frosh::__with_test_support!")
+                .next()
+                .unwrap_or(&in_parts);
+            if !browser.contains("IslandRegistry::in_parts(&[\"Cart\", \"tabs\"], ") {
+                return Err(format!("the client cannot tell its parts: {browser}"));
             }
             for name in ["Cart", "tabs"] {
                 let [export, import] = ["export", "import"]
                     .map(|kind| format!("fn __wasm_split_00___{name}___00_{kind}_0_{name}("));
                 let register = format!("__frosh_hydrate_{name},");
-                let has_once = |text: &str| in_parts.matches(text).count() == 1;
+                let has_once = |text: &str| browser.matches(text).count() == 1;
                 if ![export, import, register].iter().all(|text| has_once(text)) {
-                    return Err(format!("{name} cannot be cut out: {in_parts}"));
+                    return Err(format!("{name} cannot be cut out: {browser}"));
+                }
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
+    }
+
+    // [spec:frosh:req:testing.codegen-and-scaffold/test]
+    #[test]
+    fn generates_native_test_island_registry_for_server() -> Result<(), String> {
+        struct Report {
+            whole: String,
+            in_parts: String,
+        }
+
+        fn produce() -> Report {
+            let island = DiscoveredIsland {
+                component: "Counter".to_owned(),
+                module_path: "islands".to_owned(),
+                source_file: "src/islands/mod.rs".into(),
+            };
+            Report {
+                whole: generate_island_registry(std::slice::from_ref(&island), false),
+                in_parts: generate_island_registry(&[island], true),
+            }
+        }
+
+        fn assert_report(Report { whole, in_parts }: Report) -> Result<(), String> {
+            for generated in [&whole, &in_parts] {
+                if generated.contains("target_arch") {
+                    return Err(format!(
+                        "generated registry must not use target_arch: {generated}"
+                    ));
+                }
+                for needle in [
+                    "::frosh::__with_test_support!",
+                    "#[cfg(server)]",
+                    "pub fn build_test_island_registry() -> ::frosh::test::TestIslandRegistry",
+                    "crate::islands::__frosh_hydrate_Counter,",
+                    "crate::islands::__frosh_inner_Counter,",
+                ] {
+                    if !generated.contains(needle) {
+                        return Err(format!(
+                            "missing `{needle}` in generated registry: {generated}"
+                        ));
+                    }
                 }
             }
             Ok(())

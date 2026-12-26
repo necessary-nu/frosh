@@ -61,6 +61,10 @@ pub use frosh_server::{
     static_files, static_files_embedded, trailing_slashes, with_asset_manifest,
 };
 
+// [spec:frosh:def:testing.engine]
+#[cfg(all(not(target_arch = "wasm32"), feature = "test-support"))]
+pub use frosh_test as test;
+
 // [spec:frosh:req:ssr.markdown.optional+1]
 #[cfg(all(not(target_arch = "wasm32"), feature = "markdown"))]
 pub use frosh_server::{
@@ -129,5 +133,57 @@ mod tests {
         let toc = extract_toc("# One\n\n## Two\n", &options);
         assert_eq!(toc.len(), 1);
         assert_eq!(toc[0].children.len(), 1);
+    }
+
+    // [spec:frosh:def:testing.engine/test]
+    #[test]
+    fn test_support_implies_test_client() -> Result<(), String> {
+        struct Report {
+            default: String,
+            support: String,
+            engine_seed: u64,
+        }
+
+        fn produce() -> Report {
+            let manifest = include_str!("../Cargo.toml");
+            let setting = |name: &str| {
+                manifest
+                    .lines()
+                    .find_map(|line| line.strip_prefix(name)?.strip_prefix(" = "))
+                    .unwrap_or_default()
+                    .to_owned()
+            };
+            let scheduler = frosh_test::TestScheduler::new(7);
+            let engine_seed = scheduler.seed();
+            scheduler.end_test();
+            Report {
+                default: setting("default"),
+                support: setting("test-support"),
+                engine_seed,
+            }
+        }
+
+        fn assert_report(
+            Report {
+                default,
+                support,
+                engine_seed,
+            }: Report,
+        ) -> Result<(), String> {
+            if default.contains("test-support") {
+                return Err(format!("test-support must be off by default: {default}"));
+            }
+            if !support.contains("test-client") || !support.contains("dep:frosh-test") {
+                return Err(format!(
+                    "test-support must imply test-client and dep:frosh-test: {support}"
+                ));
+            }
+            if engine_seed != 7 {
+                return Err(format!("unexpected engine seed: {engine_seed}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 }

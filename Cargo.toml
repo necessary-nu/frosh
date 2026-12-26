@@ -7,6 +7,7 @@ members = [
     "crates/frosh-server",
     "crates/frosh-client",
     "crates/frosh-cli",
+    "crates/frosh-test",
     "crates/frosh",
     "examples/kitchen-sink",
 ]
@@ -47,10 +48,12 @@ markdawn = { git = "https://github.com/necessary-nu/markdawn", rev = "ba824e4232
 multer = { version = "3", default-features = false }
 notify = "8"
 ntreesitter-catalog = { git = "https://github.com/necessary-nu/ntreesitter", rev = "4cb2eaffb2569b3f881fa95659cf2852c164520c", default-features = false, features = ["bash", "css", "diff", "html", "javascript", "json", "markdown", "rust", "scss", "toml", "tsx", "typescript", "yaml"] }
+parking_lot = "0.12"
 percent-encoding = "2"
 poem = { version = "3.1.12", features = ["websocket"] }
 proc-macro2 = "1"
 quote = "1"
+rand = "0.9"
 regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde-saphyr = { version = "3.1", default-features = false, features = ["deserialize"] }
@@ -73,4 +76,5 @@ frosh-build = { path = "crates/frosh-build" }
 frosh-server = { path = "crates/frosh-server", default-features = false }
 frosh-client = { path = "crates/frosh-client" }
 frosh-cli = { path = "crates/frosh-cli" }
+frosh-test = { path = "crates/frosh-test" }
 frosh = { path = "crates/frosh" }

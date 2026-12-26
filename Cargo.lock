@@ -1253,6 +1253,7 @@ dependencies = [
  "frosh-core",
  "frosh-macros",
  "frosh-server",
+ "frosh-test",
  "tokio",
  "tracing",
 ]
@@ -1354,6 +1355,14 @@ dependencies = [
  "unicode-normalization",
  "url",
  "walkdir",
+]
+
+[[package]]
+name = "frosh-test"
+version = "0.1.0"
+dependencies = [
+ "parking_lot",
+ "rand 0.9.5",
 ]
 
 [[package]]

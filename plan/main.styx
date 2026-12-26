@@ -8399,6 +8399,14 @@ children (
                     main ([spec:frosh:def:testing.engine] [spec:frosh:req:testing.scheduler])
                 }
                 deps (testing.spec)
+                log (
+                    {
+                        at 2026-12-26T15:43:06.825634Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
 
             {

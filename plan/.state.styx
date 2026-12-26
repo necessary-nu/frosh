@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-26T15:42:33.603237Z
+last_sync_at 2026-12-26T15:48:17.079822Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -1617,6 +1617,16 @@ impl_evidence (
     ), rule_versions_seen (
         {id frosh:req:partials.response-parts, version 0}
         {id frosh:req:security.forged-markers, version 1}
+    )}
+    {id testing.scheduler, covered_rules (
+        frosh:def:testing.engine
+        frosh:req:testing.scheduler
+    ), covered_claims (
+        {impl_name main, rule frosh:def:testing.engine}
+        {impl_name main, rule frosh:req:testing.scheduler}
+    ), rule_versions_seen (
+        {id frosh:def:testing.engine, version 0}
+        {id frosh:req:testing.scheduler, version 0}
     )}
 )
 

@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-26T16:10:40.236302Z
+last_sync_at 2026-12-26T16:13:41.185604Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -1638,6 +1638,13 @@ impl_evidence (
         {impl_name main, rule frosh:req:testing.islands}
     ), rule_versions_seen (
         {id frosh:req:testing.islands, version 0}
+    )}
+    {id testing.macro, covered_rules (
+        frosh:req:testing.macro
+    ), covered_claims (
+        {impl_name main, rule frosh:req:testing.macro}
+    ), rule_versions_seen (
+        {id frosh:req:testing.macro, version 0}
     )}
     {id testing.scheduler, covered_rules (
         frosh:def:testing.engine

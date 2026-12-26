@@ -1,3 +1,5 @@
+mod test_macro;
+
 use proc_macro::TokenStream;
 use proc_macro2::TokenStream as TokenStream2;
 use quote::{format_ident, quote};
@@ -215,6 +217,16 @@ fn expand_island(attr: TokenStream2, item: TokenStream2) -> syn::Result<TokenStr
 #[proc_macro_attribute]
 pub fn island(attr: TokenStream, item: TokenStream) -> TokenStream {
     match expand_island(attr.into(), item.into()) {
+        Ok(tokens) => tokens.into(),
+        Err(err) => err.to_compile_error().into(),
+    }
+}
+
+/// Runs a test function inside Frosh's deterministic headless test harness.
+// [spec:frosh:req:testing.macro]
+#[proc_macro_attribute]
+pub fn test(attr: TokenStream, item: TokenStream) -> TokenStream {
+    match test_macro::expand_test(attr.into(), item.into()) {
         Ok(tokens) => tokens.into(),
         Err(err) => err.to_compile_error().into(),
     }

@@ -8471,6 +8471,14 @@ children (
                     main ([spec:frosh:req:testing.macro])
                 }
                 deps (testing.browser)
+                log (
+                    {
+                        at 2026-12-26T16:11:01.563106Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
 
             {

@@ -65,6 +65,10 @@ pub use frosh_server::{
 #[cfg(all(not(target_arch = "wasm32"), feature = "test-support"))]
 pub use frosh_test as test;
 
+// [spec:frosh:req:testing.macro]
+#[cfg(all(not(target_arch = "wasm32"), feature = "test-support"))]
+pub use frosh_macros::test;
+
 // [spec:frosh:req:ssr.markdown.optional+1]
 #[cfg(all(not(target_arch = "wasm32"), feature = "markdown"))]
 pub use frosh_server::{

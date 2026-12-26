@@ -45,7 +45,9 @@ pub fn Partial(name: String, #[props(default)] mode: PartialMode, children: Elem
         return children;
     }
     #[cfg(not(target_arch = "wasm32"))]
-    let [start, end] = {
+    let [start, end] = if crate::signal_hub::has_live_signals() {
+        [rsx! { template {} }, rsx! { template {} }]
+    } else {
         use crate::markers::Marker;
         let mode = mode.as_str();
         [

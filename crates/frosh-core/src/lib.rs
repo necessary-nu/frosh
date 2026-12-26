@@ -36,7 +36,7 @@ pub use serde;
 pub use serde_json;
 pub use signal::{Each, If, IslandSignal};
 #[cfg(not(target_arch = "wasm32"))]
-pub use signal_hub::with_live_signals;
+pub use signal_hub::{PageSignals, with_live_signals};
 pub use signal_hub::{
     SignalHold, read_hub_signal, replace_signals_from_state, restore_signals,
     seed_signals_from_state, set_external_signal_notifier, subscribe_hub_signal,

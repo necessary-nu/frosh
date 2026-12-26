@@ -1,11 +1,8 @@
-#[cfg(target_arch = "wasm32")]
 use std::any::Any;
 use std::borrow::Cow;
-#[cfg(target_arch = "wasm32")]
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ops::Range;
-#[cfg(target_arch = "wasm32")]
 use std::rc::Rc;
 
 use dioxus::prelude::*;
@@ -13,8 +10,7 @@ use dioxus::prelude::*;
 use crate::html_scan::{Edits, Tag, Token, Tokens};
 
 /// Puts the elements of a mounted `Head` in the document's head.
-/// `frosh-client` provides it in the root context of every island.
-#[cfg(target_arch = "wasm32")]
+/// `frosh-client` (and `frosh-test`) provides it in the root context of every island.
 pub trait HeadHost {
     /// Takes `container` out of the page and keeps the document's head in step
     /// with its children until the returned value is dropped. The first change
@@ -22,11 +18,47 @@ pub trait HeadHost {
     fn attach(&self, container: &MountedData) -> Option<Box<dyn Any>>;
 }
 
+fn render_client_head(children: Element) -> Element {
+    let host = use_hook(try_consume_context::<Rc<dyn HeadHost>>);
+    let attached = use_hook(|| Rc::new(RefCell::new(None)));
+    let mut is_hydrated = use_signal(|| false);
+    let mut is_attached = use_signal(|| false);
+    use_effect(move || is_hydrated.set(true));
+    let detached = Rc::clone(&attached);
+    use_drop(move || drop(detached.take()));
+    rsx! {
+        template { "data-frosh-client-head": "true",
+            if is_hydrated() {
+                // The elements render after the container has left the page:
+                // a script or stylesheet in the page would load from here.
+                // The attribute tells the host that they have, even if
+                // there are none.
+                div {
+                    "data-frosh-attached": is_attached(),
+                    onmounted: move |event| {
+                        let host = host.as_ref();
+                        attached.replace(host.and_then(|host| host.attach(&event.data())));
+                        is_attached.set(true);
+                    },
+                    if is_attached() {
+                        {children}
+                    }
+                }
+            }
+        }
+    }
+}
+
 // [spec:frosh:def:ssr.head-component]
 #[component]
 pub fn Head(children: Element) -> Element {
     #[cfg(not(target_arch = "wasm32"))]
     {
+        if crate::signal_hub::has_live_signals()
+            && try_consume_context::<Rc<dyn HeadHost>>().is_some()
+        {
+            return render_client_head(children);
+        }
         use crate::markers::Marker;
         let origin = if crate::island::is_inside_island() {
             "island"
@@ -43,34 +75,7 @@ pub fn Head(children: Element) -> Element {
 
     #[cfg(target_arch = "wasm32")]
     {
-        let host = use_hook(try_consume_context::<Rc<dyn HeadHost>>);
-        let attached = use_hook(|| Rc::new(RefCell::new(None)));
-        let mut is_hydrated = use_signal(|| false);
-        let mut is_attached = use_signal(|| false);
-        use_effect(move || is_hydrated.set(true));
-        let detached = Rc::clone(&attached);
-        use_drop(move || drop(detached.take()));
-        rsx! {
-            template { "data-frosh-client-head": "true",
-                if is_hydrated() {
-                    // The elements render after the container has left the page:
-                    // a script or stylesheet in the page would load from here.
-                    // The attribute tells the host that they have, even if
-                    // there are none.
-                    div {
-                        "data-frosh-attached": is_attached(),
-                        onmounted: move |event| {
-                            let host = host.as_ref();
-                            attached.replace(host.and_then(|host| host.attach(&event.data())));
-                            is_attached.set(true);
-                        },
-                        if is_attached() {
-                            {children}
-                        }
-                    }
-                }
-            }
-        }
+        render_client_head(children)
     }
 }
 

@@ -8340,4 +8340,116 @@ children (
             }
         )
     }
+
+    {
+        id testing
+        title "Headless testing engine"
+        kind @feat
+        children (
+            {
+                id testing.spec
+                title "Draft headless testing specification in docs/spec/testing.md"
+                kind @docs
+                sealed true
+                log (
+                    {
+                        at 2026-12-26T15:39:04.989105Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-26T15:39:36.736961Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
+                    }
+                )
+            }
+
+            {
+                id testing.core-hosts
+                title "Enable native HeadHost, SlotHost, and isolated SignalHub in frosh-core"
+                kind @feat
+                deps (testing.spec)
+                sealed true
+                log (
+                    {
+                        at 2026-12-26T15:39:53.763619Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-26T15:42:33.472356Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
+                    }
+                )
+            }
+
+            {
+                id testing.scheduler
+                title "Deterministic test scheduler, virtual clock, and pending-task checks"
+                kind @feat
+                implements {
+                    main ([spec:frosh:def:testing.engine] [spec:frosh:req:testing.scheduler])
+                }
+                deps (testing.spec)
+            }
+
+            {
+                id testing.dom
+                title "In-memory DOM, HTML5 parser, selectors, WriteMutations, and event dispatch"
+                kind @feat
+                implements {
+                    main ([spec:frosh:req:testing.dom])
+                }
+                deps (testing.spec)
+            }
+
+            {
+                id testing.islands
+                title "Native Dioxus island hydration, signals, slots, Head, and page events"
+                kind @feat
+                implements {
+                    main ([spec:frosh:req:testing.islands])
+                }
+                deps (testing.core-hosts testing.scheduler testing.dom)
+            }
+
+            {
+                id testing.browser
+                title "Full-stack TestApp and TestPage with HTTP, cookies, forms, Partials, and f-client-nav"
+                kind @feat
+                implements {
+                    main ([spec:frosh:req:testing.browser])
+                }
+                deps (testing.islands)
+            }
+
+            {
+                id testing.macro
+                title "#[frosh::test] macro with seeds, iterations, retries, and context injection"
+                kind @feat
+                implements {
+                    main ([spec:frosh:req:testing.macro])
+                }
+                deps (testing.browser)
+            }
+
+            {
+                id testing.codegen-and-docs
+                title "Native test island registry codegen, kitchen-sink headless tests, and docs"
+                kind @feat
+                implements {
+                    main ([spec:frosh:req:testing.codegen-and-scaffold])
+                }
+                deps (testing.macro)
+            }
+        )
+    }
 )

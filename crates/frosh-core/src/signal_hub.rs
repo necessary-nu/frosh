@@ -1,6 +1,10 @@
+#[cfg(not(target_arch = "wasm32"))]
+use std::cell::Cell;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -118,6 +122,8 @@ thread_local! {
     /// so that no value can travel from one visitor's page to another's.
     static SIGNAL_HUB: RefCell<Option<SignalHub>> =
         RefCell::new(crate::IS_BROWSER.then(SignalHub::default));
+    #[cfg(not(target_arch = "wasm32"))]
+    static ACTIVE_PAGE_ID: Cell<u64> = const { Cell::new(0) };
 }
 
 fn with_hub<R: Default>(f: impl FnOnce(&mut SignalHub) -> R) -> R {
@@ -140,14 +146,77 @@ pub(crate) fn is_in_hub(id: &str) -> bool {
 /// never be rendered inside it.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn with_live_signals<R>(page: impl FnOnce() -> R) -> R {
-    struct RestoreHub(Option<SignalHub>);
+    struct RestoreHub(Option<SignalHub>, u64);
     impl Drop for RestoreHub {
         fn drop(&mut self) {
             SIGNAL_HUB.with(|cell| std::mem::swap(&mut *cell.borrow_mut(), &mut self.0));
+            ACTIVE_PAGE_ID.set(self.1);
         }
     }
-    let _outer = RestoreHub(SIGNAL_HUB.replace(Some(SignalHub::default())));
+    let _outer = RestoreHub(
+        SIGNAL_HUB.replace(Some(SignalHub::default())),
+        ACTIVE_PAGE_ID.replace(0),
+    );
     page()
+}
+
+/// Persistent per-page signal hub for native headless tests.
+///
+/// Each `TestPage` owns a `PageSignals` instance and calls [`PageSignals::enter`]
+/// around client island work so multiple pages in the same test stay isolated.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone)]
+pub struct PageSignals {
+    id: u64,
+    hub: Rc<RefCell<Option<SignalHub>>>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Default for PageSignals {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl PageSignals {
+    pub fn new() -> Self {
+        static NEXT_PAGE_ID: AtomicU64 = AtomicU64::new(1);
+        Self {
+            id: NEXT_PAGE_ID.fetch_add(1, Ordering::Relaxed),
+            hub: Rc::new(RefCell::new(Some(SignalHub::default()))),
+        }
+    }
+
+    /// Activates this page's signal hub on the current thread for the duration
+    /// of `f`, restoring whatever hub was active before (even across panics).
+    /// Safe to call re-entrantly for the same page.
+    pub fn enter<R>(&self, f: impl FnOnce() -> R) -> R {
+        if ACTIVE_PAGE_ID.get() == self.id {
+            return f();
+        }
+        struct Guard {
+            owner: Rc<RefCell<Option<SignalHub>>>,
+            outer_hub: Option<SignalHub>,
+            outer_id: u64,
+        }
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                let current = SIGNAL_HUB.replace(self.outer_hub.take());
+                *self.owner.borrow_mut() = current;
+                ACTIVE_PAGE_ID.set(self.outer_id);
+            }
+        }
+        let mine = self.hub.borrow_mut().take();
+        let outer_hub = SIGNAL_HUB.replace(mine);
+        let outer_id = ACTIVE_PAGE_ID.replace(self.id);
+        let _guard = Guard {
+            owner: Rc::clone(&self.hub),
+            outer_hub,
+            outer_id,
+        };
+        f()
+    }
 }
 
 /// Takes the signal values of server HTML that is about to hydrate. A signal
@@ -752,5 +821,38 @@ mod tests {
         }
 
         assert_report(produce())
+    }
+
+    #[test]
+    fn page_signals_isolate_pages_and_support_reentrant_entry() -> Result<(), String> {
+        let page_a = super::PageSignals::new();
+        let page_b = super::PageSignals::new();
+
+        page_a.enter(|| {
+            write_hub_signal("shared", &1i32);
+            page_a.enter(|| {
+                if read_hub_signal::<i32>("shared") != Some(1) {
+                    panic!("re-entrant enter lost signal value");
+                }
+                write_hub_signal("shared", &2i32);
+            });
+        });
+
+        page_b.enter(|| {
+            if read_hub_signal::<i32>("shared").is_some() {
+                panic!("page_b saw page_a signal");
+            }
+            write_hub_signal("shared", &99i32);
+        });
+
+        let a_val = page_a.enter(|| read_hub_signal::<i32>("shared"));
+        let b_val = page_b.enter(|| read_hub_signal::<i32>("shared"));
+        let outside = read_hub_signal::<i32>("shared");
+        if (a_val, b_val, outside) != (Some(2), Some(99), None) {
+            return Err(format!(
+                "expected (Some(2), Some(99), None), got ({a_val:?}, {b_val:?}, {outside:?})"
+            ));
+        }
+        Ok(())
     }
 }

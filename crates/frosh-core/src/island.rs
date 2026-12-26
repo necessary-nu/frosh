@@ -207,7 +207,9 @@ mod ssr_support {
         COLLECTOR.with(|cell| {
             cell.borrow()
                 .as_ref()
-                .is_some_and(|collector| collector.depth > 0)
+                .map_or_else(crate::signal_hub::has_live_signals, |collector| {
+                    collector.depth > 0
+                })
         })
     }
 

@@ -1,8 +1,8 @@
 #[cfg(target_arch = "wasm32")]
 use std::any::Any;
-#[cfg(target_arch = "wasm32")]
+#[cfg(not(target_arch = "wasm32"))]
+use std::cell::Cell;
 use std::cell::RefCell;
-#[cfg(target_arch = "wasm32")]
 use std::rc::Rc;
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::Arc;
@@ -26,8 +26,8 @@ enum ServerSlot {
         key: u64,
         content: Box<CollectedRender>,
     },
-    /// A slot read back from its wire form.
-    Reference(usize),
+    /// A slot read back from its wire form, tagged with the response it came from.
+    Reference { id: usize, source_id: u64 },
 }
 
 // [spec:frosh:def:islands.slot-type]
@@ -40,6 +40,25 @@ pub struct Slot {
     /// The response the id belongs to, since each counts its slots from zero.
     #[cfg(target_arch = "wasm32")]
     source: Option<Rc<dyn Any>>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+thread_local! {
+    static SOURCE_ID_BEING_READ: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Ties the slots that `read` makes from the wire to the response `source_id`
+/// they came in, for native headless tests.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn read_slots_of_source<R>(source_id: u64, read: impl FnOnce() -> R) -> R {
+    struct Restore(u64);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            SOURCE_ID_BEING_READ.set(self.0);
+        }
+    }
+    let _outer = Restore(SOURCE_ID_BEING_READ.replace(source_id));
+    read()
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -79,7 +98,13 @@ impl PartialEq for Slot {
                 (ServerSlot::Content { key, .. }, ServerSlot::Content { key: other, .. }) => {
                     key == other
                 }
-                (ServerSlot::Reference(id), ServerSlot::Reference(other)) => id == other,
+                (
+                    ServerSlot::Reference { id, source_id },
+                    ServerSlot::Reference {
+                        id: other,
+                        source_id: other_source,
+                    },
+                ) => id == other && source_id == other_source,
                 _ => false,
             }
         }
@@ -114,7 +139,7 @@ impl Slot {
     fn register(&self) -> Option<usize> {
         match &*self.inner {
             ServerSlot::Content { key, content } => register_slot(*key, content),
-            ServerSlot::Reference(id) => Some(*id),
+            ServerSlot::Reference { id, .. } => Some(*id),
         }
     }
 
@@ -139,13 +164,24 @@ impl Slot {
         #[cfg(not(target_arch = "wasm32"))]
         {
             Self {
-                inner: Arc::new(ServerSlot::Reference(id)),
+                inner: Arc::new(ServerSlot::Reference {
+                    id,
+                    source_id: SOURCE_ID_BEING_READ.get(),
+                }),
             }
         }
         #[cfg(target_arch = "wasm32")]
         {
             let source = SOURCE_BEING_READ.with_borrow(Option::clone);
             Self { id, source }
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn source_id(&self) -> Option<u64> {
+        match &*self.inner {
+            ServerSlot::Reference { source_id, .. } => Some(*source_id),
+            ServerSlot::Content { .. } => None,
         }
     }
 
@@ -173,9 +209,8 @@ impl<'de> Deserialize<'de> for Slot {
     }
 }
 
-/// Fills the slots of one hydrated island. `frosh-client` puts it in the
-/// island's root context.
-#[cfg(target_arch = "wasm32")]
+/// Fills the slots of one hydrated island. `frosh-client` (and `frosh-test`)
+/// puts it in the island's root context.
 pub trait SlotHost {
     fn fill(&self, slot: &Slot, target: &MountedData);
     /// Shows `slot` where another one is open.
@@ -183,14 +218,12 @@ pub trait SlotHost {
     fn clear(&self, target: &MountedData);
 }
 
-#[cfg(target_arch = "wasm32")]
 struct SlotMount {
     host: Option<Rc<dyn SlotHost>>,
     target: RefCell<Option<Rc<MountedData>>>,
     shown: RefCell<Option<Slot>>,
 }
 
-#[cfg(target_arch = "wasm32")]
 impl SlotMount {
     fn show(&self, slot: &Slot) {
         let target = self.target.borrow();
@@ -211,11 +244,42 @@ impl SlotMount {
     }
 }
 
+fn render_client_slot_view(slot: Slot) -> Element {
+    let slot_id = slot.id();
+    let mount = use_hook(|| {
+        Rc::new(SlotMount {
+            host: try_consume_context(),
+            target: RefCell::new(None),
+            shown: RefCell::new(None),
+        })
+    });
+    let changed = Rc::clone(&mount);
+    let latest = slot.clone();
+    use_effect(use_reactive!(|(latest,)| changed.show(&latest)));
+    let dropped = Rc::clone(&mount);
+    use_drop(move || dropped.close());
+    rsx! {
+        div {
+            "data-frosh-slot-target": "{slot_id}",
+            style: "display:contents",
+            onmounted: move |event| {
+                mount.target.replace(Some(event.data()));
+                mount.show(&slot);
+            },
+        }
+    }
+}
+
 // [spec:frosh:req:islands.slot-reviver+2]
 #[component]
 pub fn SlotView(slot: Slot) -> Element {
     #[cfg(not(target_arch = "wasm32"))]
     {
+        if crate::signal_hub::has_live_signals()
+            && try_consume_context::<Rc<dyn SlotHost>>().is_some()
+        {
+            return render_client_slot_view(slot);
+        }
         if let Some(id) = slot.register() {
             if let Some(error) = crate::island::slot_error(id) {
                 return Err(error.into());
@@ -225,7 +289,7 @@ pub fn SlotView(slot: Slot) -> Element {
         // Outside of a page, as in an app's own tests.
         let html = match &*slot.inner {
             ServerSlot::Content { content, .. } => content.html.as_str(),
-            ServerSlot::Reference(_) => "",
+            ServerSlot::Reference { .. } => "",
         };
         rsx! {
             div {
@@ -238,29 +302,7 @@ pub fn SlotView(slot: Slot) -> Element {
 
     #[cfg(target_arch = "wasm32")]
     {
-        let slot_id = slot.id();
-        let mount = use_hook(|| {
-            Rc::new(SlotMount {
-                host: try_consume_context(),
-                target: RefCell::new(None),
-                shown: RefCell::new(None),
-            })
-        });
-        let changed = Rc::clone(&mount);
-        let latest = slot.clone();
-        use_effect(use_reactive!(|(latest,)| changed.show(&latest)));
-        let dropped = Rc::clone(&mount);
-        use_drop(move || dropped.close());
-        rsx! {
-            div {
-                "data-frosh-slot-target": "{slot_id}",
-                style: "display:contents",
-                onmounted: move |event| {
-                    mount.target.replace(Some(event.data()));
-                    mount.show(&slot);
-                },
-            }
-        }
+        render_client_slot_view(slot)
     }
 }
 

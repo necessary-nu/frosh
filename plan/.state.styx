@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-24T18:28:44.196191Z
+last_sync_at 2026-12-26T15:42:33.603237Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -11,6 +11,7 @@ rule_versions (
     {id frosh:def:islands.slot-type, version 0}
     {id frosh:def:ssr.head-component, version 0}
     {id frosh:def:ssr.http-errors, version 0}
+    {id frosh:def:testing.engine, version 0}
     {id frosh:req:app.base-path, version 1}
     {id frosh:req:app.error-and-not-found, version 1}
     {id frosh:req:app.method-routing, version 0}
@@ -156,6 +157,12 @@ rule_versions (
     {id frosh:req:ssr.streaming-pipeline, version 0}
     {id frosh:req:ssr.streaming-suspense, version 0}
     {id frosh:req:ssr.suspended-components, version 0}
+    {id frosh:req:testing.browser, version 0}
+    {id frosh:req:testing.codegen-and-scaffold, version 0}
+    {id frosh:req:testing.dom, version 0}
+    {id frosh:req:testing.islands, version 0}
+    {id frosh:req:testing.macro, version 0}
+    {id frosh:req:testing.scheduler, version 0}
     {id frosh:sem:app.layout-hooks, version 0}
     {id frosh:sem:routing.specificity, version 0}
     {id frosh:syn:partials.marker-format, version 1}
@@ -472,6 +479,14 @@ derived_priorities (
     {id ssr.unwind-safe-tls-and-expects, priority 0, derived_at 2026-12-21T20:04:31.656152Z}
     {id ssr.zero-alloc-active-links, priority 5, derived_at 2026-12-21T18:48:03.993628Z}
     {id ssr.zero-copy-noop-passes, priority 6, derived_at 2026-12-21T19:52:36.487104Z}
+    {id testing.browser, priority 3, derived_at 2026-12-26T15:39:41.327715Z}
+    {id testing.codegen-and-docs, priority 5, derived_at 2026-12-26T15:39:41.327715Z}
+    {id testing.core-hosts, priority 1, derived_at 2026-12-26T15:39:41.327715Z}
+    {id testing.dom, priority 1, derived_at 2026-12-26T15:39:41.327715Z}
+    {id testing.islands, priority 2, derived_at 2026-12-26T15:39:41.327715Z}
+    {id testing.macro, priority 4, derived_at 2026-12-26T15:39:41.327715Z}
+    {id testing.scheduler, priority 1, derived_at 2026-12-26T15:39:41.327715Z}
+    {id testing.spec, priority 0, derived_at 2026-12-26T15:39:41.327715Z}
 )
 
 assertions (
@@ -671,6 +686,8 @@ assertions (
     {id ssr.zero-alloc-active-links, kind @complete, author "brendan@necessary.nu", at 2026-12-21T18:49:47.012044Z}
     {id ssr.zero-copy-noop-passes, kind @complete, author "brendan@necessary.nu", at 2026-12-21T19:56:26.685611Z}
     {id ssr.shell-head-comments, kind @complete, author "brendan@necessary.nu", at 2026-12-24T18:28:36.575507Z}
+    {id testing.spec, kind @complete, author "brendan@necessary.nu", at 2026-12-26T15:39:36.736961Z}
+    {id testing.core-hosts, kind @complete, author "brendan@necessary.nu", at 2026-12-26T15:42:33.472356Z}
 )
 
 impl_evidence (

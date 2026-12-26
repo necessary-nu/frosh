@@ -35,6 +35,7 @@ opt-level = 2
 
 [workspace.dependencies]
 brotli = "8"
+cssparser = "0.37"
 dioxus = { git = "https://github.com/necessary-nu/dioxus", rev = "f2dc45d603249a37903ac6af7168eaac533cf846", default-features = false, features = ["macro", "html", "signals", "hooks"] }
 dioxus-ssr = { git = "https://github.com/necessary-nu/dioxus", rev = "f2dc45d603249a37903ac6af7168eaac533cf846" }
 dioxus-web = { git = "https://github.com/necessary-nu/dioxus", rev = "f2dc45d603249a37903ac6af7168eaac533cf846", default-features = false, features = ["hydrate", "mounted"] }
@@ -44,17 +45,22 @@ form_urlencoded = "1"
 futures-util = "0.3"
 getrandom = "0.3"
 grass = "0.13"
+html5ever = "0.39"
+keyboard-types = "0.8"
 markdawn = { git = "https://github.com/necessary-nu/markdawn", rev = "ba824e423233cb431b725481a6917cada8a394f0", default-features = false, features = ["dioxus", "highlight"] }
+markup5ever = "0.39"
 multer = { version = "3", default-features = false }
 notify = "8"
 ntreesitter-catalog = { git = "https://github.com/necessary-nu/ntreesitter", rev = "4cb2eaffb2569b3f881fa95659cf2852c164520c", default-features = false, features = ["bash", "css", "diff", "html", "javascript", "json", "markdown", "rust", "scss", "toml", "tsx", "typescript", "yaml"] }
 parking_lot = "0.12"
 percent-encoding = "2"
 poem = { version = "3.1.12", features = ["websocket"] }
+precomputed-hash = "0.1"
 proc-macro2 = "1"
 quote = "1"
 rand = "0.9"
 regex = "1"
+selectors = "0.39"
 serde = { version = "1", features = ["derive"] }
 serde-saphyr = { version = "3.1", default-features = false, features = ["deserialize"] }
 serde_json = "1"

@@ -1361,8 +1361,15 @@ dependencies = [
 name = "frosh-test"
 version = "0.1.0"
 dependencies = [
+ "cssparser",
+ "dioxus",
+ "html5ever",
+ "keyboard-types",
+ "markup5ever",
  "parking_lot",
+ "precomputed-hash",
  "rand 0.9.5",
+ "selectors",
 ]
 
 [[package]]

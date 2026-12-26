@@ -6,8 +6,15 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+cssparser.workspace = true
+dioxus.workspace = true
+html5ever.workspace = true
+keyboard-types.workspace = true
+markup5ever.workspace = true
 parking_lot.workspace = true
+precomputed-hash.workspace = true
 rand.workspace = true
+selectors.workspace = true
 
 [lints.rust]
 dead_code = "deny"

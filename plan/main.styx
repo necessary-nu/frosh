@@ -8586,6 +8586,22 @@ children (
                 title "Enable test-support and starter #[frosh::test] in frosh init scaffold"
                 kind @feat
                 deps (testing.realtime)
+                sealed true
+                log (
+                    {
+                        at 2026-12-27T00:38:32.015001Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-27T00:41:30.777531Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
+                    }
+                )
             }
         )
     }

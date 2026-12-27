@@ -95,10 +95,11 @@ Run the tests with `cargo test`.
 
 When a test needs to click buttons inside `#[island]` components, verify
 cross-island `IslandSignal` updates, test `<SlotView>` or `<Head>` changes,
-follow `f-client-nav` / `<Partial>` swaps, or control virtual time without
-compiling WASM or launching Chrome, enable Frosh's `test-support` feature
-under `[dev-dependencies]` (it implies `test-client` and stays out of
-production builds):
+follow `f-client-nav` / `<Partial>` swaps, step through `render_stream`
+suspense chunks, upload files, or drive WebSocket / SSE endpoints without
+compiling WASM or launching Chrome, use Frosh's `test-support` feature
+(`frosh init` enables it under `[dev-dependencies]` and adds a starter
+`#[frosh::test]`; it implies `test-client` and stays out of production builds):
 
 ```toml
 [dev-dependencies]
@@ -137,6 +138,7 @@ scheduler and virtual clock, modeled on GPUI's test harness:
 
 - Supported parameters: `&TestAppContext`, `&mut TestAppContext`, `StdRng`, and `TestExecutor`.
 - Supported attribute arguments: `seed = N`, `seeds(N, M)`, `iterations = N`, `retries = N`, and `on_failure = "path::to::fn"`.
+- Additional page/app helpers: `open_streaming` / `next_stream_chunk` / `finish_stream`, `set_file` / `set_files`, `window_event` / `document_event`, `connect_ws` / `connect_ws_with`, and `connect_sse` / `connect_sse_with`.
 - Environment variables:
   - `SEED=<u64>` — reproduce a specific failing seed printed by a sweep.
   - `ITERATIONS=<usize>` — override `iterations` at runtime to sweep many interleavings.

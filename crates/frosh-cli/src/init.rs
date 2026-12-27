@@ -182,7 +182,7 @@ fn render_cargo_toml(
     let frosh_dep = dependency(frosh, "frosh");
     let frosh_build_dep = dependency(frosh, "frosh-build");
     let frosh_dev_dep = format!(
-        "{}, features = [\"test-client\"] }}",
+        "{}, features = [\"test-support\"] }}",
         frosh_dep.trim_end_matches(" }")
     );
     format!(
@@ -563,6 +563,7 @@ frosh::include_islands!();
 #[cfg(all(test, server))]
 mod tests {
     use frosh::poem::http::StatusCode;
+    use frosh::test::TestAppContext;
 
     use crate::app::build_app;
 
@@ -587,6 +588,16 @@ mod tests {
         let err_html = missing.0.into_body().into_string().await.unwrap();
         assert!(err_html.contains("Page not found"));
         assert!(err_html.contains("<title>404"));
+    }
+
+    #[frosh::test]
+    fn starter_counter_island_hydrates(cx: &TestAppContext) -> Result<(), String> {
+        let app = cx.mount_app_with_islands(build_app(), crate::build_test_island_registry())?;
+        let mut page = app.open("/")?;
+        assert_eq!(page.find(".counter span")?.text(), "3");
+        page.click(".counter button:last-of-type")?;
+        assert_eq!(page.find(".counter span")?.text(), "4");
+        Ok(())
     }
 }
 "#;
@@ -1374,8 +1385,11 @@ mod tests {
                     .lines()
                     .find_map(|line| line.strip_suffix(" }")?.strip_prefix("frosh = "))
                     .ok_or_else(|| format!("no frosh dependency in {production}"))?;
-                let expected = format!("frosh = {dependency}, features = [\"test-client\"] }}\n");
-                if !tests.starts_with(&expected) || production.contains("test-client") {
+                let expected = format!("frosh = {dependency}, features = [\"test-support\"] }}\n");
+                if !tests.starts_with(&expected)
+                    || production.contains("test-client")
+                    || production.contains("test-support")
+                {
                     return Err(format!("expected {expected:?} for tests only: {manifest}"));
                 }
             }

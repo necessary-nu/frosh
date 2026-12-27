@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-27T00:05:50.55474Z
+last_sync_at 2026-12-27T00:09:12.981722Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -693,6 +693,7 @@ assertions (
     {id testing.spec, kind @complete, author "brendan@necessary.nu", at 2026-12-26T15:39:36.736961Z}
     {id testing.core-hosts, kind @complete, author "brendan@necessary.nu", at 2026-12-26T15:42:33.472356Z}
     {id testing.parity-islands, kind @complete, author "brendan@necessary.nu", at 2026-12-27T00:05:43.822975Z}
+    {id testing.parity-navigation, kind @complete, author "brendan@necessary.nu", at 2026-12-27T00:09:06.290892Z}
 )
 
 impl_evidence (

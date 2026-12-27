@@ -118,11 +118,13 @@ pub fn has_matching_region(doc: &TestDocument, parsed: &ParsedPartialResponse) -
 }
 
 /// Applies a parsed partial response onto `runtime`, preserving keyed islands,
-/// swapping regions according to mode, merging head deltas, and re-hydrating.
+/// swapping regions according to mode (resetting append/prepend regions on
+/// history traversals), merging head deltas, and re-hydrating.
 pub fn apply_partial_swap(
     runtime: &mut IslandRuntime,
     parsed: &ParsedPartialResponse,
     current_path: &str,
+    is_history_nav: bool,
 ) -> usize {
     let doc = runtime.document().clone();
     let ranges = find_partial_ranges(&doc);
@@ -141,7 +143,11 @@ pub fn apply_partial_swap(
         for &node in &incoming {
             doc.mark_own_tree(node);
         }
-        let mode = region.mode;
+        let mode = if is_history_nav {
+            PartialMode::Replace
+        } else {
+            region.mode
+        };
 
         if mode == PartialMode::Replace {
             let existing =

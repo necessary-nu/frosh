@@ -772,7 +772,11 @@ impl Drop for IslandRuntime {
 }
 
 pub(crate) fn read_document_state(doc: &TestDocument) -> Result<ClientState, String> {
-    let Some(script) = doc.query("script[id=\"__FROSH_STATE__\"]")? else {
+    let Some(script) = doc
+        .query_all("script[id=\"__FROSH_STATE__\"]")?
+        .into_iter()
+        .rfind(|&node| doc.is_own(node))
+    else {
         return Ok(ClientState::default());
     };
     let text = doc.text_content(script);

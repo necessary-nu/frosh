@@ -8545,6 +8545,22 @@ children (
                 title "Port kitchen-sink navigation, form, CSRF, and spoofing E2E scenarios to frosh-test"
                 kind @test
                 deps (testing.streaming)
+                sealed true
+                log (
+                    {
+                        at 2026-12-27T00:06:40.990136Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-27T00:09:06.290892Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
+                    }
+                )
             }
         )
     }

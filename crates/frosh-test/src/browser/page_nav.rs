@@ -102,6 +102,28 @@ impl TestPage {
         Ok(true)
     }
 
+    pub(super) fn trigger_f_partial(
+        &mut self,
+        trigger: NodeId,
+        partial_url: &str,
+    ) -> Result<(), String> {
+        if !is_client_nav_enabled(self.document(), trigger) {
+            return Ok(());
+        }
+        let target_url = self.current_url();
+        let fetch_url = resolve_url(&target_url, partial_url)?;
+        self.navigate_partial(
+            "GET",
+            target_url,
+            fetch_url,
+            true,
+            Vec::new(),
+            Vec::new(),
+            false,
+            false,
+        )
+    }
+
     pub(super) fn follow_link(&mut self, link: NodeId, href: &str) -> Result<(), String> {
         let target_url = resolve_url(&self.current_url(), href)?;
         let partial_attr = self.document().attr(link, "f-partial");
@@ -118,6 +140,7 @@ impl TestPage {
                 Vec::new(),
                 Vec::new(),
                 true,
+                false,
             )
         } else {
             self.navigate_full("GET", target_url, Vec::new(), Vec::new(), true)
@@ -198,8 +221,16 @@ impl TestPage {
                 Some(p) if !p.is_empty() => resolve_url(&self.current_url(), p)?,
                 _ => target_url.clone(),
             };
-            if method == "GET" && partial_attr.is_some() {
-                fetch_url.set_query(target_url.query());
+            if method == "GET"
+                && partial_attr.is_some()
+                && let Some(form_q) = target_url.query()
+                && !form_q.is_empty()
+            {
+                let combined = match fetch_url.query() {
+                    Some(existing) if !existing.is_empty() => format!("{existing}&{form_q}"),
+                    _ => form_q.to_owned(),
+                };
+                fetch_url.set_query(Some(&combined));
             }
             self.navigate_partial(
                 &method,
@@ -209,6 +240,7 @@ impl TestPage {
                 headers,
                 body,
                 true,
+                false,
             )
         } else {
             self.navigate_full(&method, target_url, headers, body, true)
@@ -229,6 +261,7 @@ impl TestPage {
                 Vec::new(),
                 Vec::new(),
                 false,
+                true,
             )
         } else {
             self.navigate_full("GET", url, Vec::new(), Vec::new(), false)
@@ -264,11 +297,20 @@ impl TestPage {
         } else {
             self.history[self.history_index] = resp.final_url.clone();
         }
-        let html = resp.initial_text();
-        self.load_html_document(&html)?;
-        self.pending_stream = resp.stream.take();
-        if drain_stream {
-            self.finish_stream()?;
+        let is_html = resp.header("content-type").is_none_or(|ct| {
+            let ct = ct.to_ascii_lowercase();
+            ct.starts_with("text/html") || ct.starts_with("application/xhtml+xml")
+        });
+        let text = resp.initial_text();
+        if is_html {
+            self.load_html_document(&text)?;
+            self.pending_stream = resp.stream.take();
+            if drain_stream {
+                self.finish_stream()?;
+            }
+        } else {
+            let full = resp.into_full()?;
+            self.load_plain_text_document(&full.text())?;
         }
         Ok(())
     }
@@ -283,6 +325,7 @@ impl TestPage {
         headers: Vec<(String, String)>,
         body: Vec<u8>,
         record_history: bool,
+        is_history_nav: bool,
     ) -> Result<(), String> {
         self.pending_stream = None;
         let resp = self.send_request(method, fetch_url, &headers, body, true)?;
@@ -302,11 +345,11 @@ impl TestPage {
             } else {
                 self.history[self.history_index] = landing;
             }
-            apply_partial_swap(&mut self.runtime, &parsed, &landing_path);
+            apply_partial_swap(&mut self.runtime, &parsed, &landing_path, is_history_nav);
             return Ok(());
         }
 
-        // Fallback: non-swappable GET reloads in full; POST shows text body as-is.
+        // Fallback: non-swappable GET reloads in full; POST shows body as-is.
         if record_history {
             self.push_history(landing.clone());
         } else {
@@ -315,7 +358,11 @@ impl TestPage {
         if method == "GET" && resp.status != 204 {
             self.navigate_full("GET", landing, Vec::new(), Vec::new(), false)
         } else if resp.status != 204 {
-            self.load_html_document(&text)
+            if resp.is_html() {
+                self.load_html_document(&text)
+            } else {
+                self.load_plain_text_document(&text)
+            }
         } else {
             Ok(())
         }
@@ -375,6 +422,20 @@ impl TestPage {
         self.runtime.set_current_path(self.current_url().path());
         self.runtime
             .hydrate_document_with_shell_head(shell_head.as_deref())?;
+        Ok(())
+    }
+
+    fn load_plain_text_document(&mut self, text: &str) -> Result<(), String> {
+        let doc = TestDocument::parse_html(
+            "<!DOCTYPE html><html><head></head><body><pre></pre></body></html>",
+        );
+        if let Ok(Some(pre)) = doc.query("pre") {
+            let txt = doc.create_text(text);
+            doc.append_child(pre, txt);
+        }
+        self.shell_head_html = None;
+        self.runtime = IslandRuntime::new(doc, self.islands.clone(), self.scheduler.clone());
+        self.runtime.set_current_path(self.current_url().path());
         Ok(())
     }
 }

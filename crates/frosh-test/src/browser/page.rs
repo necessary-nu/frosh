@@ -227,6 +227,17 @@ impl TestPage {
             return self.follow_link(link, &href);
         }
 
+        if let Some(trigger) = self
+            .document()
+            .ancestors(node)
+            .into_iter()
+            .find(|&n| self.document().attr(n, "f-partial").is_some())
+            && let Some(partial_url) = self.document().attr(trigger, "f-partial")
+            && !partial_url.is_empty()
+        {
+            return self.trigger_f_partial(trigger, &partial_url);
+        }
+
         Ok(())
     }
 

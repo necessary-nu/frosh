@@ -4,7 +4,6 @@ use frosh_core::{ClientState, PartialMode, PartialRegion, parse_partial_regions}
 
 use crate::dom::{NodeId, NodeKind, TestDocument};
 use crate::islands::IslandRuntime;
-use crate::islands::head_host::{head_key_of, same_head_element};
 use crate::islands::runtime::parse_client_state;
 use crate::islands::slot_host::ResponseSource;
 
@@ -88,6 +87,9 @@ fn collect_ranges(doc: &TestDocument, parent: NodeId, out: &mut HashMap<String, 
             _ => None,
         };
         if let Some(text) = comment {
+            if !doc.is_own(child) {
+                continue;
+            }
             if let Some(rest) = text.strip_prefix("frosh-partial:") {
                 if let Some((name, _mode_str)) = rest.rsplit_once(':') {
                     stack.push((name.to_owned(), child));
@@ -136,6 +138,9 @@ pub fn apply_partial_swap(
             .tag_name(range.parent)
             .unwrap_or_else(|| "div".to_owned());
         let incoming = doc.parse_fragment(&ctx_tag, &region.inner_html);
+        for &node in &incoming {
+            doc.mark_own_tree(node);
+        }
         let mode = region.mode;
 
         if mode == PartialMode::Replace {
@@ -182,9 +187,12 @@ pub fn apply_partial_swap(
         swapped_parents.push(range.parent);
     }
 
-    if let Some(head_html) = &parsed.head_delta_html {
-        apply_head_delta(&doc, head_html);
-    }
+    let keeps_content = parsed
+        .regions
+        .iter()
+        .any(|r| r.mode != PartialMode::Replace);
+    let head_html = parsed.head_delta_html.as_deref().unwrap_or("");
+    runtime.apply_page_head_delta(head_html, keeps_content);
 
     let mut extra_slots = HashMap::new();
     if !parsed.slot_templates_html.is_empty()
@@ -193,6 +201,7 @@ pub fn apply_partial_swap(
         let templates = doc.parse_fragment("body", &parsed.slot_templates_html);
         let container = doc.create_element("div");
         for tpl in templates {
+            doc.mark_own_tree(tpl);
             doc.append_child(container, tpl);
         }
         extra_slots = ResponseSource::collect_templates(&doc, container);
@@ -201,9 +210,10 @@ pub fn apply_partial_swap(
         }
     }
 
+    runtime.set_current_path(current_path);
     let root = doc.document_node();
     runtime.hydrate_in_root(root, parsed.state.clone(), extra_slots, true);
-    update_active_links(&doc, current_path);
+    update_active_links_in(&doc, root, current_path);
     let _ = swapped_parents;
     matched
 }
@@ -222,15 +232,18 @@ fn nodes_between(doc: &TestDocument, parent: NodeId, start: NodeId, end: NodeId)
     children[s_idx + 1..e_idx].to_vec()
 }
 
-fn collect_keyed_islands(
+pub(crate) fn collect_keyed_islands(
     doc: &TestDocument,
     node: NodeId,
     out: &mut HashMap<(String, String), NodeId>,
 ) {
-    if let (Some(key), Some(name)) = (
-        doc.attr(node, "data-frosh-key"),
-        doc.attr(node, "data-frosh-island"),
-    ) {
+    if doc.is_own(node)
+        && doc.attr(node, "data-frosh-hydrated").as_deref() != Some("failed")
+        && let (Some(key), Some(name)) = (
+            doc.attr(node, "data-frosh-key"),
+            doc.attr(node, "data-frosh-island"),
+        )
+    {
         out.insert((key, name), node);
     }
     for child in doc.children(node) {
@@ -238,16 +251,18 @@ fn collect_keyed_islands(
     }
 }
 
-fn reuse_kept_islands(
+pub(crate) fn reuse_kept_islands(
     doc: &TestDocument,
     incoming: NodeId,
     kept_by_key: &mut HashMap<(String, String), NodeId>,
     used: &mut Vec<NodeId>,
 ) -> NodeId {
-    if let (Some(key), Some(name)) = (
-        doc.attr(incoming, "data-frosh-key"),
-        doc.attr(incoming, "data-frosh-island"),
-    ) && let Some(live) = kept_by_key.remove(&(key, name))
+    if doc.is_own(incoming)
+        && let (Some(key), Some(name)) = (
+            doc.attr(incoming, "data-frosh-key"),
+            doc.attr(incoming, "data-frosh-island"),
+        )
+        && let Some(live) = kept_by_key.remove(&(key, name))
     {
         if let Some(new_id) = doc.attr(incoming, "data-frosh-id") {
             doc.set_attr(live, "data-frosh-id", &new_id);
@@ -267,7 +282,7 @@ fn reuse_kept_islands(
     incoming
 }
 
-fn unmount_unkept(
+pub(crate) fn unmount_unkept(
     doc: &TestDocument,
     runtime: &mut IslandRuntime,
     node: NodeId,
@@ -285,40 +300,9 @@ fn unmount_unkept(
     }
 }
 
-fn apply_head_delta(doc: &TestDocument, head_html: &str) {
-    let Some(head) = doc.head() else {
-        return;
-    };
-    let incoming = doc.parse_fragment("head", head_html);
-    for node in incoming {
-        if doc.tag_name(node).is_none() {
-            continue;
-        }
-        let key = head_key_of(doc, node);
-        let existing = doc.children(head);
-        if let Some(ref k) = key
-            && let Some(conflict) = existing
-                .iter()
-                .rev()
-                .copied()
-                .find(|&el| head_key_of(doc, el).as_deref() == Some(k.as_str()))
-        {
-            doc.replace_with(conflict, &[node]);
-            continue;
-        }
-        if existing
-            .iter()
-            .any(|&el| doc.tag_name(el).is_some() && same_head_element(doc, el, node))
-        {
-            continue;
-        }
-        doc.append_child(head, node);
-    }
-}
-
-pub fn update_active_links(doc: &TestDocument, current_path: &str) {
+pub(crate) fn update_active_links_in(doc: &TestDocument, root: NodeId, current_path: &str) {
     let current = normalize_path(current_path);
-    let Ok(links) = doc.query_all("a[href]") else {
+    let Ok(links) = doc.query_all_from(root, "a[href]") else {
         return;
     };
     for link in links {

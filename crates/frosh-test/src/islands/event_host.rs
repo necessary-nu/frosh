@@ -58,6 +58,7 @@ impl PageEventBus {
                 listener.call(page_event.clone());
             }));
             if let Err(payload) = result {
+                frosh_core::restore_signals();
                 let msg = payload_to_string(payload);
                 self.errors.borrow_mut().push(format!(
                     "frosh: island `{island_name}` panicked in {event_name} page listener: {msg}"

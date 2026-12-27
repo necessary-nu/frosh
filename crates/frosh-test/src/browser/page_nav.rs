@@ -369,9 +369,12 @@ impl TestPage {
 
     pub(super) fn load_html_document(&mut self, html: &str) -> Result<(), String> {
         let doc = TestDocument::parse_html(html);
-        self.shell_head_html = extract_shell_head_from_doc(&doc);
+        let shell_head = extract_shell_head_from_doc(&doc);
+        self.shell_head_html = shell_head.clone();
         self.runtime = IslandRuntime::new(doc, self.islands.clone(), self.scheduler.clone());
-        self.runtime.hydrate_document()?;
+        self.runtime.set_current_path(self.current_url().path());
+        self.runtime
+            .hydrate_document_with_shell_head(shell_head.as_deref())?;
         Ok(())
     }
 }

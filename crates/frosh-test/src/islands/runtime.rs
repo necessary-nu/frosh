@@ -18,7 +18,8 @@ use frosh_core::{ClientIsland, ClientState, IslandLifecycle, PageSignals};
 use super::event_host::{IslandEventHost, PageEventBus, payload_to_string};
 use super::head_host::{HeadTracker, HeadlessHeadHost};
 use super::registry::{PropsUpdater, TestIslandRegistry};
-use super::slot_host::{HeadlessSlotHost, ResponseSource, SlotAction};
+use super::slot_host::{FormerSlots, HeadlessSlotHost, ResponseSource, SlotAction};
+use crate::browser::partials::{unmount_unkept, update_active_links_in};
 use crate::dom::events::{
     EventOutcome, HeadlessMountedData, dispatch_dom_event, ensure_event_converter,
 };
@@ -62,6 +63,7 @@ pub struct IslandRuntime {
     node_to_mount: HashMap<NodeId, u64>,
     next_mount_id: u64,
     next_source_id: u64,
+    current_path: String,
     errors: Rc<RefCell<Vec<String>>>,
 }
 
@@ -84,8 +86,25 @@ impl IslandRuntime {
             node_to_mount: HashMap::new(),
             next_mount_id: 1,
             next_source_id: 1,
+            current_path: "/".to_owned(),
             errors,
         }
+    }
+
+    pub(crate) fn set_current_path(&mut self, path: &str) {
+        self.current_path = path.to_owned();
+    }
+
+    pub(crate) fn set_shell_head(&mut self, shell_head_html: &str) {
+        self.head_tracker
+            .borrow_mut()
+            .set_shell_head(&self.doc, shell_head_html);
+    }
+
+    pub(crate) fn apply_page_head_delta(&mut self, head_html: &str, keeps_content: bool) {
+        self.head_tracker
+            .borrow_mut()
+            .apply_page_head_delta(&self.doc, head_html, keeps_content);
     }
 
     pub fn document(&self) -> &TestDocument {
@@ -115,9 +134,18 @@ impl IslandRuntime {
     /// Reads `<script id="__FROSH_STATE__">` from the document, seeds live
     /// signals, adopts SSR `<Head>` markers, and hydrates every island.
     pub fn hydrate_document(&mut self) -> Result<usize, String> {
+        self.hydrate_document_with_shell_head(None)
+    }
+
+    pub(crate) fn hydrate_document_with_shell_head(
+        &mut self,
+        shell_head_html: Option<&str>,
+    ) -> Result<usize, String> {
         let state = read_document_state(&self.doc)?;
         let root = self.doc.document_node();
-        self.head_tracker.borrow_mut().adopt_ssr_markers(&self.doc);
+        self.head_tracker
+            .borrow_mut()
+            .adopt_ssr_markers(&self.doc, shell_head_html);
         let slots = ResponseSource::collect_templates(&self.doc, root);
         let source = self.register_source(state.clone(), slots);
         self.page_source = Some(Rc::clone(&source));
@@ -126,6 +154,7 @@ impl IslandRuntime {
         });
         let count = self.mount_islands_in(root, &source);
         self.flush();
+        self.head_tracker.borrow_mut().prune_unclaimed(&self.doc);
         Ok(count)
     }
 
@@ -155,6 +184,7 @@ impl IslandRuntime {
         let root = self.doc.document_node();
         let count = self.mount_islands_in(root, &source);
         self.flush();
+        self.head_tracker.borrow_mut().prune_unclaimed(&self.doc);
         count
     }
 
@@ -236,6 +266,7 @@ impl IslandRuntime {
                         );
                     }));
                     if let Err(payload) = res {
+                        frosh_core::restore_signals();
                         let msg = payload_to_string(payload);
                         self.errors.borrow_mut().push(format!(
                             "frosh: island `{name}` panicked in `{}` handler: {msg}",
@@ -298,6 +329,8 @@ impl IslandRuntime {
                     if island.abandoned {
                         continue;
                     }
+                    let pre_children = self.doc.children(island.element);
+                    let actions_len = self.slot_actions.borrow().len();
                     let res = catch_unwind(AssertUnwindSafe(|| {
                         let needs_render = poll_vdom_work(&mut island.vdom);
                         if needs_render {
@@ -312,6 +345,14 @@ impl IslandRuntime {
                         Ok(needs_render) => (needs_render, take_root_error(&island.vdom)),
                     };
                     if let Some(msg) = failed {
+                        self.slot_actions.borrow_mut().truncate(actions_len);
+                        // Restore pre-panic children in case Dioxus's root error
+                        // boundary emitted mutations tearing down the island subtree.
+                        self.doc.clear_children(island.element);
+                        for child in pre_children {
+                            self.doc.append_child(island.element, child);
+                        }
+                        frosh_core::restore_signals();
                         self.errors.borrow_mut().push(format!(
                             "frosh: island `{}` panicked during render: {msg}",
                             island.name
@@ -337,6 +378,7 @@ impl IslandRuntime {
                                 runtime.handle_event("mounted", event.into_any(), element_id);
                             }));
                             if let Err(payload) = res {
+                                frosh_core::restore_signals();
                                 let msg = payload_to_string(payload);
                                 self.errors.borrow_mut().push(format!(
                                     "frosh: island `{}` panicked in onmounted: {msg}",
@@ -363,7 +405,18 @@ impl IslandRuntime {
                 for action in actions {
                     match action {
                         SlotAction::Unmount { target } => self.unmount_in(target, false),
+                        SlotAction::Clear { target } => {
+                            self.unmount_in(target, false);
+                            self.doc.clear_children(target);
+                        }
+                        SlotAction::UnmountUnkept { nodes, kept } => {
+                            let doc = self.doc.clone();
+                            for node in nodes {
+                                unmount_unkept(&doc, self, node, &kept);
+                            }
+                        }
                         SlotAction::Mount { target, source_id } => {
+                            update_active_links_in(&self.doc, target, &self.current_path);
                             let source = self.sources.borrow().get(&source_id).cloned();
                             if let Some(source) = source {
                                 self.mount_islands_in(target, &source);
@@ -380,6 +433,20 @@ impl IslandRuntime {
                 if idle_passes >= 2 {
                     break;
                 }
+            }
+        }
+
+        // Release any former open slots that a restarted island left closed.
+        let mut unused_slots = Vec::new();
+        for island in self.mounted.values() {
+            if let Some(former) = island.slot_host.take_former() {
+                unused_slots.extend(former.take_unused_nodes());
+            }
+        }
+        if !unused_slots.is_empty() {
+            let doc = self.doc.clone();
+            for node in unused_slots {
+                unmount_unkept(&doc, self, node, &[]);
             }
         }
     }
@@ -418,6 +485,9 @@ impl IslandRuntime {
                 state.islands.iter().map(|i| (i.id, i)).collect();
             let mut items = Vec::new();
             for el in candidates {
+                if !self.doc.is_own(el) {
+                    continue;
+                }
                 let mark = self.doc.attr(el, "data-frosh-hydrated");
                 let is_kept = mark.as_deref() == Some("kept");
                 if is_kept {
@@ -450,7 +520,7 @@ impl IslandRuntime {
                 self.update_kept_island(el, &name, props, source);
                 continue;
             }
-            if self.mount_one(&name, el, props, source, 0) {
+            if self.mount_one(&name, el, props, source, 0, None) {
                 count += 1;
             }
         }
@@ -472,10 +542,10 @@ impl IslandRuntime {
         };
         island.props = props.clone();
         island.source_id = source.id;
-        island.slot_host.update_source(source);
-        let res = self
-            .signals
-            .enter(|| read_slots_of_source(source.id, || (island.updater)(&props)));
+        let res = self.signals.enter(|| {
+            island.slot_host.update_source(source);
+            read_slots_of_source(source.id, || (island.updater)(&props))
+        });
         if let Err(err) = res {
             self.errors
                 .borrow_mut()
@@ -490,11 +560,15 @@ impl IslandRuntime {
         props: Json,
         source: &Rc<ResponseSource>,
         restarts: usize,
+        former: Option<Rc<FormerSlots>>,
     ) -> bool {
         let Some(factory) = self.registry.factory(name) else {
             self.errors.borrow_mut().push(format!(
                 "frosh: island `{name}` is not registered in TestIslandRegistry"
             ));
+            if let Some(former) = former {
+                former.put_back(&self.doc, element);
+            }
             self.doc.set_attr(element, "data-frosh-hydrated", "failed");
             return false;
         };
@@ -502,7 +576,7 @@ impl IslandRuntime {
         let mount_id = self.next_mount_id;
         self.next_mount_id += 1;
 
-        let backup_html = self.doc.inner_html(element);
+        let backup_html = former.is_none().then(|| self.doc.inner_html(element));
         let backup_tag = self
             .doc
             .tag_name(element)
@@ -520,14 +594,21 @@ impl IslandRuntime {
                 self.errors.borrow_mut().push(format!(
                     "frosh: island `{name}` failed to decode props: {err}"
                 ));
+                if let Some(former) = former {
+                    former.put_back(&self.doc, element);
+                }
                 self.doc.set_attr(element, "data-frosh-hydrated", "failed");
                 return false;
             }
             Err(payload) => {
+                self.signals.enter(frosh_core::restore_signals);
                 let msg = payload_to_string(payload);
                 self.errors.borrow_mut().push(format!(
                     "frosh: island `{name}` panicked while mounting: {msg}"
                 ));
+                if let Some(former) = former {
+                    former.put_back(&self.doc, element);
+                }
                 self.doc.set_attr(element, "data-frosh-hydrated", "failed");
                 return false;
             }
@@ -537,12 +618,15 @@ impl IslandRuntime {
             self.doc.clone(),
             Rc::clone(&self.head_tracker),
         ));
-        let slot_host = Rc::new(HeadlessSlotHost::new(
-            self.doc.clone(),
-            source,
-            Rc::clone(&self.sources),
-            Rc::clone(&self.slot_actions),
-        ));
+        let slot_host = self.signals.enter(|| {
+            Rc::new(HeadlessSlotHost::new(
+                self.doc.clone(),
+                source,
+                Rc::clone(&self.sources),
+                Rc::clone(&self.slot_actions),
+                former.clone(),
+            ))
+        });
         let event_host = Rc::new(IslandEventHost::new(
             mount_id,
             name.to_owned(),
@@ -567,7 +651,10 @@ impl IslandRuntime {
         });
 
         let failed = match rebuild {
-            Err(payload) => Some(payload_to_string(payload)),
+            Err(payload) => {
+                self.signals.enter(frosh_core::restore_signals);
+                Some(payload_to_string(payload))
+            }
             Ok(()) => take_root_error(&vdom),
         };
 
@@ -580,9 +667,14 @@ impl IslandRuntime {
             });
             head_host.release_all();
             self.event_bus.remove_for_island(mount_id);
-            self.doc.clear_children(element);
-            for node in self.doc.parse_fragment(&backup_tag, &backup_html) {
-                self.doc.append_child(element, node);
+            if let Some(former) = former {
+                former.put_back(&self.doc, element);
+            } else if let Some(backup_html) = backup_html {
+                self.doc.clear_children(element);
+                for node in self.doc.parse_fragment(&backup_tag, &backup_html) {
+                    self.doc.mark_own_tree(node);
+                    self.doc.append_child(element, node);
+                }
             }
             self.doc.set_attr(element, "data-frosh-hydrated", "failed");
             return false;
@@ -616,26 +708,43 @@ impl IslandRuntime {
             return;
         };
         self.node_to_mount.remove(&island.element);
+        let element = island.element;
+        let restarts = island.restarts;
+        let name = island.name.clone();
+        let props = island.props.clone();
+        let source_id = island.source_id;
+        let existing_former = island.slot_host.take_former();
+        let former = if restarts < MAX_RESTARTS && self.doc.is_connected(element) {
+            Some(
+                existing_former
+                    .unwrap_or_else(|| Rc::new(FormerSlots::take_from(&self.doc, element))),
+            )
+        } else {
+            existing_former
+        };
+        let actions_len = self.slot_actions.borrow().len();
         self.signals.enter(|| {
             island.lifecycle.teardown();
+            island.head_host.release_all();
+            self.event_bus.remove_for_island(island.mount_id);
+            drop(island);
         });
-        island.head_host.release_all();
-        self.event_bus.remove_for_island(island.mount_id);
+        self.slot_actions.borrow_mut().truncate(actions_len);
 
-        if island.restarts >= MAX_RESTARTS || !self.doc.is_connected(island.element) {
-            self.doc
-                .set_attr(island.element, "data-frosh-hydrated", "failed");
+        if restarts >= MAX_RESTARTS || !self.doc.is_connected(element) {
+            if let Some(former) = former {
+                former.put_back(&self.doc, element);
+            }
+            self.doc.set_attr(element, "data-frosh-hydrated", "failed");
             return;
         }
-        let source = self.sources.borrow().get(&island.source_id).cloned();
+        let former = former.unwrap_or_else(|| Rc::new(FormerSlots::take_from(&self.doc, element)));
+        let source = self.sources.borrow().get(&source_id).cloned();
         if let Some(source) = source {
-            self.mount_one(
-                &island.name,
-                island.element,
-                island.props,
-                &source,
-                island.restarts + 1,
-            );
+            self.mount_one(&name, element, props, &source, restarts + 1, Some(former));
+        } else {
+            former.put_back(&self.doc, element);
+            self.doc.set_attr(element, "data-frosh-hydrated", "failed");
         }
     }
 

@@ -1,6 +1,6 @@
 use frosh_core::ClientState;
 
-use super::partials::update_active_links;
+use super::partials::update_active_links_in;
 use crate::dom::{NodeId, TestDocument};
 use crate::islands::IslandRuntime;
 use crate::islands::runtime::parse_client_state;
@@ -55,6 +55,7 @@ pub(crate) fn apply_stream_chunk(
             && let Some(name) = id.strip_prefix("__frosh_r_")
             && let Some(contents) = doc.template_contents(node)
         {
+            doc.mark_own_tree(contents);
             let placeholder_id = format!("__frosh_s_{name}");
             let root = doc.document_node();
             swap_boundary_in_root(doc, runtime, root, &placeholder_id, contents);
@@ -62,6 +63,7 @@ pub(crate) fn apply_stream_chunk(
         } else if tag == "script" {
             let text = doc.text_content(node);
             if let Some(html) = extract_js_string_after(&text, SHELL_HEAD_PREFIX) {
+                runtime.set_shell_head(&html);
                 *shell_head = Some(html);
                 applied = true;
             }
@@ -78,9 +80,10 @@ pub(crate) fn apply_stream_chunk(
     }
 
     if applied {
-        let slots = ResponseSource::collect_templates(doc, doc.document_node());
+        let root = doc.document_node();
+        let slots = ResponseSource::collect_templates(doc, root);
         runtime.hydrate_stream_boundary(boundary_state, slots);
-        update_active_links(doc, current_path);
+        update_active_links_in(doc, root, current_path);
     }
 
     Ok(applied)

@@ -89,7 +89,21 @@ impl TestDocument {
         let doc = Self::empty();
         let sink = parse::DomSink::new(Rc::clone(&doc.inner));
         parse_document(sink, ParseOpts::default()).one(html);
+        let root = doc.document_node();
+        doc.mark_own_tree(root);
         doc
+    }
+
+    /// Marks `root` and all of its descendants (including `<template>` contents)
+    /// as server-originated Frosh markup.
+    pub(crate) fn mark_own_tree(&self, root: NodeId) {
+        self.inner.borrow_mut().mark_own_tree(root);
+    }
+
+    /// Returns `true` if `node` belongs to Frosh-owned markup rather than user
+    /// HTML inserted through `dangerous_inner_html`.
+    pub(crate) fn is_own(&self, node: NodeId) -> bool {
+        self.inner.borrow().own_nodes.contains(&node)
     }
 
     /// Parses an HTML fragment in the context of `context_tag` and returns its

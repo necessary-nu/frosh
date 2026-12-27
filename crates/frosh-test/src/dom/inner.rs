@@ -1,9 +1,12 @@
+use std::collections::HashSet;
+
 use super::{DomNode, ElementData, NodeId, NodeKind};
 
 pub(crate) struct DomInner {
     pub(crate) nodes: Vec<DomNode>,
     pub(crate) document: NodeId,
     pub(crate) focused: Option<NodeId>,
+    pub(crate) own_nodes: HashSet<NodeId>,
 }
 
 impl DomInner {
@@ -18,6 +21,22 @@ impl DomInner {
             nodes: vec![doc],
             document: NodeId(0),
             focused: None,
+            own_nodes: HashSet::new(),
+        }
+    }
+
+    pub(crate) fn mark_own_tree(&mut self, root: NodeId) {
+        let mut stack = vec![root];
+        while let Some(id) = stack.pop() {
+            if !self.own_nodes.insert(id) {
+                continue;
+            }
+            if let NodeKind::Element(ref el) = self.nodes[id.0].kind
+                && let Some(tpl) = el.template_contents
+            {
+                stack.push(tpl);
+            }
+            stack.extend(self.nodes[id.0].children.iter().copied());
         }
     }
 
@@ -136,7 +155,11 @@ impl DomInner {
             }
             other => other,
         };
+        let is_own = self.own_nodes.contains(&id);
         let new_id = self.alloc(cloned_kind);
+        if is_own {
+            self.own_nodes.insert(new_id);
+        }
         for child in children {
             let cloned_child = self.deep_clone(child);
             self.append_child(new_id, cloned_child);

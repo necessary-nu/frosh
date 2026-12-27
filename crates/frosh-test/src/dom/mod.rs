@@ -33,6 +33,29 @@ pub struct ListenerBinding {
     pub event: String,
 }
 
+/// In-memory file attached to an `<input type="file">` element for upload tests.
+// [spec:frosh:req:testing.realtime-and-files]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TestFile {
+    pub name: String,
+    pub content_type: String,
+    pub bytes: Vec<u8>,
+}
+
+impl TestFile {
+    pub fn new(
+        name: impl Into<String>,
+        content_type: impl Into<String>,
+        bytes: impl Into<Vec<u8>>,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            content_type: content_type.into(),
+            bytes: bytes.into(),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct ElementData {
     pub tag: String,
@@ -40,6 +63,7 @@ pub struct ElementData {
     pub attrs: Vec<(String, String)>,
     pub value_override: Option<String>,
     pub checked_override: Option<bool>,
+    pub files: Vec<TestFile>,
     pub template_contents: Option<NodeId>,
     pub listeners: Vec<ListenerBinding>,
     pub island_owner: Option<u64>,
@@ -302,6 +326,24 @@ impl TestDocument {
         if let NodeKind::Element(ref mut el) = inner.nodes[node.0].kind {
             el.value_override = Some(value.to_owned());
         }
+    }
+
+    /// Sets the selected files on an `<input type="file">` element.
+    pub fn set_files(&self, node: NodeId, files: Vec<TestFile>) {
+        let mut inner = self.inner.borrow_mut();
+        if let NodeKind::Element(ref mut el) = inner.nodes[node.0].kind {
+            el.value_override = Some(files.first().map(|f| f.name.clone()).unwrap_or_default());
+            el.files = files;
+        }
+    }
+
+    /// Returns the files currently attached to an `<input type="file">` element.
+    pub fn files(&self, node: NodeId) -> Vec<TestFile> {
+        let inner = self.inner.borrow();
+        let NodeKind::Element(ref el) = inner.nodes[node.0].kind else {
+            return Vec::new();
+        };
+        el.files.clone()
     }
 
     pub fn is_checked(&self, node: NodeId) -> bool {

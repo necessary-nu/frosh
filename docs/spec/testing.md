@@ -78,6 +78,18 @@
 > newly arrived islands, slots, and `f-client-nav` links when stepped or
 > flushed.
 
+## Realtime Streams, File Uploads & Page Events
+
+> [spec:frosh:req:testing.realtime-and-files]
+> `TestApp` and `TestPage` MUST support portless in-memory WebSocket
+> connections (`TestWebSocket` with text/binary/ping/close frames,
+> subprotocol negotiation, and cookie/origin forwarding), Server-Sent
+> Events streams (`TestEventSource` parsing `event`, `data`, `id`, and
+> `retry` fields), `<input type="file">` multipart and urlencoded uploads
+> (`set_file` / `set_files`), and arbitrary `window_event` /
+> `document_event` dispatch to `use_window_event` / `use_document_event`
+> listeners.
+
 ## Attribute Macro & Seed Sweeps
 
 > [spec:frosh:req:testing.macro]

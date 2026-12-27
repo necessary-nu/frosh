@@ -9,6 +9,7 @@ pub mod http;
 pub mod page;
 mod page_nav;
 pub mod partials;
+pub mod realtime;
 pub mod streaming;
 #[cfg(test)]
 mod tests;
@@ -17,3 +18,4 @@ pub use app::{ElementHandle, TestApp, TestAppContext};
 pub use cookies::{Cookie, CookieJar};
 pub use http::RecordedRequest;
 pub use page::TestPage;
+pub use realtime::{SseEvent, TestEventSource, TestWebSocket, TestWsMessage};

@@ -5,8 +5,9 @@ use frosh_server::App;
 use rand::rngs::StdRng;
 use url::Url;
 
-use super::http::{BASE_ORIGIN, HttpDriver};
+use super::http::{BASE_ORIGIN, HttpDriver, resolve_url};
 use super::page::TestPage;
+use super::realtime::{TestEventSource, TestWebSocket};
 use crate::clock::{TestClock, Timer};
 use crate::dom::{NodeId, TestDocument};
 use crate::islands::TestIslandRegistry;
@@ -195,6 +196,51 @@ impl TestApp {
             self.scheduler.clone(),
             base,
         )
+    }
+
+    /// Opens a portless in-memory WebSocket connection to `path`.
+    // [spec:frosh:req:testing.realtime-and-files]
+    pub fn connect_ws(&self, path: &str) -> Result<TestWebSocket, String> {
+        let base = Url::parse(BASE_ORIGIN)
+            .unwrap_or_else(|_| unreachable!("BASE_ORIGIN is a static valid URL"));
+        let url = resolve_url(&base, path)?;
+        TestWebSocket::connect(&self.driver, &url, &[], &[], None, None)
+    }
+
+    /// Opens a portless in-memory WebSocket connection to `path` with optional
+    /// subprotocols and custom request headers.
+    pub fn connect_ws_with(
+        &self,
+        path: &str,
+        protocols: &[&str],
+        headers: &[(&str, &str)],
+    ) -> Result<TestWebSocket, String> {
+        let base = Url::parse(BASE_ORIGIN)
+            .unwrap_or_else(|_| unreachable!("BASE_ORIGIN is a static valid URL"));
+        let url = resolve_url(&base, path)?;
+        TestWebSocket::connect(&self.driver, &url, protocols, headers, None, None)
+    }
+
+    /// Opens a portless in-memory Server-Sent Events stream at `path`.
+    // [spec:frosh:req:testing.realtime-and-files]
+    pub fn connect_sse(&self, path: &str) -> Result<TestEventSource, String> {
+        let base = Url::parse(BASE_ORIGIN)
+            .unwrap_or_else(|_| unreachable!("BASE_ORIGIN is a static valid URL"));
+        let url = resolve_url(&base, path)?;
+        TestEventSource::connect(&self.driver, url, &[], None, None)
+    }
+
+    /// Opens a portless in-memory Server-Sent Events stream at `path` with
+    /// optional request headers.
+    pub fn connect_sse_with(
+        &self,
+        path: &str,
+        headers: &[(&str, &str)],
+    ) -> Result<TestEventSource, String> {
+        let base = Url::parse(BASE_ORIGIN)
+            .unwrap_or_else(|_| unreachable!("BASE_ORIGIN is a static valid URL"));
+        let url = resolve_url(&base, path)?;
+        TestEventSource::connect(&self.driver, url, headers, None, None)
     }
 }
 

@@ -8562,6 +8562,31 @@ children (
                     }
                 )
             }
+
+            {
+                id testing.realtime
+                title "Portless WebSocket, SSE, file uploads, and arbitrary page events in frosh-test"
+                kind @feat
+                implements {
+                    main ([spec:frosh:req:testing.realtime-and-files])
+                }
+                deps (testing.streaming)
+                log (
+                    {
+                        at 2026-12-27T00:33:24.012891Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
+            }
+
+            {
+                id testing.init-scaffold
+                title "Enable test-support and starter #[frosh::test] in frosh init scaffold"
+                kind @feat
+                deps (testing.realtime)
+            }
         )
     }
 )

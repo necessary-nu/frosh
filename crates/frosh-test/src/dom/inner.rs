@@ -68,6 +68,7 @@ impl DomInner {
             attrs: Vec::new(),
             value_override: None,
             checked_override: None,
+            files: Vec::new(),
             template_contents,
             listeners: Vec::new(),
             island_owner: None,

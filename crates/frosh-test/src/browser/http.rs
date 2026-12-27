@@ -10,6 +10,7 @@ use poem::{Body, Endpoint as _, Request};
 use url::Url;
 
 use super::cookies::CookieJar;
+use super::forms::FormPart;
 use crate::clock::TestClock;
 
 const MAX_REDIRECTS: usize = 10;
@@ -57,6 +58,12 @@ impl PendingBodyStream {
         }
         Ok(())
     }
+}
+
+pub(crate) struct RawStreamResponse {
+    pub(crate) status: u16,
+    pub(crate) headers: Vec<(String, String)>,
+    pub(crate) stream: Option<PendingBodyStream>,
 }
 
 pub(crate) struct StreamingHttpResponse {
@@ -138,6 +145,80 @@ impl HttpDriver {
             endpoint: Arc::new(endpoint),
             rt: Arc::new(rt),
         })
+    }
+
+    pub(crate) fn endpoint(&self) -> Arc<BoxEndpoint<'static>> {
+        Arc::clone(&self.endpoint)
+    }
+
+    pub(crate) fn runtime(&self) -> Arc<tokio::runtime::Runtime> {
+        Arc::clone(&self.rt)
+    }
+
+    /// Issues a `GET` request and returns its raw status, headers, and
+    /// unbuffered incremental byte stream (for SSE / streaming endpoints).
+    pub(crate) fn open_raw_stream(
+        &self,
+        url: &Url,
+        headers: &[(String, String)],
+    ) -> Result<RawStreamResponse, String> {
+        let path_and_query = match url.query() {
+            Some(q) => format!("{}?{q}", url.path()),
+            None => url.path().to_owned(),
+        };
+        let uri: Uri = path_and_query
+            .parse()
+            .map_err(|err| format!("invalid URI `{path_and_query}`: {err}"))?;
+        let mut builder = Request::builder().method(Method::GET).uri(uri);
+        if !headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("host"))
+            && let Some(host) = url.host_str()
+            && let Ok(hv) = HeaderValue::from_str(host)
+        {
+            builder = builder.header(header::HOST, hv);
+        }
+        for (name, value) in headers {
+            if let (Ok(hn), Ok(hv)) = (
+                HeaderName::from_bytes(name.as_bytes()),
+                HeaderValue::from_str(value),
+            ) {
+                builder = builder.header(hn, hv);
+            }
+        }
+        let req = builder.body(Body::empty());
+        let endpoint = Arc::clone(&self.endpoint);
+        let rt_for_stream = Arc::clone(&self.rt);
+
+        let fut = async move {
+            let resp = match endpoint.call(req).await {
+                Ok(resp) => resp,
+                Err(err) => err.into_response(),
+            };
+            let status = resp.status().as_u16();
+            let resp_headers: Vec<(String, String)> = resp
+                .headers()
+                .iter()
+                .filter_map(|(k, v)| Some((k.as_str().to_owned(), v.to_str().ok()?.to_owned())))
+                .collect();
+            let stream: ByteChunkStream = Box::pin(
+                resp.into_body()
+                    .into_bytes_stream()
+                    .map(|res| res.map(|b| b.to_vec())),
+            );
+            Ok::<_, String>(RawStreamResponse {
+                status,
+                headers: resp_headers,
+                stream: Some(PendingBodyStream {
+                    stream,
+                    rt: rt_for_stream,
+                }),
+            })
+        };
+
+        if tokio::runtime::Handle::try_current().is_ok() {
+            tokio::task::block_in_place(|| self.rt.block_on(fut))
+        } else {
+            self.rt.block_on(fut)
+        }
     }
 
     /// Executes an HTTP request against the mounted Poem endpoint, following
@@ -405,24 +486,55 @@ pub(crate) fn resolve_url(base: &Url, target: &str) -> Result<Url, String> {
         .map_err(|err| format!("invalid URL `{target}` relative to `{base}`: {err}"))
 }
 
-pub(crate) fn encode_urlencoded(fields: &[(String, String)]) -> Vec<u8> {
+pub(crate) fn encode_urlencoded_parts(parts: &[FormPart]) -> Vec<u8> {
     let mut ser = form_urlencoded::Serializer::new(String::new());
-    for (k, v) in fields {
-        ser.append_pair(k, v);
+    for part in parts {
+        match part {
+            FormPart::Text { name, value } => {
+                ser.append_pair(name, value);
+            }
+            FormPart::File { name, file } => {
+                ser.append_pair(name, &file.name);
+            }
+        }
     }
     ser.finish().into_bytes()
 }
 
-pub(crate) fn encode_multipart(fields: &[(String, String)], boundary: &str) -> Vec<u8> {
+// [spec:frosh:req:testing.realtime-and-files]
+pub(crate) fn encode_multipart_parts(parts: &[FormPart], boundary: &str) -> Vec<u8> {
     let mut out = Vec::new();
-    for (name, value) in fields {
+    for part in parts {
         out.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
-        let escaped = name.replace('"', "\\\"");
-        out.extend_from_slice(
-            format!("Content-Disposition: form-data; name=\"{escaped}\"\r\n\r\n").as_bytes(),
-        );
-        out.extend_from_slice(value.as_bytes());
-        out.extend_from_slice(b"\r\n");
+        match part {
+            FormPart::Text { name, value } => {
+                let escaped = name.replace('"', "\\\"");
+                out.extend_from_slice(
+                    format!("Content-Disposition: form-data; name=\"{escaped}\"\r\n\r\n")
+                        .as_bytes(),
+                );
+                out.extend_from_slice(value.as_bytes());
+                out.extend_from_slice(b"\r\n");
+            }
+            FormPart::File { name, file } => {
+                let escaped_name = name.replace('"', "\\\"");
+                let escaped_file = file.name.replace('"', "\\\"");
+                let content_type = if file.content_type.is_empty() {
+                    "application/octet-stream"
+                } else {
+                    &file.content_type
+                };
+                out.extend_from_slice(
+                    format!(
+                        "Content-Disposition: form-data; name=\"{escaped_name}\"; filename=\"{escaped_file}\"\r\n\
+                         Content-Type: {content_type}\r\n\r\n"
+                    )
+                    .as_bytes(),
+                );
+                out.extend_from_slice(&file.bytes);
+                out.extend_from_slice(b"\r\n");
+            }
+        }
     }
     out.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
     out

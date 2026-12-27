@@ -3,7 +3,12 @@ use url::Url;
 
 use super::http::HttpResponse;
 use crate::dom::events::HeadlessKeyboardData;
-use crate::dom::{NodeId, TestDocument};
+use crate::dom::{NodeId, TestDocument, TestFile};
+
+pub(crate) enum FormPart {
+    Text { name: String, value: String },
+    File { name: String, file: TestFile },
+}
 
 pub(crate) fn compute_landing_url(
     resp: &HttpResponse,
@@ -67,14 +72,14 @@ pub(crate) fn find_submit_control(doc: &TestDocument, node: NodeId) -> Option<No
     None
 }
 
-pub(crate) fn collect_form_fields(
+pub(crate) fn collect_form_parts(
     doc: &TestDocument,
     form: NodeId,
     submitter: Option<NodeId>,
-) -> Vec<(String, String)> {
-    let mut fields = Vec::new();
+) -> Vec<FormPart> {
+    let mut parts = Vec::new();
     let Ok(controls) = doc.query_all_from(form, "input, textarea, select") else {
-        return fields;
+        return parts;
     };
     for control in controls {
         if doc.attr(control, "disabled").is_some_and(|v| v != "false") {
@@ -95,20 +100,60 @@ pub(crate) fn collect_form_fields(
             if matches!(ty.as_str(), "checkbox" | "radio") {
                 if doc.is_checked(control) {
                     let val = doc.value(control);
-                    fields.push((name, if val.is_empty() { "on".to_owned() } else { val }));
+                    parts.push(FormPart::Text {
+                        name,
+                        value: if val.is_empty() { "on".to_owned() } else { val },
+                    });
+                }
+                continue;
+            }
+            if ty == "file" {
+                let files = doc.files(control);
+                if files.is_empty() {
+                    parts.push(FormPart::File {
+                        name,
+                        file: TestFile::new("", "application/octet-stream", Vec::new()),
+                    });
+                } else {
+                    for file in files {
+                        parts.push(FormPart::File {
+                            name: name.clone(),
+                            file,
+                        });
+                    }
                 }
                 continue;
             }
         }
-        fields.push((name, doc.value(control)));
+        parts.push(FormPart::Text {
+            name,
+            value: doc.value(control),
+        });
     }
 
     if let Some(sub) = submitter
         && let Some(name) = doc.attr(sub, "name").filter(|n| !n.is_empty())
     {
-        fields.push((name, doc.value(sub)));
+        parts.push(FormPart::Text {
+            name,
+            value: doc.value(sub),
+        });
     }
-    fields
+    parts
+}
+
+pub(crate) fn collect_form_fields(
+    doc: &TestDocument,
+    form: NodeId,
+    submitter: Option<NodeId>,
+) -> Vec<(String, String)> {
+    collect_form_parts(doc, form, submitter)
+        .into_iter()
+        .map(|part| match part {
+            FormPart::Text { name, value } => (name, value),
+            FormPart::File { name, file } => (name, file.name),
+        })
+        .collect()
 }
 
 pub(crate) fn keyboard_data_from_str(key: &str) -> HeadlessKeyboardData {

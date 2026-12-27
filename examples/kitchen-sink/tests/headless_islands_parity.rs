@@ -569,6 +569,30 @@ fn lab_failing_islands_and_later_panics(cx: &TestAppContext) -> Result<(), Strin
         "keys: aF1b, load 3",
         "shared signal recovered after window panic",
     )?;
+    let resizes = r#"[data-frosh-island="Shortcuts"] i"#;
+    page.window_event("resize");
+    assert_eq_str(
+        &page.find(resizes)?.text(),
+        "1 resizes",
+        "window resize event",
+    )?;
+    page.document_event("visibilitychange");
+    if page.query(resizes)?.is_some() {
+        return Err("visibilitychange should hide Resizes component".to_owned());
+    }
+    page.window_event("resize");
+    page.document_event("visibilitychange");
+    assert_eq_str(
+        &page.find(resizes)?.text(),
+        "0 resizes",
+        "Resizes remounts clean on second visibilitychange",
+    )?;
+    page.window_event("resize");
+    assert_eq_str(
+        &page.find(resizes)?.text(),
+        "1 resizes",
+        "single resize listener",
+    )?;
 
     Ok(())
 }

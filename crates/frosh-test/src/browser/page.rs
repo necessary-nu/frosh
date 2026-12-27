@@ -10,7 +10,7 @@ use super::forms::{
 };
 use super::http::{BASE_ORIGIN, HttpDriver, PendingBodyStream, RecordedRequest};
 use crate::dom::events::{HeadlessFocusData, HeadlessFormData, HeadlessMouseData, event_bubbles};
-use crate::dom::{NodeId, TestDocument};
+use crate::dom::{NodeId, TestDocument, TestFile};
 use crate::islands::{IslandRuntime, TestIslandRegistry};
 use crate::scheduler::TestScheduler;
 
@@ -276,6 +276,30 @@ impl TestPage {
         Ok(())
     }
 
+    /// Attaches a single file to an `<input type="file">` matched by `selector`
+    /// and fires `input` and `change`.
+    // [spec:frosh:req:testing.realtime-and-files]
+    pub fn set_file(
+        &mut self,
+        selector: &str,
+        name: impl Into<String>,
+        content_type: impl Into<String>,
+        bytes: impl Into<Vec<u8>>,
+    ) -> Result<(), String> {
+        self.set_files(selector, vec![TestFile::new(name, content_type, bytes)])
+    }
+
+    /// Attaches one or more files to an `<input type="file">` matched by
+    /// `selector` and fires `input` and `change`.
+    // [spec:frosh:req:testing.realtime-and-files]
+    pub fn set_files(&mut self, selector: &str, files: Vec<TestFile>) -> Result<(), String> {
+        let node = self.find(selector)?.id();
+        let display = files.first().map(|f| f.name.clone()).unwrap_or_default();
+        self.document().set_files(node, files);
+        self.fire_form_input_change(node, display);
+        Ok(())
+    }
+
     /// Submits the `<form>` matched by `selector`.
     pub fn submit(&mut self, selector: &str) -> Result<(), String> {
         let form = self.find(selector)?.id();
@@ -345,6 +369,22 @@ impl TestPage {
         let data = keyboard_data_from_str(key);
         self.runtime
             .dispatch_document_event("keydown", PlatformEventData::new(Box::new(data)))
+    }
+
+    /// Dispatches an arbitrary window event (such as `"resize"` or `"online"`)
+    /// to `use_window_event(event_name, ...)` listeners.
+    // [spec:frosh:req:testing.realtime-and-files]
+    pub fn window_event(&mut self, event_name: &str) -> bool {
+        self.runtime
+            .dispatch_window_event(event_name, PlatformEventData::new(Box::new(())))
+    }
+
+    /// Dispatches an arbitrary document event (such as `"visibilitychange"`) to
+    /// `use_document_event(event_name, ...)` listeners.
+    // [spec:frosh:req:testing.realtime-and-files]
+    pub fn document_event(&mut self, event_name: &str) -> bool {
+        self.runtime
+            .dispatch_document_event(event_name, PlatformEventData::new(Box::new(())))
     }
 
     pub(super) fn current_url(&self) -> Url {

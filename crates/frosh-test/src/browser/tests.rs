@@ -6,14 +6,17 @@ use dioxus::prelude::*;
 use frosh_core::island::render_island_boundary;
 use frosh_core::json::{Json, JsonError};
 use frosh_core::serde::de::DeserializeOwned;
-use frosh_core::{Document, Head, IslandSignal, Partial, PartialMode, Slot, SlotView};
-use frosh_server::App;
-use poem::Response;
+use frosh_core::{
+    Document, Head, IslandSignal, Partial, PartialMode, Slot, SlotView, use_document_event,
+    use_window_event,
+};
+use frosh_server::{App, SinkExt as _, StreamExt as _, WsMessage};
 use poem::http::{StatusCode, header};
+use poem::{Body, Response};
 use serde_json::json;
 use tokio::sync::Notify;
 
-use super::TestAppContext;
+use super::{SseEvent, TestAppContext, TestWsMessage};
 use crate::islands::TestIslandRegistry;
 
 fn field<T: DeserializeOwned>(props: &Json, name: &str) -> Result<T, JsonError> {
@@ -631,6 +634,253 @@ fn streaming_suspense_shell_late_islands_and_partials() -> Result<(), String> {
             return Err(format!(
                 "streamed Frosh-Partial did not swap/hydrate boundary island: {partial_stream_text:?}"
             ));
+        }
+        Ok(())
+    }
+
+    assert_report(produce())
+}
+
+fn page_event_counter(_props: ()) -> Element {
+    let mut resizes = use_signal(|| 0i32);
+    let mut vis = use_signal(|| 0i32);
+    use_window_event("resize", move |_| resizes += 1);
+    use_document_event("visibilitychange", move |_| vis += 1);
+    rsx! {
+        span { class: "evt-counts", "r={resizes},v={vis}" }
+    }
+}
+
+#[component]
+fn PageEventCounterSsr() -> Element {
+    render_island_boundary(
+        "PageEventCounter",
+        None,
+        None,
+        json!({}),
+        (),
+        page_event_counter,
+    )
+}
+
+// [spec:frosh:req:testing.realtime-and-files/test]
+#[test]
+fn realtime_ws_sse_uploads_and_page_events() -> Result<(), String> {
+    struct Report {
+        ws_protocol: Option<String>,
+        ws_cookie_greeting: String,
+        ws_echo_text: String,
+        ws_echo_binary: Option<TestWsMessage>,
+        ws_bad_origin_rejected: bool,
+        sse_status: u16,
+        sse_events: Vec<SseEvent>,
+        uploaded_multipart_ok: bool,
+        uploaded_urlencoded_name: String,
+        page_event_counts: String,
+    }
+
+    fn produce() -> Report {
+        let reg = TestIslandRegistry::new();
+        reg.register("PageEventCounter", |_| Ok(()), page_event_counter);
+
+        let app = App::<()>::new()
+            .get("/page", |ctx| async move {
+                let html = ctx.render(rsx! {
+                    Document {
+                        body {
+                            PageEventCounterSsr {}
+                            form { id: "up-mp", method: "post", action: "/upload", enctype: "multipart/form-data",
+                                input { r#type: "text", name: "title", value: "demo" }
+                                input { r#type: "file", name: "attachment" }
+                                button { r#type: "submit", "Upload" }
+                            }
+                            form { id: "up-url", method: "post", action: "/upload-url",
+                                input { r#type: "file", name: "receipt" }
+                                button { r#type: "submit", "Send" }
+                            }
+                        }
+                    }
+                });
+                Response::builder()
+                    .header(header::SET_COOKIE, "ws_user=ada; Path=/")
+                    .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
+                    .body(html.into_body())
+            })
+            .post("/upload", |mut ctx| async move {
+                let raw = ctx.req_mut().take_body().into_vec().await.unwrap_or_default();
+                String::from_utf8_lossy(&raw).into_owned()
+            })
+            .post("/upload-url", |mut ctx| async move {
+                let raw = ctx.req_mut().take_body().into_vec().await.unwrap_or_default();
+                String::from_utf8_lossy(&raw).into_owned()
+            })
+            .get("/ws", |ctx| async move {
+                let cookie = ctx
+                    .req()
+                    .headers()
+                    .get(header::COOKIE)
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("")
+                    .to_owned();
+                ctx.upgrade_with_protocols(["chat.v2", "chat.v1"], move |mut socket| async move {
+                    let _ = socket.send(WsMessage::Text(format!("hi:{cookie}"))).await;
+                    while let Some(Ok(msg)) = socket.next().await {
+                        match msg {
+                            WsMessage::Text(t) => {
+                                let _ = socket.send(WsMessage::Text(format!("echo:{t}"))).await;
+                            }
+                            WsMessage::Binary(b) => {
+                                let _ = socket.send(WsMessage::Binary(b)).await;
+                            }
+                            WsMessage::Close(_) => break,
+                            _ => {}
+                        }
+                    }
+                })
+                .await
+            })
+            .get("/events", |ctx| async move {
+                let cookie = ctx
+                    .req()
+                    .headers()
+                    .get(header::COOKIE)
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("")
+                    .to_owned();
+                let chunks: Vec<Result<Vec<u8>, std::io::Error>> = vec![
+                    Ok(b": keepalive\nretry: 1500\nid: 1\nevent: notice\ndata: line-a\ndata: line-b\n\n".to_vec()),
+                    Ok(format!("id: 2\ndata: cookie={cookie}\n\n").into_bytes()),
+                ];
+                Response::builder()
+                    .content_type("text/event-stream")
+                    .body(Body::from_bytes_stream(futures_util::stream::iter(chunks)))
+            });
+
+        let cx = TestAppContext::new();
+        let test_app = cx.mount_app_with_islands(app, reg).unwrap();
+        let mut page = test_app.open("/page").unwrap();
+
+        // 1. Arbitrary window & document events.
+        page.window_event("resize");
+        page.window_event("resize");
+        page.document_event("visibilitychange");
+        let page_event_counts = page.find(".evt-counts").unwrap().text();
+
+        // 2. Portless WebSocket (subprotocol + cookie forwarding + text/binary + origin check).
+        let mut ws = page.connect_ws_with("/ws", &["chat.v2"], &[]).unwrap();
+        let ws_protocol = ws.protocol().map(ToOwned::to_owned);
+        let ws_cookie_greeting = ws.recv_text().unwrap();
+        ws.send_text("hello").unwrap();
+        let ws_echo_text = ws.recv_text().unwrap();
+        ws.send_binary(vec![1, 2, 3, 4]).unwrap();
+        let ws_echo_binary = ws.recv().unwrap();
+        ws.close().unwrap();
+        let ws_bad_origin_rejected = test_app
+            .connect_ws_with("/ws", &[], &[("Origin", "https://evil.example")])
+            .is_err();
+
+        // 3. Portless SSE stream (cookie forwarding + comments + retry + multi-line data).
+        let mut sse = page.connect_sse("/events").unwrap();
+        let sse_status = sse.status();
+        let sse_events = sse.collect_events(4).unwrap();
+
+        // 4. File uploads (multipart binary + urlencoded filename).
+        page.set_file(
+            "#up-mp input[type=\"file\"]",
+            "hello.txt",
+            "text/plain",
+            b"file-body-123".to_vec(),
+        )
+        .unwrap();
+        page.submit("#up-mp").unwrap();
+        let mp_resp = page.find("pre").unwrap().text();
+        let uploaded_multipart_ok = mp_resp.contains("filename=\"hello.txt\"")
+            && mp_resp.contains("Content-Type: text/plain")
+            && mp_resp.contains("file-body-123");
+
+        page.goto("/page").unwrap();
+        page.set_file(
+            "#up-url input[type=\"file\"]",
+            "slip.txt",
+            "text/plain",
+            b"ignored-in-urlencoded".to_vec(),
+        )
+        .unwrap();
+        page.submit("#up-url").unwrap();
+        let uploaded_urlencoded_name = page.find("pre").unwrap().text();
+
+        Report {
+            ws_protocol,
+            ws_cookie_greeting,
+            ws_echo_text,
+            ws_echo_binary,
+            ws_bad_origin_rejected,
+            sse_status,
+            sse_events,
+            uploaded_multipart_ok,
+            uploaded_urlencoded_name,
+            page_event_counts,
+        }
+    }
+
+    fn assert_report(
+        Report {
+            ws_protocol,
+            ws_cookie_greeting,
+            ws_echo_text,
+            ws_echo_binary,
+            ws_bad_origin_rejected,
+            sse_status,
+            sse_events,
+            uploaded_multipart_ok,
+            uploaded_urlencoded_name,
+            page_event_counts,
+        }: Report,
+    ) -> Result<(), String> {
+        if ws_protocol.as_deref() != Some("chat.v2") {
+            return Err(format!("WS subprotocol mismatch: {ws_protocol:?}"));
+        }
+        if ws_cookie_greeting != "hi:ws_user=ada" || ws_echo_text != "echo:hello" {
+            return Err(format!(
+                "WS greeting/echo mismatch: {ws_cookie_greeting:?}, {ws_echo_text:?}"
+            ));
+        }
+        if ws_echo_binary != Some(TestWsMessage::Binary(vec![1, 2, 3, 4])) {
+            return Err(format!("WS binary mismatch: {ws_echo_binary:?}"));
+        }
+        if !ws_bad_origin_rejected {
+            return Err("cross-origin WebSocket upgrade should be rejected".to_owned());
+        }
+        if sse_status != 200 || sse_events.len() != 2 {
+            return Err(format!(
+                "unexpected SSE response: status={sse_status}, events={sse_events:?}"
+            ));
+        }
+        if sse_events[0]
+            != (SseEvent {
+                event: "notice".to_owned(),
+                data: "line-a\nline-b".to_owned(),
+                id: Some("1".to_owned()),
+                retry: Some(1500),
+            })
+        {
+            return Err(format!("first SSE event mismatch: {:?}", sse_events[0]));
+        }
+        if sse_events[1].event != "message" || sse_events[1].data != "cookie=ws_user=ada" {
+            return Err(format!("second SSE event mismatch: {:?}", sse_events[1]));
+        }
+        if !uploaded_multipart_ok {
+            return Err(
+                "multipart file upload did not include filename/content-type/bytes".to_owned(),
+            );
+        }
+        if uploaded_urlencoded_name != "receipt=slip.txt" {
+            return Err(format!(
+                "urlencoded file upload mismatch: {uploaded_urlencoded_name:?}"
+            ));
+        }
+        if page_event_counts != "r=2,v=1" {
+            return Err(format!("page event counts mismatch: {page_event_counts:?}"));
         }
         Ok(())
     }

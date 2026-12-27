@@ -1,12 +1,14 @@
 use dioxus::html::{FormValue, PlatformEventData};
 use url::Url;
 
-use super::forms::{collect_form_fields, compute_landing_url, is_client_nav_enabled};
+use super::forms::{FormPart, collect_form_parts, compute_landing_url, is_client_nav_enabled};
 use super::http::{
-    HttpResponse, StreamingHttpResponse, encode_multipart, encode_urlencoded, resolve_url,
+    HttpResponse, StreamingHttpResponse, encode_multipart_parts, encode_urlencoded_parts,
+    resolve_url,
 };
 use super::page::TestPage;
 use super::partials::{apply_partial_swap, has_matching_region, parse_partial_response};
+use super::realtime::{TestEventSource, TestWebSocket};
 use super::streaming::{apply_stream_chunk, extract_shell_head_from_doc};
 use crate::dom::events::HeadlessFormData;
 use crate::dom::{NodeId, TestDocument};
@@ -102,6 +104,83 @@ impl TestPage {
         Ok(true)
     }
 
+    /// Opens a portless in-memory WebSocket connection to `target`, forwarding
+    /// this page's cookies and origin.
+    // [spec:frosh:req:testing.realtime-and-files]
+    pub fn connect_ws(&mut self, target: &str) -> Result<TestWebSocket, String> {
+        let Some(driver) = self.driver.as_ref() else {
+            return Err("TestPage has no mounted App<S> for WebSocket connections".to_owned());
+        };
+        let url = resolve_url(&self.current_url(), target)?;
+        TestWebSocket::connect(
+            driver,
+            &url,
+            &[],
+            &[],
+            Some(&mut self.cookies),
+            Some(self.scheduler.clock()),
+        )
+    }
+
+    /// Opens a portless in-memory WebSocket connection to `target` with
+    /// optional subprotocols and custom headers, forwarding this page's cookies.
+    pub fn connect_ws_with(
+        &mut self,
+        target: &str,
+        protocols: &[&str],
+        headers: &[(&str, &str)],
+    ) -> Result<TestWebSocket, String> {
+        let Some(driver) = self.driver.as_ref() else {
+            return Err("TestPage has no mounted App<S> for WebSocket connections".to_owned());
+        };
+        let url = resolve_url(&self.current_url(), target)?;
+        TestWebSocket::connect(
+            driver,
+            &url,
+            protocols,
+            headers,
+            Some(&mut self.cookies),
+            Some(self.scheduler.clock()),
+        )
+    }
+
+    /// Opens a portless in-memory Server-Sent Events stream at `target`,
+    /// forwarding this page's cookies.
+    // [spec:frosh:req:testing.realtime-and-files]
+    pub fn connect_sse(&mut self, target: &str) -> Result<TestEventSource, String> {
+        let Some(driver) = self.driver.as_ref() else {
+            return Err("TestPage has no mounted App<S> for SSE streams".to_owned());
+        };
+        let url = resolve_url(&self.current_url(), target)?;
+        TestEventSource::connect(
+            driver,
+            url,
+            &[],
+            Some(&mut self.cookies),
+            Some(self.scheduler.clock()),
+        )
+    }
+
+    /// Opens a portless in-memory Server-Sent Events stream at `target` with
+    /// optional custom headers, forwarding this page's cookies.
+    pub fn connect_sse_with(
+        &mut self,
+        target: &str,
+        headers: &[(&str, &str)],
+    ) -> Result<TestEventSource, String> {
+        let Some(driver) = self.driver.as_ref() else {
+            return Err("TestPage has no mounted App<S> for SSE streams".to_owned());
+        };
+        let url = resolve_url(&self.current_url(), target)?;
+        TestEventSource::connect(
+            driver,
+            url,
+            headers,
+            Some(&mut self.cookies),
+            Some(self.scheduler.clock()),
+        )
+    }
+
     pub(super) fn trigger_f_partial(
         &mut self,
         trigger: NodeId,
@@ -152,10 +231,13 @@ impl TestPage {
         form: NodeId,
         submitter: Option<NodeId>,
     ) -> Result<(), String> {
-        let fields = collect_form_fields(self.document(), form, submitter);
-        let form_values = fields
+        let parts = collect_form_parts(self.document(), form, submitter);
+        let form_values = parts
             .iter()
-            .map(|(k, v)| (k.clone(), FormValue::Text(v.clone())))
+            .map(|part| match part {
+                FormPart::Text { name, value } => (name.clone(), FormValue::Text(value.clone())),
+                FormPart::File { name, file } => (name.clone(), FormValue::Text(file.name.clone())),
+            })
             .collect();
         let outcome = self.runtime.dispatch_event(
             form,
@@ -191,12 +273,12 @@ impl TestPage {
 
         let mut target_url = resolve_url(&self.current_url(), &action)?;
         let (headers, body) = if method == "GET" {
-            let query = String::from_utf8(encode_urlencoded(&fields)).unwrap_or_default();
+            let query = String::from_utf8(encode_urlencoded_parts(&parts)).unwrap_or_default();
             target_url.set_query((!query.is_empty()).then_some(&query));
             (Vec::new(), Vec::new())
         } else if enctype.starts_with("multipart/form-data") {
             let boundary = "----froshTestBoundary7MA4YWxkTrZu0gW";
-            let body = encode_multipart(&fields, boundary);
+            let body = encode_multipart_parts(&parts, boundary);
             (
                 vec![(
                     "Content-Type".to_owned(),
@@ -205,7 +287,7 @@ impl TestPage {
                 body,
             )
         } else {
-            let body = encode_urlencoded(&fields);
+            let body = encode_urlencoded_parts(&parts);
             (
                 vec![(
                     "Content-Type".to_owned(),

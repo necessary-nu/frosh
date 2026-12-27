@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-27T00:09:12.981722Z
+last_sync_at 2026-12-27T00:37:59.131251Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -162,6 +162,7 @@ rule_versions (
     {id frosh:req:testing.dom, version 0}
     {id frosh:req:testing.islands, version 0}
     {id frosh:req:testing.macro, version 0}
+    {id frosh:req:testing.realtime-and-files, version 0}
     {id frosh:req:testing.scheduler, version 0}
     {id frosh:req:testing.streaming, version 0}
     {id frosh:sem:app.layout-hooks, version 0}
@@ -484,10 +485,12 @@ derived_priorities (
     {id testing.codegen-and-docs, priority 5, derived_at 2026-12-26T15:39:41.327715Z}
     {id testing.core-hosts, priority 1, derived_at 2026-12-26T15:39:41.327715Z}
     {id testing.dom, priority 1, derived_at 2026-12-26T15:39:41.327715Z}
+    {id testing.init-scaffold, priority 6, derived_at 2026-12-27T00:37:03.981143Z}
     {id testing.islands, priority 2, derived_at 2026-12-26T15:39:41.327715Z}
     {id testing.macro, priority 4, derived_at 2026-12-26T15:39:41.327715Z}
     {id testing.parity-islands, priority 5, derived_at 2026-12-26T23:54:21.750397Z}
     {id testing.parity-navigation, priority 5, derived_at 2026-12-26T23:54:21.750397Z}
+    {id testing.realtime, priority 5, derived_at 2026-12-27T00:37:03.981143Z}
     {id testing.scheduler, priority 1, derived_at 2026-12-26T15:39:41.327715Z}
     {id testing.spec, priority 0, derived_at 2026-12-26T15:39:41.327715Z}
     {id testing.streaming, priority 4, derived_at 2026-12-26T23:54:21.750397Z}
@@ -1658,6 +1661,13 @@ impl_evidence (
         {impl_name main, rule frosh:req:testing.macro}
     ), rule_versions_seen (
         {id frosh:req:testing.macro, version 0}
+    )}
+    {id testing.realtime, covered_rules (
+        frosh:req:testing.realtime-and-files
+    ), covered_claims (
+        {impl_name main, rule frosh:req:testing.realtime-and-files}
+    ), rule_versions_seen (
+        {id frosh:req:testing.realtime-and-files, version 0}
     )}
     {id testing.scheduler, covered_rules (
         frosh:def:testing.engine

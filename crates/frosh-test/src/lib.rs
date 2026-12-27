@@ -9,10 +9,11 @@ pub mod scheduler;
 pub mod seeds;
 
 pub use browser::{
-    Cookie, CookieJar, ElementHandle, RecordedRequest, TestApp, TestAppContext, TestPage,
+    Cookie, CookieJar, ElementHandle, RecordedRequest, SseEvent, TestApp, TestAppContext,
+    TestEventSource, TestPage, TestWebSocket, TestWsMessage,
 };
 pub use clock::{TestClock, Timer};
-pub use dom::{NodeId, TestDocument};
+pub use dom::{NodeId, TestDocument, TestFile};
 pub use islands::{IslandRuntime, TestIslandRegistry};
 pub use rand::SeedableRng;
 pub use rand::rngs::StdRng;

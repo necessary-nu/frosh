@@ -1377,6 +1377,7 @@ dependencies = [
  "selectors",
  "serde_json",
  "tokio",
+ "tokio-tungstenite",
  "url",
 ]
 

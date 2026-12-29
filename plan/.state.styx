@@ -810,6 +810,13 @@ impl_evidence (
     ), rule_versions_seen (
         {id frosh:req:app.sitemap, version 0}
     )}
+    {id app.sitemap-languages, covered_rules (
+        frosh:req:app.sitemap-languages
+    ), covered_claims (
+        {impl_name main, rule frosh:req:app.sitemap-languages}
+    ), rule_versions_seen (
+        {id frosh:req:app.sitemap-languages, version 0}
+    )}
     {id app.test-client-feature, covered_rules (
         frosh:req:app.test-client
     ), covered_claims (

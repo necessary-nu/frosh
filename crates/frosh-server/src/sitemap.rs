@@ -1,5 +1,6 @@
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::fmt::Write;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use poem::{IntoResponse, Request, Response};
@@ -16,26 +17,114 @@ use crate::security::SlashPolicy;
 const MAX_URLS: usize = 50_000;
 
 /// `/sitemap.xml`, for [`App::sitemap`](crate::App::sitemap).
-#[derive(Clone, Debug, Default)]
-pub struct Sitemap {}
+#[derive(Clone, Default)]
+pub struct Sitemap {
+    languages: Option<Languages>,
+}
 
+type PathInLanguage = dyn Fn(&str, &str) -> String + Send + Sync;
+
+#[derive(Clone)]
+struct Languages {
+    tags: Vec<String>,
+    path_in: Arc<PathInLanguage>,
+}
+
+/// The paths of one page by `hreflang`.
+type Alternates = Vec<(String, String)>;
+
+/// Whether `tag` has the form that BCP 47 gives a language, such as `sr-Latn`.
+fn is_language_tag(tag: &str) -> bool {
+    let fits = |part: &str| (1..=8).contains(&part.len());
+    let is_word = |part: &str| part.bytes().all(|b| b.is_ascii_alphanumeric());
+    tag.split('-').all(|part| fits(part) && is_word(part))
+}
+
+// [spec:frosh:req:app.sitemap]
+// [spec:frosh:req:app.sitemap-languages]
 impl Sitemap {
     pub fn new() -> Self {
-        Self {}
+        Self { languages: None }
     }
 
-    // [spec:frosh:req:app.sitemap]
-    fn write(&self, origin: &str, paths: &BTreeSet<String>) -> String {
+    /// For a site whose pages have a path per language that is not a route of its
+    /// own, such as `/about?lang=sv`: `path_in` makes it from the page's path and the
+    /// language. The page's own path is listed for everyone else.
+    ///
+    /// ```
+    /// use frosh_server::Sitemap;
+    ///
+    /// let sitemap = Sitemap::new()
+    ///     .languages(["en", "sv"], |path, language| format!("{path}?lang={language}"));
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// If a language is not a BCP 47 tag, such as `sv` or `pt-BR`.
+    #[track_caller]
+    pub fn languages<I, L, F>(mut self, languages: I, path_in: F) -> Self
+    where
+        I: IntoIterator<Item = L>,
+        L: Into<String>,
+        F: Fn(&str, &str) -> String + Send + Sync + 'static,
+    {
+        let tags: Vec<String> = languages.into_iter().map(Into::into).collect();
+        for tag in &tags {
+            assert!(
+                is_language_tag(tag),
+                "sitemap: {tag:?} is not a language tag, such as `sv` or `pt-BR`"
+            );
+        }
+        self.languages = Some(Languages {
+            tags,
+            path_in: Arc::new(path_in),
+        });
+        self
+    }
+
+    fn alternates(&self, path: &str) -> poem::Result<Alternates> {
+        let mut alternates = vec![("x-default".to_owned(), path.to_owned())];
+        if let Some(Languages { tags, path_in }) = &self.languages {
+            for tag in tags {
+                let path = checked_path(&path_in(path, tag), "Sitemap::languages")?;
+                alternates.push((tag.clone(), path));
+            }
+        }
+        Ok(alternates)
+    }
+
+    fn write(&self, origin: &str, entries: &BTreeMap<String, Rc<Alternates>>) -> String {
         let mut xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
-                       <urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n"
+                       <urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\""
             .to_owned();
-        for path in paths {
-            let url = escaped(&format!("{origin}{path}"));
-            let _ = writeln!(xml, "<url><loc>{url}</loc></url>");
+        if self.languages.is_some() {
+            xml.push_str(" xmlns:xhtml=\"http://www.w3.org/1999/xhtml\"");
+        }
+        xml.push_str(">\n");
+        let url = |path: &str| escaped(&format!("{origin}{path}"));
+        for (path, alternates) in entries {
+            let _ = write!(xml, "<url><loc>{}</loc>", url(path));
+            for (language, path) in alternates.iter().filter(|_| self.languages.is_some()) {
+                let _ = write!(
+                    xml,
+                    "\n<xhtml:link rel=\"alternate\" hreflang=\"{language}\" href=\"{}\"/>",
+                    url(path)
+                );
+            }
+            xml.push_str("</url>\n");
         }
         xml.push_str("</urlset>\n");
         xml
     }
+}
+
+/// `path` in the form that a URL needs. `source` is what to look at if it is none.
+fn checked_path(path: &str, source: &str) -> poem::Result<String> {
+    if path.starts_with('/') && !path.starts_with("//") {
+        return Ok(encode_uri(path).into_owned());
+    }
+    tracing::error!(source, path, "the sitemap cannot list what is no path");
+    Err(HttpError::internal("the sitemap would list something other than a path").into())
 }
 
 /// `encode_uri` has already taken care of `<`, `>` and `"`.
@@ -166,12 +255,7 @@ impl<S: Clone + Send + Sync + 'static> Pages<S> {
         let mut paths = self.fixed.clone();
         for (route, export) in &self.exported {
             for path in export(ctx.clone_for_render()).await? {
-                if !path.starts_with('/') || path.starts_with("//") {
-                    tracing::error!(route, path, "a route's `sitemap` lists what is no path");
-                    let problem = "a route lists something other than a path";
-                    return Err(HttpError::internal(problem).into());
-                }
-                paths.push(encode_uri(&path).into_owned());
+                paths.push(checked_path(&path, route)?);
             }
         }
         for MountedPages { scope, list } in &self.mounted {
@@ -206,16 +290,27 @@ impl<S: Clone + Send + Sync + 'static> SitemapFile<S> {
                 None => path,
             }
         };
-        let paths = self.pages.list(ctx).await?.into_iter().map(served_at);
-        let paths: BTreeSet<String> = paths.filter(|path| self.admission.admits(path)).collect();
-        if paths.len() > MAX_URLS {
-            let urls = paths.len();
+        let pages = self.pages.list(ctx).await?;
+        let mut entries = BTreeMap::new();
+        for page in pages {
+            let alternates = self.sitemap.alternates(&page)?.into_iter();
+            let mut alternates: Alternates = alternates
+                .map(|(language, path)| (language, served_at(path)))
+                .collect();
+            alternates.retain(|(_, path)| self.admission.admits(path));
+            let alternates = Rc::new(alternates);
+            for (_, path) in alternates.iter() {
+                entries.insert(path.clone(), Rc::clone(&alternates));
+            }
+        }
+        if entries.len() > MAX_URLS {
+            let urls = entries.len();
             tracing::warn!(
                 urls,
                 "search engines read no sitemap of over {MAX_URLS} URLs"
             );
         }
-        let xml = self.sitemap.write(&origin, &paths);
+        let xml = self.sitemap.write(&origin, &entries);
         let response: Response = xml
             .with_content_type("application/xml; charset=utf-8")
             .into_response();
@@ -409,7 +504,7 @@ mod tests {
             if listed != expected {
                 return Err(format!("expected {expected:#?}, got {listed:#?}"));
             }
-            let stray = "500 a route lists something other than a path";
+            let stray = "500 the sitemap would list something other than a path";
             for (failure, expected) in failures.iter().zip(["503 down", stray, stray, stray]) {
                 if failure != &[expected] {
                     return Err(format!("expected {expected:?}, got {failure:?}"));
@@ -517,6 +612,118 @@ mod tests {
         }
 
         assert_report(produce().await)
+    }
+
+    // [spec:frosh:req:app.sitemap-languages/test]
+    #[tokio::test]
+    async fn translations_name_each_other() -> Result<(), String> {
+        struct Report {
+            by_query: String,
+            by_path: Vec<String>,
+            stray: String,
+        }
+
+        async fn produce() -> Report {
+            let app = |sitemap| {
+                App::<()>::new()
+                    .fs_routes(router([page("/"), page("/about")]))
+                    .robots(Robots::allow_all().disallow("/sv/about"))
+                    .sitemap(sitemap)
+            };
+            let query = |path: &str, tag: &str| format!("{path}?a=1&lang={tag}");
+            let in_path = |path: &str, tag: &str| match tag {
+                "en" => path.to_owned(),
+                _ => format!("/{tag}{path}"),
+            };
+            let by_query = Sitemap::new().languages(["sr-Latn"], query);
+            let by_path = Sitemap::new().languages(["en", "sv", "nb"], in_path);
+            let stray = Sitemap::new().languages(["sv"], |_path, _tag| "sv".to_owned());
+            Report {
+                by_query: fetch(app(by_query), "/sitemap.xml").await,
+                by_path: urls(app(by_path), "/sitemap.xml").await,
+                stray: fetch(app(stray), "/sitemap.xml").await,
+            }
+        }
+
+        fn assert_report(
+            Report {
+                by_query,
+                by_path,
+                stray,
+            }: Report,
+        ) -> Result<(), String> {
+            let site = "http://example.com";
+            let mut expected = "200 <?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+                                <urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\" \
+                                xmlns:xhtml=\"http://www.w3.org/1999/xhtml\">\n"
+                .to_owned();
+            for path in ["/", "/about"] {
+                let link = "xhtml:link rel=\"alternate\" hreflang";
+                let translated = format!("{path}?a=1&amp;lang=sr-Latn");
+                for own in [path, &translated] {
+                    expected.push_str(&format!(
+                        "<url><loc>{site}{own}</loc>\n\
+                         <{link}=\"x-default\" href=\"{site}{path}\"/>\n\
+                         <{link}=\"sr-Latn\" href=\"{site}{translated}\"/></url>\n"
+                    ));
+                }
+            }
+            expected.push_str("</urlset>\n");
+            if by_query != expected {
+                return Err(format!("expected {expected}\ngot {by_query}"));
+            }
+            let paths = ["/", "/about", "/nb/", "/nb/about", "/sv/"];
+            if by_path != paths.map(|path| format!("{site}{path}")) {
+                return Err(format!("with a language in the path: {by_path:#?}"));
+            }
+            if !stray.starts_with("500 ") {
+                return Err(format!("a language without a path: {stray}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    // [spec:frosh:req:app.sitemap-languages/test]
+    #[test]
+    fn only_language_tags_are_languages() -> Result<(), String> {
+        struct Report {
+            accepted: Vec<&'static str>,
+        }
+
+        fn produce() -> Report {
+            let tags = [
+                "sv",
+                "pt-BR",
+                "sr-Latn",
+                "zh-Hant-TW",
+                "",
+                "sv_SE",
+                "sv-",
+                "svenskaspråket",
+                "a b",
+                "norwegian",
+                "\"",
+            ];
+            let accepts = |tag: &&str| {
+                let tag = tag.to_owned();
+                let build = move || Sitemap::new().languages([tag], |path, _| path.to_owned());
+                catch_unwind(build).is_ok()
+            };
+            Report {
+                accepted: tags.into_iter().filter(accepts).collect(),
+            }
+        }
+
+        fn assert_report(Report { accepted }: Report) -> Result<(), String> {
+            if accepted != ["sv", "pt-BR", "sr-Latn", "zh-Hant-TW"] {
+                return Err(format!("accepted as languages: {accepted:?}"));
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 
     // [spec:frosh:req:app.sitemap/test]

@@ -106,3 +106,16 @@ pub async fn sitemap(_ctx: Context<AppState>) -> Vec<String> {
 In an `FsRouter` of your own, use `FsRoute::with_sitemap(...)`.
 
 Search engines read at most 50,000 URLs from one file. Frosh logs a warning when a sitemap has more.
+
+### Translations
+
+If the language of a page depends on the URL but is not a route of its own, name the languages and say how their URLs look:
+
+```rust,fragment
+let sitemap = Sitemap::new()
+    .languages(["en", "sv", "nb"], |path, language| format!("{path}?lang={language}"));
+```
+
+The sitemap then lists `/about`, `/about?lang=en`, `/about?lang=sv` and `/about?lang=nb`, and tells search engines that they are the same page in different languages. `/about` itself is the one for speakers of any other language.
+
+Every page of the app gets these URLs. A site with a route per language, such as `/sv/about`, has them in its sitemap already and does not need this.

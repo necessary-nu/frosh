@@ -125,6 +125,7 @@ rule_versions (
     {id frosh:req:plausible.event-and-headers, version 0}
     {id frosh:req:plausible.frosh-adapter, version 0}
     {id frosh:req:plausible.proxy-and-outbound, version 0}
+    {id frosh:req:plausible.script-field-names, version 0}
     {id frosh:req:plausible.tracker-and-detect, version 0}
     {id frosh:req:routing.auto-get-and-methods, version 0}
     {id frosh:req:routing.auto-router-codegen, version 0}
@@ -423,6 +424,7 @@ derived_priorities (
     {id partials.wasm-island-unmount, priority 5, derived_at 2026-12-21T16:05:56.056638Z}
     {id plausible.adapter-and-docs, priority 3, derived_at 2026-12-29T00:22:51.860801Z}
     {id plausible.core, priority 1, derived_at 2026-12-29T00:22:51.860801Z}
+    {id plausible.script-field-names, priority 3, derived_at 2026-12-29T02:02:32.554403Z}
     {id plausible.spec, priority 0, derived_at 2026-12-29T00:22:51.860801Z}
     {id plausible.tracker-proxy, priority 2, derived_at 2026-12-29T00:22:51.860801Z}
     {id routing.auto-codegen, priority 4, derived_at 2026-12-06T18:40:22.968512Z}
@@ -1455,6 +1457,13 @@ impl_evidence (
         {id frosh:def:plausible.crate, version 0}
         {id frosh:req:plausible.dedup, version 0}
         {id frosh:req:plausible.event-and-headers, version 0}
+    )}
+    {id plausible.script-field-names, covered_rules (
+        frosh:req:plausible.script-field-names
+    ), covered_claims (
+        {impl_name main, rule frosh:req:plausible.script-field-names}
+    ), rule_versions_seen (
+        {id frosh:req:plausible.script-field-names, version 0}
     )}
     {id plausible.tracker-proxy, covered_rules (
         frosh:req:plausible.proxy-and-outbound

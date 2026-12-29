@@ -56,9 +56,12 @@ struct ScriptCacheEntry {
     fetched_at: Instant,
 }
 
+/// `pa-*.js` sends the short names, and Plausible's older script the long ones.
 #[derive(Deserialize)]
 struct PartialEventBody {
+    #[serde(alias = "n")]
     name: Option<String>,
+    #[serde(alias = "u")]
     url: Option<String>,
 }
 
@@ -135,6 +138,7 @@ impl PlausibleProxy {
     }
 
     // [spec:frosh:req:plausible.proxy-and-outbound]
+    // [spec:frosh:req:plausible.script-field-names]
     pub async fn event(&self, req: &Request, body: Vec<u8>, remote_addr: Option<&str>) -> Response {
         if req.method() != Method::POST {
             return Response::builder()
@@ -482,6 +486,60 @@ mod tests {
                 return Err(format!(
                     "expected single-flight fetch count 1, got {upstream_fetches}"
                 ));
+            }
+            Ok(())
+        }
+
+        assert_report(produce().await)
+    }
+
+    // [spec:frosh:req:plausible.script-field-names/test]
+    #[tokio::test]
+    async fn pageviews_of_either_script_are_recognised() -> Result<(), String> {
+        struct Report {
+            forwarded: Vec<(&'static str, Vec<Vec<u8>>)>,
+        }
+
+        async fn produce() -> Report {
+            let mut forwarded = Vec::new();
+            for body in [
+                r#"{"n":"pageview","v":37,"u":"https://e.com/blog","d":"e.com","r":null}"#,
+                r#"{"name":"pageview","url":"https://e.com/blog","domain":"e.com"}"#,
+            ] {
+                let mock = ScriptAndEventMock::new(Duration::ZERO);
+                let dedup = Arc::new(InMemoryDedupCache::default());
+                dedup.register(&fingerprint(&FingerprintInputs {
+                    user_agent: "Mozilla/5.0",
+                    client_ip: "203.0.113.9",
+                    accept_language: None,
+                    pathname: "https://e.com/blog",
+                    event_name: "pageview",
+                }));
+                let mut cfg = ProxyConfig::new("https://plausible.io/js/pa-abc.js");
+                cfg.transport = mock.clone();
+                cfg.dedup = Some(dedup);
+                let proxy = PlausibleProxy::new(cfg);
+                // The server has counted one view, so the second is a view of its own.
+                for _ in 0..2 {
+                    let req = Request::builder()
+                        .method(Method::POST)
+                        .uri("/a/e".parse().unwrap())
+                        .header("user-agent", "Mozilla/5.0")
+                        .header("x-real-ip", "203.0.113.9")
+                        .finish();
+                    proxy.event(&req, body.into(), None).await;
+                }
+                let calls = mock.event_calls.lock();
+                forwarded.push((body, calls.iter().map(|call| call.body.clone()).collect()));
+            }
+            Report { forwarded }
+        }
+
+        fn assert_report(Report { forwarded }: Report) -> Result<(), String> {
+            for (body, sent) in forwarded {
+                if sent != [body.as_bytes()] {
+                    return Err(format!("{body} was sent {} times", sent.len()));
+                }
             }
             Ok(())
         }

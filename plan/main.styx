@@ -8773,6 +8773,24 @@ children (
                     }
                 )
             }
+
+            {
+                id plausible.script-field-names
+                title "Recognise the pageviews that Plausible's current script sends"
+                kind @fix
+                implements {
+                    main ([spec:frosh:req:plausible.script-field-names])
+                }
+                deps (plausible.tracker-proxy)
+                log (
+                    {
+                        at 2026-12-29T02:01:47.630872Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
+            }
         )
     }
 )

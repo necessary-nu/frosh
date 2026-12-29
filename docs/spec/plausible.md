@@ -96,6 +96,12 @@
 > JSON subsystem statuses when present, and return `ok = true` only when
 > the HTTP status is 2xx and every reported subsystem equals `"ok"`.
 
+> [spec:frosh:req:plausible.script-field-names]
+> `PlausibleProxy::event` MUST recognise a `"pageview"` by the field names
+> that each of Plausible's scripts sends: `n` and `u` in `pa-*.js`, `name`
+> and `url` in the older script. The body it forwards MUST stay as the
+> browser sent it.
+
 ## Frosh Adapter & Documentation
 
 > [spec:frosh:req:plausible.frosh-adapter]

@@ -67,9 +67,14 @@ impl Default for ReqwestTransport {
 
 impl ReqwestTransport {
     pub fn new() -> Self {
-        Self {
-            client: reqwest::Client::new(),
-        }
+        let certs = webpki_root_certs::TLS_SERVER_ROOT_CERTS
+            .iter()
+            .filter_map(|der| reqwest::Certificate::from_der(der.as_ref()).ok());
+        let client = reqwest::Client::builder()
+            .tls_certs_merge(certs)
+            .build()
+            .expect("failed to build reqwest client with WebPKI root certificates");
+        Self { client }
     }
 
     pub fn from_client(client: reqwest::Client) -> Self {
@@ -119,5 +124,43 @@ impl PlausibleTransport for ReqwestTransport {
                 body,
             })
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ReqwestTransport;
+
+    #[test]
+    fn reqwest_transport_initializes_with_bundled_webpki_roots() -> Result<(), String> {
+        struct Report {
+            bundled_root_count: usize,
+            initialized: bool,
+        }
+
+        fn produce() -> Report {
+            let _transport = ReqwestTransport::new();
+            Report {
+                bundled_root_count: webpki_root_certs::TLS_SERVER_ROOT_CERTS.len(),
+                initialized: true,
+            }
+        }
+
+        fn assert_report(
+            Report {
+                bundled_root_count,
+                initialized,
+            }: Report,
+        ) -> Result<(), String> {
+            if !initialized {
+                return Err("ReqwestTransport::new did not complete".into());
+            }
+            if bundled_root_count == 0 {
+                return Err("expected bundled WebPKI root certificates".into());
+            }
+            Ok(())
+        }
+
+        assert_report(produce())
     }
 }

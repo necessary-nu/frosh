@@ -32,17 +32,17 @@ let app = App::<AppState>::new()
 
 If you also use `trailing_slashes(TrailingSlash::Always)`, exclude your proxy prefix (for example `.exclude_prefix("/a/")`) so `POST /a/e` is not redirected.
 
-Point the client script tag in `_app.rs` at your proxy paths:
+Point the client script snippet in `_app.rs` at your proxy paths (for Plausible's per-site `pa-*.js` script, pass `{ endpoint: "/a/e" }` to `plausible.init()`):
 
-```rust,rsx
-Head {
-    script {
-        defer: true,
-        "data-domain": "example.com",
-        "data-api": "/a/e",
-        src: "/a/s.js",
+```rust,fragment
+const PLAUSIBLE_INIT: &str = r#"window.plausible=window.plausible||function(){(plausible.q=plausible.q||[]).push(arguments)},plausible.init=plausible.init||function(i){plausible.o=i||{}};plausible.init({endpoint:'/a/e'});"#;
+
+let _head = rsx! {
+    Head {
+        script { r#async: true, src: "/a/s.js" }
+        script { dangerous_inner_html: PLAUSIBLE_INIT }
     }
-}
+};
 ```
 
 ## Automatic Tracking & Deduplication

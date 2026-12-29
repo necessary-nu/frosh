@@ -136,6 +136,69 @@
 > functions in registration order, unless a route opts out via
 > `RouteConfig`.
 
+## Site Address, Robots & Sitemap
+
+> [spec:frosh:req:app.origin]
+> `Context::origin` MUST return the scheme, host and port that the app's
+> pages are reached at, without the scheme's default port. If
+> `App::origin` names them, that MUST be the answer whatever host a
+> request names, and `App::origin` MUST panic for anything but an `http`
+> or `https` origin. Otherwise it MUST be the scheme of `Context::info`
+> with the host the request was sent to, and `None` if that is missing or
+> malformed. A mounted sub-app MUST use the origin its outer app names,
+> and its own only if the outer app names none.
+>
+> `Context::absolute_url(path)` MUST put the origin in front of a path of
+> the site, together with the base path of the outermost app, exactly
+> once, and percent-encode what a URI cannot hold. An absolute `http` or
+> `https` URL MUST stay as it is, and a path without a known origin MUST
+> stay a path.
+
+> [spec:frosh:req:app.robots]
+> `App::robots` MUST answer `GET` and `HEAD` of `/robots.txt` as plain
+> UTF-8 text in the format of RFC 9309: one group for every crawler and
+> one for each `Robots::agents` call, with their rules in the order they
+> were added, and a `Sitemap` line for each sitemap. A group without rules
+> MUST allow everything. `Robots` MUST panic for what the format cannot
+> hold: a path that does not start with `/` or that holds a space, a `#`
+> or a control character, a crawler's name that is empty, `*` or holds
+> one of these or a `:`, no names at all, and a sitemap that is not an
+> absolute `http` or `https` URL. Building the `App` MUST fail where no
+> crawler would look for the file, below a base path or in a mounted
+> sub-app, and when a route for `GET /robots.txt` is registered as well.
+
+> [spec:frosh:req:app.sitemap]
+> `App::sitemap` MUST answer `GET` and `HEAD` of `/sitemap.xml` with a
+> sitemap in the sitemaps.org format, which names each URL once, in the
+> order of their paths. It MUST list the pages of the app and of the
+> sub-apps mounted in it whose pattern leaves no parameter to fill in,
+> optional ones being left out: file routes with a page, and paths
+> registered with `App::page`. It MUST NOT list a route without a page, a
+> page that `Robots` disallows for every crawler, or one that skips the
+> app wrapper, which may be a fragment.
+>
+> A route file MAY export `sitemap`, an async function of the request's
+> `Context` that returns the paths to list for the route, or an error. It
+> MUST reach the router as the route's handlers do, and its paths MUST
+> take the place of the route's own, for a route without a page or
+> without the app wrapper as well. An error, or a path that does not start
+> with `/`, MUST fail the request and not shorten the sitemap.
+> `RouteConfig::skip_sitemap` MUST leave the route out.
+>
+> URLs MUST start with the app's origin and base path. A request without
+> a known origin MUST get `400 Bad Request`. If the app has `Robots`, they
+> MUST name the sitemap. Building the `App` MUST fail for a sitemap in a
+> mounted sub-app, whose pages the outer app lists, and when a route for
+> `GET /sitemap.xml` is registered as well.
+
+> [spec:frosh:req:app.sitemap-languages]
+> With `Sitemap::languages(languages, url)`, the sitemap MUST list every
+> page at its own path and at the one `url` returns for the page's path
+> and each language, each URL once. Each entry MUST name all of them as
+> `hreflang` alternates, itself included, with the page's own path as
+> `x-default`. `Sitemap::languages` MUST panic for a language that is not
+> a BCP 47 tag of letters, digits and hyphens.
+
 ## Response Compression
 
 > [spec:frosh:req:app.response-compression]

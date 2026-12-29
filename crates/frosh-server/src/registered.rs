@@ -1,11 +1,12 @@
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::Arc;
 
 use poem::http::{Method, StatusCode, header};
 use poem::{Body, Request, Response};
 
 use crate::chain::RequestEnvelope;
-use crate::context::{Context, Handler, RouteResult};
+use crate::context::{Context, FnHandler, Handler, IntoRouteResult, RouteResult};
 use crate::either_slash::{EitherSlash, other_form};
 use crate::fs_routes::MatchedParams;
 use crate::request_path::segments;
@@ -127,6 +128,25 @@ impl<S> RouteTable<S> {
             self.routes.len() - 1
         });
         &mut self.routes[index].methods
+    }
+
+    /// # Panics
+    ///
+    /// If the app has a route for it already: one of the two would never answer.
+    pub(crate) fn add_file<F, Fut, R, M>(&mut self, path: &str, handler: F)
+    where
+        S: Send + Sync + 'static,
+        F: Fn(Context<S>) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = R> + Send + 'static,
+        R: IntoRouteResult<M>,
+        M: 'static,
+    {
+        let handler = Arc::new(FnHandler::new(handler));
+        let earlier = self.methods_mut(path).methods.insert(Method::GET, handler);
+        assert!(
+            earlier.is_none(),
+            "`{path}` has a route of its own as well as the one that Frosh adds: remove either"
+        );
     }
 
     pub(crate) fn holds(&self, precedence: &Precedence) -> bool {

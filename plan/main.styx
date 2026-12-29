@@ -451,6 +451,54 @@ children (
                     }
                 )
             }
+
+            {
+                id app.origin
+                title "Let an app name its own address, or derive it from the request"
+                kind @feat
+                implements {
+                    main ([spec:frosh:req:app.origin])
+                }
+                deps (app.builder app.composition)
+            }
+
+            {
+                id app.robots
+                title "Serve robots.txt from a builder"
+                kind @feat
+                implements {
+                    main ([spec:frosh:req:app.robots])
+                }
+                deps (app.builder)
+                log (
+                    {
+                        at 2026-12-29T00:56:49.591632Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
+            }
+
+            {
+                id app.sitemap
+                title "Generate sitemap.xml from the router's pages"
+                kind @feat
+                implements {
+                    main ([spec:frosh:req:app.sitemap])
+                }
+                deps (app.origin app.robots)
+            }
+
+            {
+                id app.sitemap-languages
+                title "List a page's translations in the sitemap"
+                kind @feat
+                implements {
+                    main ([spec:frosh:req:app.sitemap-languages])
+                }
+                deps (app.sitemap)
+            }
         )
     }
 

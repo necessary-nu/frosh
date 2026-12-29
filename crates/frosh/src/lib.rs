@@ -74,13 +74,13 @@ pub use frosh_server::{
     FromParams, FsRoute, FsRouter, Handler, HttpError, IntoMiddlewareStack, IntoRouteResult,
     IpFilterConfig, IpNet, JsBridge, JsBridgeConfig, JsBridgeError, JsRenderFramework, JsRuntime,
     LayoutChain, LayoutFn, MethodNotAllowedError, Middleware, MiddlewareGroup, Next, NotFoundError,
-    OtelConfig, OtelMiddleware, PageRenderer, PlainResponse, RenderOptions, RouteConfig,
-    RouteResult, RsxLayoutChain, RsxLayoutFn, SharedMiddleware, SpanRecord, StaticFilesMiddleware,
-    SuspenseCollector, TraceContext, TraceSampler, TrailingSlash, WebSocket, WebSocketStream,
-    WsLimits, WsMessage, asset, asset_srcset, content_hash, cors, csp, csrf, ip_filter,
-    middleware_fn, mime_from_path, opentelemetry, opentelemetry_with, poem, render_async_page,
-    render_element, render_page_response, render_streaming_response, rewrite_img_locks,
-    static_files, static_files_embedded, trailing_slashes, with_asset_manifest,
+    OtelConfig, OtelMiddleware, PageRenderer, PlainResponse, RenderOptions, Robots, RobotsRules,
+    RouteConfig, RouteResult, RsxLayoutChain, RsxLayoutFn, SharedMiddleware, SpanRecord,
+    StaticFilesMiddleware, SuspenseCollector, TraceContext, TraceSampler, TrailingSlash, WebSocket,
+    WebSocketStream, WsLimits, WsMessage, asset, asset_srcset, content_hash, cors, csp, csrf,
+    ip_filter, middleware_fn, mime_from_path, opentelemetry, opentelemetry_with, poem,
+    render_async_page, render_element, render_page_response, render_streaming_response,
+    rewrite_img_locks, static_files, static_files_embedded, trailing_slashes, with_asset_manifest,
 };
 
 // [spec:frosh:def:testing.engine]
@@ -115,13 +115,13 @@ pub mod prelude {
         IntoRouteResult, IpFilterConfig, IpNet, JsBridge, JsBridgeConfig, JsBridgeError,
         JsRenderFramework, JsRuntime, LayoutChain, LayoutFn, MethodNotAllowedError, Middleware,
         MiddlewareGroup, Next, NotFoundError, OtelConfig, OtelMiddleware, PageRenderer,
-        PlainResponse, RenderOptions, RouteConfig, RouteResult, RsxLayoutChain, RsxLayoutFn,
-        SharedMiddleware, SpanRecord, StaticFilesMiddleware, SuspenseCollector, TraceContext,
-        TraceSampler, TrailingSlash, WebSocket, WebSocketStream, WsLimits, WsMessage, asset,
-        asset_srcset, content_hash, cors, csp, csrf, ip_filter, middleware_fn, mime_from_path,
-        opentelemetry, opentelemetry_with, render_async_page, render_element, render_page_response,
-        render_streaming_response, rewrite_img_locks, static_files, static_files_embedded,
-        trailing_slashes, with_asset_manifest,
+        PlainResponse, RenderOptions, Robots, RobotsRules, RouteConfig, RouteResult,
+        RsxLayoutChain, RsxLayoutFn, SharedMiddleware, SpanRecord, StaticFilesMiddleware,
+        SuspenseCollector, TraceContext, TraceSampler, TrailingSlash, WebSocket, WebSocketStream,
+        WsLimits, WsMessage, asset, asset_srcset, content_hash, cors, csp, csrf, ip_filter,
+        middleware_fn, mime_from_path, opentelemetry, opentelemetry_with, render_async_page,
+        render_element, render_page_response, render_streaming_response, rewrite_img_locks,
+        static_files, static_files_embedded, trailing_slashes, with_asset_manifest,
     };
 
     // [spec:frosh:req:ssr.markdown.optional+1]

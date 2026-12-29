@@ -29,6 +29,7 @@ mod panics;
 mod partial_redirects;
 mod registered;
 mod request_path;
+mod robots;
 mod route_name;
 mod route_pattern;
 mod runtime_js;
@@ -80,6 +81,7 @@ pub use otel::{
     opentelemetry_with,
 };
 pub use poem;
+pub use robots::{Robots, RobotsRules};
 pub use runtime_js::client_runtime_js;
 pub use security::{
     CorsConfig, CspConfig, CspNonce, CsrfConfig, CsrfToken, IpFilterConfig, IpNet, TrailingSlash,

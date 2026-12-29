@@ -6,7 +6,7 @@ use poem::http::{HeaderMap, Method, Uri, Version};
 use poem::listener::TcpListener;
 #[cfg(any(test, feature = "test-client"))]
 use poem::test::TestClient;
-use poem::{Endpoint, EndpointExt, Request, Response, Server};
+use poem::{Endpoint, EndpointExt, IntoResponse, Request, Response, Server};
 
 use crate::base_path::BasePath;
 use crate::chain::{ErrorStateSlot, Next};
@@ -26,6 +26,7 @@ use crate::panics::{self, Asked};
 use crate::partial_redirects::AskedFor;
 use crate::registered::RouteTable;
 use crate::request_path::{RequestedUri, below, normalize_uri};
+use crate::robots::Robots;
 use crate::security::{CspNonce, CsrfToken, IpNet, LazyCspNonce, answer_cors_error};
 use crate::ssr::{ClientBootConfig, PreparedClientBoot};
 
@@ -200,6 +201,7 @@ pub struct App<S = ()> {
     client_boot: Option<crate::ssr::ClientBootConfig>,
     on_error: Option<Arc<dyn ErrorHandler<S>>>,
     not_found: Option<Arc<dyn Handler<S>>>,
+    robots: Option<Robots>,
     compression: bool,
 }
 
@@ -231,6 +233,7 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
             client_boot: None,
             on_error: None,
             not_found: None,
+            robots: None,
             compression: true,
         }
     }
@@ -335,6 +338,16 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
         M: 'static,
     {
         self.not_found = Some(Arc::new(FnHandler::new(handler)));
+        self
+    }
+
+    /// Answers `/robots.txt`. A file of that name in `static/` comes before it.
+    ///
+    /// Crawlers only look for it at the root of a site, so building the app
+    /// panics if it has a base path or is mounted in another.
+    // [spec:frosh:req:app.robots]
+    pub fn robots(mut self, robots: Robots) -> Self {
+        self.robots = Some(robots);
         self
     }
 
@@ -505,8 +518,19 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
     //
     // `outermost` is the base path of the app that the browser reaches, which every
     // URL starts with. A mounted app cannot know it before that app is built.
-    fn into_uncompressed_endpoint(self, outermost: Option<&BasePath>) -> BoxEndpoint<'static> {
+    fn into_uncompressed_endpoint(mut self, outermost: Option<&BasePath>) -> BoxEndpoint<'static> {
         let page_urls = outermost.unwrap_or(&self.base_path).clone();
+        if let Some(robots) = self.robots.take() {
+            assert!(
+                outermost.is_none() && self.base_path.is_empty(),
+                "robots: no crawler reads the `/robots.txt` of an app that is mounted or has a \
+                 base path. Set it on the app at the root of the site"
+            );
+            self.routes.add_file("/robots.txt", move |_ctx| {
+                let text = robots.text();
+                async move { text.with_content_type("text/plain; charset=utf-8") }
+            });
+        }
         let fs_router = if self.not_found.is_some() {
             self.fs_router.without_boundaries()
         } else {

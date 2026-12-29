@@ -668,6 +668,7 @@ impl RouteModules {
         for name in ROUTE_EXPORTS.iter().filter(|name| exports.contains(name)) {
             match *name {
                 "config" => calls.push(format!("with_config({ident}::config())")),
+                "sitemap" => calls.push(format!("with_sitemap({ident}::sitemap)")),
                 "page" if only_page => {}
                 "page" => calls.push(format!("with_page({ident}::page)")),
                 method => calls.push(format!("{method}({ident}::{method})")),
@@ -879,6 +880,7 @@ mod tests {
             let refusals = vec![
                 ("nothing to serve", route("//! Marker.")),
                 ("nothing to serve", route("pub fn config() {}")),
+                ("nothing to serve", route("pub async fn sitemap() {}")),
                 ("nothing to serve", route("pub use crate::posts::*;")),
                 (
                     "`async fn get_all`",
@@ -1007,6 +1009,7 @@ mod tests {
                         pub async fn page() {}\n\
                         pub(crate) async fn patch() {}\n\
                         pub(crate) async fn load() {}\n\
+                        pub async fn sitemap() {}\n\
                         pub fn slug() {}\n\
                         async fn draft() {}\n";
             Report {
@@ -1022,7 +1025,8 @@ mod tests {
             let blog = "\n        ::frosh::FsRoute::page(\"/blog\", blog::page)\
                         \n            .with_config(blog::config())\
                         \n            .head(blog::head)\
-                        \n            .patch(blog::patch),\n";
+                        \n            .patch(blog::patch)\
+                        \n            .with_sitemap(blog::sitemap),\n";
             if !module.contains(blog) {
                 return Err(format!("expected {blog} in {module}"));
             }

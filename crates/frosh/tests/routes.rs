@@ -35,6 +35,7 @@ async fn head_patch_and_config_reach_a_route() -> Result<(), String> {
         let bare = app(RouteConfig {
             skip_app_wrapper: true,
             skip_inherited_layouts: true,
+            ..RouteConfig::default()
         });
         let unwrapped = app(RouteConfig {
             skip_app_wrapper: true,

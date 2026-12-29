@@ -59,6 +59,12 @@ impl RoutePattern {
         precedence
     }
 
+    /// The path that the pattern stands for, if it is the only one.
+    pub(crate) fn fixed_path(&self) -> Option<&str> {
+        let is_text = |part: &Part| matches!(part, Part::Text(_));
+        self.parts.iter().all(is_text).then_some(&self.source)
+    }
+
     /// The parameters of `path`, or `None` if it does not match.
     // [spec:frosh:req:routing.path-matching+1]
     pub(crate) fn matches(&self, path: &str) -> Option<HashMap<String, String>> {

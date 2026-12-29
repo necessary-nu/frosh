@@ -656,6 +656,7 @@ mod tests {
                     RenderOptions::default().route_config(RouteConfig {
                         skip_app_wrapper: true,
                         skip_inherited_layouts: true,
+                        ..RouteConfig::default()
                     }),
                 )
             })

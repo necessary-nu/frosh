@@ -28,7 +28,9 @@ use crate::partial_redirects::AskedFor;
 use crate::registered::RouteTable;
 use crate::request_path::{RequestedUri, below, normalize_uri};
 use crate::robots::Robots;
+use crate::route_pattern::RoutePattern;
 use crate::security::{CspNonce, CsrfToken, IpNet, LazyCspNonce, answer_cors_error};
+use crate::sitemap::{Pages, Sitemap, SitemapFile};
 use crate::ssr::{ClientBootConfig, PreparedClientBoot};
 
 #[derive(Clone)]
@@ -134,7 +136,7 @@ struct AppEndpoint<S> {
     base_path: BasePath,
     middlewares: Arc<[Arc<dyn Middleware<S>>]>,
     terminal: Arc<BoxEndpoint<'static>>,
-    initial_state: S,
+    initial_state: Arc<S>,
     site: Site,
     proxies: ProxyTrust,
     layouts: LayoutChain,
@@ -185,7 +187,7 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for AppEndpoint<S> {
         )
         .run(
             req,
-            self.initial_state.clone(),
+            S::clone(&self.initial_state),
             info,
             self.layouts.clone(),
             self.rsx_layouts.clone(),
@@ -196,7 +198,7 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for AppEndpoint<S> {
 
 // [spec:frosh:def:app.builder]
 pub struct App<S = ()> {
-    state: S,
+    state: Arc<S>,
     base_path: BasePath,
     origin: Option<Origin>,
     proxies: ProxyTrust,
@@ -211,6 +213,9 @@ pub struct App<S = ()> {
     on_error: Option<Arc<dyn ErrorHandler<S>>>,
     not_found: Option<Arc<dyn Handler<S>>>,
     robots: Option<Robots>,
+    sitemap: Option<Sitemap>,
+    /// Those registered with `App::page` that have no parameters.
+    page_paths: Vec<String>,
     compression: bool,
 }
 
@@ -229,7 +234,7 @@ impl<S: Default + Clone + Send + Sync + 'static> App<S> {
 impl<S: Clone + Send + Sync + 'static> App<S> {
     pub fn with_state(state: S) -> Self {
         Self {
-            state,
+            state: Arc::new(state),
             base_path: BasePath::default(),
             origin: None,
             proxies: ProxyTrust::Nobody,
@@ -244,6 +249,8 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
             on_error: None,
             not_found: None,
             robots: None,
+            sitemap: None,
+            page_paths: Vec::new(),
             compression: true,
         }
     }
@@ -379,14 +386,41 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
         self
     }
 
+    /// Answers `/sitemap.xml` with the pages of the app and of those mounted in it. A
+    /// file of that name in `static/` comes before it.
+    ///
+    /// A page whose path has parameters is listed if its route file exports
+    /// `pub async fn sitemap(ctx: Context<S>) -> Vec<String>`, which returns the paths.
+    /// Building an app panics if it is mounted in another and has a sitemap itself.
+    // [spec:frosh:req:app.sitemap]
+    pub fn sitemap(mut self, sitemap: Sitemap) -> Self {
+        self.sitemap = Some(sitemap);
+        self
+    }
+
+    fn pages(&self) -> Pages<S> {
+        let mut pages = Pages {
+            fixed: self.page_paths.clone(),
+            exported: Vec::new(),
+            mounted: self.mounts.iter().map(|app| app.pages.clone()).collect(),
+        };
+        self.fs_router.list_in(&mut pages);
+        pages
+    }
+
     // [spec:frosh:req:app.mount-app]
     pub fn mount_app<SubS>(mut self, prefix: &str, sub_app: App<SubS>) -> Self
     where
         SubS: Clone + Send + Sync + 'static,
     {
+        let prefix = BasePath::new(prefix);
+        let scope = format!("{}{}", prefix.as_str(), sub_app.base_path.as_str());
         self.mounts.push(MountedApp {
-            prefix: BasePath::new(prefix),
+            prefix,
             base_path: sub_app.base_path.clone(),
+            pages: sub_app
+                .pages()
+                .mounted_at(scope, Arc::clone(&sub_app.state)),
             build: Box::new(|outermost| sub_app.into_uncompressed_endpoint(Some(outermost))),
         });
         self
@@ -418,12 +452,15 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
     }
 
     // [spec:frosh:req:ssr.async-pages]
-    pub fn page<F, Fut>(self, path: &str, page_fn: F) -> Self
+    pub fn page<F, Fut>(mut self, path: &str, page_fn: F) -> Self
     where
         F: Fn(Context<S>) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = dioxus::prelude::Element> + Send + 'static,
     {
         let page_fn = Arc::new(page_fn);
+        let pattern = RoutePattern::parse(path).ok();
+        let fixed_path = pattern.as_ref().and_then(RoutePattern::fixed_path);
+        self.page_paths.extend(fixed_path.map(ToOwned::to_owned));
         self.get(path, move |ctx: Context<S>| {
             let page_fn = Arc::clone(&page_fn);
             async move {
@@ -541,6 +578,44 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
         }
     }
 
+    // [spec:frosh:req:app.robots]
+    // [spec:frosh:req:app.sitemap]
+    fn add_crawler_files(&mut self, is_mounted: bool) {
+        let robots = self.robots.take();
+        let sitemap = self.sitemap.take();
+        assert!(
+            sitemap.is_none() || !is_mounted,
+            "sitemap: the `/sitemap.xml` of the outer app lists the pages of a mounted app. Set it \
+             there"
+        );
+        let admission = robots.as_ref().map(Robots::admission);
+        let has_sitemap = sitemap.is_some();
+        if let Some(sitemap) = sitemap {
+            let file = Arc::new(SitemapFile {
+                sitemap,
+                pages: self.pages(),
+                base_path: self.base_path.as_str().to_owned(),
+                admission: admission.unwrap_or_default(),
+            });
+            self.routes.add_file("/sitemap.xml", move |ctx| {
+                let file = Arc::clone(&file);
+                async move { file.answer(ctx).await }
+            });
+        }
+        if let Some(robots) = robots {
+            assert!(
+                !is_mounted && self.base_path.is_empty(),
+                "robots: no crawler reads the `/robots.txt` of an app that is mounted or has a \
+                 base path. Set it on the app at the root of the site"
+            );
+            self.routes.add_file("/robots.txt", move |ctx| {
+                let origin = has_sitemap.then(|| ctx.origin()).flatten();
+                let text = robots.text(origin.map(|origin| origin + "/sitemap.xml"));
+                async move { text.with_content_type("text/plain; charset=utf-8") }
+            });
+        }
+    }
+
     // A mounted sub-app is never compressed on its own: the outer app's
     // middlewares may still read or rewrite its response bodies.
     //
@@ -548,17 +623,7 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
     // URL starts with. A mounted app cannot know it before that app is built.
     fn into_uncompressed_endpoint(mut self, outermost: Option<&BasePath>) -> BoxEndpoint<'static> {
         let page_urls = outermost.unwrap_or(&self.base_path).clone();
-        if let Some(robots) = self.robots.take() {
-            assert!(
-                outermost.is_none() && self.base_path.is_empty(),
-                "robots: no crawler reads the `/robots.txt` of an app that is mounted or has a \
-                 base path. Set it on the app at the root of the site"
-            );
-            self.routes.add_file("/robots.txt", move |_ctx| {
-                let text = robots.text();
-                async move { text.with_content_type("text/plain; charset=utf-8") }
-            });
-        }
+        self.add_crawler_files(outermost.is_some());
         let fs_router = if self.not_found.is_some() {
             self.fs_router.without_boundaries()
         } else {

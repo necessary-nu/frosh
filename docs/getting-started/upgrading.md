@@ -14,6 +14,8 @@ frosh build
 
 - **`no method named test_client`.** It now needs a feature, so that release builds leave it out. Add `frosh = { ..., features = ["test-client"] }` to your [dev-dependencies](running-locally.md#integration-testing-apptest_client).
 - **A route file is refused.** Files that were left out of the router without a word now stop the build with an error that names them: a route file without a page or handler, one with a `pub async fn` that is no handler, a `_middleware.rs`, `_app.rs`, `_layout.rs` or `_error.rs` without its function, and two files for the same URL. Make helpers private or `pub(crate)`, and put modules that are not routes into files whose names start with `_`. See [Route Exports](../concepts/routing.md#route-exports).
+- **`missing field skip_sitemap`.** `RouteConfig` has a new field. End the struct with `..RouteConfig::default()`.
+- **A `sitemap` function in a route file does not compile.** It is now [an export](../concepts/search-engines.md#pages-with-parameters) that the router reads. Rename a helper of that name, or make it private.
 - **`unknown dev flag`, `unknown gen flag`.** `frosh dev --reload-port` is gone, because the app itself now serves live reload. `frosh gen --state` is gone too: set `state` under `[package.metadata.frosh]`.
 - **`cargo build` is refused** on a machine where it used to pass. The check now also works when a tool such as `kache` or `sccache` wraps the compiler. Use `frosh build`, or set `FROSH_CLI=1` where you do want plain Cargo.
 - **An island is refused.** Two islands cannot have the same component name, and a `wrapper` has to be the lowercase name of an element that can hold markup.

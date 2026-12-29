@@ -56,3 +56,53 @@ Disallow: /
 The app does not start with a rule that crawlers would misread, such as a path without its leading `/`. It does not start either if it has a [base path](routing.md#base-path) or is mounted in another app, because crawlers only look at the root of a site.
 
 A `static/robots.txt` is served in place of what `App::robots` makes. Delete it when you switch.
+
+## Sitemap
+
+`App::sitemap` answers `/sitemap.xml` with the pages that the router knows:
+
+```rust,fragment
+let app = App::<AppState>::new()
+    .origin("https://example.com")
+    .robots(Robots::allow_all())
+    .sitemap(Sitemap::new())
+    .fs_routes(build_fs_router());
+```
+
+It lists every page whose path has no parameters to fill in: file routes with a `page`, paths registered with `App::page`, and the pages of mounted apps. `/robots.txt` names the sitemap, so search engines find it.
+
+These stay out:
+
+- routes without a page, such as an API;
+- routes that skip the app wrapper, because they are often only [part of a page](partials.md);
+- pages that `Robots` disallows for every crawler;
+- routes with `skip_sitemap: true` in their [`RouteConfig`](routing.md#route-configuration-routeconfig). Use it for a page that says `noindex`, or that only makes sense after another, such as a thank-you page.
+
+### Pages with Parameters
+
+The router cannot know which posts a blog has. A route file lists its own paths by exporting `sitemap`:
+
+```rust
+// src/routes/blog/[slug].rs
+use frosh::prelude::*;
+
+use crate::state::AppState;
+
+pub async fn page(ctx: Context<AppState>) -> Element {
+    let slug = ctx.param("slug").unwrap_or_default().to_owned();
+    rsx! { h1 { "{slug}" } }
+}
+
+pub async fn sitemap(_ctx: Context<AppState>) -> Vec<String> {
+    let slugs = ["hello-world", "second-post"];
+    slugs.iter().map(|slug| format!("/blog/{slug}")).collect()
+}
+```
+
+- It runs for each request of the sitemap, so it can ask a database. Return a `Result` if that can fail: the sitemap then answers with the error and never leaves pages out in silence.
+- Paths start with `/`, without the base path. In a mounted app they are the paths that the app itself sees.
+- What it returns takes the place of the route's own path. A page that skips the app wrapper and belongs in the sitemap can list itself this way.
+
+In an `FsRouter` of your own, use `FsRoute::with_sitemap(...)`.
+
+Search engines read at most 50,000 URLs from one file. Frosh logs a warning when a sitemap has more.

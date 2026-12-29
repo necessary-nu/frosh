@@ -20,7 +20,7 @@ Welcome to the documentation for **Frosh** — a Fresh 2–equivalent full-stack
 - [`<Head>` Management](concepts/head.md) — Server and client `<Head>` tags, deduplication rules, and CSP nonces.
 - [Forms, Data Fetching & Streaming](concepts/forms-and-data-fetching.md) — Handlers + `ctx.page()`, async pages, streaming `<Suspense>` (`ctx.render_stream`), forms, and safe redirects.
 - [Static Files, Assets & SCSS](concepts/static-files-and-assets.md) — `static/`, `ETag`/`304`, content-hashed `AssetManifest`, `ctx.asset()` / `ctx.asset_srcset()`, and `grass` SCSS compilation.
-- [Search Engines & Crawlers](concepts/search-engines.md) — the site's address with `.origin()` and `ctx.absolute_url()`, and `robots.txt` with `.robots()`.
+- [Search Engines & Crawlers](concepts/search-engines.md) — the site's address with `.origin()` and `ctx.absolute_url()`, `robots.txt` with `.robots()`, and `sitemap.xml` with `.sitemap()`.
 - [Markdown & Syntax Highlighting](concepts/markdown.md) — `markdawn` + `ntreesitter`, YAML frontmatter, heading slugs, and nested table-of-contents extraction.
 
 ### Advanced & Operations

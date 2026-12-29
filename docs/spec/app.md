@@ -185,8 +185,9 @@
 > with `/`, MUST fail the request and not shorten the sitemap.
 > `RouteConfig::skip_sitemap` MUST leave the route out.
 >
-> URLs MUST start with the app's origin and base path. A request without
-> a known origin MUST get `400 Bad Request`. If the app has `Robots`, they
+> URLs MUST start with the app's origin and base path, and have the
+> trailing slash that the app's `trailing_slashes` gives them or takes
+> away. A request without a known origin MUST get `400 Bad Request`. If the app has `Robots`, they
 > MUST name the sitemap. Building the `App` MUST fail for a sitemap in a
 > mounted sub-app, whose pages the outer app lists, and when a route for
 > `GET /sitemap.xml` is registered as well.

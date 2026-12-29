@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-29T00:58:36.295413Z
+last_sync_at 2026-12-29T01:23:41.579676Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -802,6 +802,13 @@ impl_evidence (
         {impl_name main, rule frosh:req:app.robots}
     ), rule_versions_seen (
         {id frosh:req:app.robots, version 0}
+    )}
+    {id app.sitemap, covered_rules (
+        frosh:req:app.sitemap
+    ), covered_claims (
+        {impl_name main, rule frosh:req:app.sitemap}
+    ), rule_versions_seen (
+        {id frosh:req:app.sitemap, version 0}
     )}
     {id app.test-client-feature, covered_rules (
         frosh:req:app.test-client

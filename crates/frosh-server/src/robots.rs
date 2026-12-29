@@ -1,6 +1,9 @@
 use std::fmt::Write;
 
+use regex::Regex;
 use url::Url;
+
+use crate::context::encode_uri;
 
 /// What `/robots.txt` asks of crawlers, for [`App::robots`](crate::App::robots).
 /// Well-behaved crawlers follow it. It keeps nobody out.
@@ -164,7 +167,12 @@ impl Robots {
         self
     }
 
-    pub(crate) fn text(&self) -> String {
+    pub(crate) fn admission(&self) -> Admission {
+        Admission(self.everyone.rules.iter().map(RuleMatcher::new).collect())
+    }
+
+    /// The file, with the sitemap that the app makes itself.
+    pub(crate) fn text(&self, own_sitemap: Option<String>) -> String {
         let mut text = "User-agent: *\n".to_owned();
         self.everyone.write_to(&mut text);
         for (names, rules) in &self.named {
@@ -174,13 +182,55 @@ impl Robots {
             }
             rules.write_to(&mut text);
         }
-        if !self.sitemaps.is_empty() {
+        let own_sitemap = own_sitemap.filter(|own| !self.sitemaps.contains(own));
+        let mut sitemaps = own_sitemap.iter().chain(&self.sitemaps).peekable();
+        if sitemaps.peek().is_some() {
             text.push('\n');
         }
-        for sitemap in &self.sitemaps {
+        for sitemap in sitemaps {
             let _ = writeln!(text, "Sitemap: {sitemap}");
         }
         text
+    }
+}
+
+struct RuleMatcher {
+    pattern: Regex,
+    length: usize,
+    allows: bool,
+}
+
+impl RuleMatcher {
+    fn new(rule: &Rule) -> Self {
+        let (path, allows) = match rule {
+            Rule::Allow(path) => (path, true),
+            Rule::Disallow(path) => (path, false),
+        };
+        let path = encode_uri(path);
+        let (start, end) = match path.strip_suffix('$') {
+            Some(start) => (start, "$"),
+            None => (path.as_ref(), ""),
+        };
+        let text: Vec<String> = start.split('*').map(regex::escape).collect();
+        let pattern = Regex::new(&format!("^{}{end}", text.join(".*")));
+        Self {
+            pattern: pattern.expect("escaped text is a regular expression"),
+            length: path.len(),
+            allows,
+        }
+    }
+}
+
+/// What the rules for every crawler let them fetch.
+#[derive(Default)]
+pub(crate) struct Admission(Vec<RuleMatcher>);
+
+impl Admission {
+    pub(crate) fn admits(&self, path: &str) -> bool {
+        let matching = self.0.iter().filter(|rule| rule.pattern.is_match(path));
+        // Of two rules of the same length, RFC 9309 prefers the one that allows.
+        let decisive = matching.max_by_key(|rule| (rule.length, rule.allows));
+        decisive.is_none_or(|rule| rule.allows)
     }
 }
 

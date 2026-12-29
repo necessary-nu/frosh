@@ -19,6 +19,7 @@ use crate::layout_export::LayoutExport;
 use crate::middleware_list::{IntoMiddlewareStack, SharedMiddleware};
 use crate::request_path;
 use crate::route_name::RouteName;
+use crate::sitemap::PathExport;
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct MatchedParams(pub(crate) Arc<HashMap<String, String>>);
@@ -29,7 +30,7 @@ pub trait FromParams: Sized {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum PatternSegment {
+pub(crate) enum PatternSegment {
     Static(String),
     Dynamic(String),
     Optional(String),
@@ -278,10 +279,11 @@ fn match_pattern_parts<'a>(
 
 pub struct FsRoute<S = ()> {
     pattern: String,
-    segments: Vec<PatternSegment>,
-    config: RouteConfig,
+    pub(crate) segments: Vec<PatternSegment>,
+    pub(crate) config: RouteConfig,
     methods: HashMap<Method, Arc<dyn Handler<S>>>,
-    page_renderer: Option<PageRenderer<S>>,
+    pub(crate) page_renderer: Option<PageRenderer<S>>,
+    pub(crate) sitemap: Option<PathExport<S>>,
     middlewares: Vec<SharedMiddleware<S>>,
     layouts: LayoutChain,
     rsx_layouts: RsxLayoutChain<S>,
@@ -296,6 +298,7 @@ impl<S: Clone + Send + Sync + 'static> FsRoute<S> {
             config: RouteConfig::default(),
             methods: HashMap::new(),
             page_renderer: None,
+            sitemap: None,
             middlewares: Vec::new(),
             layouts: LayoutChain::default(),
             rsx_layouts: RsxLayoutChain::default(),
@@ -503,7 +506,7 @@ impl<S: Clone + Send + Sync + 'static> FsRoute<S> {
 }
 
 pub struct FsRouter<S = ()> {
-    routes: Vec<Arc<FsRoute<S>>>,
+    pub(crate) routes: Vec<Arc<FsRoute<S>>>,
     boundaries: Vec<Arc<FsRoute<S>>>,
 }
 

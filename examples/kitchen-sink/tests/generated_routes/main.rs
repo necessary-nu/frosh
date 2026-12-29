@@ -228,6 +228,47 @@ async fn generated_params_structs_compile_and_bind() -> Result<(), String> {
     assert_report(produce().await)
 }
 
+// [spec:frosh:req:app.sitemap/test]
+#[tokio::test]
+async fn the_sitemap_lists_generated_routes() -> Result<(), String> {
+    struct Report {
+        generated: Result<(), String>,
+        sitemap: String,
+    }
+
+    async fn produce() -> Report {
+        let generated = regenerate();
+        let app = App::<State>::new()
+            .origin("https://example.com")
+            .fs_routes(routes::build_fs_router())
+            .sitemap(Sitemap::new());
+        let sitemap = app.test_client().get("/sitemap.xml").send().await.0;
+        Report {
+            generated,
+            sitemap: sitemap.into_body().into_string().await.unwrap_or_default(),
+        }
+    }
+
+    fn assert_report(Report { generated, sitemap }: Report) -> Result<(), String> {
+        generated?;
+        let lists = |path: &str| sitemap.contains(&format!("<loc>https://example.com{path}</loc>"));
+        for path in ["/", "/beside", "/listed/1", "/listed/2"] {
+            if !lists(path) {
+                return Err(format!("{path} is missing: {sitemap}"));
+            }
+        }
+        // The first skips the app wrapper, and the others have no page.
+        for path in ["/bare", "/do", "/methods"] {
+            if lists(path) {
+                return Err(format!("{path} does not belong there: {sitemap}"));
+            }
+        }
+        Ok(())
+    }
+
+    assert_report(produce().await)
+}
+
 /// Names functions that exist, as the browser's island registry has to.
 macro_rules! existing {
     ($($path:path),* $(,)?) => {

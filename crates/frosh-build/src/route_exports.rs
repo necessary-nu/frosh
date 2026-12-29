@@ -38,8 +38,8 @@ struct Export {
 }
 
 /// In the order the generated router is told of them.
-pub(crate) const ROUTE_EXPORTS: [&str; 8] = [
-    "config", "page", "get", "head", "post", "put", "patch", "delete",
+pub(crate) const ROUTE_EXPORTS: [&str; 9] = [
+    "config", "page", "get", "head", "post", "put", "patch", "delete", "sitemap",
 ];
 
 const UNROUTED_METHODS: [&str; 3] = ["connect", "options", "trace"];
@@ -221,7 +221,8 @@ pub(crate) fn convention_export(
 pub(crate) fn route_exports(file: &Path) -> io::Result<RouteExports> {
     let found = RouteExports::read(file)?;
     refuse_unwired(&found, &ROUTE_EXPORTS, file)?;
-    let mut handlers = ROUTE_EXPORTS.iter().filter(|name| **name != "config");
+    let answers = |name: &&&str| !["config", "sitemap"].contains(*name);
+    let mut handlers = ROUTE_EXPORTS.iter().filter(answers);
     if handlers.any(|name| found.contains(name)) {
         return Ok(found);
     }

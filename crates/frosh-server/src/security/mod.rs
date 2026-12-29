@@ -15,6 +15,7 @@ pub(crate) use csrf::{
     CsrfOriginVerified, UnreadableHeader, is_own_origin, own_host, single_value,
 };
 pub use ip_filter::{IpFilterConfig, IpFilterMiddleware, IpNet, ip_filter};
+pub(crate) use trailing_slashes::SlashPolicy;
 pub use trailing_slashes::{TrailingSlash, TrailingSlashesMiddleware, trailing_slashes};
 
 const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";

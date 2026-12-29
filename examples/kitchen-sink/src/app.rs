@@ -446,6 +446,7 @@ pub fn build_kitchen_sink_app(
             let options = RenderOptions::default().route_config(RouteConfig {
                 skip_app_wrapper: true,
                 skip_inherited_layouts: true,
+                ..RouteConfig::default()
             });
             ctx.render_with(
                 rsx! {

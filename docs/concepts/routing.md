@@ -51,6 +51,7 @@ A route module can export any combination of:
 - **HTTP method handlers:** `pub async fn get(ctx: Context<S>) -> ...`, `head`, `post`, `put`, `patch`, `delete`
 - **Page renderer:** `pub async fn page(ctx: Context<S>) -> Element`
 - **Route config:** `pub fn config() -> RouteConfig`
+- **Sitemap paths:** `pub async fn sitemap(ctx: Context<S>) -> Vec<String>`, for a route with parameters. See [Sitemap](search-engines.md#sitemap).
 
 Each name may also be re-exported (`pub use crate::posts::create as post;`). `frosh gen`, `frosh dev` and `frosh build` fail, naming the file, rather than leave part of a route out:
 
@@ -182,7 +183,7 @@ Before any middleware runs, a path is rewritten to one spelling, so what middlew
 
 ## Route Configuration (`RouteConfig`)
 
-Export `pub fn config() -> RouteConfig` from a route file to render its pages without the app wrapper or the layouts it inherits, including those of `App<S>`:
+Export `pub fn config() -> RouteConfig` from a route file to render its pages without the app wrapper or the layouts it inherits, including those of `App<S>`, or to leave the route out of the [sitemap](search-engines.md#sitemap):
 
 ```rust
 // src/routes/print.rs
@@ -192,8 +193,8 @@ use crate::state::AppState;
 
 pub fn config() -> RouteConfig {
     RouteConfig {
-        skip_app_wrapper: false,
         skip_inherited_layouts: true,
+        ..RouteConfig::default()
     }
 }
 

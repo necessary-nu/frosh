@@ -57,6 +57,7 @@ pub fn config() -> RouteConfig {
     RouteConfig {
         skip_app_wrapper: true,
         skip_inherited_layouts: true,
+        ..RouteConfig::default()
     }
 }
 

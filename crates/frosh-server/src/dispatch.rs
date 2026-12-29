@@ -16,6 +16,7 @@ use crate::registered::RouteTable;
 use crate::request_path::{below, enter};
 use crate::route_name::MountPoint;
 use crate::route_pattern::{Precedence, RoutePattern};
+use crate::sitemap::MountedPages;
 use crate::ssr::PreparedClientBoot;
 
 /// An app to mount once the base path of the outermost app is known.
@@ -23,6 +24,7 @@ pub(crate) struct MountedApp {
     pub(crate) prefix: BasePath,
     /// The mounted app's own.
     pub(crate) base_path: BasePath,
+    pub(crate) pages: MountedPages,
     pub(crate) build: Box<dyn FnOnce(&BasePath) -> BoxEndpoint<'static> + Send + Sync>,
 }
 

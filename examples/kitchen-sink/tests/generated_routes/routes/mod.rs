@@ -38,6 +38,9 @@ pub mod generic_middleware;
 #[path = "index.rs"]
 pub mod index;
 #[cfg(server)]
+#[path = "listed/[id].rs"]
+pub mod listed_id;
+#[cfg(server)]
 #[path = "methods.rs"]
 pub mod methods;
 #[cfg(server)]
@@ -128,6 +131,7 @@ const _: () = {
         pub fn error() {}
         pub fn config() {}
         pub fn page() {}
+        pub fn sitemap() {}
     }
     use not_seen::*;
 
@@ -140,7 +144,37 @@ const _: () = {
     let _ = error;
     let _ = config;
     let _ = page;
+    let _ = sitemap;
 };
+
+#[allow(dead_code, non_snake_case)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoutesListedIdParams {
+    pub id: String,
+}
+
+#[allow(dead_code)]
+impl RoutesListedIdParams {
+    pub fn from_map(map: &::std::collections::HashMap<String, String>) -> Result<Self, String> {
+        Ok(Self {
+            id: map
+                .get("id")
+                .cloned()
+                .ok_or_else(|| "missing param `id`".to_owned())?,
+        })
+    }
+}
+
+#[cfg(server)]
+impl ::frosh::FromParams for RoutesListedIdParams {
+    fn from_params(
+        map: &::std::collections::HashMap<String, String>,
+    ) -> Result<Self, ::frosh::HttpError> {
+        Self::from_map(map).map_err(|msg| {
+            ::frosh::HttpError::new(::frosh::poem::http::StatusCode::BAD_REQUEST, msg)
+        })
+    }
+}
 
 #[allow(dead_code, non_snake_case)]
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -382,6 +416,15 @@ pub const ROUTE_MANIFEST: &[RouteManifestEntry] = &[
         error_handler: Some("routes::_error"),
     },
     RouteManifestEntry {
+        url_pattern: "/listed/:id",
+        module_path: "routes::listed::[id]",
+        params: &["id"],
+        app_wrapper: Some("routes::_app"),
+        layouts: &["routes::_layout"],
+        middlewares: &[],
+        error_handler: Some("routes::_error"),
+    },
+    RouteManifestEntry {
         url_pattern: "/methods",
         module_path: "routes::methods",
         params: &[],
@@ -541,6 +584,13 @@ pub fn build_fs_router() -> ::frosh::FsRouter<crate::State> {
             .with_app_wrapper_export(_app::app_wrapper)
             .with_layout_export(_layout::layout)
             .with_middlewares(generic_middleware::middleware())
+            .with_error_handler(_error::error),
+    );
+    router = router.route(
+        ::frosh::FsRoute::page("/listed/:id", listed_id::page)
+            .with_sitemap(listed_id::sitemap)
+            .with_app_wrapper_export(_app::app_wrapper)
+            .with_layout_export(_layout::layout)
             .with_error_handler(_error::error),
     );
     router = router.route(

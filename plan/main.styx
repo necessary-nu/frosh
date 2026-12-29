@@ -496,6 +496,14 @@ children (
                     main ([spec:frosh:req:app.sitemap])
                 }
                 deps (app.origin app.robots)
+                log (
+                    {
+                        at 2026-12-29T01:11:09.501586Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
 
             {

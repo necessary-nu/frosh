@@ -9,6 +9,9 @@ use crate::context::Context;
 pub struct RouteConfig {
     pub skip_app_wrapper: bool,
     pub skip_inherited_layouts: bool,
+    /// Leaves the route out of the sitemap that [`App::sitemap`](crate::App::sitemap)
+    /// makes.
+    pub skip_sitemap: bool,
 }
 
 pub type LayoutFn = Arc<dyn Fn(String) -> String + Send + Sync>;
@@ -360,6 +363,7 @@ mod tests {
                         let bare = RouteConfig {
                             skip_app_wrapper: true,
                             skip_inherited_layouts: true,
+                            ..RouteConfig::default()
                         };
                         ctx.render_with(
                             rsx! { Partial { name: "feed", li { "More" } } },

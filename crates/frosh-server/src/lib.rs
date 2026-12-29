@@ -35,6 +35,7 @@ mod route_name;
 mod route_pattern;
 mod runtime_js;
 pub mod security;
+mod sitemap;
 pub mod ssr;
 #[cfg(test)]
 mod static_paths;
@@ -88,6 +89,7 @@ pub use security::{
     CorsConfig, CspConfig, CspNonce, CsrfConfig, CsrfToken, IpFilterConfig, IpNet, TrailingSlash,
     cors, csp, csrf, ip_filter, trailing_slashes,
 };
+pub use sitemap::{IntoSitemapPaths, Sitemap};
 pub use ssr::{ClientBootConfig, RenderOptions, render_element, render_page_response};
 pub use streaming::{SuspenseCollector, render_async_page, render_streaming_response};
 pub use ws::{SinkExt, StreamExt, WebSocket, WebSocketStream, WsLimits, WsMessage};
@@ -384,7 +386,7 @@ mod tests {
                     "page",
                     &RouteConfig {
                         skip_inherited_layouts: true,
-                        skip_app_wrapper: false,
+                        ..RouteConfig::default()
                     },
                 )
             })
@@ -394,6 +396,7 @@ mod tests {
                     &RouteConfig {
                         skip_inherited_layouts: true,
                         skip_app_wrapper: true,
+                        ..RouteConfig::default()
                     },
                 )
             })

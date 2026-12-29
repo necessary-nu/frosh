@@ -1682,6 +1682,24 @@ children (
                     }
                 )
             }
+
+            {
+                id routing.generated-format
+                title "Run rustfmt on the generated routes module"
+                kind @fix
+                implements {
+                    main ([spec:frosh:req:routing.generated-format])
+                }
+                deps (routing.generated-module)
+                log (
+                    {
+                        at 2026-12-29T01:30:41.713289Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
+            }
         )
     }
 

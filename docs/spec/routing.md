@@ -133,3 +133,10 @@
 > from nowhere else, so that all of these commands write the same module. They
 > MUST write the file only when contents change, so that `rust-analyzer`
 > resolves every route file with zero absolute paths.
+
+> [spec:frosh:req:routing.generated-format]
+> The generated `routes/mod.rs` MUST have the layout that `cargo fmt` gives
+> it in that project, with the project's edition and `rustfmt.toml`, so
+> that neither command rewrites what the other wrote. Where rustfmt cannot
+> run, the module MUST still be written, and a file that differs from it in
+> nothing but layout MUST be left as it is.

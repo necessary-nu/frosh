@@ -38,6 +38,8 @@ state = "crate::state::AppState"
 
 Because `routes/mod.rs` lives in-tree with strictly relative `#[path = "..."]` paths (never absolute paths in `OUT_DIR`), `rust-analyzer` resolves every route file and typed param struct cleanly.
 
+The module has the layout that `cargo fmt` gives it, by the edition and the `rustfmt.toml` of your project, so the two never undo each other's work. Without rustfmt, as in an image with a minimal toolchain, the layout differs, and `frosh gen` leaves a file alone that has the same code.
+
 Mount the generated router on `App`:
 
 ```rust,fragment

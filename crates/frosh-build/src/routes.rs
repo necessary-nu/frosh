@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::path::{MAIN_SEPARATOR, Path, PathBuf};
@@ -10,6 +11,7 @@ use crate::route_exports::{
     ROUTE_EXPORTS, RouteExports, convention_export, hidden_exports_check, refuse, route_exports,
 };
 use crate::route_names::{field_ident, is_valid_param_name, params_struct_name, route_mod_ident};
+use crate::rustfmt::{self, formatted, is_same_code};
 use crate::source_files::files_with_extension;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -696,18 +698,21 @@ impl RouteModules {
             expr.push_str("\n            .");
             expr.push_str(call);
         }
-        if calls.is_empty() && expr.len() <= 70 {
-            format!("    router = router.{register}({expr});\n")
-        } else {
-            format!("    router = router.{register}(\n        {expr},\n    );\n")
-        }
+        format!("    router = router.{register}(\n        {expr},\n    );\n")
     }
+}
+
+// [spec:frosh:req:routing.generated-format]
+pub fn generate_routes_module(tree: &RouteTree, state_type: &str) -> io::Result<String> {
+    let source = module_source(tree, state_type)?;
+    let laid_out = formatted(&source, &tree.routes_root, &rustfmt::program());
+    Ok(laid_out.unwrap_or(source))
 }
 
 // [spec:frosh:req:routing.generated-module+1]
 // [spec:frosh:req:routing.auto-router-codegen]
 // [spec:frosh:req:cli.generated-cfgs]
-pub fn generate_routes_module(tree: &RouteTree, state_type: &str) -> io::Result<String> {
+fn module_source(tree: &RouteTree, state_type: &str) -> io::Result<String> {
     let modules = RouteModules::read(tree)?;
     let hidden_exports_checks = &modules.hidden_exports_checks;
     let mut mod_decls = String::new();
@@ -747,13 +752,19 @@ pub fn generate_routes_module(tree: &RouteTree, state_type: &str) -> io::Result<
 
 // [spec:frosh:req:routing.generated-module+1]
 pub fn write_routes_module(project_root: &Path) -> io::Result<Option<PathBuf>> {
+    write_module(project_root, &rustfmt::program())
+}
+
+// [spec:frosh:req:routing.generated-module+1]
+// [spec:frosh:req:routing.generated-format]
+pub(crate) fn write_module(project_root: &Path, rustfmt: &OsStr) -> io::Result<Option<PathBuf>> {
     let tree = scan_routes(project_root)?;
     if !tree.routes_root.is_dir() {
         return Ok(None);
     }
     let state = detect_frosh_state_type(project_root)?.unwrap_or_else(|| "()".to_owned());
     let target = tree.routes_root.join("mod.rs");
-    if target.is_file() {
+    let existing = if target.is_file() {
         let existing = fs::read_to_string(&target)?;
         if !existing.starts_with(GENERATED_ROUTES_HEADER) {
             return Err(io::Error::new(
@@ -764,14 +775,8 @@ pub fn write_routes_module(project_root: &Path) -> io::Result<Option<PathBuf>> {
                 ),
             ));
         }
-        let generated = generate_routes_module(&tree, &state)?;
-        if existing == generated {
-            return Ok(Some(target));
-        }
-        fs::write(&target, generated)?;
-        return Ok(Some(target));
-    }
-    if target.is_symlink() {
+        Some(existing)
+    } else if target.is_symlink() {
         return Err(io::Error::new(
             io::ErrorKind::NotFound,
             format!(
@@ -779,9 +784,18 @@ pub fn write_routes_module(project_root: &Path) -> io::Result<Option<PathBuf>> {
                 target.display()
             ),
         ));
+    } else {
+        None
+    };
+    let source = module_source(&tree, &state)?;
+    let laid_out = formatted(&source, &tree.routes_root, rustfmt);
+    let is_current = existing.is_some_and(|existing| match &laid_out {
+        Some(module) => existing == *module,
+        None => is_same_code(&existing, &source),
+    });
+    if !is_current {
+        fs::write(&target, laid_out.unwrap_or(source))?;
     }
-    let generated = generate_routes_module(&tree, &state)?;
-    fs::write(&target, generated)?;
     Ok(Some(target))
 }
 
@@ -1253,20 +1267,20 @@ mod tests {
         }
 
         fn assert_report(Report { module }: Report) -> Result<(), String> {
-            let module = module?;
-            let bindings: Vec<String> = module
-                .split("router = router.")
+            let module: String = module?.split_whitespace().collect();
+            let module = module.replace(",)", ")");
+            let bindings: Vec<&str> = module
+                .split("router=router.")
                 .filter_map(|binding| binding.strip_prefix("boundary("))
                 .map(|binding| binding.split(';').next().unwrap_or_default())
-                .map(|binding| binding.split_whitespace().collect())
                 .collect();
             let expected = [
-                "::frosh::FsRoute::new(\"/\").with_error_handler(_error::error),)",
-                "::frosh::FsRoute::new(\"/orders\").with_error_handler(shop_error::error),)",
-                "::frosh::FsRoute::new(\"/:lang/blog\").with_error_handler(lang_blog_error::error),)",
+                "::frosh::FsRoute::new(\"/\").with_error_handler(_error::error))",
+                "::frosh::FsRoute::new(\"/orders\").with_error_handler(shop_error::error))",
+                "::frosh::FsRoute::new(\"/:lang/blog\").with_error_handler(lang_blog_error::error))",
                 "::frosh::FsRoute::new(\"/docs\")\
                  .with_middlewares(docs_middleware::middleware())\
-                 .with_error_handler(_error::error),)",
+                 .with_error_handler(_error::error))",
             ];
             if bindings != expected {
                 return Err(format!("expected {expected:#?}, got {bindings:#?}"));

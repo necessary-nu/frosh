@@ -129,6 +129,7 @@ rule_versions (
     {id frosh:req:routing.auto-get-and-methods, version 0}
     {id frosh:req:routing.auto-router-codegen, version 0}
     {id frosh:req:routing.codegen-determinism, version 0}
+    {id frosh:req:routing.generated-format, version 0}
     {id frosh:req:routing.generated-module, version 1}
     {id frosh:req:routing.middleware-forms, version 1}
     {id frosh:req:routing.optional-segments, version 0}
@@ -429,6 +430,7 @@ derived_priorities (
     {id routing.dispatch, priority 3, derived_at 2026-12-06T16:43:30.950911Z}
     {id routing.fs-router-fast-path, priority 6, derived_at 2026-12-21T16:05:56.056638Z}
     {id routing.gen-keeps-state, priority 1, derived_at 2026-12-23T17:43:28.207715Z}
+    {id routing.generated-format, priority 7, derived_at 2026-12-29T01:35:56.586805Z}
     {id routing.generated-module, priority 6, derived_at 2026-12-06T20:57:40.5414Z}
     {id routing.generated-names, priority 0, derived_at 2026-12-23T16:58:23.46441Z}
     {id routing.middleware-exports, priority 0, derived_at 2026-12-23T16:58:23.46441Z}
@@ -1483,6 +1485,13 @@ impl_evidence (
         {id frosh:req:routing.auto-get-and-methods, version 0}
         {id frosh:req:routing.typed-params, version 0}
         {id frosh:sem:routing.specificity, version 0}
+    )}
+    {id routing.generated-format, covered_rules (
+        frosh:req:routing.generated-format
+    ), covered_claims (
+        {impl_name main, rule frosh:req:routing.generated-format}
+    ), rule_versions_seen (
+        {id frosh:req:routing.generated-format, version 0}
     )}
     {id routing.generated-module, covered_rules (
         frosh:req:routing.generated-module

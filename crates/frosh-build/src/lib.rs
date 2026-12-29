@@ -8,6 +8,7 @@ mod route_exports;
 mod route_names;
 pub mod routes;
 pub mod runner;
+mod rustfmt;
 mod script_outputs;
 pub mod scss;
 mod source_files;

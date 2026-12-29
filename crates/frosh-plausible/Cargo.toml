@@ -6,6 +6,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+frosh-server.workspace = true
 getrandom.workspace = true
 parking_lot.workspace = true
 poem.workspace = true
@@ -17,6 +18,7 @@ tracing.workspace = true
 url.workspace = true
 
 [dev-dependencies]
+frosh-server = { workspace = true, features = ["test-client"] }
 poem = { workspace = true, features = ["test"] }
 tokio.workspace = true
 

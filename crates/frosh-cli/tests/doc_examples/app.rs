@@ -411,8 +411,17 @@ fn merge_dependencies(manifest: &mut DocumentMut, page: &DocumentMut) {
                 None => manifest.as_item_mut(),
             };
             if name.starts_with("frosh") {
+                let deps = root[kind].or_insert(Item::Table(Table::new()));
+                if deps.get(name).is_none() {
+                    let crate_path = repository().join("crates").join(name);
+                    if crate_path.is_dir() {
+                        let mut table = toml_edit::InlineTable::new();
+                        table.insert("path", crate_path.to_string_lossy().as_ref().into());
+                        deps[name] = Item::Value(toml_edit::Value::InlineTable(table));
+                    }
+                }
                 if let Some(features) = spec.get("features").and_then(Item::as_array) {
-                    merge_frosh_features(&mut root[kind][name], features);
+                    merge_frosh_features(&mut deps[name], features);
                 }
                 continue;
             }

@@ -2,6 +2,7 @@
 pub mod dedup;
 pub mod detect;
 pub mod event;
+pub mod frosh;
 pub mod headers;
 pub mod health;
 pub mod outbound;
@@ -19,6 +20,11 @@ pub use detect::{
 pub use event::{
     DEFAULT_EVENT_ENDPOINT, EventPayload, ForwardHeaders, RetryOptions, Revenue, SendEventOptions,
     send_event, send_with_asset_retry, send_with_preflight_retry,
+};
+pub use frosh::{
+    AppPlausibleExt, DedupSetting, ExcludeFn, PageviewPredicateFn, PlausibleConfig,
+    PlausibleConfigError, PlausibleContextExt, PlausibleMiddleware, TrackDownloads, TrackPageviews,
+    install_plausible, try_install_plausible,
 };
 pub use headers::{
     DEFAULT_IP_HEADERS, IpHeaders, extract_client_ip, extract_referrer, extract_url,

@@ -122,6 +122,7 @@ Full guides and reference documentation live in [`docs/`](docs/README.md):
 - **Advanced & Operations**
   - [Security Middleware (CORS, CSP, CSRF, IP Filter)](docs/advanced/security.md)
   - [WebSockets & OpenTelemetry](docs/advanced/websockets-and-observability.md)
+  - [Plausible Analytics](docs/advanced/plausible.md)
   - [GraphQL](docs/advanced/graphql.md)
   - [CLI, Deployment & Fresh 2 Migration](docs/advanced/cli-and-deployment.md)
 - **Formal Specification**: [`docs/spec/`](docs/spec/)
@@ -134,6 +135,7 @@ Full guides and reference documentation live in [`docs/`](docs/README.md):
 | [`frosh-core`](crates/frosh-core) | Shared isomorphic primitives (`Document`, `Head`, `Partial`, `Slot`, `IslandSignal`, `JsIsland`, `IS_BROWSER`) |
 | [`frosh-macros`](crates/frosh-macros) | `#[island]` proc-macro |
 | [`frosh-server`](crates/frosh-server) | Poem integration, `App<S>`, `Context<S>`, `FsRouter`, SSR, streaming, partials, security, assets, Markdown, `JsBridge`, OpenTelemetry |
+| [`frosh-plausible`](crates/frosh-plausible) | Server-side Plausible Analytics tracker, first-party script/event proxy, dedup cache, outbound redirect tracking, and Frosh adapter |
 | [`frosh-client`](crates/frosh-client) | WASM `IslandRegistry`, Dioxus hydration, slot reviver, client `<Head>` sync, WASM ↔ JS signal bridge |
 | [`frosh-build`](crates/frosh-build) | Build-time discovery & codegen for routes, Rust islands, JS islands, and SCSS |
 | [`frosh-cli`](crates/frosh-cli) | `frosh` CLI (`init`, `gen`, `dev`, `build`) |

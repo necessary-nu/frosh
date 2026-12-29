@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-29T00:51:15.933581Z
+last_sync_at 2026-12-29T00:58:36.295413Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -1398,6 +1398,13 @@ impl_evidence (
         {id frosh:req:security.user-html, version 0}
     )}
     {id partials.unswappable-responses}
+    {id plausible.adapter-and-docs, covered_rules (
+        frosh:req:plausible.frosh-adapter
+    ), covered_claims (
+        {impl_name main, rule frosh:req:plausible.frosh-adapter}
+    ), rule_versions_seen (
+        {id frosh:req:plausible.frosh-adapter, version 0}
+    )}
     {id plausible.core, covered_rules (
         frosh:def:plausible.crate
         frosh:req:plausible.dedup

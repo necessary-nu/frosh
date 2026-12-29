@@ -22,6 +22,7 @@ use crate::fingerprint::AssetManifest;
 use crate::fs_routes::{FsRouter, MatchedParams};
 use crate::info::{ConnectionInfo, ProxyTrust};
 use crate::layout::{LayoutChain, RsxLayoutChain};
+use crate::origin::{Origin, Site};
 use crate::panics::{self, Asked};
 use crate::partial_redirects::AskedFor;
 use crate::registered::RouteTable;
@@ -70,6 +71,7 @@ pub(crate) struct RenderExtensionsSnap {
     matched_params: Option<MatchedParams>,
     requested_uri: Option<RequestedUri>,
     trace: Option<crate::otel::TraceContext>,
+    site: Option<Site>,
 }
 
 impl RenderExtensionsSnap {
@@ -85,6 +87,7 @@ impl RenderExtensionsSnap {
             matched_params: ext.get::<MatchedParams>().cloned(),
             requested_uri: ext.get::<RequestedUri>().cloned(),
             trace: ext.get::<crate::otel::TraceContext>().cloned(),
+            site: ext.get::<Site>().cloned(),
         }
     }
 
@@ -117,6 +120,9 @@ impl RenderExtensionsSnap {
         if let Some(tr) = self.trace {
             ext.insert(tr);
         }
+        if let Some(site) = self.site {
+            ext.insert(site);
+        }
     }
 }
 
@@ -129,6 +135,7 @@ struct AppEndpoint<S> {
     middlewares: Arc<[Arc<dyn Middleware<S>>]>,
     terminal: Arc<BoxEndpoint<'static>>,
     initial_state: S,
+    site: Site,
     proxies: ProxyTrust,
     layouts: LayoutChain,
     rsx_layouts: RsxLayoutChain<S>,
@@ -154,6 +161,7 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for AppEndpoint<S> {
             Fallthrough::yield_to_not_found(&mut req, &self.base_path);
         }
         req.extensions_mut().insert(self.base_path.clone());
+        self.site.enter(&mut req);
         if let Some(ref assets) = self.assets {
             req.extensions_mut().insert(assets.current());
         }
@@ -190,6 +198,7 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for AppEndpoint<S> {
 pub struct App<S = ()> {
     state: S,
     base_path: BasePath,
+    origin: Option<Origin>,
     proxies: ProxyTrust,
     routes: RouteTable<S>,
     mounts: Vec<MountedApp>,
@@ -222,6 +231,7 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
         Self {
             state,
             base_path: BasePath::default(),
+            origin: None,
             proxies: ProxyTrust::Nobody,
             routes: RouteTable::default(),
             mounts: Vec::new(),
@@ -254,6 +264,24 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
     // [spec:frosh:req:app.base-path+1]
     pub fn base_path(mut self, prefix: &str) -> Self {
         self.base_path = BasePath::new(prefix);
+        self
+    }
+
+    /// Fixes the address that [`Context::origin`] and [`Context::absolute_url`] give,
+    /// such as `https://example.com`, so that it does not depend on the host that a
+    /// request names. An app mounted in another uses the outer app's.
+    ///
+    /// # Panics
+    ///
+    /// If `origin` is not an `http` or `https` scheme and a host, with or without a
+    /// port.
+    // [spec:frosh:req:app.origin]
+    #[track_caller]
+    pub fn origin(mut self, origin: &str) -> Self {
+        let Some(parsed) = Origin::parse(origin) else {
+            panic!("origin: {origin:?} is not a scheme and a host, such as `https://example.com`");
+        };
+        self.origin = Some(parsed);
         self
     }
 
@@ -563,6 +591,10 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
             middlewares: Arc::from(self.middlewares),
             terminal: Arc::new(routes.boxed()),
             initial_state: self.state,
+            site: Site {
+                origin: self.origin,
+                base_path: page_urls,
+            },
             proxies: self.proxies,
             layouts: self.layouts,
             rsx_layouts: self.rsx_layouts,

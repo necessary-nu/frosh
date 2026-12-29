@@ -1,5 +1,30 @@
 # Search Engines & Crawlers
 
+## The Site's Address
+
+Canonical links, link previews and sitemaps need full URLs. `ctx.absolute_url(...)` makes one from a path:
+
+```rust,fragment
+rsx! {
+    Head {
+        link { rel: "canonical", href: ctx.absolute_url("/contact") }
+        meta { property: "og:url", content: ctx.absolute_url("/contact") }
+    }
+}
+```
+
+`ctx.origin()` returns the part in front of the path, such as `https://example.com`. By default both use the scheme and host of the request, so they work on `localhost` without any setup. For a live site, name the address:
+
+```rust,fragment
+let app = App::<AppState>::new().origin("https://example.com");
+```
+
+- **One address for search engines.** A site that also answers at `www.example.com` would otherwise tell visitors there that this is its main address.
+- **`https` behind a proxy.** A proxy that takes `https` passes the request on as `http`. Without `App::origin`, you have to [trust the proxy](../advanced/security.md#ip-cidr-filtering-ip_filter--proxy-trust) to get `https` URLs.
+- **Requests without a host.** `ctx.origin()` is then `None`, and `ctx.absolute_url("/contact")` is `/contact`. Requests from `App::test_client()` have no host unless you add the header.
+
+`ctx.absolute_url(...)` adds the [base path](routing.md#base-path) as `ctx.asset(...)` does. Apps mounted in another use the outer app's address.
+
 ## `robots.txt`
 
 `App::robots` answers `/robots.txt`, which says what crawlers may fetch:

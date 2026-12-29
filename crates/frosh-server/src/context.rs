@@ -587,7 +587,7 @@ fn sanitize_redirect_target(path: &str) -> &str {
 /// Browsers repair `https:host`, `https:/host` and `https://\host` into a URL that
 /// leaves the site, and end the host at a backslash. A check that ran before the
 /// redirect may read such a target differently, so only the plain form passes.
-fn is_http_url(scheme: &str, rest: &str) -> bool {
+pub(crate) fn is_http_url(scheme: &str, rest: &str) -> bool {
     let Some(address) = rest.strip_prefix("//") else {
         return false;
     };
@@ -600,7 +600,7 @@ fn is_http_url(scheme: &str, rest: &str) -> bool {
 }
 
 /// Percent-encodes what a URI cannot hold. Escapes already in `target` stay.
-fn encode_uri(target: &str) -> Cow<'_, str> {
+pub(crate) fn encode_uri(target: &str) -> Cow<'_, str> {
     let fits = |b: u8| b.is_ascii_graphic() && !b"\"<>\\^`{|}".contains(&b);
     if target.bytes().all(fits) {
         return Cow::Borrowed(target);

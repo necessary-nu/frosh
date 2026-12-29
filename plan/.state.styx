@@ -765,6 +765,13 @@ impl_evidence (
         {id frosh:req:app.mount-fallthrough, version 0}
         {id frosh:req:app.route-ownership, version 1}
     )}
+    {id app.origin, covered_rules (
+        frosh:req:app.origin
+    ), covered_claims (
+        {impl_name main, rule frosh:req:app.origin}
+    ), rule_versions_seen (
+        {id frosh:req:app.origin, version 0}
+    )}
     {id app.panicking-handlers, covered_rules (
         frosh:req:app.panics
         frosh:req:ssr.failed-components

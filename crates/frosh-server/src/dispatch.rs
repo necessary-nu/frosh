@@ -11,6 +11,7 @@ use crate::either_slash::EitherSlash;
 use crate::error::ErrorPages;
 use crate::fingerprint::AssetManifest;
 use crate::fs_routes::{FsRouter, FsRouterEndpoint, RouteMatch};
+use crate::origin::Site;
 use crate::registered::RouteTable;
 use crate::request_path::{below, enter};
 use crate::route_name::MountPoint;
@@ -224,6 +225,7 @@ struct OuterFileRoute<S> {
     state_slot: Option<ErrorStateSlot<S>>,
     assets: Option<AssetManifest>,
     client_boot: Option<Arc<PreparedClientBoot>>,
+    site: Option<Site>,
 }
 
 impl<S: Clone + Send + Sync + 'static> OuterFileRoute<S> {
@@ -242,6 +244,7 @@ impl<S: Clone + Send + Sync + 'static> OuterFileRoute<S> {
             state_slot: req.extensions().get().cloned(),
             assets: req.extensions().get().cloned(),
             client_boot: req.extensions().get().cloned(),
+            site: req.extensions().get().cloned(),
         })
     }
 }
@@ -263,6 +266,7 @@ impl<S: Clone + Send + Sync + 'static> Endpoint for OuterFileRoute<S> {
         restore(extensions, &self.state_slot);
         restore(extensions, &self.assets);
         restore(extensions, &self.client_boot);
+        restore(extensions, &self.site);
         let RequestEnvelope {
             state,
             info,

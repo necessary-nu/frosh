@@ -8657,6 +8657,14 @@ children (
                     main ([spec:frosh:req:plausible.tracker-and-detect] [spec:frosh:req:plausible.proxy-and-outbound])
                 }
                 deps (plausible.core)
+                log (
+                    {
+                        at 2026-12-29T00:50:22.54022Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
 
             {

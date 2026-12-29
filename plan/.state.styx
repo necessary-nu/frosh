@@ -1,6 +1,6 @@
 schema_version 8
 
-last_sync_at 2026-12-29T00:22:51.860801Z
+last_sync_at 2026-12-29T00:51:15.933581Z
 
 rule_versions (
     {id frosh:def:app.builder, version 0}
@@ -1410,6 +1410,16 @@ impl_evidence (
         {id frosh:def:plausible.crate, version 0}
         {id frosh:req:plausible.dedup, version 0}
         {id frosh:req:plausible.event-and-headers, version 0}
+    )}
+    {id plausible.tracker-proxy, covered_rules (
+        frosh:req:plausible.proxy-and-outbound
+        frosh:req:plausible.tracker-and-detect
+    ), covered_claims (
+        {impl_name main, rule frosh:req:plausible.proxy-and-outbound}
+        {impl_name main, rule frosh:req:plausible.tracker-and-detect}
+    ), rule_versions_seen (
+        {id frosh:req:plausible.proxy-and-outbound, version 0}
+        {id frosh:req:plausible.tracker-and-detect, version 0}
     )}
     {id routing.auto-codegen, covered_rules (
         frosh:req:routing.auto-router-codegen

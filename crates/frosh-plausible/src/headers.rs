@@ -63,11 +63,12 @@ pub fn extract_url(req: &Request, fallback_scheme: Option<&str>) -> String {
         .and_then(|s| s.split(',').next())
         .map(str::trim)
         .filter(|s| !s.is_empty())
+        .or_else(|| uri.scheme_str().filter(|s| !s.is_empty()))
+        .or_else(|| fallback_scheme.filter(|s| !s.is_empty()))
         .or_else(|| {
             let s = req.scheme().as_str();
             (!s.is_empty()).then_some(s)
         })
-        .or_else(|| fallback_scheme.filter(|s| !s.is_empty()))
         .unwrap_or("http");
 
     let host = req
